@@ -611,11 +611,7 @@ shared class BaseCallForwarderRewriter {
                 // parameter of the pointee type and passes that address on,
                 // rather than a parameter typed as the address itself.
                 let argument = node.Arguments[i]
-                var refKind = if node.ArgumentRefKinds.IsDefault {
-                    RefKind.None
-                } else {
-                    node.ArgumentRefKinds[i]
-                }
+                var refKind = if node.ArgumentRefKinds.IsDefault { RefKind.None } else { node.ArgumentRefKinds[i] }
                 var parameterType = Substitute(argument.Type)
                 let clrParameter ParameterInfo? = if i < methodParameters.Length {
                     methodParameters[i]
@@ -658,13 +654,7 @@ shared class BaseCallForwarderRewriter {
             if substitution.Count > 0 && !typeArgumentSymbols.IsDefaultOrEmpty {
                 let remapped = ImmutableArray.CreateBuilder[TypeSymbol?](typeArgumentSymbols.Length)
                 for typeArgument in typeArgumentSymbols {
-                    remapped.Add(
-                        if typeArgument == nil {
-                            default(TypeSymbol?)
-                        } else {
-                            Substitute(typeArgument)
-                        }
-                    )
+                    remapped.Add(if typeArgument == nil { default(TypeSymbol?) } else { Substitute(typeArgument) })
                 }
                 typeArgumentSymbols = remapped.MoveToImmutable()
             }

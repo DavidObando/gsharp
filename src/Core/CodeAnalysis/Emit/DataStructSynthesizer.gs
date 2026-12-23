@@ -515,16 +515,7 @@ internal class DataStructSynthesizer {
             .AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                        if isInequality {
-                            "op_Inequality"
-                        } else {
-                            "op_Equality"
-                        }
-                    ),
+                this.emitCtx.Metadata.GetOrAddString(if isInequality { "op_Inequality" } else { "op_Equality" }),
                 this.emitCtx.Metadata.GetOrAddBlob(sig),
                 this.FinishInlineBody(il),
                 synthesizedRows.First
@@ -782,11 +773,7 @@ internal class DataStructSynthesizer {
                 (r ReturnTypeEncoder) -> r.Void(),
                 (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
             )
-        let visibility = if IsDataTypeSealed(structSym) {
-            MethodAttributes.Private
-        } else {
-            MethodAttributes.Family
-        }
+        let visibility = if IsDataTypeSealed(structSym) { MethodAttributes.Private } else { MethodAttributes.Family }
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Void,
             ImmutableArray.Create(ParameterSymbol("original", structSym))
@@ -1238,13 +1225,7 @@ internal class DataStructSynthesizer {
             // argument to the data-class type (already validated non-null
             // above by the `isinst`/`brfalse` pair); a data STRUCT's `other`
             // is boxed, so it needs `unbox_any` to copy the value back out.
-            il.OpCode(
-                if structSym.IsClass {
-                    ILOpCode.Isinst
-                } else {
-                    ILOpCode.Unbox_any
-                }
-            )
+            il.OpCode(if structSym.IsClass { ILOpCode.Isinst } else { ILOpCode.Unbox_any })
             il.Token(typeDef)
             il.OpCode(ILOpCode.Call)
             il.Token(this.ResolveEqualsTypedToken(structSym, equalsTypedHandle))
@@ -1683,26 +1664,12 @@ internal class DataStructSynthesizer {
                         structSym,
                         members[i],
                         () -> il.LoadArgument(1),
-                        (
-                            if i == 0 {
-                                string.Empty
-                            } else {
-                                ", "
-                            }
-                        ) +
-                            members[i].Name +
-                            " = ",
+                        (if i == 0 { string.Empty } else { ", " }) + members[i].Name + " = ",
                         temps,
                         firstTempIndex: 0
                     )
                 }
-                il.LoadConstantI4(
-                    if members.IsDefaultOrEmpty {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                il.LoadConstantI4(if members.IsDefaultOrEmpty { 0 } else { 1 })
                 il.OpCode(ILOpCode.Ret)
             }
             localsSignature = this.BuildLocalsSignature(includeBuilder: false, temps)
@@ -1816,13 +1783,7 @@ internal class DataStructSynthesizer {
             // its address would let a mutating ToString change the readonly field.
             let copiesReadonlyField = printsThroughAddress && field.IsReadOnly
             il.LoadArgument(0)
-            il.OpCode(
-                if printsThroughAddress && !copiesReadonlyField {
-                    ILOpCode.Ldflda
-                } else {
-                    ILOpCode.Ldfld
-                }
-            )
+            il.OpCode(if printsThroughAddress && !copiesReadonlyField { ILOpCode.Ldflda } else { ILOpCode.Ldfld })
             il.Token(this.resolveUserFieldToken(structSym, field))
             if copiesReadonlyField {
                 let temp = firstTempIndex + temps.Count
@@ -1890,14 +1851,7 @@ internal class DataStructSynthesizer {
     /// print body: an optional leading `StringBuilder` followed by one
     /// temporary per value-typed property that was read through its address.
     private func BuildLocalsSignature(includeBuilder bool, temps List[TypeSymbol]) StandaloneSignatureHandle {
-        let count = temps.Count +
-            (
-                if includeBuilder {
-                    1
-                } else {
-                    0
-                }
-            )
+        let count = temps.Count + (if includeBuilder { 1 } else { 0 })
         if count == 0 {
             return default(StandaloneSignatureHandle)
         }
@@ -1943,15 +1897,7 @@ internal class DataStructSynthesizer {
                             structSym,
                             members[i],
                             LoadBuilder,
-                            (
-                                if i == 0 {
-                                    string.Empty
-                                } else {
-                                    ", "
-                                }
-                            ) +
-                                members[i].Name +
-                                " = ",
+                            (if i == 0 { string.Empty } else { ", " }) + members[i].Name + " = ",
                             temps,
                             firstTempIndex: 1
                         )
@@ -1965,13 +1911,7 @@ internal class DataStructSynthesizer {
                 this.EmitAppendLiteral(il, LoadBuilder, " { ")
                 il.LoadArgument(0)
                 LoadBuilder()
-                il.OpCode(
-                    if IsPrintMembersVirtual(structSym) {
-                        ILOpCode.Callvirt
-                    } else {
-                        ILOpCode.Call
-                    }
-                )
+                il.OpCode(if IsPrintMembersVirtual(structSym) { ILOpCode.Callvirt } else { ILOpCode.Call })
                 il.Token(this.resolveUserInstanceMethodToken(structSym, slot))
                 il.Branch(ILOpCode.Brfalse, skipSeparator)
                 this.EmitAppendLiteral(il, LoadBuilder, " ")
@@ -2044,13 +1984,7 @@ internal class DataStructSynthesizer {
                 il.Branch(ILOpCode.Brfalse, bothNull)
                 il.Branch(ILOpCode.Br, retFalse)
                 il.MarkLabel(bothNull)
-                il.LoadConstantI4(
-                    if isInequality {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                il.LoadConstantI4(if isInequality { 0 } else { 1 })
                 il.OpCode(ILOpCode.Ret)
                 il.MarkLabel(leftNotNull)
                 il.LoadArgument(1)
@@ -2065,13 +1999,7 @@ internal class DataStructSynthesizer {
                 }
                 il.OpCode(ILOpCode.Ret)
                 il.MarkLabel(retFalse)
-                il.LoadConstantI4(
-                    if isInequality {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                il.LoadConstantI4(if isInequality { 1 } else { 0 })
                 il.OpCode(ILOpCode.Ret)
             } else {
                 il.LoadArgumentAddress(0)
@@ -2112,16 +2040,7 @@ internal class DataStructSynthesizer {
             .AddMethodDefinition(
                 attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                name: this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                        if isInequality {
-                            "op_Inequality"
-                        } else {
-                            "op_Equality"
-                        }
-                    ),
+                name: this.emitCtx.Metadata.GetOrAddString(if isInequality { "op_Inequality" } else { "op_Equality" }),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
                 bodyOffset: this.FinishInlineBody(il),
                 parameterList: synthesizedRows.First
@@ -2148,13 +2067,7 @@ internal class DataStructSynthesizer {
                 } else if members[i] is PropertySymbol{ImportedMember: PropertyInfo importedProperty} &&
                     importedProperty.GetGetMethod(nonPublic: true) is {} importedGetter &&
                     FindImportedBaseOwner(structSym) is {} importedBase {
-                    il.OpCode(
-                        if structSym.IsClass {
-                            ILOpCode.Callvirt
-                        } else {
-                            ILOpCode.Call
-                        }
-                    )
+                    il.OpCode(if structSym.IsClass { ILOpCode.Callvirt } else { ILOpCode.Call })
                     il.Token(this.resolveImportedMethodRef(importedGetter, importedBase))
                     if (members[i] is PropertySymbol and {ReturnRefKind: not RefKind.None}) {
                         this.EmitDeconstructRefDereference(il, memberType)
@@ -2168,13 +2081,7 @@ internal class DataStructSynthesizer {
                         out var declaringStruct
                     ) &&
                     declaringStruct != nil {
-                    il.OpCode(
-                        if structSym.IsClass {
-                            ILOpCode.Callvirt
-                        } else {
-                            ILOpCode.Call
-                        }
-                    )
+                    il.OpCode(if structSym.IsClass { ILOpCode.Callvirt } else { ILOpCode.Call })
                     il.Token(this.resolveUserPropertyAccessorToken(declaringStruct, resolvedProperty, false))
                     if (members[i] is PropertySymbol and {ReturnRefKind: not RefKind.None}) {
                         this.EmitDeconstructRefDereference(il, memberType)
@@ -2205,13 +2112,7 @@ internal class DataStructSynthesizer {
                             this.emitCtx.Metadata.GetOrAddString("get_" + members[i].Name),
                             this.emitCtx.Metadata.GetOrAddBlob(signature)
                         )
-                    il.OpCode(
-                        if structSym.IsClass {
-                            ILOpCode.Callvirt
-                        } else {
-                            ILOpCode.Call
-                        }
-                    )
+                    il.OpCode(if structSym.IsClass { ILOpCode.Callvirt } else { ILOpCode.Call })
                     il.Token(getter)
                     if (members[i] is PropertySymbol and {ReturnRefKind: not RefKind.None}) {
                         this.EmitDeconstructRefDereference(il, memberType)

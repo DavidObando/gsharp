@@ -88,19 +88,9 @@ class Issue4719CastNullTupleLeafTests : IDisposable {
         let type = if value.StartsWith("(int)", StringComparison.Ordinal) {
             "int"
         } else {
-            (
-                if value.StartsWith("(Box)", StringComparison.Ordinal) {
-                    "Box"
-                } else {
-                    "string"
-                }
-            )
+            (if value.StartsWith("(Box)", StringComparison.Ordinal) { "Box" } else { "string" })
         }
-        let mappedType = if type == "int" {
-            "int32"
-        } else {
-            type
-        }
+        let mappedType = if type == "int" { "int32" } else { type }
         let printed = Translate((`public sealed class Box {
     public static explicit operator Box(string text) => new Box();
 }
@@ -184,16 +174,8 @@ public static class Obj {
     @InlineData("unmanaged", true)
     func NonNullableCastResult_DoesNotForwardScalarOrTupleSourceTaint(constraint string, tupleSource bool) {
         let fixture = this.EmitFixture()
-        let setup = if tupleSource {
-            "var source = Seed();"
-        } else {
-            "object source = null;"
-        }
-        let value = if tupleSource {
-            "source.Value"
-        } else {
-            "source"
-        }
+        let setup = if tupleSource { "var source = Seed();" } else { "object source = null;" }
+        let value = if tupleSource { "source.Value" } else { "source" }
         let printed = Translate((`public static class Obj {
     public static (object Value, int Code) Seed() => (null, 1);
     public static (object Value, int Code) Row<T>() where T : ` + "$constraint" + ` {
@@ -328,11 +310,7 @@ public static class Obj {
             && missing.Code == 1 && present.Code == 1 ? 1 : -1;
     }
 }`), fixture)
-        let optional = if nullable {
-            "?"
-        } else {
-            string.Empty
-        }
+        let optional = if nullable { "?" } else { string.Empty }
         Assert.Contains("func Row(choose bool, value int32?) (Value object$optional, Code int32)", printed)
         Assert.Contains("func Forward(choose bool, value int32?) (Value object$optional, Code int32)", printed)
         Assert.Contains("func Scalar(choose bool, value int32?) object$optional", printed)
@@ -538,11 +516,7 @@ public static class Obj {
             && Probe.Calls == ` + "${(if nullable { 2 } else { 4 })}" + ` ? 1 : -1;
     }
 }`), fixture)
-        let optional = if nullable {
-            "?"
-        } else {
-            string.Empty
-        }
+        let optional = if nullable { "?" } else { string.Empty }
         Assert.Contains("func Row(choose bool) (Value object$optional, Code int32)", printed)
         Assert.Contains("func Scalar(choose bool) object$optional", printed)
         AssertBindsAndRuns(printed, fixture, expected: 1)
@@ -558,11 +532,7 @@ public static class Obj {
         expectedValue int32
     ) {
         let fixture = this.EmitFixture()
-        let input = if token == "NullAwareToken" {
-            "choose ? null : new NullAwareToken()"
-        } else {
-            "new OpaqueToken()"
-        }
+        let input = if token == "NullAwareToken" { "choose ? null : new NullAwareToken()" } else { "new OpaqueToken()" }
         let printed = Translate((`using Issue4719Fixture;
 public static class Obj {
     public static (object Value, int Code) Row(bool choose) {
@@ -1197,11 +1167,7 @@ public static class Obj {
     @InlineData("checked((MaybeBox?)\"x\")", true)
     @InlineData("\"x\"", true)
     func NullableOperatorConvertedResult_RetainsNonNullSinkAssertion(value string, initialize bool) {
-        let make = if initialize {
-            "{ MaybeBox result = $value; return result; }"
-        } else {
-            "=> $value;"
-        }
+        let make = if initialize { "{ MaybeBox result = $value; return result; }" } else { "=> $value;" }
         let fixture = this.EmitFixture()
         let printed = Translate((`#nullable enable
 using Issue4719Fixture;
@@ -1255,14 +1221,7 @@ public static class Obj {
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
         let tuple = "(Value MaybeBox?, Code int32)"
         Assert.Contains(
-            "async func Row(value string) " +
-                (
-                    if envelope == "ValueTask" {
-                        "ValueTask[$tuple]"
-                    } else {
-                        tuple
-                    }
-                ),
+            "async func Row(value string) " + (if envelope == "ValueTask" { "ValueTask[$tuple]" } else { tuple }),
             printed
         )
         Assert.DoesNotContain("MaybeBox?(value)!!", printed)
@@ -1484,11 +1443,7 @@ public static class Obj {
     @InlineData(false, "array")
     @InlineData(false, "list")
     func OperatorInputStoreBridge_ReportsTheActualParameterOnceAndExecutesOnce(genericParameter bool, store string) {
-        let box = if genericParameter {
-            "StrictInputBox<string>"
-        } else {
-            "StrictReferenceBox"
-        }
+        let box = if genericParameter { "StrictInputBox<string>" } else { "StrictReferenceBox" }
         let body = switch store {
             case "array": "var rows = new $box[] { Text }; return rows[0];"
             case "list": "var rows = new System.Collections.Generic.List<$box>(); rows.Add(Text); return rows[0];"
@@ -1763,21 +1718,9 @@ public static class Obj {
         } else {
             "(NullableResultBox Required, NullAcceptingBox? Optional, int Code, int? Maybe)"
         }
-        let result = if nested {
-            "((value, (string?)null), 1, null)"
-        } else {
-            "(value, (string?)null, 1, null)"
-        }
-        let required = if nested {
-            "row.Pair.Required"
-        } else {
-            "row.Required"
-        }
-        let optional = if nested {
-            "row.Pair.Optional"
-        } else {
-            "row.Optional"
-        }
+        let result = if nested { "((value, (string?)null), 1, null)" } else { "(value, (string?)null, 1, null)" }
+        let required = if nested { "row.Pair.Required" } else { "row.Required" }
+        let optional = if nested { "row.Pair.Optional" } else { "row.Optional" }
         let printed = Translate((`using System;
 using System.Threading.Tasks;
 using Issue4719Fixture;
@@ -1844,11 +1787,7 @@ public static class Obj {
                 .Compilation
                 .Options
                 .WithNullableContextOptions(
-                    if enabledDefault {
-                        NullableContextOptions.Enable
-                    } else {
-                        NullableContextOptions.Disable
-                    }
+                    if enabledDefault { NullableContextOptions.Enable } else { NullableContextOptions.Disable }
                 )
         )
         Assert.DoesNotContain(
@@ -1878,11 +1817,7 @@ public static class Obj {
     @InlineData("ValueTask")
     func TupleContractEligibility_NativeLockPropagatesAcrossSourceContractComponent(envelope string) {
         let fixture = this.EmitFixture()
-        let suffix = if envelope == "Task" {
-            "Task"
-        } else {
-            "ValueTask"
-        }
+        let suffix = if envelope == "Task" { "Task" } else { "ValueTask" }
         let printed = Translate((`using System;
 using System.Threading.Tasks;
 using Issue4719Fixture;
@@ -1933,54 +1868,28 @@ public static class Obj {
     @InlineData("ValueTask", "generic-base")
     func TupleContractEligibility_NativeInheritedReturnContractIsImmutable(envelope string, contract string) {
         let fixture = this.EmitFixture()
-        let suffix = if envelope == "Task" {
-            "Task"
-        } else {
-            "ValueTask"
-        }
+        let suffix = if envelope == "Task" { "Task" } else { "ValueTask" }
         let inherited = switch contract {
             case "base": "RowsBase" + suffix
             case "generic-base": "GenericRowsBase$suffix<NullableResultBox>"
             case "generic-interface": "IGenericRows$suffix<NullableResultBox>"
             default: "IRows" + suffix
         }
-        let method = if contract == "explicit" {
-            "$inherited.Read"
-        } else {
-            "Read"
-        }
+        let method = if contract == "explicit" { "$inherited.Read" } else { "Read" }
         let isBase = contract.Contains("base", StringComparison.Ordinal)
         let modifiers = if isBase {
             "public override async"
         } else {
-            (
-                if contract == "explicit" {
-                    "async"
-                } else {
-                    "public async"
-                }
-            )
+            (if contract == "explicit" { "async" } else { "public async" })
         }
         let tuple = if isBase {
             "(NullableResultBox Required, int Code)"
         } else {
             "(NullableResultBox Required, NullAcceptingBox Optional, int Code)"
         }
-        let result = if isBase {
-            "(value, 1)"
-        } else {
-            "(value, (string?)null, 1)"
-        }
-        let optional = if isBase {
-            string.Empty
-        } else {
-            "&& row.Optional == null"
-        }
-        let calls = if isBase {
-            1
-        } else {
-            2
-        }
+        let result = if isBase { "(value, 1)" } else { "(value, (string?)null, 1)" }
+        let optional = if isBase { string.Empty } else { "&& row.Optional == null" }
+        let calls = if isBase { 1 } else { 2 }
         let printed = Translate((`using System;
 using System.Threading.Tasks;
 using Issue4719Fixture;
@@ -2068,14 +1977,7 @@ public static partial class Obj {
         Console.WriteLine(valid && Probe.Calls == 1 ? 15 : -1);
     }
 }`), fixture)
-        Assert.Contains(
-            if strict {
-                "MaybeBox?(value)!!"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "MaybeBox?(value)!!" } else { "Value MaybeBox?" }, printed)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
     }
 
@@ -2100,14 +2002,7 @@ public static class Obj {
         Console.WriteLine(valid && Probe.Calls == 1 ? 15 : -1);
     }
 }`), fixture)
-        Assert.Contains(
-            if directive == "enable" {
-                "MaybeBox?(value)!!"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if directive == "enable" { "MaybeBox?(value)!!" } else { "Value MaybeBox?" }, printed)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
     }
 
@@ -2196,16 +2091,8 @@ public static class Obj {
     @InlineData(true, true)
     func ScalarYieldNullableOperator_GuardedReadPreservesTheConvertedResult(local bool, strict bool) {
         let fixture = this.EmitFixture()
-        let declaration = if local {
-            "string text = value;"
-        } else {
-            string.Empty
-        }
-        let read = if local {
-            "text"
-        } else {
-            "value"
-        }
+        let declaration = if local { "string text = value;" } else { string.Empty }
+        let read = if local { "text" } else { "value" }
         let printed = Translate((`using System;
 using System.Collections.Generic;
 using Issue4719Fixture;
@@ -2229,14 +2116,7 @@ public static class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "sequence[MaybeBox]"
-            } else {
-                "sequence[MaybeBox?]"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "sequence[MaybeBox]" } else { "sequence[MaybeBox?]" }, printed)
     }
 
     @Theory
@@ -2248,21 +2128,9 @@ public static class Obj {
     @InlineData("ValueTask", true, false)
     func TupleContractProjection_ParenthesizedDestinationPreservesTheLeaf(envelope string, nested bool, strict bool) {
         let fixture = this.EmitFixture()
-        let tuple = if nested {
-            "((MaybeBox Value, string Keep) Pair, int Code)"
-        } else {
-            "(MaybeBox Value, int Code)"
-        }
-        let value = if nested {
-            "((((value, \"keep\")), 1))"
-        } else {
-            "((value, 1))"
-        }
-        let check = if nested {
-            "row.Pair.Value == null && row.Pair.Keep == \"keep\""
-        } else {
-            "row.Value == null"
-        }
+        let tuple = if nested { "((MaybeBox Value, string Keep) Pair, int Code)" } else { "(MaybeBox Value, int Code)" }
+        let value = if nested { "((((value, \"keep\")), 1))" } else { "((value, 1))" }
+        let check = if nested { "row.Pair.Value == null && row.Pair.Keep == \"keep\"" } else { "row.Value == null" }
         let method = if envelope == "Iterator" {
             "public static IEnumerable<$tuple> Rows(string value) { yield return $value; }"
         } else {
@@ -2292,14 +2160,7 @@ public static class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value MaybeBox,"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value MaybeBox," } else { "Value MaybeBox?" }, printed)
     }
 
     @Theory
@@ -2309,16 +2170,8 @@ public static class Obj {
     @InlineData("base", true)
     func TupleContractProjection_WholeNativeTypeArgumentRemainsCallerOwned(contract string, strict bool) {
         let fixture = this.EmitFixture()
-        let inherited = if contract == "interface" {
-            "IWholeRows"
-        } else {
-            "WholeRowsBase"
-        }
-        let modifiers = if contract == "base" {
-            "public override"
-        } else {
-            "public"
-        }
+        let inherited = if contract == "interface" { "IWholeRows" } else { "WholeRowsBase" }
+        let modifiers = if contract == "base" { "public override" } else { "public" }
         let printed = Translate((`using System;
 using Issue4719Fixture;
 #nullable ` + "${(if strict { "enable" } else { "disable" })}" + `
@@ -2342,14 +2195,7 @@ public static class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value MaybeBox,"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value MaybeBox," } else { "Value MaybeBox?" }, printed)
     }
 
     @Theory
@@ -2445,14 +2291,7 @@ public static class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value MaybeBox,"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value MaybeBox," } else { "Value MaybeBox?" }, printed)
     }
 
     @Theory
@@ -2489,11 +2328,7 @@ public interface IRows<T> where T : class { (T Value, int Code) Read(bool missin
             case "source": "IRows<string>"
             default: "Rows<string>"
         }
-        let read = if envelope == "Sync" {
-            "rows.Read(missing)"
-        } else {
-            "rows.Read(missing).GetAwaiter().GetResult()"
-        }
+        let read = if envelope == "Sync" { "rows.Read(missing)" } else { "rows.Read(missing).GetAwaiter().GetResult()" }
         let printed = Translate((`using System;
 using System.Threading.Tasks;
 using Issue4719Fixture;
@@ -2519,14 +2354,7 @@ public static class Obj {
     public static void Main() { Console.WriteLine(Check(true) && Check(false) ? 15 : -1); }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value T,"
-            } else {
-                "Value T?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value T," } else { "Value T?" }, printed)
     }
 
     @Fact
@@ -2570,11 +2398,7 @@ public static class Obj {
         explicitConversion bool
     ) {
         let fixture = this.EmitFixture()
-        let converted = if explicitConversion {
-            "(MaybeBox)Value"
-        } else {
-            "Value"
-        }
+        let converted = if explicitConversion { "(MaybeBox)Value" } else { "Value" }
         let branch = if switchArm {
             "Choose(choose) switch { true => $converted, false => new MaybeBox() }"
         } else {
@@ -2665,11 +2489,7 @@ public static class Obj {
     @InlineData(true)
     func TupleContractBoundary_CoalescingResultsKeepTheirOwnOperatorInputContract(strictInput bool) {
         let fixture = this.EmitFixture()
-        let box = if strictInput {
-            "MaybeStrictInputBox<string>"
-        } else {
-            "NullAcceptingBox"
-        }
+        let box = if strictInput { "MaybeStrictInputBox<string>" } else { "NullAcceptingBox" }
         let (printed, context) = TranslateWithContext((`#nullable enable
 using System;
 using Issue4719Fixture;
@@ -2725,21 +2545,9 @@ public static class Obj {
         } else {
             "public (NullableResultBox Value, int Code) Row"
         }
-        let value = if indexer {
-            "(Value, code)"
-        } else {
-            "(Value, 1)"
-        }
-        let body = if arrow {
-            " => $value;"
-        } else {
-            " { get { return $value; } }"
-        }
-        let consume = if indexer {
-            "rows[NextIndex()]"
-        } else {
-            "rows.Row"
-        }
+        let value = if indexer { "(Value, code)" } else { "(Value, 1)" }
+        let body = if arrow { " => $value;" } else { " { get { return $value; } }" }
+        let consume = if indexer { "rows[NextIndex()]" } else { "rows.Row" }
         let printed = Translate((`using System;
 using Issue4719Fixture;
 public sealed class Rows {
@@ -2772,14 +2580,7 @@ public static class Obj {
     public static void Main() { Console.WriteLine(Check(true) && Check(false) ? 15 : -1); }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value NullableResultBox,"
-            } else {
-                "Value NullableResultBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value NullableResultBox," } else { "Value NullableResultBox?" }, printed)
     }
 
     @Theory
@@ -2822,22 +2623,11 @@ public static partial class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value MaybeBox,"
-            } else {
-                "Value MaybeBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value MaybeBox," } else { "Value MaybeBox?" }, printed)
         Assert.Contains("Optional NullAcceptingBox?", printed)
         if forwarded {
             Assert.Contains(
-                if strict {
-                    "func Forward() (Value MaybeBox,"
-                } else {
-                    "func Forward() (Value MaybeBox?,"
-                },
+                if strict { "func Forward() (Value MaybeBox," } else { "func Forward() (Value MaybeBox?," },
                 printed
             )
         }
@@ -2858,16 +2648,8 @@ public static partial class Obj {
         reverseOrder bool
     ) {
         let fixture = this.EmitFixture()
-        let inherited = if nativeLock {
-            "RowsBase$envelope, ISourceRows"
-        } else {
-            "ISourceRows"
-        }
-        let modifiers = if nativeLock {
-            "public override async"
-        } else {
-            "public async"
-        }
+        let inherited = if nativeLock { "RowsBase$envelope, ISourceRows" } else { "ISourceRows" }
+        let modifiers = if nativeLock { "public override async" } else { "public async" }
         // Issue #4772 tracks tuple-label metadata separately from the CLR leaf contract.
         let sources []string = []string{(`using System.Threading.Tasks;
 using Issue4719Fixture;
@@ -2909,11 +2691,7 @@ public static class Obj {
         Assert.All(
             printedProjects,
             (printed string) -> Assert.Contains(
-                if nativeLock {
-                    "Required NullableResultBox,"
-                } else {
-                    "Required NullableResultBox?"
-                },
+                if nativeLock { "Required NullableResultBox," } else { "Required NullableResultBox?" },
                 printed
             )
         )
@@ -2976,14 +2754,7 @@ public static class Obj {
             && Check(false, false) && Check(false, true) ? 15 : -1);
     }
 }`), fixture)
-        Assert.Contains(
-            if fixedDestination {
-                "Value NullableResultBox,"
-            } else {
-                "Value NullableResultBox?"
-            },
-            printed
-        )
+        Assert.Contains(if fixedDestination { "Value NullableResultBox," } else { "Value NullableResultBox?" }, printed)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
     }
 
@@ -3005,20 +2776,8 @@ public static class Obj {
         nested bool
     ) {
         let fixture = this.EmitFixture()
-        let envelope = (
-            if strictInput {
-                "StrictConsumerEnvelope"
-            } else {
-                "ConsumerEnvelope"
-            }
-        ) +
-            (
-                if generic {
-                    "<string>"
-                } else {
-                    string.Empty
-                }
-            )
+        let envelope = (if strictInput { "StrictConsumerEnvelope" } else { "ConsumerEnvelope" }) +
+            (if generic { "<string>" } else { string.Empty })
         var branch = if switchArm {
             "Choose(choose) switch { true => Value, false => new NullableResultBox() }"
         } else {
@@ -3130,11 +2889,7 @@ public static class Obj {
     @InlineData(true)
     func TupleContractConsumer_SiblingGenericMembersKeepSeparateLockIdentity(overload bool) {
         let fixture = this.EmitFixture()
-        let optional = if overload {
-            "Required"
-        } else {
-            "Optional"
-        }
+        let optional = if overload { "Required" } else { "Optional" }
         let sources []string = []string{(`#nullable enable
 public interface IStrictRows<T> where T : class {
     (T Value, int Code) Required(T value);
@@ -3164,11 +2919,7 @@ public static class Obj {
         Fixture string
     ) {
         let fixture = this.EmitFixture()
-        let contract = if nativeContract {
-            "IStrictGenericRows<T>"
-        } else {
-            "IStrictRows<T>"
-        }
+        let contract = if nativeContract { "IStrictGenericRows<T>" } else { "IStrictRows<T>" }
         let declaration = if nativeContract {
             string.Empty
         } else {
@@ -3178,16 +2929,8 @@ public interface IStrictRows<T> where T : class {
 }
 #nullable disable`
         }
-        let optional = if overload {
-            "Required"
-        } else {
-            "Optional"
-        }
-        let requiredValue = if fixedSeed {
-            "TupleContractSources.Missing(value)"
-        } else {
-            "value"
-        }
+        let optional = if overload { "Required" } else { "Optional" }
+        let requiredValue = if fixedSeed { "TupleContractSources.Missing(value)" } else { "value" }
         let printed = Translate((`using System;
 using Issue4719Fixture;
 ` + "$declaration" + `
@@ -3261,16 +3004,8 @@ public static class Obj {
     @InlineData(true, true)
     func TupleContractConversion_IndexerParametersPreserveInheritedContracts(baseClass bool, enabledCompilation bool) {
         let fixture = this.EmitFixture()
-        let inherited = if baseClass {
-            "TupleIndexerBase"
-        } else {
-            "ITupleIndexer"
-        }
-        let modifier = if baseClass {
-            "override "
-        } else {
-            string.Empty
-        }
+        let inherited = if baseClass { "TupleIndexerBase" } else { "ITupleIndexer" }
+        let modifier = if baseClass { "override " } else { string.Empty }
         let printed = Translate((`using System;
 using Issue4719Fixture;
 ` + "${(if enabledCompilation { `#nullable enable
@@ -3435,11 +3170,7 @@ public static class Obj {
         } else {
             "using N2;"
         }
-        let innerShadowAlias = if shadowLeadingNamespace {
-            "using N1 = N3.Other;\n    "
-        } else {
-            string.Empty
-        }
+        let innerShadowAlias = if shadowLeadingNamespace { "using N1 = N3.Other;\n    " } else { string.Empty }
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("N1.cs", `using System;
 namespace N1 {
     public enum Choice { First = 1, Second = 2 }
@@ -3810,11 +3541,7 @@ namespace Shared {
         explicitConversion bool
     ) {
         let fixture = this.EmitFixture()
-        let converted = if explicitConversion {
-            "(MaybeBox)Value"
-        } else {
-            "Value"
-        }
+        let converted = if explicitConversion { "(MaybeBox)Value" } else { "Value" }
         let branch = if switchArm {
             "Choose(choose) switch { true => $converted, false => new MaybeBox() }"
         } else {
@@ -3852,11 +3579,7 @@ public static class Obj {
     @InlineData("unchecked", true)
     func TupleContractRemapping_CheckedResultsKeepStrictOperatorInputs(wrapper string, strictInput bool) {
         let fixture = this.EmitFixture()
-        let box = if strictInput {
-            "MaybeStrictInputBox<string>"
-        } else {
-            "NullAcceptingBox"
-        }
+        let box = if strictInput { "MaybeStrictInputBox<string>" } else { "NullAcceptingBox" }
         let (printed, context) = TranslateWithContext((`#nullable enable
 using System;
 using Issue4719Fixture;
@@ -3899,21 +3622,9 @@ public static class Obj {
     @InlineData(true, true)
     func TupleContractRemapping_SiblingOverloadsKeepTheirOwnContract(genericOwner bool, reverseOrder bool) {
         let fixture = this.EmitFixture()
-        let owner = if genericOwner {
-            "Rows<T>"
-        } else {
-            "Rows"
-        }
-        let constraint = if genericOwner {
-            "where T : class"
-        } else {
-            string.Empty
-        }
-        let constructed = if genericOwner {
-            "Rows<string>"
-        } else {
-            "Rows"
-        }
+        let owner = if genericOwner { "Rows<T>" } else { "Rows" }
+        let constraint = if genericOwner { "where T : class" } else { string.Empty }
+        let constructed = if genericOwner { "Rows<string>" } else { "Rows" }
         let printed = this.AssertSplitProjectsVerifyAndRun([]string{(`using Issue4719Fixture;
 public sealed class ` + "$owner" + ` : IOverloadedRows ` + "$constraint" + ` {
     public (NullableResultBox Required, int Code) Read(int value) =>
@@ -4111,26 +3822,13 @@ public static class Obj {
         let output = Assert.IsAssignableFrom[IMethodSymbol](
             remapper!!.Invoke(
                 nil,
-                []object? {
-                    (
-                        if targetSource {
-                            source.Compilation
-                        } else {
-                            consumer.Compilation
-                        }
-                    ),
-                    input
-                }
+                []object? {(if targetSource { source.Compilation } else { consumer.Compilation }), input}
             )
         )
         Assert.Equal(source.Compilation.Assembly.Identity, output.ContainingAssembly.Identity)
         Assert.Equal(SpecialType.System_String, Assert.Single(output.ContainingType.TypeArguments).SpecialType)
         Assert.Equal(
-            if genericMethod {
-                SpecialType.System_String
-            } else {
-                SpecialType.System_Int32
-            },
+            if genericMethod { SpecialType.System_String } else { SpecialType.System_Int32 },
             output.Parameters[0].Type.SpecialType
         )
         Assert.Equal(
@@ -4178,11 +3876,7 @@ public static class Obj {
     @InlineData(true)
     func TupleContractRemapping_ReferenceCastsKeepStrictOperatorInputs(strictInput bool) {
         let fixture = this.EmitFixture()
-        let box = if strictInput {
-            "MaybeStrictInputBox<string>"
-        } else {
-            "NullAcceptingBox"
-        }
+        let box = if strictInput { "MaybeStrictInputBox<string>" } else { "NullAcceptingBox" }
         let (printed, context) = TranslateWithContext((`#nullable enable
 using System;
 using Issue4719Fixture;
@@ -4409,15 +4103,7 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
         var input = owner
             .GetMembers("Read")
             .OfType[IMethodSymbol]()
-            .Single(
-                (method IMethodSymbol) -> method.Arity == (
-                    if genericMethod {
-                        1
-                    } else {
-                        0
-                    }
-                )
-            )
+            .Single((method IMethodSymbol) -> method.Arity == (if genericMethod { 1 } else { 0 }))
         if genericMethod {
             input = input.Construct(
                 source
@@ -4480,11 +4166,7 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
             File.WriteAllText(source, printed)
             let arguments = []string{
                 compiler,
-                if i == projects.Length - 1 {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                },
+                if i == projects.Length - 1 { "/target:exe" } else { "/target:library" },
                 "/targetframework:net10.0",
                 "/assemblyname:${projects[i].Compilation.AssemblyName}",
                 "/out:$assembly",
@@ -4574,27 +4256,11 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
         strictInput bool
     ) {
         let fixture = this.EmitFixture()
-        let native = if strict {
-            "IStrictRows"
-        } else {
-            "IObliviousRows"
-        }
+        let native = if strict { "IStrictRows" } else { "IObliviousRows" }
         let inherited = if contract == "base" {
-            (
-                if strict {
-                    "StrictRowsBase"
-                } else {
-                    "ObliviousRowsBase"
-                }
-            )
+            (if strict { "StrictRowsBase" } else { "ObliviousRowsBase" })
         } else {
-            (
-                if contract == "shared" {
-                    "ISourceRows"
-                } else {
-                    native
-                }
-            )
+            (if contract == "shared" { "ISourceRows" } else { native })
         }
         let sourceContract = if contract == "shared" {
             (`public interface ISourceRows {
@@ -4653,14 +4319,7 @@ public static class Obj {
     }
 }`), fixture)
         AssertRealDriverVerifiesAndRuns(printed, fixture, "15")
-        Assert.Contains(
-            if strict {
-                "Value NullableResultBox,"
-            } else {
-                "Value NullableResultBox?"
-            },
-            printed
-        )
+        Assert.Contains(if strict { "Value NullableResultBox," } else { "Value NullableResultBox?" }, printed)
         let nativeType = Assert.IsAssignableFrom[INamedTypeSymbol](
             context.Compilation.GetTypeByMetadataName("Issue4719Fixture." + native)
         )
@@ -4788,16 +4447,8 @@ public static class Obj {
     int Accept<T>(System.Collections.Generic.Dictionary<(string Required, T Value), int> rows, T value);
 }`
         }
-        let contractType = if baseClass {
-            "SourceEnvelopeBase"
-        } else {
-            "ISourceEnvelope"
-        }
-        let modifier = if baseClass {
-            "override "
-        } else {
-            string.Empty
-        }
+        let contractType = if baseClass { "SourceEnvelopeBase" } else { "ISourceEnvelope" }
+        let modifier = if baseClass { "override " } else { string.Empty }
         let lockedHeader = if nativeLocked {
             (
                 if baseClass {
@@ -4816,11 +4467,7 @@ public static class Obj {
         } else {
             string.Empty
         }
-        let dispatchType = if baseClass && nativeLocked {
-            "ISourceEnvelope"
-        } else {
-            contractType
-        }
+        let dispatchType = if baseClass && nativeLocked { "ISourceEnvelope" } else { contractType }
         let printed = Translate((`using System;
 using System.Collections.Generic;
 using Issue4719Fixture;
@@ -4881,11 +4528,7 @@ public static class Obj {
     func TupleContractEligibility_VoidDelegateParameterContractsSynchronizeOrLock(lambdaForm bool, mode string) {
         let fixture = this.EmitFixture()
         let strict = mode != "oblivious"
-        let lockDelegateType = if mode == "imported" {
-            "NativeTupleSlots.Consumer"
-        } else {
-            "StrictConsumer"
-        }
+        let lockDelegateType = if mode == "imported" { "NativeTupleSlots.Consumer" } else { "StrictConsumer" }
         let strictDelegateDecl = if mode == "annotated" {
             `#nullable enable
 public delegate void StrictConsumer((NullableResultBox Required, int Code) row);
@@ -4893,11 +4536,7 @@ public delegate void StrictConsumer((NullableResultBox Required, int Code) row);
         } else {
             string.Empty
         }
-        let lockBinding = if strict {
-            "$lockDelegateType locked = Keep; locked((\"keep\", 1));"
-        } else {
-            string.Empty
-        }
+        let lockBinding = if strict { "$lockDelegateType locked = Keep; locked((\"keep\", 1));" } else { string.Empty }
         let seedNullInTarget = if strict {
             string.Empty
         } else {
@@ -4910,11 +4549,7 @@ public delegate void StrictConsumer((NullableResultBox Required, int Code) row);
         } else {
             "RowConsumer primary = Handle;"
         }
-        let callArg = if strict {
-            "(\"miss\", 4)"
-        } else {
-            "((NullableResultBox)null, 4)"
-        }
+        let callArg = if strict { "(\"miss\", 4)" } else { "((NullableResultBox)null, 4)" }
         let printed = Translate((`using System;
 using Issue4719Fixture;
 ` + "$strictDelegateDecl" + `
@@ -4950,11 +4585,7 @@ public static class Obj {
             Assert.DoesNotContain("Required NullableResultBox?", printed)
             Assert.Contains("NullableResultBox?(\"miss\")!!", printed)
         } else {
-            let expectedPromoted = if lambdaForm {
-                4
-            } else {
-                3
-            }
+            let expectedPromoted = if lambdaForm { 4 } else { 3 }
             Assert.Equal(
                 expectedPromoted,
                 Regex.Matches(printed, "row \\(Required NullableResultBox\\?, Code int32\\)").Count

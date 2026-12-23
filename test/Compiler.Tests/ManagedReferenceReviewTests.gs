@@ -94,14 +94,7 @@ func Escape(scoped p managed[int32], ` + "$kind" + ` target managed[int32]) { ta
         Assert.Contains(program.Diagnostics, (d Diagnostic) -> d.Id == "GS0604")
         let function = Assert.Single(program.Functions.Keys, (f FunctionSymbol) -> f.Name == "Escape")
         Assert.False(function.Parameters[1].IsScoped)
-        Assert.Equal(
-            if kind == "ref" {
-                RefKind.Ref
-            } else {
-                RefKind.Out
-            },
-            function.Parameters[1].RefKind
-        )
+        Assert.Equal(if kind == "ref" { RefKind.Ref } else { RefKind.Out }, function.Parameters[1].RefKind)
     }
 
     @Fact

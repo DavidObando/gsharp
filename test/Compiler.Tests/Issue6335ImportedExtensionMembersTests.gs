@@ -11496,13 +11496,7 @@ internal static class InternalHolder
             rsp.AppendLine("/nologo")
             rsp.AppendLine("/target:library")
             rsp.AppendLine("/langversion:15")
-            rsp.AppendLine(
-                if nullable {
-                    "/nullable:enable"
-                } else {
-                    "/nullable:disable"
-                }
-            )
+            rsp.AppendLine(if nullable { "/nullable:enable" } else { "/nullable:disable" })
             rsp.AppendLine("/deterministic")
             rsp.AppendLine("/out:\"" + libPath + "\"")
             for path in TrustedPlatformAssemblies() {

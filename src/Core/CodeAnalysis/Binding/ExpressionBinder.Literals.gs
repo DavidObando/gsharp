@@ -309,11 +309,7 @@ internal partial class ExpressionBinder {
                     match = candidate
                 }
             }
-            missStreak = if foundAtThisArity {
-                0
-            } else {
-                missStreak + 1
-            }
+            missStreak = if foundAtThisArity { 0 } else { missStreak + 1 }
         }
         if match == nil {
             return false
@@ -639,11 +635,7 @@ internal partial class ExpressionBinder {
                 ) {
                 return false
             }
-            firstGenericSegment = if firstGenericSegment < 0 {
-                i
-            } else {
-                firstGenericSegment
-            }
+            firstGenericSegment = if firstGenericSegment < 0 { i } else { firstGenericSegment }
             arities[i] = args.Count
             segments[i] += "`" + args.Count.ToString()
         }
@@ -664,14 +656,7 @@ internal partial class ExpressionBinder {
         for var firstTypeSegment = firstGenericSegment; firstTypeSegment >= 0; firstTypeSegment-- {
             let builder = StringBuilder(segments[0])
             for var i = 1; i < segments.Length; i++ {
-                builder.Append(
-                    if i > firstTypeSegment {
-                        '+'
-                    } else {
-                        '.'
-                    }
-                )
-                    .Append(segments[i])
+                builder.Append(if i > firstTypeSegment { '+' } else { '.' }).Append(segments[i])
             }
             reflectionName = builder.ToString()
             if $scope.TryResolveType(reflectionName, out var direct) && direct != nil {
@@ -1113,11 +1098,7 @@ internal partial class ExpressionBinder {
         }
         let method = bestMethod
         let methodParameters = ImportedFunctionSymbol.GetLogicalParameters(method)
-        let offset = if closesReceiver {
-            1
-        } else {
-            0
-        }
+        let offset = if closesReceiver { 1 } else { 0 }
         let declaringOwnerType TypeSymbol? = if !closesReceiver {
             let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
             if rawOwner is ByRefTypeSymbol byRefOwner {
@@ -1152,11 +1133,7 @@ internal partial class ExpressionBinder {
             ConditionalReturnNarrowing.ApplyForParameterTypes(
                 method,
                 ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
-                    if closesReceiver {
-                        group.Receiver?.Type
-                    } else {
-                        default(TypeSymbol?)
-                    },
+                    if closesReceiver { group.Receiver?.Type } else { default(TypeSymbol?) },
                     builtParamTypes
                 ),
                 declaredReturnType
@@ -1182,11 +1159,7 @@ internal partial class ExpressionBinder {
         for candidate in group.Candidates {
             closesExtensionReceiver &= candidate.IsStatic
         }
-        let offset = if closesExtensionReceiver {
-            1
-        } else {
-            0
-        }
+        let offset = if closesExtensionReceiver { 1 } else { 0 }
         let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
             let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
             if rawOwner is ByRefTypeSymbol byRefOwner {
@@ -1484,11 +1457,7 @@ internal partial class ExpressionBinder {
         var selectedParameters []?TypeSymbol = nil
         var selectedReturn TypeSymbol? = nil
         for candidate in group.Candidates {
-            let offset = if candidate.IsExtension && group.Receiver != nil {
-                1
-            } else {
-                0
-            }
+            let offset = if candidate.IsExtension && group.Receiver != nil { 1 } else { 0 }
             let candidateArity = candidate.Parameters.Length - offset
             if expectedParameterCount is {} arity && candidateArity != arity {
                 continue
@@ -1548,11 +1517,7 @@ internal partial class ExpressionBinder {
         for var pass = 0; pass < 2 && selected == nil; pass++ {
             let allowVariance = pass == 1
             for candidate in group.Candidates {
-                let offset = if candidate.IsExtension && group.Receiver != nil {
-                    1
-                } else {
-                    0
-                }
+                let offset = if candidate.IsExtension && group.Receiver != nil { 1 } else { 0 }
                 let candidateOwner = if group.StaticOwnerType != nil &&
                     candidate.StaticOwnerType is StructSymbol declaredOwner {
                     TypeMemberModel.ResolveStaticMemberOwner(group.StaticOwnerType, declaredOwner)
@@ -1688,11 +1653,7 @@ internal partial class ExpressionBinder {
         }
         let parameters = resolved.GetParameters()
         let paramsIndex = parameters.Length - 1
-        let openMethod = if resolved.IsGenericMethod {
-            resolved.GetGenericMethodDefinition()
-        } else {
-            resolved
-        }
+        let openMethod = if resolved.IsGenericMethod { resolved.GetGenericMethodDefinition() } else { resolved }
         let openParameters = openMethod.GetParameters()
         var effectiveParameterMapping = parameterMapping
         if effectiveParameterMapping.IsDefault &&
@@ -1712,11 +1673,7 @@ internal partial class ExpressionBinder {
         var partialMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
         if resolved.IsGenericMethod {
             let orderedPartial = ImmutableArray.CreateBuilder[TypeSymbol?](
-                if symbolicArgs.Length > openParameters.Length {
-                    symbolicArgs.Length
-                } else {
-                    openParameters.Length
-                }
+                if symbolicArgs.Length > openParameters.Length { symbolicArgs.Length } else { openParameters.Length }
             )
             if !effectiveParameterMapping.IsDefault {
                 if isExpanded &&
@@ -1823,11 +1780,7 @@ internal partial class ExpressionBinder {
                     openParameters[parameterIndex],
                     openMethod.DeclaringType,
                     ImmutableArray[TypeSymbol].Empty,
-                    if resolved.IsGenericMethod {
-                        openMethod
-                    } else {
-                        default(MethodInfo?)
-                    },
+                    if resolved.IsGenericMethod { openMethod } else { default(MethodInfo?) },
                     partialMethodTypeArgs
                 )
             } else if !resolved.IsGenericMethod {
@@ -1835,11 +1788,7 @@ internal partial class ExpressionBinder {
             }
             if symbolicTarget != nil && isExpanded && parameterIndex == paramsIndex {
                 let element = VariadicCarriers.GetElementType(symbolicTarget)
-                symbolicTarget = if element != TypeSymbol.Error {
-                    element
-                } else {
-                    default(TypeSymbol?)
-                }
+                symbolicTarget = if element != TypeSymbol.Error { element } else { default(TypeSymbol?) }
             }
             if symbolicTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolicTarget, out var targetFunctionType) {
@@ -1960,13 +1909,7 @@ internal partial class ExpressionBinder {
         let paramsIndex = parameters.Length - 1
         for var i = receiverArgCount; i < limit; i++ {
             let paramIndex = if parameterMapping.IsDefault {
-                (
-                    if isExpanded && i >= paramsIndex {
-                        paramsIndex
-                    } else {
-                        i
-                    }
-                )
+                (if isExpanded && i >= paramsIndex { paramsIndex } else { i })
             } else {
                 parameterMapping[i]
             }
@@ -2741,11 +2684,7 @@ internal partial class ExpressionBinder {
                     }
                     if initSyntax.Value is CollectionInitializerExpressionSyntax and {Target: nil} {
                         inferenceScalarPrefix = false
-                        let bracedType = if hasField {
-                            field!!.Type
-                        } else {
-                            property!!.Type
-                        }
+                        let bracedType = if hasField { field!!.Type } else { property!!.Type }
                         bodyInferenceSteps.Add(
                             (
                                 default(StructLiteralContentElementSyntax?),
@@ -3150,11 +3089,7 @@ internal partial class ExpressionBinder {
                     }
                 )
             }
-            let memberDeclaringType = if hasField {
-                fieldDeclaringType
-            } else {
-                propertyDeclaringType
-            }
+            let memberDeclaringType = if hasField { fieldDeclaringType } else { propertyDeclaringType }
             let memberType = if hasField {
                 Invariant.Required(field, "a resolved field has a type", expression: "field").Type
             } else {
@@ -3529,11 +3464,7 @@ internal partial class ExpressionBinder {
                 ApplySubExpressionNarrowingEffects(member.Value, expression)
                 let name = "$$literalarg" +
                     Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
-                let argumentType = if expression.Type == TypeSymbol.Never {
-                    memberType
-                } else {
-                    expression.Type
-                }
+                let argumentType = if expression.Type == TypeSymbol.Never { memberType } else { expression.Type }
                 let argument = LocalVariableSymbol(name, isReadOnly: true, argumentType)
                 $scope.TryDeclareVariable(argument)
                 argumentStatements ??= ImmutableArray.CreateBuilder[BoundStatement]()
@@ -4748,11 +4679,7 @@ internal partial class ExpressionBinder {
             bound.Add(be)
             elementTypes.Add(be.Type)
         }
-        let names = if anyName {
-            elementNames.MoveToImmutable()
-        } else {
-            ImmutableArray[string?].Empty
-        }
+        let names = if anyName { elementNames.MoveToImmutable() } else { ImmutableArray[string?].Empty }
         if anyName {
             ValidateTupleElementNames(
                 names,
@@ -4852,13 +4779,7 @@ internal partial class ExpressionBinder {
                 continue
             }
             let paramIndex = if parameterMapping.IsDefaultOrEmpty {
-                (
-                    if isExpanded {
-                        Math.Min(i, parameters.Length - 1)
-                    } else {
-                        i
-                    }
-                )
+                (if isExpanded { Math.Min(i, parameters.Length - 1) } else { i })
             } else {
                 parameterMapping[i]
             }

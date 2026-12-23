@@ -47,11 +47,7 @@ internal class LogicalWordCodeFixProvider : GSharpCodeFixProvider {
                     !StartsOperand(next) {
                     return
                 }
-                let replacement = if token.Text == "or" {
-                    "||"
-                } else {
-                    "&&"
-                }
+                let replacement = if token.Text == "or" { "||" } else { "&&" }
                 context.RegisterFix(
                     "Use '${replacement}'",
                     "LogicalWord.${token.Text}",
@@ -78,14 +74,7 @@ internal class LogicalWordCodeFixProvider : GSharpCodeFixProvider {
                     (editor SyntaxEditor) -> {
                         editor.RemoveToken(token)
                         // `!` before `!` would lex as `!!`, the postfix null assertion.
-                        editor.InsertBefore(
-                            following,
-                            if following.Kind == SyntaxKind.BangToken {
-                                "! "
-                            } else {
-                                "!"
-                            }
-                        )
+                        editor.InsertBefore(following, if following.Kind == SyntaxKind.BangToken { "! " } else { "!" })
                     }
                 )
             }

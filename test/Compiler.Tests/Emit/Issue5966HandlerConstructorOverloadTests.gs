@@ -22,11 +22,7 @@ class Issue5966HandlerConstructorOverloadTests {
         instance bool,
         expected string
     ) {
-        let target = if instance {
-            "Effects.Receiver().Write"
-        } else {
-            "Api.Write"
-        }
+        let target = if instance { "Effects.Receiver().Write" } else { "Api.Write" }
         let arguments = `Effects.Flag("E", ` + enabled + `), Effects.Flag("A", ` + append + `), `
         let gsharp = target + "(" + arguments + `"` + prefix + `${Effects.Hole("x")}${Effects.Hole("y")}")`
         let csharp = target + "(" + arguments + `$"` + prefix + `{Effects.Hole("x")}{Effects.Hole("y")}")`
@@ -79,11 +75,7 @@ RefApi.WriteIn(in value, $"p{Effects.Hole("y")}")`, "CRef;Lp;Hx;Fx;WRefFalse;CIn
     @InlineData(false, true, "I0;T;CRef;Lp;Hx;Fx;WTag7/False;AFalse/True/True/True;N1;R0;BTrue/True;|0/1/2/0/0")
     @InlineData(true, true, "R0;T;CRef;Lp;Hx;Fx;WTag7/False;ATrue/True/True/True;N0;R1;BFalse/True;|0/1/2/0/0")
     func ForwardedRefAddress_UsesCapturedInputs_OnceInSourceOrder(field bool, named bool, expected string) {
-        let target = if field {
-            "AddressEffects.NextCell().Value"
-        } else {
-            "values[AddressEffects.NextIndex()]"
-        }
+        let target = if field { "AddressEffects.NextCell().Value" } else { "values[AddressEffects.NextIndex()]" }
         let call = if named {
             "AddressEffects.WriteTagged(value: ref " + target + ", tag: AddressEffects.Tag(), handler: "
         } else {
@@ -118,21 +110,9 @@ AddressEffects.Dump()`, "I0;I1;CPair;Lp;Hx;Fx;WPairFalse/True;AFalse/True/True/T
     @InlineData(false, "E;VTrue;Lp;Hx;Fx;WValueTrue;|1/1/2/0/0")
     @InlineData(true, "N;V7;Lp;Hx;Fx;WValue7;|0/1/2/0/0")
     func InArguments_ForwardValuesAndConversions_ToSelectedConstructor(widen bool, expected string) {
-        let value = if widen {
-            "BoundaryEffects.Number()"
-        } else {
-            `Effects.Flag("E", true)`
-        }
-        let method = if widen {
-            "WriteWide"
-        } else {
-            "WriteValue"
-        }
-        let handler = if widen {
-            "WideHandler"
-        } else {
-            "ValueHandler"
-        }
+        let value = if widen { "BoundaryEffects.Number()" } else { `Effects.Flag("E", true)` }
+        let method = if widen { "WriteWide" } else { "WriteValue" }
+        let handler = if widen { "WideHandler" } else { "ValueHandler" }
         AssertParity(
             "BoundaryEffects." + method + "(" + value + `, "p${Effects.Hole("x")}")`,
             "var value = " + value + ";\nvar handler = new " + handler + `(1, 1, value, out bool gate);
@@ -184,16 +164,8 @@ BoundaryEffects.DumpCaller(append)`, expected, ReferenceLibrary + AddressLibrary
     @InlineData(false, "E;CInTrue;Lp;Hx;Fx;WValueTrue;|1/1/2/0/0")
     @InlineData(true, "N;IW7;Lp;Hx;Fx;WValue7;|0/1/2/0/0")
     func ValueArguments_UseSelectedConstructorImplicitInConversion(widen bool, expected string) {
-        let value = if widen {
-            "BoundaryEffects.Number()"
-        } else {
-            `Effects.Flag("E", true)`
-        }
-        let method = if widen {
-            "WriteInWide"
-        } else {
-            "WriteInValue"
-        }
+        let value = if widen { "BoundaryEffects.Number()" } else { `Effects.Flag("E", true)` }
+        let method = if widen { "WriteInWide" } else { "WriteInValue" }
         AssertParity(
             "BoundaryEffects." + method + "(" + value + `, "p${Effects.Hole("x")}")`,
             "BoundaryEffects." + method + "(" + value + `, $"p{Effects.Hole("x")}")`,
@@ -225,16 +197,8 @@ BoundaryEffects.WriteInWideSource(in value, handler)`, "N;IW7;Lp;Hx;Fx;WValue7;|
     @InlineData(false, false, "QFalse;R;P;SFalse;G;C7/22;D22;1/0/1/1;|0/0/0/0/0")
     @InlineData(true, true, "QTrue;L;FTrue;NullReferenceException;D-1;1/1/0/0;|0/0/0/0/0")
     func ConditionalInCapture_PreservesSelectedStorage_AcrossRealSuspension(choose bool, fault bool, expected string) {
-        let selection = if choose {
-            "true"
-        } else {
-            "false"
-        }
-        let holder = if fault {
-            "SuspensionEffects.Missing"
-        } else {
-            "SuspensionEffects.Original"
-        }
+        let selection = if choose { "true" } else { "false" }
+        let holder = if fault { "SuspensionEffects.Missing" } else { "SuspensionEffects.Original" }
         let finish = if fault {
             `SuspensionEffects.RecordFault(pending.IsCompleted)
 try { pending.GetAwaiter().GetResult() } catch (ex Exception) { Effects.Trace += ex.GetType().Name + ";" }
@@ -283,16 +247,8 @@ var pending = Run();
     @InlineData(false, true, "C0;TypeInitializationException;End40/0/1/0;|0/0/0/0/0")
     @InlineData(true, true, "C0;TypeInitializationException;End40/0/1/0;|0/0/0/0/0")
     func SharedFieldAddress_InitializesBeforeFollowingArgument(readOnly bool, fault bool, expected string) {
-        let mode = if readOnly {
-            "In"
-        } else {
-            "Ref"
-        }
-        let modifier = if readOnly {
-            "in"
-        } else {
-            "ref"
-        }
+        let mode = if readOnly { "In" } else { "Ref" }
+        let modifier = if readOnly { "in" } else { "ref" }
         AssertColdParity(`try {
 ColdApi.Write` + mode + "(value: " + modifier + ` ColdLocal.Value, tag: ColdLedger.Tag(), handler: "p${Effects.Hole("x")}")
 } catch (ex Exception) { Effects.Trace += ex.GetType().Name + ";" }
@@ -342,16 +298,8 @@ ColdLedger.Dump()`
     @InlineData(true, true, "P0;SFalse;G;C90;TypeInitializationException;End40/0/1/1;|0/0/0/0/0")
     @InlineData(false, true, "C0;ETrue;TypeInitializationException;End40/0/1/0;|0/0/0/0/0")
     func SharedFieldCapture_AsyncSegment_EvaluatesBeforeTag(awaitBefore bool, fault bool, expected string) {
-        let mode = if awaitBefore {
-            "Ref"
-        } else {
-            "In"
-        }
-        let modifier = if awaitBefore {
-            "ref"
-        } else {
-            "in"
-        }
+        let mode = if awaitBefore { "Ref" } else { "In" }
+        let modifier = if awaitBefore { "ref" } else { "in" }
         let gsharpCall = "ColdApi.Write" +
             mode +
             "(value: " +
@@ -436,11 +384,7 @@ ColdLedger.Dump()`
         private func AssertColdParity(gsharp string, csharp string, fault bool, expected string) {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let library = fixture.CompileCSharp(Library + ReferenceLibrary + InitializationLibrary, "ColdLibrary5966")
-            let owner = if fault {
-                "ColdBroken"
-            } else {
-                "ColdReady"
-            }
+            let owner = if fault { "ColdBroken" } else { "ColdReady" }
             let oracle = fixture.CompileCSharp(`using HandlerLibrary;
 namespace ColdNative {
 class ColdLocal { public static bool Value; static ColdLocal() { Value = ` + owner + `.Value; } }

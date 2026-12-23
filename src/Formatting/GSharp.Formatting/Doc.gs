@@ -120,6 +120,17 @@ internal abstract class Doc {
         }
     }
 
+    // Records the column and the output offset at which it is rendered, under Key.
+    private class ProbeDoc : Doc {
+        init(key int32) {
+            Key = key
+        }
+
+        prop Key int32 {
+            get;
+        }
+    }
+
     private class GroupDoc : Doc {
         init(document Doc) {
             Document = document
@@ -163,11 +174,7 @@ internal abstract class Doc {
             }
         }
 
-        func Text(text string) Doc -> if string.IsNullOrEmpty(text) {
-            Empty
-        } else {
-            cast[Doc](TextDoc(text))
-        }
+        func Text(text string) Doc -> if string.IsNullOrEmpty(text) { Empty } else { cast[Doc](TextDoc(text)) }
 
         func Concat(documents IEnumerable[Doc]) Doc {
             var result = Empty
@@ -212,7 +219,18 @@ internal abstract class Doc {
         // enclosing indentation when that is deeper or when no Mark(key) was rendered before it.
         func Align(key int32, document Doc) Doc -> AlignDoc(key, document)
 
-        func Render(document Doc, width int32) string {
+        // Probe records the column and the output offset at which it is rendered, under key, for
+        // Render's columns and offsets.
+        func Probe(key int32) Doc -> ProbeDoc(key)
+
+        func Render(document Doc, width int32) string -> Render(document, width, nil, nil)
+
+        func Render(
+            document Doc,
+            width int32,
+            columns Dictionary[int32, int32]?,
+            offsets Dictionary[int32, int32]?
+        ) string {
             let builder = StringBuilder()
             let pending = Stack[RenderItem]()
             pending.Push(RenderItem(0, RenderMode.Break, document))
@@ -267,6 +285,14 @@ internal abstract class Doc {
                     case mark is MarkDoc {
                         marks[mark.Key] = lineIndentation
                     }
+                    case probe is ProbeDoc {
+                        if columns != nil {
+                            columns[probe.Key] = column
+                        }
+                        if offsets != nil {
+                            offsets[probe.Key] = builder.Length
+                        }
+                    }
                     case align is AlignDoc {
                         let anchored = if marks.TryGetValue(align.Key, out var recorded) {
                             Math.Max(item.Indentation, recorded)
@@ -286,11 +312,7 @@ internal abstract class Doc {
                         let broken = brokenGroups.Contains(conditional.Group)
                         pending.Push(
                             RenderItem(
-                                item.Indentation + if broken {
-                                    conditional.Indentation
-                                } else {
-                                    0
-                                },
+                                item.Indentation + if broken { conditional.Indentation } else { 0 },
                                 item.Mode,
                                 conditional.Document
                             )
@@ -355,6 +377,7 @@ internal abstract class Doc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, conditional.Document))
                     }
                     case MarkDoc { }
+                    case ProbeDoc { }
                     case align is AlignDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, align.Document))
                     }

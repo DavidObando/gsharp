@@ -37,13 +37,7 @@ class Issue5325NestedValueStoreTests {
             )
             VerifyStrict(implementation)
             VerifyStrict(reference)
-            references = []string{
-                if mode == "reference" {
-                    reference
-                } else {
-                    implementation
-                }
-            }
+            references = []string{if mode == "reference" { reference } else { implementation }}
             declarations = string.Empty
             imports = "import StoreForeign"
         }

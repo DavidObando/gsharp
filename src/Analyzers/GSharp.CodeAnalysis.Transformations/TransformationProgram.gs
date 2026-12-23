@@ -273,11 +273,7 @@ class TransformationProgram {
         Title = title
         Trigger = trigger
         Pattern = pattern
-        Guards = if guards.IsDefault {
-            ImmutableArray[GuardPredicate].Empty
-        } else {
-            guards
-        }
+        Guards = if guards.IsDefault { ImmutableArray[GuardPredicate].Empty } else { guards }
         Edits = edits
         Applicability = applicability
         Provenance = provenance

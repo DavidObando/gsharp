@@ -274,11 +274,7 @@ func Invalid(value Retired) {}`
             } else {
                 prefix.IndexOf("class UseTarget")
             }
-            let source = if isFileAttribute {
-                prefix.Insert(start, use + "\n")
-            } else {
-                prefix + "\n" + use
-            }
+            let source = if isFileAttribute { prefix.Insert(start, use + "\n") } else { prefix + "\n" + use }
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
             let program = Binder.BindProgram(declarations, resolver)
@@ -437,16 +433,7 @@ func Match(target Target) int32 -> switch target { case { Value: > 0, Old: > 0 }
         let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
         for id in[]string{"PATTERN", "IL2026", "GS0204"} {
             let diagnostic = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
-            Assert.Equal(
-                source.IndexOf(
-                    if id == "GS0204" {
-                        "Old:"
-                    } else {
-                        "Value:"
-                    }
-                ),
-                diagnostic.Location.Span.Start
-            )
+            Assert.Equal(source.IndexOf(if id == "GS0204" { "Old:" } else { "Value:" }), diagnostic.Location.Span.Start)
         }
         Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "PATTERN")
     }

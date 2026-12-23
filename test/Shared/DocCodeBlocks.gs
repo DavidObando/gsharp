@@ -336,11 +336,7 @@ internal shared class DocCodeBlocks {
     /// as `(excerpt)` is ignored), or nil.
     func TitledSample(info string) string? {
         let title = TitleAttribute.Match(info)
-        return if title.Success {
-            title.Groups[1].Value
-        } else {
-            default(string?)
-        }
+        return if title.Success { title.Groups[1].Value } else { default(string?) }
     }
 
     /// Checks whether `word` appears as a standalone unquoted metadata token in
@@ -460,11 +456,7 @@ internal shared class DocCodeBlocks {
             i += 1
         }
         let language = trimmed.Substring(0, i)
-        let rest = if i < trimmed.Length {
-            trimmed.Substring(i).Trim()
-        } else {
-            ""
-        }
+        let rest = if i < trimmed.Length { trimmed.Substring(i).Trim() } else { "" }
         return (language, rest)
     }
 

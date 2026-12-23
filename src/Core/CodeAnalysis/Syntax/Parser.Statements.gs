@@ -323,11 +323,7 @@ open partial class Parser {
         isPrefix bool
     ) ExpressionSyntax {
         let isIncrement = op.Kind == SyntaxKind.PlusPlusToken
-        let compoundOpKind = if isIncrement {
-            SyntaxKind.PlusEqualsToken
-        } else {
-            SyntaxKind.MinusEqualsToken
-        }
+        let compoundOpKind = if isIncrement { SyntaxKind.PlusEqualsToken } else { SyntaxKind.MinusEqualsToken }
         let pos = op.Position
         // The written `++`/`--` stays a real token of the same width (a `+=` is as wide as `++`), so
         // the span of the expression still covers it. Only the literal `1` is synthesized: it is

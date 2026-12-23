@@ -286,21 +286,7 @@ internal class DefaultInterpolatedStringHandlerShape {
         }
 
         private func FindAppendFormatted(handlerType Type, secondParam Type?, thirdParam Type?) MethodInfo? {
-            let expectedArity = 1 +
-                (
-                    if secondParam == nil {
-                        0
-                    } else {
-                        1
-                    }
-                ) +
-                (
-                    if thirdParam == nil {
-                        0
-                    } else {
-                        1
-                    }
-                )
+            let expectedArity = 1 + (if secondParam == nil { 0 } else { 1 }) + (if thirdParam == nil { 0 } else { 1 })
             for candidate in handlerType.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
                 if candidate.Name != "AppendFormatted" ||
                     !candidate.IsGenericMethodDefinition ||

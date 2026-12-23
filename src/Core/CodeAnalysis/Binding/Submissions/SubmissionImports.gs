@@ -161,11 +161,7 @@ class SubmissionImports {
             if arity < 0 {
                 continue
             }
-            let metadataName = if arity == 0 {
-                name
-            } else {
-                name + "`" + arity.ToString(CultureInfo.InvariantCulture)
-            }
+            let metadataName = if arity == 0 { name } else { name + "`" + arity.ToString(CultureInfo.InvariantCulture) }
             return references.TryResolveTypeInAssembly(
                 submission.AssemblyName,
                 submission.PackageName + "." + metadataName,
@@ -225,11 +221,7 @@ class SubmissionImports {
         /// @param newestFirst The prior submissions, newest first.
         /// @returns The import set.
         func Create(newestFirst ImmutableArray[SubmissionReference]) SubmissionImports -> SubmissionImports(
-            if newestFirst.IsDefault {
-                ImmutableArray[SubmissionReference].Empty
-            } else {
-                newestFirst
-            }
+            if newestFirst.IsDefault { ImmutableArray[SubmissionReference].Empty } else { newestFirst }
         )
 
         private func DeclaresFunction(submission SubmissionReference, name string) bool -> submission
@@ -273,13 +265,7 @@ class SubmissionImports {
             let arities = scope_
                 .Structs
                 .Where((s StructSymbol) -> string.Equals(s.Name, name, StringComparison.Ordinal))
-                .Select(
-                    (s StructSymbol) -> if s.TypeParameters.IsDefaultOrEmpty {
-                        0
-                    } else {
-                        s.TypeParameters.Length
-                    }
-                )
+                .Select((s StructSymbol) -> if s.TypeParameters.IsDefaultOrEmpty { 0 } else { s.TypeParameters.Length })
                 .Concat(
                     scope_
                         .Interfaces
@@ -315,17 +301,9 @@ class SubmissionImports {
                 return -1
             }
             if preferredArity > 0 {
-                return if arities.Contains(preferredArity) {
-                    preferredArity
-                } else {
-                    -1
-                }
+                return if arities.Contains(preferredArity) { preferredArity } else { -1 }
             }
-            return if arities.Contains(0) {
-                0
-            } else {
-                arities[0]
-            }
+            return if arities.Contains(0) { 0 } else { arities[0] }
         }
 
         // Issue #3297: resolve against the declaring submission's own assembly,

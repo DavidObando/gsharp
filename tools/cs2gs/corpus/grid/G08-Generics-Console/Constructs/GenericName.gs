@@ -11,11 +11,7 @@ shared class Echoes {
     }
 
     func Pick[T](first T, second T, takeFirst bool) T {
-        return if takeFirst {
-            first
-        } else {
-            second
-        }
+        return if takeFirst { first } else { second }
     }
 }
 

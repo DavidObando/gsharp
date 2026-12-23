@@ -24,13 +24,9 @@ class Adr0179NewlineSiteCoverageTests {
             .Where((path string) -> Path.GetFileNameWithoutExtension(path) != "Parser")
             .SelectMany(
                 func(path string) IEnumerable[string] {
-                    return (
-                        if TestSource.IsGSharp {
-                            GSharpSites(path)
-                        } else {
-                            CSharpSites(path)
-                        }
-                    ).Select((site string) -> (Path.GetFileNameWithoutExtension(path) + ": " + site))
+                    return (if TestSource.IsGSharp { GSharpSites(path) } else { CSharpSites(path) }).Select(
+                        (site string) -> (Path.GetFileNameWithoutExtension(path) + ": " + site)
+                    )
                 }
             )
             .OrderBy((site string) -> site, StringComparer.Ordinal)
@@ -103,17 +99,7 @@ class Adr0179NewlineSiteCoverageTests {
                 // Built first: G# reads `yield (` as a call to `yield` unless a
                 // tuple follows, so a yielded expression must not open with a
                 // parenthesis (#4703).
-                let site = (
-                    if negated {
-                        "!"
-                    } else {
-                        string.Empty
-                    }
-                ) +
-                    name +
-                    "(" +
-                    arguments +
-                    ")"
+                let site = (if negated { "!" } else { string.Empty }) + name + "(" + arguments + ")"
                 yield site
             }
         }
@@ -151,17 +137,7 @@ class Adr0179NewlineSiteCoverageTests {
                 // Built first: G# reads `yield (` as a call to `yield` unless a
                 // tuple follows, so a yielded expression must not open with a
                 // parenthesis (#4703).
-                let site = (
-                    if negated {
-                        "!"
-                    } else {
-                        string.Empty
-                    }
-                ) +
-                    name +
-                    "(" +
-                    arguments +
-                    ")"
+                let site = (if negated { "!" } else { string.Empty }) + name + "(" + arguments + ")"
                 yield site
             }
         }

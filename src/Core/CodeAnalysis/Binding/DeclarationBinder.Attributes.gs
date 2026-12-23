@@ -270,16 +270,8 @@ internal partial class DeclarationBinder {
         slot FunctionSymbol,
         slotDescription string
     ) {
-        let implOffset = if implementation.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
-        let slotOffset = if slot.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let implOffset = if implementation.ExplicitReceiverParameter != nil { 1 } else { 0 }
+        let slotOffset = if slot.ExplicitReceiverParameter != nil { 1 } else { 0 }
         ValidateUnscopedRefParameterContracts(
             implementation.Parameters,
             slot.Parameters,
@@ -294,11 +286,7 @@ internal partial class DeclarationBinder {
         slot MethodInfo?,
         slotDescription string
     ) {
-        let implOffset = if implementation.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let implOffset = if implementation.ExplicitReceiverParameter != nil { 1 } else { 0 }
         ValidateUnscopedRefParameterContracts(
             implementation.Parameters,
             slot,
@@ -320,11 +308,7 @@ internal partial class DeclarationBinder {
         }
         let implCount = implementationParameters.Length - implementationParamOffset
         let slotCount = slotParameters.Length - slotParamOffset
-        let count = if implCount < slotCount {
-            implCount
-        } else {
-            slotCount
-        }
+        let count = if implCount < slotCount { implCount } else { slotCount }
         for var i = 0; i < count; i++ {
             let implParam = implementationParameters[i + implementationParamOffset]
             let slotParam = slotParameters[i + slotParamOffset]
@@ -357,11 +341,7 @@ internal partial class DeclarationBinder {
             slotParameters.Length
         }
         let implCount = implementationParameters.Length - implementationParamOffset
-        let count = if implCount < slotCount {
-            implCount
-        } else {
-            slotCount
-        }
+        let count = if implCount < slotCount { implCount } else { slotCount }
         for var i = 0; i < count; i++ {
             let implParam = implementationParameters[i + implementationParamOffset]
             let slotParam = slotParameters[i]
@@ -389,37 +369,17 @@ internal partial class DeclarationBinder {
         enforceInterfaceContract bool
     ) {
         var implementationReceiver = implementationReceiver
-        let slotHasAccessor = if isSetter {
-            slot.HasSetter
-        } else {
-            slot.HasGetter
-        }
-        let implementationHasAccessor = if isSetter {
-            implementation.HasSetter
-        } else {
-            implementation.HasGetter
-        }
+        let slotHasAccessor = if isSetter { slot.HasSetter } else { slot.HasGetter }
+        let implementationHasAccessor = if isSetter { implementation.HasSetter } else { implementation.HasGetter }
         if !slotHasAccessor || !implementationHasAccessor {
             return
         }
-        let slotAccessor = if isSetter {
-            slot.SetterSymbol
-        } else {
-            slot.GetterSymbol
-        }
-        let implementationAccessor = if isSetter {
-            implementation.SetterSymbol
-        } else {
-            implementation.GetterSymbol
-        }
+        let slotAccessor = if isSetter { slot.SetterSymbol } else { slot.GetterSymbol }
+        let implementationAccessor = if isSetter { implementation.SetterSymbol } else { implementation.GetterSymbol }
         implementationReceiver = implementationAccessor?.ReceiverType ?? implementationReceiver
         let contractIsRelevant = RequiresUnscopedRefPropertyContract(
             slot,
-            if implementation.IsStatic {
-                default(TypeSymbol?)
-            } else {
-                implementationReceiver
-            },
+            if implementation.IsStatic { default(TypeSymbol?) } else { implementationReceiver },
             isSetter,
             typeParameterMap
         )
@@ -440,29 +400,14 @@ internal partial class DeclarationBinder {
         slotDescription string,
         enforceInterfaceContract bool
     ) {
-        if slot == nil ||
-            !(
-                if isSetter {
-                    implementation.HasSetter
-                } else {
-                    implementation.HasGetter
-                }
-            ) {
+        if slot == nil || !(if isSetter { implementation.HasSetter } else { implementation.HasGetter }) {
             return
         }
-        let implementationAccessor = if isSetter {
-            implementation.SetterSymbol
-        } else {
-            implementation.GetterSymbol
-        }
+        let implementationAccessor = if isSetter { implementation.SetterSymbol } else { implementation.GetterSymbol }
         let contractIsRelevant = enforceInterfaceContract ||
             RequiresUnscopedRefContract(
                 slot,
-                if isSetter {
-                    TypeSymbol.Void
-                } else {
-                    implementation.Type
-                },
+                if isSetter { TypeSymbol.Void } else { implementation.Type },
                 GetPropertyAccessorParameters(implementation, isSetter),
                 if implementation.IsStatic {
                     default(TypeSymbol?)
@@ -483,11 +428,7 @@ internal partial class DeclarationBinder {
         slot MetadataMethodSymbol,
         slotDescription string
     ) {
-        let implOffset = if implementation.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let implOffset = if implementation.ExplicitReceiverParameter != nil { 1 } else { 0 }
         ValidateUnscopedRefMetadataParameterContracts(
             implementation.Parameters,
             slot,
@@ -518,22 +459,14 @@ internal partial class DeclarationBinder {
             slotParameters.Length
         }
         let implCount = implementationParameters.Length - implementationParamOffset
-        let count = if implCount < slotCount {
-            implCount
-        } else {
-            slotCount
-        }
+        let count = if implCount < slotCount { implCount } else { slotCount }
         for var i = 0; i < count; i++ {
             let implParam = implementationParameters[i + implementationParamOffset]
             let slotParam = slotParameters[i]
             if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
                 !DeclarationBinderHandleQueries.HasMetadataUnscopedRef(module, slotParam.Handle) &&
                 reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
-                let slotParamName = if string.IsNullOrEmpty(slotParam.Name) {
-                    "arg$i"
-                } else {
-                    slotParam.Name
-                }
+                let slotParamName = if string.IsNullOrEmpty(slotParam.Name) { "arg$i" } else { slotParam.Name }
                 Diagnostics.ReportUnscopedRefInvalidTarget(
                     paramAttr.Syntax.Location,
                     "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
@@ -768,11 +701,7 @@ internal partial class DeclarationBinder {
         }
         // 3) Validate it derives from System.Attribute.
         if !IsAttributeType(attrType) {
-            let displayName = if nameIsExact {
-                nameText
-            } else {
-                (nameText + "Attribute")
-            }
+            let displayName = if nameIsExact { nameText } else { (nameText + "Attribute") }
             Diagnostics.ReportNotAnAttributeType(GetAnnotationNameLocation(annotation), displayName)
             return nil
         }
@@ -998,11 +927,7 @@ internal partial class DeclarationBinder {
             )
             .Count
         var simpleName = name
-        let dotIndex = if string.IsNullOrEmpty(name) {
-            -1
-        } else {
-            name.LastIndexOf('.')
-        }
+        let dotIndex = if string.IsNullOrEmpty(name) { -1 } else { name.LastIndexOf('.') }
         if dotIndex >= 0 {
             simpleName = name.Substring(dotIndex + 1)
         }
@@ -1067,11 +992,7 @@ internal partial class DeclarationBinder {
         // qualified type references such as `System.IntPtr`) are supported.
         let direct TypeSymbol? = ResolveAttributeName(name)
         var simpleName = name
-        let dotIndex = if string.IsNullOrEmpty(name) {
-            -1
-        } else {
-            name.LastIndexOf('.')
-        }
+        let dotIndex = if string.IsNullOrEmpty(name) { -1 } else { name.LastIndexOf('.') }
         if dotIndex >= 0 {
             simpleName = name.Substring(dotIndex + 1)
         }
@@ -1155,11 +1076,7 @@ internal partial class DeclarationBinder {
             }
             var resolved = true
             for var i = outerIndex + 1; i < segments.Length; i++ {
-                let arity = if i == segments.Length - 1 {
-                    preferredArity
-                } else {
-                    -1
-                }
+                let arity = if i == segments.Length - 1 { preferredArity } else { -1 }
                 if $scope.TryLookupNestedTypeAliasInHierarchy(current!!, segments[i], arity, out var nested, out _) {
                     current = nested
                     continue
@@ -1691,19 +1608,8 @@ internal partial class DeclarationBinder {
             isSetter bool,
             typeParameterMap Dictionary[TypeParameterSymbol, TypeSymbol]?
         ) bool {
-            let slotAccessor FunctionSymbol? = if isSetter {
-                slot.SetterSymbol
-            } else {
-                slot.GetterSymbol
-            }
-            var returnType = slotAccessor?.Type ??
-                (
-                    if isSetter {
-                        TypeSymbol.Void
-                    } else {
-                        slot.Type
-                    }
-                )
+            let slotAccessor FunctionSymbol? = if isSetter { slot.SetterSymbol } else { slot.GetterSymbol }
+            var returnType = slotAccessor?.Type ?? (if isSetter { TypeSymbol.Void } else { slot.Type })
             var parameters = if slotAccessor == nil {
                 GetPropertyAccessorParameters(slot, isSetter)
             } else {
@@ -1715,14 +1621,7 @@ internal partial class DeclarationBinder {
             }
             return RequiresUnscopedRefContract(
                 returnType,
-                slotAccessor?.ReturnRefKind ??
-                    (
-                        if isSetter {
-                            RefKind.None
-                        } else {
-                            slot.ReturnRefKind
-                        }
-                    ),
+                slotAccessor?.ReturnRefKind ?? (if isSetter { RefKind.None } else { slot.ReturnRefKind }),
                 parameters,
                 implementationReceiver
             )
@@ -2049,11 +1948,7 @@ internal partial class DeclarationBinder {
                     nil
                 )
             }
-            let identifier = if lastIndex == 0 {
-                renamedLast
-            } else {
-                segments[0]
-            }
+            let identifier = if lastIndex == 0 { renamedLast } else { segments[0] }
             let qualifierIdentifiers = if lastIndex == 0 {
                 ImmutableArray[SyntaxToken].Empty
             } else {

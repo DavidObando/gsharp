@@ -167,11 +167,7 @@ internal class CallableParameterNameNode {
                     }
                 }
             }
-            let mergedNames = if namesMatch {
-                leftNames
-            } else {
-                default(ImmutableArray[string])
-            }
+            let mergedNames = if namesMatch { leftNames } else { default(ImmutableArray[string]) }
             let leftElements = left.Elements
             let rightElements = right.Elements
             var anyElement = false

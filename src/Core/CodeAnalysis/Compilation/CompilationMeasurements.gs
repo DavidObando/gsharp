@@ -145,11 +145,7 @@ class CompilationMeasurements : IDisposable {
     }
 
     /// Returns a counter from this request, including zero for an absent counter.
-    func GetCounter(name string) int64 -> if counters.TryGetValue(name, out var value) {
-        value
-    } else {
-        0
-    }
+    func GetCounter(name string) int64 -> if counters.TryGetValue(name, out var value) { value } else { 0 }
 
     /// Writes schema-versioned JSON. Spans carry their nesting and process-relative start times.
     func WriteJson(path string) {
@@ -236,11 +232,7 @@ class CompilationMeasurements : IDisposable {
             if current.Value is {} owner {
                 return Phase(owner, name)
             }
-            return if CompilerEventSource.Log.IsEnabled() {
-                cast[IDisposable](EventPhase(name))
-            } else {
-                disabled
-            }
+            return if CompilerEventSource.Log.IsEnabled() { cast[IDisposable](EventPhase(name)) } else { disabled }
         }
 
         /// Adds a request counter and writes a (cref:CompilerEventSource) counter event when a listener is enabled.

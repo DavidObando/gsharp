@@ -86,16 +86,8 @@ open class Issue5633ConditionalLocalQueryTests {
         if shape == "late-writes" {
             body.AppendLine("x0 = x24; x24 = x0;")
         }
-        let annotation = if enabled && nullableInput {
-            "?"
-        } else {
-            ""
-        }
-        let mode = if enabled {
-            "enable"
-        } else {
-            "disable"
-        }
+        let annotation = if enabled && nullableInput { "?" } else { "" }
+        let mode = if enabled { "enable" } else { "disable" }
         let source = "#nullable $mode\nnamespace Demo {\n" +
             "public class Node { public int Read() => 1; }\n" +
             "public static class P {\n" +
@@ -148,11 +140,7 @@ open class Issue5633ConditionalLocalQueryTests {
         if shape == "tuple" {
             body.AppendLine("var (end, _) = x$links;")
         }
-        let result = if shape == "tuple" {
-            "end"
-        } else {
-            "x$links"
-        }
+        let result = if shape == "tuple" { "end" } else { "x$links" }
         let printed = this.TranslateWithinBound(
             "#nullable enable\nnamespace Demo {\n" +
                 "public class Node { }\npublic static class P {\n" +
@@ -336,16 +324,7 @@ open class Issue5633ConditionalLocalQueryTests {
                 enabled: true,
                 measureWork: true
             )
-            Assert.True(
-                printed.Contains(
-                    if guards {
-                        "let x$links"
-                    } else {
-                        "var x$links = $links"
-                    }
-                ),
-                printed
-            )
+            Assert.True(printed.Contains(if guards { "let x$links" } else { "var x$links = $links" }), printed)
             TranslationTestValidation.AssertBinds(printed)
             if links == 16 {
                 continue
@@ -735,21 +714,13 @@ namespace Demo
     @InlineData(true, false, true)
     @InlineData(false, false, true)
     func TupleLocalChain_CompletesWithinBound(enabled bool, deconstruct bool, widened bool) {
-        let input = if widened {
-            "System.Threading.Volatile.Read(ref p!)"
-        } else {
-            "p"
-        }
+        let input = if widened { "System.Threading.Volatile.Read(ref p!)" } else { "p" }
         let body = StringBuilder("var x0 = ($input, 0);\n")
         for var i = 1; i <= 24; i++ {
             body.AppendLine("var x$i = flag ? x${i - 1} : x${i - 1};")
             body.AppendLine("x$i = flag ? x${i - 1} : x${i - 1};")
         }
-        let mode = if enabled {
-            "enable"
-        } else {
-            "disable"
-        }
+        let mode = if enabled { "enable" } else { "disable" }
         let source = "#nullable $mode\nnamespace Demo {\n" +
             "public class Node { }\npublic static class P {\n" +
             "static T First<T>((T Value, int Tag) pair) => pair.Value;\n" +
@@ -1019,11 +990,7 @@ namespace Demo
         for var i = 1; i <= 24; i++ {
             body.AppendLine("var (x$i, _) = (flag ? x${i - 1} : x${i - 1}, 0);")
         }
-        let mode = if enabled {
-            "enable"
-        } else {
-            "disable"
-        }
+        let mode = if enabled { "enable" } else { "disable" }
         let source = "#nullable $mode\nnamespace Demo {\n" +
             "public class Node { }\npublic static class P {\n" +
             "static Node Chain(Node p, bool flag) {\n" +
@@ -1114,11 +1081,7 @@ namespace Demo
                 .Compilation
                 .Options
                 .WithNullableContextOptions(
-                    if enabled {
-                        NullableContextOptions.Enable
-                    } else {
-                        NullableContextOptions.Disable
-                    }
+                    if enabled { NullableContextOptions.Enable } else { NullableContextOptions.Disable }
                 )
         )
         Assert.DoesNotContain(

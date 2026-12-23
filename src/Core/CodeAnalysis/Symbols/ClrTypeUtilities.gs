@@ -156,11 +156,7 @@ shared class ClrTypeUtilities {
             return nil
         }
         let kind = member.MemberType
-        let name = if member is MethodBase {
-            string.Empty
-        } else {
-            member.Name
-        }
+        let name = if member is MethodBase { string.Empty } else { member.Name }
         let cache = Volatile.Read(&metadataDefinitions).GetValue(type, createMetadataDefinitionsBucket)
         let key = (token, flags, kind, name, safeEnumeration)
         if cache.TryGetValue(key, out var cached) && object.ReferenceEquals(cached.Module, module) {
@@ -240,11 +236,7 @@ shared class ClrTypeUtilities {
         } else {
             type.GetConstructors(flags)
         }
-        case _ is MethodInfo: if safeEnumeration {
-            SafeGetMethods(type, flags)
-        } else {
-            type.GetMethods(flags)
-        }
+        case _ is MethodInfo: if safeEnumeration { SafeGetMethods(type, flags) } else { type.GetMethods(flags) }
         default: type.GetMember(member.Name, member.MemberType, flags)
     }
 
@@ -1358,11 +1350,7 @@ shared class ClrTypeUtilities {
                 "an array CLR type has an element type",
                 expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
             )
-            return if type.IsSZArray {
-                element.MakeArrayType()
-            } else {
-                element.MakeArrayType(type.GetArrayRank())
-            }
+            return if type.IsSZArray { element.MakeArrayType() } else { element.MakeArrayType(type.GetArrayRank()) }
         }
         if type.IsConstructedGenericType &&
             object.ReferenceEquals(type.GetGenericTypeDefinition().Assembly, typeof(object).Assembly) {
@@ -1501,11 +1489,7 @@ shared class ClrTypeUtilities {
     private func SubstituteGenericTypeArguments(type Type, openTypeArguments []Type, typeArguments []Type) Type {
         if type.IsGenericParameter {
             let position = Array.IndexOf(openTypeArguments, type)
-            return if position >= 0 {
-                typeArguments[position]
-            } else {
-                type
-            }
+            return if position >= 0 { typeArguments[position] } else { type }
         }
         if type.HasElementType {
             let elementType = SubstituteGenericTypeArguments(

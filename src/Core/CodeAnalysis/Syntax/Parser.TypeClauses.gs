@@ -31,11 +31,7 @@ open partial class Parser {
         Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
         Peek(offset + 1).Text == "managed" &&
         Peek(offset + 2).Kind == (
-            if address {
-                SyntaxKind.OpenParenthesisToken
-            } else {
-                SyntaxKind.OpenSquareBracketToken
-            }
+            if address { SyntaxKind.OpenParenthesisToken } else { SyntaxKind.OpenSquareBracketToken }
         )
 
     // Issue #1602: depth-guarded wrapper — type clauses self-nest through

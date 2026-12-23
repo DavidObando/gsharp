@@ -49,11 +49,7 @@ shared class Highlight {
                 let colorMarkup = color.Value.ToMarkup()
                 for var i = 0; i < text.Length; i++ {
                     let ch = Markup.Escape(text[i].ToString())
-                    let open_ = if start + i == cursorCol {
-                        cursorMarkup
-                    } else {
-                        colorMarkup
-                    }
+                    let open_ = if start + i == cursorCol { cursorMarkup } else { colorMarkup }
                     sb.Append('[').Append(open_).Append(']').Append(ch).Append("[/]")
                 }
                 rendered = start + text.Length

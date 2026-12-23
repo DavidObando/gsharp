@@ -382,11 +382,7 @@ partial class CSharpToGSharpTranslator {
             this.preservePartialParts,
             this.packageFilter,
             this.includeGlobalNamespace,
-            if preserveEntryType {
-                default(INamedTypeSymbol?)
-            } else {
-                entryType
-            }
+            if preserveEntryType { default(INamedTypeSymbol?) } else { entryType }
         )
         let extraUsingTrees IEnumerable[Microsoft.CodeAnalysis.SyntaxTree] = contributingTrees
             .Where((tree Microsoft.CodeAnalysis.SyntaxTree) -> tree != root.SyntaxTree)
@@ -415,11 +411,7 @@ partial class CSharpToGSharpTranslator {
         }
         let typeMapper = CSharpTypeMapper(anonymousTypeRegistry, nameAllocator){AnalyzerApiMode = this.analyzerApiMode}
         typeMapper.SetTopLevelStatementsEntryPoint(
-            if keptTopLevelProgram == nil {
-                default(IMethodSymbol?)
-            } else {
-                entryPoint
-            }
+            if keptTopLevelProgram == nil { default(IMethodSymbol?) } else { entryPoint }
         )
         typeMapper.ReserveImportNames(imports, contributingTrees, context)
         let visitor = DeclarationVisitor(
@@ -427,11 +419,7 @@ partial class CSharpToGSharpTranslator {
             typeMapper,
             openBases,
             staticUsingTargets,
-            if preserveEntryType {
-                default(IMethodSymbol?)
-            } else {
-                entryPoint
-            },
+            if preserveEntryType { default(IMethodSymbol?) } else { entryPoint },
             keptTopLevelProgram,
             partialTypeParts,
             ownedExtensions,
@@ -561,11 +549,7 @@ partial class CSharpToGSharpTranslator {
         // translated (so every shortened reference has been recorded) —
         // skipping the file's own package (needs no import) and any namespace
         // an explicit `using` already covers.
-        let allImports = if imports is List[ImportDirective]list {
-            list
-        } else {
-            imports.ToList()
-        }
+        let allImports = if imports is List[ImportDirective]list { list } else { imports.ToList() }
         let existingAliases = HashSet[string](
             allImports
                 .Where(($import ImportDirective) -> $import.Alias != nil)
@@ -2168,16 +2152,8 @@ partial class CSharpToGSharpTranslator {
             if left!!.Name != right.Name || left!!.TypeParameters.Length != right.TypeParameters.Length {
                 return false
             }
-            let leftOffset = if leftIsExtension {
-                1
-            } else {
-                0
-            }
-            let rightOffset = if rightIsExtension {
-                1
-            } else {
-                0
-            }
+            let leftOffset = if leftIsExtension { 1 } else { 0 }
+            let rightOffset = if rightIsExtension { 1 } else { 0 }
             if left!!.Parameters.Length - leftOffset != right.Parameters.Length - rightOffset {
                 return false
             }

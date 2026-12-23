@@ -47,16 +47,8 @@ internal shared class PInvokeBinder {
             diagnostics.ReportPInvokeMixedDllAndLibraryImport(identifierLocation, function.Name)
         }
         let isLibraryImport = libraryImport != nil && dllImport == nil
-        let attribute = if isLibraryImport {
-            libraryImport
-        } else {
-            (dllImport ?? libraryImport)
-        }
-        let attributeName = if isLibraryImport {
-            "LibraryImport"
-        } else {
-            "DllImport"
-        }
+        let attribute = if isLibraryImport { libraryImport } else { (dllImport ?? libraryImport) }
+        let attributeName = if isLibraryImport { "LibraryImport" } else { "DllImport" }
         // Validate function shape: no body, no instance/static-receiver,
         // no async, no generic, no extension, no ref-return. These rules
         // mirror ADR-0086 §1 / ADR-0092 §1 — the v1 surface area is identical
@@ -748,11 +740,7 @@ internal shared class PInvokeBinder {
                     } else {
                         "ref without @In"
                     },
-                    if parameter.RefKind == RefKind.Out {
-                        "In"
-                    } else {
-                        "Out"
-                    }
+                    if parameter.RefKind == RefKind.Out { "In" } else { "Out" }
                 )
             }
         }
@@ -963,30 +951,14 @@ internal shared class PInvokeBinder {
 
         }
         if paramType == TypeSymbol.String {
-            switch unmanagedType {
-                case UnmanagedType.LPStr,
-                UnmanagedType.LPWStr,
-                UnmanagedType.LPTStr,
-                UnmanagedType.LPUTF8Str,
-                UnmanagedType.BStr,
-                UnmanagedType.ByValTStr,
-                UnmanagedType.CustomMarshaler {
-                    return true
-                }
-                default {
-                    // Preserve legacy string descriptors without referencing obsolete enum members.
-                    return unmanagedType.ToString() is "AnsiBStr" or "TBStr" or "VBByRefStr"
-                }
-            }
+            return unmanagedType == UnmanagedType.CustomMarshaler || IsStringOnlyMarshalAs(unmanagedType)
+        }
+        // Issue #6639: a string-only form on any other type is the inverse
+        // mismatch, which the runtime rejects at call time.
+        if IsStringOnlyMarshalAs(unmanagedType) {
+            return false
         }
         switch unmanagedType {
-            case UnmanagedType.LPStr,
-            UnmanagedType.LPWStr,
-            UnmanagedType.LPUTF8Str,
-            UnmanagedType.BStr,
-            UnmanagedType.ByValTStr {
-                return paramType == TypeSymbol.String
-            }
             case UnmanagedType.Bool, UnmanagedType.VariantBool {
                 return paramType == TypeSymbol.Bool
             }
@@ -1019,6 +991,24 @@ internal shared class PInvokeBinder {
             }
             default {
                 return paramType != TypeSymbol.Void
+            }
+        }
+    }
+
+    /// The native types that marshal only a managed `string`.
+    private func IsStringOnlyMarshalAs(unmanagedType UnmanagedType) bool {
+        switch unmanagedType {
+            case UnmanagedType.LPStr,
+            UnmanagedType.LPWStr,
+            UnmanagedType.LPTStr,
+            UnmanagedType.LPUTF8Str,
+            UnmanagedType.BStr,
+            UnmanagedType.ByValTStr {
+                return true
+            }
+            default {
+                // Legacy string descriptors, matched without referencing obsolete enum members.
+                return unmanagedType.ToString() is "AnsiBStr" or "TBStr" or "VBByRefStr"
             }
         }
     }
@@ -1070,11 +1060,7 @@ internal shared class PInvokeBinder {
         }
         diagnostics.ReportDllImportInvalidFunctionShape(
             syntax.Identifier.Location,
-            if isDllImport {
-                "DllImport"
-            } else {
-                "LibraryImport"
-            },
+            if isDllImport { "DllImport" } else { "LibraryImport" },
             method.Name,
             "instance methods are not supported; P/Invoke methods are static, so declare it inside the type's 'shared { }' block"
         )
@@ -1103,11 +1089,7 @@ internal shared class PInvokeBinder {
         }
         diagnostics.ReportDllImportInvalidFunctionShape(
             syntax.Identifier.Location,
-            if KnownAttributes.FindDllImport(function.Attributes) != nil {
-                "DllImport"
-            } else {
-                "LibraryImport"
-            },
+            if KnownAttributes.FindDllImport(function.Attributes) != nil { "DllImport" } else { "LibraryImport" },
             function.Name,
             "members of generic types are not supported"
         )

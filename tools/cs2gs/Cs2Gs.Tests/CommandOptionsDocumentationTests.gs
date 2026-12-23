@@ -44,11 +44,7 @@ class CommandOptionsDocumentationTests {
                 "--${entry.Name} is a user option but tooling/cs2gs.md has no row for it."
             )
             for alias in entry.Aliases {
-                let form = if alias.Length == 1 {
-                    "-$alias"
-                } else {
-                    "--$alias"
-                }
+                let form = if alias.Length == 1 { "-$alias" } else { "--$alias" }
                 Assert.True(
                     documented.Contains(form),
                     "$form is an alias of --${entry.Name} but tooling/cs2gs.md does not list it."
@@ -78,11 +74,7 @@ class CommandOptionsDocumentationTests {
                         let sample = switch entry.Name {
                             case "sdk-version": "0.4.1200"
                             case "test-name-baseline": baselinePath
-                            default: if entry.ValueKind == OptionValueKind.Choice {
-                                entry.Choices[0]
-                            } else {
-                                "value"
-                            }
+                            default: if entry.ValueKind == OptionValueKind.Choice { entry.Choices[0] } else { "value" }
                         }
                         args = []string{"migrate", flag, sample, "--help"}
                     }
@@ -163,22 +155,11 @@ class CommandOptionsDocumentationTests {
     /// The option of a form such as `--out <dir>`.
     private func Name(form string) string {
         let space = form.IndexOf(' ')
-        return if space < 0 {
-            form
-        } else {
-            form.Substring(0, space)
-        }
+        return if space < 0 { form } else { form.Substring(0, space) }
     }
 
-    private func FlagsFor(entry OptionEntry) []string -> []string{"--${entry.Name}"}.Concat(
-        entry.Aliases.Select(
-            (alias string) -> if alias.Length == 1 {
-                "-$alias"
-            } else {
-                "--$alias"
-            }
-        )
-    )
+    private func FlagsFor(entry OptionEntry) []string -> []string{"--${entry.Name}"}
+        .Concat(entry.Aliases.Select((alias string) -> if alias.Length == 1 { "-$alias" } else { "--$alias" }))
         .ToArray()
 
     private async func RunMainAsync(args []string)(ExitCode int32, Stdout string, Stderr string) {

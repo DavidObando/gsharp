@@ -107,11 +107,7 @@ class StdoutParityResult {
     func Describe() string {
         let description = "stdout differs at line ${this.LineNumber}: expected '${this.ExpectedLine ?? "<end-of-output>"}' " +
             "but got '${this.ActualLine ?? "<end-of-output>"}'"
-        return if string.IsNullOrEmpty(this.guidance) {
-            description
-        } else {
-            description + ". " + this.guidance
-        }
+        return if string.IsNullOrEmpty(this.guidance) { description } else { description + ". " + this.guidance }
     }
 
     shared {

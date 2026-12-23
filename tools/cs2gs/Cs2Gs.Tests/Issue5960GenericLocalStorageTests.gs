@@ -205,14 +205,7 @@ open class Issue5960GenericLocalStorageTests {
                 Assert.Contains("False:False:", expected)
                 Assert.Contains("True:True:", expected)
                 Assert.Contains("zero=0", expected)
-                Assert.Contains(
-                    if effectful {
-                        "reads=24"
-                    } else {
-                        "reads=0"
-                    },
-                    expected
-                )
+                Assert.Contains(if effectful { "reads=24" } else { "reads=0" }, expected)
             }
 
             let destination = Path.Combine(directory, "translated")

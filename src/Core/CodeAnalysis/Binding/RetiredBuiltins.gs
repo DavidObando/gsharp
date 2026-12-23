@@ -22,11 +22,7 @@ internal shared class RetiredBuiltins {
     /// @param argumentTexts The source text of each argument.
     /// @returns The guidance clause, ending in a period.
     func GetReplacementGuidance(name string, receiverType TypeSymbol?, argumentTexts ImmutableArray[string]) string {
-        let receiver = if argumentTexts.Length > 0 {
-            argumentTexts[0]
-        } else {
-            "x"
-        }
+        let receiver = if argumentTexts.Length > 0 { argumentTexts[0] } else { "x" }
         let isChannel = receiverType != nil && ChannelTypeSymbol.TryGetChannelShape(receiverType, out _, out _, out _)
         var nativeSliceIsReadOnly = false
         let isNativeSlice = receiverType != nil &&
@@ -36,11 +32,7 @@ internal shared class RetiredBuiltins {
                 if receiverType is MapTypeSymbol {
                     return "use '$receiver.Count' instead."
                 }
-                return if isChannel {
-                    "use '$receiver.Length()' instead."
-                } else {
-                    "use '$receiver.Length' instead."
-                }
+                return if isChannel { "use '$receiver.Length()' instead." } else { "use '$receiver.Length' instead." }
             }
             case "cap" {
                 return if isChannel || isNativeSlice {
@@ -51,11 +43,7 @@ internal shared class RetiredBuiltins {
             }
             case "append" {
                 {
-                    let element = if argumentTexts.Length > 1 {
-                        argumentTexts[1]
-                    } else {
-                        "v"
-                    }
+                    let element = if argumentTexts.Length > 1 { argumentTexts[1] } else { "v" }
                     if isNativeSlice && !nativeSliceIsReadOnly {
                         return "use '$receiver.Append($element)' instead."
                     }
@@ -67,11 +55,7 @@ internal shared class RetiredBuiltins {
             }
             case "delete" {
                 {
-                    let key = if argumentTexts.Length > 1 {
-                        argumentTexts[1]
-                    } else {
-                        "k"
-                    }
+                    let key = if argumentTexts.Length > 1 { argumentTexts[1] } else { "k" }
                     return "use '$receiver.Remove($key)' instead."
                 }
             }

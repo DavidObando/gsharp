@@ -54,11 +54,7 @@ shared class CorpusDiscovery {
             let id = "corpus/" + folderName
             let target = ReadTargetKind(projectPath)
             let golden = Path.Combine(projectDir!!, "baseline.stdout.golden")
-            let stdoutGolden string? = if File.Exists(golden) {
-                golden
-            } else {
-                default(string?)
-            }
+            let stdoutGolden string? = if File.Exists(golden) { golden } else { default(string?) }
             let (testsProject, testsBaseline) = FindSiblingTestOracle(fullCorpus, folderName)
             let allowUnsafeIl = File.Exists(Path.Combine(projectDir!!, AllowUnsafeIlMarkerFileName))
             let allowUnsafeIlTypes = if allowUnsafeIl {
@@ -166,13 +162,6 @@ shared class CorpusDiscovery {
             .Where((p string) -> !RepositoryFileInventory.IsBuildOutputPath(Path.GetRelativePath(testsFolder, p)))
             .OrderBy((p string) -> p, StringComparer.Ordinal)
             .FirstOrDefault()
-        return (
-            testsProject,
-            if File.Exists(baseline) {
-                baseline
-            } else {
-                default(string?)
-            }
-        )
+        return (testsProject, if File.Exists(baseline) { baseline } else { default(string?) })
     }
 }

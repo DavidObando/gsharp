@@ -140,14 +140,7 @@ class DerivedProjectedCollection[TMarker] : ProjectedCollection[TMarker] {
                 }
                 args.Add(srcPath)
                 Compile(args.ToArray())
-                IlVerifier.Verify(
-                    dllPath,
-                    if libDll != nil {
-                        []string{libDll}
-                    } else {
-                        default([]?string)
-                    }
-                )
+                IlVerifier.Verify(dllPath, if libDll != nil { []string{libDll} } else { default([]?string) })
                 let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
                 if !File.Exists(rtConfig) {
                     File.WriteAllText(rtConfig, `{

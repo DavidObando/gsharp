@@ -79,11 +79,7 @@ open class Adr0223HermeticReferenceTests {
         let root = Directory.CreateTempSubdirectory("adr0223_pack_").FullName
         try {
             for version in[]string{"9.0.20", "10.0.9", "10.0.10", "10.0.11-preview.1"} {
-                let tfm = if version.StartsWith("9.", StringComparison.Ordinal) {
-                    "net9.0"
-                } else {
-                    "net10.0"
-                }
+                let tfm = if version.StartsWith("9.", StringComparison.Ordinal) { "net9.0" } else { "net10.0" }
                 Directory.CreateDirectory(Path.Combine(root, version, "ref", tfm))
             }
             // A newer version without the target folder is skipped.
@@ -181,11 +177,7 @@ open class Adr0223HermeticReferenceTests {
     func EnumerateDotnetRoots_UsesDotnetRootThenThePath() {
         let root = Directory.CreateTempSubdirectory("adr0223_roots_").FullName
         try {
-            let executable = if OperatingSystem.IsWindows() {
-                "dotnet.exe"
-            } else {
-                "dotnet"
-            }
+            let executable = if OperatingSystem.IsWindows() { "dotnet.exe" } else { "dotnet" }
             let fromVariable = Path.Combine(root, "from-variable")
             let install = Path.Combine(root, "install")
             let noDotnet = Path.Combine(root, "no-dotnet")

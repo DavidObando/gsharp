@@ -138,11 +138,7 @@ Console.Write(reads)
     @InlineData(true, true, true)
     func InferredStaticGroups_KeepNaturalTypesAndClosedOwners(generic bool, variadic bool, qualified bool) {
         using let driver = Driver()
-        let self = if generic {
-            "Counter[T]"
-        } else {
-            "Counter"
-        }
+        let self = if generic { "Counter[T]" } else { "Counter" }
         driver.Check(`import System
 import System.Collections.Generic
 class SELF {
@@ -166,33 +162,14 @@ CLOSED.Run(List[string]{"x"})
                 self
             ).Replace(
                 "VARIADIC",
-                if variadic {
-                    "..."
-                } else {
-                    ""
-                }
+                if variadic { "..." } else { "" }
             ).Replace(
                 "ELEMENT",
-                if generic {
-                    "T"
-                } else {
-                    "string"
-                }
+                if generic { "T" } else { "string" }
             ).Replace(
                 "GROUP",
-                if qualified {
-                    self + ".Count"
-                } else {
-                    "Count"
-                }
-            ).Replace(
-                "CLOSED",
-                if generic {
-                    "Counter[string]"
-                } else {
-                    "Counter"
-                }
-            ), "1|Count|True|True")
+                if qualified { self + ".Count" } else { "Count" }
+            ).Replace("CLOSED", if generic { "Counter[string]" } else { "Counter" }), "1|Count|True|True")
     }
 
     @Fact

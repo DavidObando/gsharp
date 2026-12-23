@@ -1316,11 +1316,7 @@ open class WaikikiHoverAuditTests {
                                 gap,
                                 "ReviewedSyntaxGap",
                                 "StaleReviewedSyntaxGap",
-                                if reviewedRepointGapSet.Contains(gap) {
-                                    "#5904"
-                                } else {
-                                    "#5900"
-                                },
+                                if reviewedRepointGapSet.Contains(gap) { "#5904" } else { "#5900" },
                                 true,
                                 "missing hover",
                                 "target now has hover or is missing"
@@ -2353,11 +2349,7 @@ class Consumer {
                 }
             }
             let lines = raw.Split('\n')
-            return if lines.Length > 1 {
-                lines[1]
-            } else {
-                raw
-            }
+            return if lines.Length > 1 { lines[1] } else { raw }
         }
 
         private func RangesEqual(
@@ -2407,11 +2399,7 @@ class Consumer {
                 case il is IfLetBindingClauseSyntax: object.ReferenceEquals(il.Identifier, tok)
                 default: false
             }
-            return if isDeclId {
-                model.GetDeclaredSymbol(parent)
-            } else {
-                default(Symbol?)
-            }
+            return if isDeclId { model.GetDeclaredSymbol(parent) } else { default(Symbol?) }
         }
 
         private func ExpectedOracleSignature(symbol Symbol, compilation Compilation, tok SyntaxToken) string {
@@ -2611,13 +2599,7 @@ class Consumer {
                     .Append(',')
                     .Append(EscapeCsv(f.Issue))
                     .Append(',')
-                    .Append(
-                        if f.IsUnreviewed {
-                            "true"
-                        } else {
-                            "false"
-                        }
-                    )
+                    .Append(if f.IsUnreviewed { "true" } else { "false" })
                     .Append(',')
                     .Append(EscapeCsv(f.Expected))
                     .Append(',')

@@ -937,11 +937,7 @@ namespace Issue4701
                     .GetCustomAttributesData()
             )
             Assert.Equal(
-                if lifted {
-                    "Issue4701.Owner_Container_Callback"
-                } else {
-                    "Issue4701.Owner+Container+Callback"
-                },
+                if lifted { "Issue4701.Owner_Container_Callback" } else { "Issue4701.Owner+Container+Callback" },
                 nestedCallback.FullName
             )
             Assert.False(nestedCallback.IsVisible)

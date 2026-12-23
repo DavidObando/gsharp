@@ -113,17 +113,7 @@ internal shared class ConstantFieldMetadataEmitter {
         let attributeValue = BlobBuilder()
         attributeValue.WriteUInt16(0x0001)
         attributeValue.WriteByte(uint8(((bits[3] >> 16) & 0x7F)))
-        attributeValue.WriteByte(
-            uint8(
-                (
-                    if bits[3] < 0 {
-                        1
-                    } else {
-                        0
-                    }
-                )
-            )
-        )
+        attributeValue.WriteByte(uint8((if bits[3] < 0 { 1 } else { 0 })))
         attributeValue.WriteUInt32(unchecked(uint32(bits[2])))
         attributeValue.WriteUInt32(unchecked(uint32(bits[1])))
         attributeValue.WriteUInt32(unchecked(uint32(bits[0])))

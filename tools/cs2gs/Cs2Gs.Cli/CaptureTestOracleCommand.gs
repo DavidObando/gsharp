@@ -125,11 +125,7 @@ internal shared class CaptureTestOracleCommand {
             "cs2gs capture-test-oracle: ${testApps.Count - failures.Count} of ${testApps.Count} test project(s) " +
                 "captured into $outDir."
         )
-        return if failures.Count == 0 {
-            0
-        } else {
-            1
-        }
+        return if failures.Count == 0 { 0 } else { 1 }
     }
 
     private func Capture(app CorpusApp, root string?, outDir string?, config string, build bool) string? {
@@ -158,13 +154,7 @@ internal shared class CaptureTestOracleCommand {
             if built.ExitCode != 0 || built.TimedOut {
                 return "the C# build failed (exit " +
                     built.ExitCode.ToString(CultureInfo.InvariantCulture) +
-                    (
-                        if built.TimedOut {
-                            ", timed out"
-                        } else {
-                            string.Empty
-                        }
-                    ) +
+                    (if built.TimedOut { ", timed out" } else { string.Empty }) +
                     "):\n" +
                     Tail(built.Output)
             }
@@ -189,13 +179,7 @@ internal shared class CaptureTestOracleCommand {
         if listed.ExitCode != 0 || listed.TimedOut {
             return "`dotnet test --list-tests` failed (exit " +
                 listed.ExitCode.ToString(CultureInfo.InvariantCulture) +
-                (
-                    if listed.TimedOut {
-                        ", timed out"
-                    } else {
-                        string.Empty
-                    }
-                ) +
+                (if listed.TimedOut { ", timed out" } else { string.Empty }) +
                 "):\n" +
                 Tail(listed.Output)
         }
@@ -227,11 +211,7 @@ internal shared class CaptureTestOracleCommand {
 
     private func Tail(output string) string {
         let text = (output ?? string.Empty).Trim()
-        return if text.Length <= 3000 {
-            text
-        } else {
-            text.Substring(text.Length - 3000)
-        }
+        return if text.Length <= 3000 { text } else { text.Substring(text.Length - 3000) }
     }
 
     private func Next(args []string, ref index int32, flag string) string {

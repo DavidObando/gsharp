@@ -242,18 +242,10 @@ class ParameterSymbol : LocalVariableSymbol {
             return ParameterRefScope.Caller
         }
         if RefKind == RefKind.Out {
-            return if HasUnscopedRef {
-                ParameterRefScope.ReturnOnly
-            } else {
-                ParameterRefScope.FunctionLocal
-            }
+            return if HasUnscopedRef { ParameterRefScope.ReturnOnly } else { ParameterRefScope.FunctionLocal }
         }
         if (RefKind is RefKind.Ref or RefKind.In or RefKind.RefReadOnly) {
-            return if HasUnscopedRef {
-                ParameterRefScope.Caller
-            } else {
-                ParameterRefScope.ReturnOnly
-            }
+            return if HasUnscopedRef { ParameterRefScope.Caller } else { ParameterRefScope.ReturnOnly }
         }
         return ParameterRefScope.Caller
     }

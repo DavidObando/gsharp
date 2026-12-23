@@ -46,11 +46,7 @@ shared class IsPatternExpressionFixture {
     }
 
     private func Bound(maybe int32?, name string?) string {
-        var result = if maybe is {} n {
-            "n=$n"
-        } else {
-            "n=nil"
-        }
+        var result = if maybe is {} n { "n=$n" } else { "n=nil" }
         if name is {Length: > 3} longName {
             result += " long name $longName"
         }

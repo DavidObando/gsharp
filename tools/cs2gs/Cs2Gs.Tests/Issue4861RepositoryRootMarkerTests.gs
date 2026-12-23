@@ -170,13 +170,7 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
 
         private func SourceOf(withoutExtension string) string {
             let cs = withoutExtension + ".cs"
-            return File.ReadAllText(
-                if File.Exists(cs) {
-                    cs
-                } else {
-                    withoutExtension + ".gs"
-                }
-            )
+            return File.ReadAllText(if File.Exists(cs) { cs } else { withoutExtension + ".gs" })
         }
 
         private func LocateRepoRoot() string {

@@ -90,11 +90,7 @@ class LiteralExpression : GExpression {
         /// @returns The literal.
         func Bool(value bool) LiteralExpression -> LiteralExpression(
             LiteralKind.Bool,
-            if value {
-                "true"
-            } else {
-                "false"
-            }
+            if value { "true" } else { "false" }
         )
 
         /// Creates the null literal (`nil`).
@@ -424,11 +420,7 @@ class CollectionInitializerElement : GNode {
     /// @param indexed `true` for an `[key] = value` indexer entry;
     /// `false` for a `key: value` pair.
     init(key GExpression, value GExpression, indexed bool) {
-        Kind = if indexed {
-            CollectionInitializerElementKind.Indexed
-        } else {
-            CollectionInitializerElementKind.Keyed
-        }
+        Kind = if indexed { CollectionInitializerElementKind.Indexed } else { CollectionInitializerElementKind.Keyed }
         Key = key
         Value = value
     }

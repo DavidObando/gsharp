@@ -388,28 +388,14 @@ internal shared class InitializationPlanner {
         let package_ = program.Packages.FirstOrDefault((candidate PackageSymbol) -> candidate.Name == packageName) ??
             program.EntryPointPackage
         let function = FunctionSymbol(
-            if isStatic {
-                "<>initializer"
-            } else {
-                "<>constructor"
-            },
+            if isStatic { "<>initializer" } else { "<>constructor" },
             parameters,
             TypeSymbol.Void,
             declaration: nil,
             package_,
             Accessibility.Private,
-            receiverType: if isStatic {
-                default(TypeSymbol?)
-            } else {
-                owner
-            }
-        ){
-            StaticOwnerType = if isStatic {
-                owner
-            } else {
-                default(TypeSymbol?)
-            }
-        }
+            receiverType: if isStatic { default(TypeSymbol?) } else { owner }
+        ){StaticOwnerType = if isStatic { owner } else { default(TypeSymbol?) }}
         return function
     }
 

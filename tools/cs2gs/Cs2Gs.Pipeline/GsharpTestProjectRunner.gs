@@ -359,11 +359,7 @@ open class GsharpTestProjectRunner {
                     continue
                 }
                 let writtenUtc = File.GetLastWriteTimeUtc(file)
-                let versionComparison = if best == nil {
-                    0
-                } else {
-                    CompareVersions(version, best.Version)
-                }
+                let versionComparison = if best == nil { 0 } else { CompareVersions(version, best.Version) }
                 if best == nil ||
                     writtenUtc > best.WrittenUtc ||
                     (
@@ -384,11 +380,7 @@ open class GsharpTestProjectRunner {
                     best = (file, version, writtenUtc)
                 }
             }
-            return if best == nil {
-                nil
-            } else {
-                (best.Path, best.Version)
-            }
+            return if best == nil { nil } else { (best.Path, best.Version) }
         }
 
         /// Compares two dotted-numeric SDK versions (with an optional prerelease
@@ -408,16 +400,8 @@ open class GsharpTestProjectRunner {
             let b(RightNumbers[]int32, RightSuffix string) = SplitVersion(right)
             let count = Math.Max(a.LeftNumbers.Length, b.RightNumbers.Length)
             for var i = 0; i < count; i++ {
-                let x = if i < a.LeftNumbers.Length {
-                    a.LeftNumbers[i]
-                } else {
-                    0
-                }
-                let y = if i < b.RightNumbers.Length {
-                    b.RightNumbers[i]
-                } else {
-                    0
-                }
+                let x = if i < a.LeftNumbers.Length { a.LeftNumbers[i] } else { 0 }
+                let y = if i < b.RightNumbers.Length { b.RightNumbers[i] } else { 0 }
                 if x != y {
                     return x.CompareTo(y)
                 }
@@ -426,11 +410,7 @@ open class GsharpTestProjectRunner {
             let rightHasSuffix = b.RightSuffix.Length > 0
             if leftHasSuffix != rightHasSuffix {
                 // Absent prerelease tag (release) outranks a present one.
-                return if leftHasSuffix {
-                    -1
-                } else {
-                    1
-                }
+                return if leftHasSuffix { -1 } else { 1 }
             }
             if !leftHasSuffix {
                 return 0
@@ -516,11 +496,7 @@ open class GsharpTestProjectRunner {
         private func ResolveDefaultSdkPackage(repoRoot string?)(NupkgPath string?, Version string)? {
             if !string.IsNullOrEmpty(repoRoot) {
                 let package_ = ResolveLocalFeedPackage(repoRoot, SdkPackageId)
-                return if package_ == nil {
-                    nil
-                } else {
-                    (package_.NupkgPath, package_.Version)
-                }
+                return if package_ == nil { nil } else { (package_.NupkgPath, package_.Version) }
             }
             let version string? = SdkCompileRunner.ResolveExternalPackageVersion(SdkPackageId)
             return if string.IsNullOrEmpty(version) {
@@ -582,24 +558,12 @@ open class GsharpTestProjectRunner {
                 return (Array.Empty[int32](), string.Empty)
             }
             let dash = version.IndexOf('-')
-            let release = if dash >= 0 {
-                version.Substring(0, dash)
-            } else {
-                version
-            }
-            let suffix = if dash >= 0 {
-                version.Substring(dash + 1)
-            } else {
-                string.Empty
-            }
+            let release = if dash >= 0 { version.Substring(0, dash) } else { version }
+            let suffix = if dash >= 0 { version.Substring(dash + 1) } else { string.Empty }
             let parts = release.Split('.')
             let numbers = [parts.Length]int32
             for var i = 0; i < parts.Length; i++ {
-                numbers[i] = if int32.TryParse(parts[i], out var n) {
-                    n
-                } else {
-                    0
-                }
+                numbers[i] = if int32.TryParse(parts[i], out var n) { n } else { 0 }
             }
             return (numbers, suffix)
         }
@@ -628,11 +592,7 @@ open class GsharpTestProjectRunner {
             if leftNumeric != rightNumeric {
                 // Numeric identifiers always have lower precedence than
                 // alphanumeric identifiers (SemVer §11.4.3).
-                return if leftNumeric {
-                    -1
-                } else {
-                    1
-                }
+                return if leftNumeric { -1 } else { 1 }
             }
             return string.CompareOrdinal(left, right)
         }

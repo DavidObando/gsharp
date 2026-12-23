@@ -1146,11 +1146,7 @@ shared class SemanticLookup {
             while openStack.Count > 0 && interpolatedTokens[openStack.Peek()].Span.End <= start {
                 openStack.Pop()
             }
-            parentIndex[i] = if openStack.Count > 0 {
-                openStack.Peek()
-            } else {
-                -1
-            }
+            parentIndex[i] = if openStack.Count > 0 { openStack.Peek() } else { -1 }
             openStack.Push(i)
         }
         return TreeTokenIndex(leafTokens, interpolatedTokens, parentIndex)
@@ -1215,11 +1211,7 @@ shared class SemanticLookup {
         let resolver = GetResolver(compilation)
         for var i = 0; i < segments.Count; i++ {
             let (segName, segArity) = segments[i]
-            let mangledSeg = if segArity > 0 {
-                "$segName`$segArity"
-            } else {
-                segName
-            }
+            let mangledSeg = if segArity > 0 { "$segName`$segArity" } else { segName }
             let isLast = i == segments.Count - 1
             if currentType != nil {
                 var nested TypeSymbol? = nil

@@ -68,12 +68,7 @@ let field = FieldLeaf()
 field.Value = 43
 System.Console.WriteLine(field.Value)
 System.Console.WriteLine(Read.PropertyBase(field))
-`, "MemberHiding", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "MemberHiding", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(ConsoleBytes("7\n7\n7\n7\nTrue\n0\n13\n0\n19\n0\n43\n31\n"), fixture.RunBytes(dll))
     }
@@ -101,23 +96,13 @@ public static class Factory {
         IlVerifier.Verify(contract)
         let dll = fixture.Compile(`import ReadOnlyGap5436
 System.Console.WriteLine(Factory.Make().Value)
-`, "ReadOnlyMemberRead", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "ReadOnlyMemberRead", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(ConsoleBytes("receiver\ngetter\n7\n"), fixture.RunBytes(dll))
         let (code, output) = fixture.TryCompile(`import ReadOnlyGap5436
 let value = Derived()
 value.Value = 9
-`, "RejectedMemberWrite", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "RejectedMemberWrite", true, "/r:" + if referenceAssembly { reference } else { contract })
         Assert.Equal(1, code)
         Assert.Contains("RejectedMemberWrite.gs(3,13,3,14): error GS0127:", output, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)

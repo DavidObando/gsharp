@@ -246,16 +246,8 @@ internal shared class DriverConformanceHarness {
         let leftCode = OffsetInsensitive(left, "  IL_")
         let rightCode = OffsetInsensitive(right, "  IL_")
         for var i = 0; i < Math.Max(leftCode.Length, rightCode.Length); i++ {
-            let leftLine = if i < leftCode.Length {
-                leftCode[i]
-            } else {
-                "<end of method>"
-            }
-            let rightLine = if i < rightCode.Length {
-                rightCode[i]
-            } else {
-                "<end of method>"
-            }
+            let leftLine = if i < leftCode.Length { leftCode[i] } else { "<end of method>" }
+            let rightLine = if i < rightCode.Length { rightCode[i] } else { "<end of method>" }
             if !string.Equals(leftLine, rightLine, StringComparison.Ordinal) {
                 yield "    first opcode divergence at instruction $i:"
                 yield "      host-TPA: $leftLine"
@@ -359,11 +351,7 @@ internal shared class DriverConformanceHarness {
                 ignoredErrorScope: knownIlIssues.Scope
             )
             EmittedFixture.Load(outputPath).GetTypes()
-            let ilDump string? = if captureIl {
-                NormalizedIlDump.Create(outputPath)
-            } else {
-                default(string?)
-            }
+            let ilDump string? = if captureIl { NormalizedIlDump.Create(outputPath) } else { default(string?) }
             let assemblyReferences IReadOnlyList[string]? = if captureIl {
                 NormalizedIlDump.AssemblyReferenceNames(outputPath)
             } else {
@@ -429,11 +417,7 @@ internal shared class DriverConformanceHarness {
                 testDirectory!!,
                 "..",
                 projectDirectory,
-                if OperatingSystem.IsWindows() {
-                    executableName + ".exe"
-                } else {
-                    executableName
-                }
+                if OperatingSystem.IsWindows() { executableName + ".exe" } else { executableName }
             )
         )
         Assert.True(File.Exists(executable), "$executableName executable not found at $executable.")

@@ -386,11 +386,7 @@ internal partial class StatementBinder {
                 // route to the Indexed path so iteration emits `ldelem <T>`
                 // (type-aware) rather than walking a boxing IEnumerator.
                 if impClr.IsArray && impClr.GetArrayRank() == 1 {
-                    iterationKind = if impClr.IsSZArray {
-                        ForRangeKind.Indexed
-                    } else {
-                        ForRangeKind.PatternEnumerator
-                    }
+                    iterationKind = if impClr.IsSZArray { ForRangeKind.Indexed } else { ForRangeKind.PatternEnumerator }
                     keyType = TypeSymbol.Int32
                     valueType = ExpressionBinder.GetIndexElementType(imp) ??
                         TypeSymbol.FromClrTypeWithoutNullability(
@@ -869,11 +865,7 @@ internal partial class StatementBinder {
                     let postAliasesAtEntry = externalCallableAliases.ToImmutableArray()
                     let postEntryFrames = CaptureNarrowingFramesSnapshot()
                     let postEntryAliases = CaptureExternalCallableAliases()
-                    boundPost = if postSyntax == nil {
-                        default(BoundStatement?)
-                    } else {
-                        BindStatement(postSyntax)
-                    }
+                    boundPost = if postSyntax == nil { default(BoundStatement?) } else { BindStatement(postSyntax) }
                     if boundPost != nil {
                         boundStatementEntries[boundPost] = (postFrameIndex, postAliasesAtEntry)
                         RestoreNarrowingFramesSnapshot(postEntryFrames)
@@ -1024,11 +1016,7 @@ internal partial class StatementBinder {
                 }
             }
         )
-        let usableGuard = if boundGuard is BoundErrorExpression {
-            default(BoundExpression?)
-        } else {
-            boundGuard
-        }
+        let usableGuard = if boundGuard is BoundErrorExpression { default(BoundExpression?) } else { boundGuard }
         var hasAnyGate = usableGuard != nil
         for clause in clauses {
             if clause.Gate != nil {
@@ -1135,11 +1123,7 @@ internal partial class StatementBinder {
             )
         }
         let declaration = BoundVariableDeclaration(binding, bound.Variable, bound.Initializer)
-        return if bound.IsValid {
-            (bound.Variable, bound.Underlying, declaration)
-        } else {
-            (nil, nil, declaration)
-        }
+        return if bound.IsValid { (bound.Variable, bound.Underlying, declaration) } else { (nil, nil, declaration) }
     }
 
     /// Issue #1885: lowers `lock expr { body }` to the classic

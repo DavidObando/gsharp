@@ -322,11 +322,7 @@ open partial class Parser {
             return ArrayCreationExpressionSyntax(
                 syntaxTree,
                 openBracket,
-                if lengthExpression == nil {
-                    lengthToken
-                } else {
-                    ToLengthLiteralToken(lengthExpression)
-                },
+                if lengthExpression == nil { lengthToken } else { ToLengthLiteralToken(lengthExpression) },
                 closeBracket,
                 nestedElementType,
                 nestedOpenBrace ?? MatchToken(SyntaxKind.OpenBraceToken),
@@ -384,11 +380,7 @@ open partial class Parser {
             return ArrayCreationExpressionSyntax(
                 syntaxTree,
                 openBracket,
-                if lengthExpression == nil {
-                    lengthToken
-                } else {
-                    ToLengthLiteralToken(lengthExpression)
-                },
+                if lengthExpression == nil { lengthToken } else { ToLengthLiteralToken(lengthExpression) },
                 closeBracket,
                 elementClause,
                 nElemOpenBrace ?? MatchToken(SyntaxKind.OpenBraceToken),
@@ -444,11 +436,7 @@ open partial class Parser {
         return ArrayCreationExpressionSyntax(
             syntaxTree,
             openBracket,
-            if lengthExpression == nil {
-                lengthToken
-            } else {
-                ToLengthLiteralToken(lengthExpression)
-            },
+            if lengthExpression == nil { lengthToken } else { ToLengthLiteralToken(lengthExpression) },
             closeBracket,
             elementType,
             openBrace ?? MatchToken(SyntaxKind.OpenBraceToken),
@@ -707,11 +695,7 @@ open partial class Parser {
         if Current.Kind == SyntaxKind.DotToken {
             return GenericNameExpressionSyntax(syntaxTree, identifier, arguments){ReadOnlyManagedModifier = modifier}
         }
-        let question = if Current.Kind == SyntaxKind.QuestionToken {
-            NextToken()
-        } else {
-            default(SyntaxToken?)
-        }
+        let question = if Current.Kind == SyntaxKind.QuestionToken { NextToken() } else { default(SyntaxToken?) }
         let type = TypeClauseSyntax(
             syntaxTree,
             nil,
@@ -740,23 +724,11 @@ open partial class Parser {
         let arguments = ParseTypeArgumentList()
         if Current.Kind == SyntaxKind.DotToken {
             return GenericNameExpressionSyntax(syntaxTree, identifier, arguments){
-                ReadOnlySliceModifier = if readOnlySpan {
-                    nil
-                } else {
-                    modifier
-                },
-                ReadOnlySpanModifier = if readOnlySpan {
-                    modifier
-                } else {
-                    nil
-                }
+                ReadOnlySliceModifier = if readOnlySpan { nil } else { modifier },
+                ReadOnlySpanModifier = if readOnlySpan { modifier } else { nil }
             }
         }
-        let question = if Current.Kind == SyntaxKind.QuestionToken {
-            NextToken()
-        } else {
-            default(SyntaxToken?)
-        }
+        let question = if Current.Kind == SyntaxKind.QuestionToken { NextToken() } else { default(SyntaxToken?) }
         let type = TypeClauseSyntax(
             syntaxTree,
             nil,
@@ -768,16 +740,8 @@ open partial class Parser {
             arguments.CloseBracketToken,
             question
         ){
-            ReadOnlySliceModifier = if readOnlySpan {
-                nil
-            } else {
-                modifier
-            },
-            ReadOnlySpanModifier = if readOnlySpan {
-                modifier
-            } else {
-                nil
-            }
+            ReadOnlySliceModifier = if readOnlySpan { nil } else { modifier },
+            ReadOnlySpanModifier = if readOnlySpan { modifier } else { nil }
         }
         if Current.Kind == SyntaxKind.OpenBraceToken {
             if modifier == nil && !BraceLooksLikeGenericCollectionInitializer() {
@@ -1758,13 +1722,7 @@ open partial class Parser {
         while parseNext &&
             Current.Kind != SyntaxKind.CloseSquareBracketToken &&
             Current.Kind != SyntaxKind.EndOfFileToken {
-            nodesAndSeparators.Add(
-                if pointerArgumentsAllowed {
-                    ParseTypeClause()
-                } else {
-                    ParseGenericTypeArgument()
-                }
-            )
+            nodesAndSeparators.Add(if pointerArgumentsAllowed { ParseTypeClause() } else { ParseGenericTypeArgument() })
             if Current.Kind == SyntaxKind.CommaToken {
                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
             } else {

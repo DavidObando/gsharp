@@ -244,14 +244,7 @@ partial class Circle : Shape {
             // One location, whichever part is canonical: its URI is the file that holds its range.
             let location = Assert.Single(found)
             let inShapes = location.Uri!!.ToString() == uri.ToString()
-            Assert.Equal(
-                if inShapes {
-                    6
-                } else {
-                    2
-                },
-                location.Range.Start.Line
-            )
+            Assert.Equal(if inShapes { 6 } else { 2 }, location.Range.Start.Line)
         } finally {
             Directory.Delete(rootDir, true)
         }

@@ -721,11 +721,7 @@ namespace GsgenTestGenerators
                 .GetDirectories(refRoot)
                 .OrderByDescending((d string) -> d, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault()
-            return if refDir == nil {
-                Array.Empty[string]()
-            } else {
-                Directory.GetFiles(refDir, "*.dll")
-            }
+            return if refDir == nil { Array.Empty[string]() } else { Directory.GetFiles(refDir, "*.dll") }
         }
 
         private func GetAttributeTypeNames(

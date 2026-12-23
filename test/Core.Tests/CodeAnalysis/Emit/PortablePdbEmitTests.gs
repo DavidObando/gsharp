@@ -380,19 +380,8 @@ try {
 }
 Console.WriteLine(before)
 `
-        let source = "import System\n" + if topLevel {
-            body
-        } else {
-            "func main() {\n" + body + "}\n"
-        }
-        VerifyProtectedRegionSequencePoints(
-            source,
-            if topLevel {
-                "<Main>$"
-            } else {
-                "main"
-            }
-        )
+        let source = "import System\n" + if topLevel { body } else { "func main() {\n" + body + "}\n" }
+        VerifyProtectedRegionSequencePoints(source, if topLevel { "<Main>$" } else { "main" })
     }
 
     @Theory

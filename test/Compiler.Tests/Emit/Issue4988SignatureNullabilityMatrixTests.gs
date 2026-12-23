@@ -1557,11 +1557,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
             if clr.IsGenericParameter {
                 return clr.Name
             }
-            let arguments = if clr.IsGenericType {
-                clr.GetGenericArguments()
-            } else {
-                Type.EmptyTypes
-            }
+            let arguments = if clr.IsGenericType { clr.GetGenericArguments() } else { Type.EmptyTypes }
             if symbol is TupleTypeSymbol tuple {
                 let elements = List[string]()
                 for var i = 0; i < tuple.ElementTypes.Length; i++ {
@@ -1624,11 +1620,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
         private func GenericName(clr Type) string {
             let name = clr.Name
             let tick = name.IndexOf('`')
-            return if tick < 0 {
-                name
-            } else {
-                name.Substring(0, tick)
-            }
+            return if tick < 0 { name } else { name.Substring(0, tick) }
         }
 
         private func SimpleName(clr Type) string -> switch clr.FullName {
@@ -1741,14 +1733,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
             isNetStandard bool
         ) MetadataLoadContext {
             let resolver = PathAssemblyResolver(coreReferences.Concat([]string{assemblyPath}))
-            return MetadataLoadContext(
-                resolver,
-                if isNetStandard {
-                    "netstandard"
-                } else {
-                    "System.Private.CoreLib"
-                }
-            )
+            return MetadataLoadContext(resolver, if isNetStandard { "netstandard" } else { "System.Private.CoreLib" })
         }
 
         /// The netstandard2.0 contract: the NETStandard.Library 2.0 package's

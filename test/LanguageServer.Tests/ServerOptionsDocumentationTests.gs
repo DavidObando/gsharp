@@ -74,10 +74,6 @@ class ServerOptionsDocumentationTests {
     private func Name(form string) string {
         let body = form.Substring(2)
         let separator = body.IndexOf('=')
-        return if separator < 0 {
-            body
-        } else {
-            body.Substring(0, separator)
-        }
+        return if separator < 0 { body } else { body.Substring(0, separator) }
     }
 }

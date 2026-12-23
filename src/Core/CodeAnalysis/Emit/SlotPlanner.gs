@@ -151,11 +151,7 @@ internal class SlotPlanner {
         let collector = LambdaCollector(
             sink,
             this.LambdaTargetDelegateTypes,
-            if collectGoStatements {
-                goSink
-            } else {
-                nil
-            }
+            if collectGoStatements { goSink } else { nil }
         )
         // Issue #598: iterate Program.Functions in deterministic order
         // (source-position, then name) so lambda literals are collected in a
@@ -512,11 +508,7 @@ internal class SlotPlanner {
             if !this.switchExpressionSlots.ContainsKey(node) {
                 // A void or never-typed switch has no result slot (-1); see
                 // SwitchExpressionHasResult.
-                let resultSlot = if SwitchExpressionHasResult(node) {
-                    this.localTypes.Count
-                } else {
-                    -1
-                }
+                let resultSlot = if SwitchExpressionHasResult(node) { this.localTypes.Count } else { -1 }
                 if resultSlot >= 0 {
                     this.localTypes.Add(node.Type)
                 }
@@ -770,11 +762,7 @@ internal class SlotPlanner {
             this.sink = sink
             this.targetDelegateTypes = targetDelegateTypes
             this.goSink = goSink
-            this.seenGo = if goSink != nil {
-                HashSet[BoundGoStatement]()
-            } else {
-                nil
-            }
+            this.seenGo = if goSink != nil { HashSet[BoundGoStatement]() } else { nil }
             this.CollectGo = goSink != nil
         }
 
@@ -809,11 +797,7 @@ internal class SlotPlanner {
             )
 
         private func IsSystemFuncOrAction(clrType Type) bool {
-            let def = if clrType.IsGenericType {
-                clrType.GetGenericTypeDefinition()
-            } else {
-                clrType
-            }
+            let def = if clrType.IsGenericType { clrType.GetGenericTypeDefinition() } else { clrType }
             return IsSystemFuncOrActionName(def.FullName)
         }
 

@@ -44,16 +44,8 @@ open class Issue3067IteratorConstraintRemapTests {
     @Theory
     @MemberData("DriverMatrix")
     func ConstraintRepro_PositionAndCompilerDriverMatrix_Runs(position SourcePosition, driver Driver) {
-        let expected = if position == SourcePosition.TopLevel {
-            "66"
-        } else {
-            "77"
-        }
-        let source = if position == SourcePosition.TopLevel {
-            TopLevelSource
-        } else {
-            InFunctionSource
-        }
+        let expected = if position == SourcePosition.TopLevel { "66" } else { "77" }
+        let source = if position == SourcePosition.TopLevel { TopLevelSource } else { InFunctionSource }
         let directory = CreateDirectory(position.ToString() + "-" + driver.ToString())
         try {
             let sourcePath = Path.Combine(directory, "probe.gs")

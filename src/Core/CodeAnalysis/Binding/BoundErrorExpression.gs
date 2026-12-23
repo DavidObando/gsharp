@@ -173,11 +173,7 @@ class BoundErrorExpression : BoundExpression {
         if statements.IsDefaultOrEmpty {
             return
         }
-        let existingCount = if FailedStatements.IsDefault {
-            0
-        } else {
-            FailedStatements.Length
-        }
+        let existingCount = if FailedStatements.IsDefault { 0 } else { FailedStatements.Length }
         let builder = ImmutableArray.CreateBuilder[BoundStatement](existingCount + statements.Length)
         let seen = HashSet[BoundStatement](ReferenceEqualityComparer.Instance)
         if !FailedStatements.IsDefaultOrEmpty {

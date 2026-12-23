@@ -22,11 +22,7 @@ class Issue5581ExpandedParamsNullElementsTests {
     @InlineData(false)
     @InlineData(true)
     func Issue6687_NestedInitializers_ProjectTheActualElementSlot(wrapped bool) {
-        let inner = if wrapped {
-            "(new List<string> { \"x\" })"
-        } else {
-            "new List<string> { \"x\" }"
-        }
+        let inner = if wrapped { "(new List<string> { \"x\" })" } else { "new List<string> { \"x\" }" }
         WithTranslation(`
 #nullable enable
 using System;
@@ -95,11 +91,7 @@ public static class P {
     @InlineData(false)
     @InlineData(true)
     func Issue6687_NullCollectionReference_IsNotAnUnsafeProducer(useDefault bool) {
-        let empty = if useDefault {
-            "default"
-        } else {
-            "null"
-        }
+        let empty = if useDefault { "default" } else { "null" }
         WithTranslation(`
 #nullable enable
 using System;
@@ -876,11 +868,7 @@ namespace Demo {
     }
 }
 `
-        let expected = if inferred {
-            "2|1|3|2|2|12"
-        } else {
-            "2|2|2|0|1|3|2|2|2|12"
-        }
+        let expected = if inferred { "2|1|3|2|2|12" } else { "2|2|2|0|1|3|2|2|2|12" }
         WithTranslation(
             source,
             (directory string, printed string, compiled ProcessRunResult) -> {
@@ -1336,11 +1324,7 @@ public static class P {
             Directory.CreateDirectory(native)
             try {
                 GsharpTestProjectRunner.WriteIsolationBoundary(native)
-                let app = if librarySource == nil {
-                    native
-                } else {
-                    Path.Combine(native, "App")
-                }
+                let app = if librarySource == nil { native } else { Path.Combine(native, "App") }
                 Directory.CreateDirectory(app)
                 if librarySource != nil {
                     let library = Path.Combine(native, "Library")

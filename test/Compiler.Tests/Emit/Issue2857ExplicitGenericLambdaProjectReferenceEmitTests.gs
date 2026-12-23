@@ -28,26 +28,10 @@ class Issue2857ExplicitGenericLambdaProjectReferenceEmitTests {
         expected int32
     ) {
         let baseType = packageName + ".Base"
-        let intermediateDeclaration = if useIntermediateBase {
-            "open class Middle : $baseType {}"
-        } else {
-            ""
-        }
-        let derivedBase = if useIntermediateBase {
-            "Middle"
-        } else {
-            baseType
-        }
-        let entryPointStart = if useFunction {
-            "func Main() {"
-        } else {
-            ""
-        }
-        let entryPointEnd = if useFunction {
-            "}"
-        } else {
-            ""
-        }
+        let intermediateDeclaration = if useIntermediateBase { "open class Middle : $baseType {}" } else { "" }
+        let derivedBase = if useIntermediateBase { "Middle" } else { baseType }
+        let entryPointStart = if useFunction { "func Main() {" } else { "" }
+        let entryPointEnd = if useFunction { "}" } else { "" }
         let library = (`package ` + "$packageName" + `
 
 open class Base {
@@ -243,16 +227,8 @@ func Main() {
         expected int32
     ) {
         let baseType = packageName + ".Base"
-        let intermediateDeclaration = if useIntermediateBase {
-            "open class Middle : $baseType {}"
-        } else {
-            ""
-        }
-        let derivedBase = if useIntermediateBase {
-            "Middle"
-        } else {
-            baseType
-        }
+        let intermediateDeclaration = if useIntermediateBase { "open class Middle : $baseType {}" } else { "" }
+        let derivedBase = if useIntermediateBase { "Middle" } else { baseType }
         let library = (`package ` + "$packageName" + `
 import System.Collections.Generic
 

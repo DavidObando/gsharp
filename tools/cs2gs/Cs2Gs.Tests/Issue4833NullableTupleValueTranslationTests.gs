@@ -128,15 +128,7 @@ Printed:
             Assert.Contains("Inner string,", printed)
             Assert.Contains("Tag string?", printed)
         }
-        AssertParity(
-            source,
-            printed,
-            if taintInner {
-                "null:keep:2,y:z:4,"
-            } else {
-                "x:null:2,y:z:4,"
-            }
-        )
+        AssertParity(source, printed, if taintInner { "null:keep:2,y:z:4," } else { "x:null:2,y:z:4," })
     }
 
     @Theory

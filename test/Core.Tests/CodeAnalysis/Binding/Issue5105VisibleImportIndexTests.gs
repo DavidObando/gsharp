@@ -166,16 +166,8 @@ class Issue5105VisibleImportIndexTests {
             64,
             (index int32) -> {
                 let reader = declarations.CreateIndependentBodyScope()
-                let tree = if index % 2 == 0 {
-                    left
-                } else {
-                    right
-                }
-                let target = if index % 2 == 0 {
-                    "System.Text"
-                } else {
-                    "System.IO"
-                }
+                let tree = if index % 2 == 0 { left } else { right }
+                let target = if index % 2 == 0 { "System.Text" } else { "System.IO" }
                 let previous = reader.SetCurrentReferencingSyntaxTree(tree)
                 try {
                     for var repeat = 0; repeat < 8; repeat++ {
@@ -198,16 +190,8 @@ class Issue5105VisibleImportIndexTests {
 namespace Second5105 { public class Thing {} public class Thing<T> {} }
 namespace Fallback5105 { public class Thing {} public class Thing<T> {} }`)
         using let references = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
-        let first = if reverse {
-            "Second5105"
-        } else {
-            "First5105"
-        }
-        let second = if reverse {
-            "First5105"
-        } else {
-            "Second5105"
-        }
+        let first = if reverse { "Second5105" } else { "First5105" }
+        let second = if reverse { "First5105" } else { "Second5105" }
         let tree = Parse("lookup.gs", "import " + first)
         let parent = BoundScope(nil, references)
         Assert.True(parent.TryImport(ImportSymbol("Fallback5105", "Fallback5105", nil)))

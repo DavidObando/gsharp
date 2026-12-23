@@ -1687,11 +1687,7 @@ internal partial class ExpressionBinder {
             }
             let impl = candidate.Implementation
             let groupingArity = blockClrArgs.Length
-            let implArity = if impl.IsGenericMethodDefinition {
-                impl.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let implArity = if impl.IsGenericMethodDefinition { impl.GetGenericArguments().Length } else { 0 }
             let ownMethodArity = implArity - groupingArity
             if hasExplicitTypeArgs {
                 if ownMethodArity != explicitTypeArgs!!.Length {
@@ -1976,11 +1972,7 @@ internal partial class ExpressionBinder {
         )
         let orderedArgs = OverloadResolver.BuildOrderedCallArguments(
             boundArgs,
-            if resolution.IsExpanded {
-                default(ImmutableArray[int32])
-            } else {
-                resolution.ParameterMapping
-            },
+            if resolution.IsExpanded { default(ImmutableArray[int32]) } else { resolution.ParameterMapping },
             parameters,
             method: best,
             receiverType: targetType,
@@ -1990,11 +1982,7 @@ internal partial class ExpressionBinder {
                 getCurrentFunction(),
                 parameters,
                 ce.Arguments,
-                if resolution.IsExpanded {
-                    default(ImmutableArray[int32])
-                } else {
-                    resolution.ParameterMapping
-                }
+                if resolution.IsExpanded { default(ImmutableArray[int32]) } else { resolution.ParameterMapping }
             )
         )
         let refKinds = ComputeArgumentRefKinds(parameters)
@@ -2064,11 +2052,7 @@ internal partial class ExpressionBinder {
             }
             let impl = candidate.Implementation
             let groupingArity = blockClrArgs.Length
-            let implArity = if impl.IsGenericMethodDefinition {
-                impl.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let implArity = if impl.IsGenericMethodDefinition { impl.GetGenericArguments().Length } else { 0 }
             let ownMethodArity = implArity - groupingArity
             if hasExplicitTypeArgs {
                 if ownMethodArity != explicitTypeArgs!!.Length {
@@ -2130,11 +2114,7 @@ internal partial class ExpressionBinder {
             let parameters = entry.Method.GetParameters()
             let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
             var requiredCount = 0
-            let visibleEnd = if hasParams {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let visibleEnd = if hasParams { parameters.Length - 1 } else { parameters.Length }
             for var i = 0; i < visibleEnd; i++ {
                 if !parameters[i].IsOptional {
                     requiredCount++
@@ -2272,11 +2252,7 @@ internal partial class ExpressionBinder {
                 }
                 let groupingArity = blockClrArgs.Length
                 let impl = candidate.Implementation
-                let implArity = if impl.IsGenericMethodDefinition {
-                    impl.GetGenericArguments().Length
-                } else {
-                    0
-                }
+                let implArity = if impl.IsGenericMethodDefinition { impl.GetGenericArguments().Length } else { 0 }
                 let ownMethodArity = implArity - groupingArity
                 if hasExplicitTypeArgs && ownMethodArity != explicitTypeArgs!!.Length {
                     continue
@@ -3777,11 +3753,7 @@ internal partial class ExpressionBinder {
                 continue
             }
             let impl = candidate.Implementation
-            let implArity = if impl.IsGenericMethodDefinition {
-                impl.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let implArity = if impl.IsGenericMethodDefinition { impl.GetGenericArguments().Length } else { 0 }
             let ownMethodArity = implArity - groupingArity
             if hasExplicitTypeArgs && ownMethodArity != explicitTypeArgs!!.Length {
                 continue
@@ -4190,13 +4162,7 @@ internal partial class ExpressionBinder {
                         let hasFirstNonDeferred = firstParamsSrc >= 0 && !deferredSet.Contains(firstParamsSrc)
                         let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
                             paramsIndex +
-                                (
-                                    if hasFirstNonDeferred {
-                                        1
-                                    } else {
-                                        0
-                                    }
-                                ) +
+                                (if hasFirstNonDeferred { 1 } else { 0 }) +
                                 (expandedParamsSourceIndices?.Count ?? 0)
                         )
                         for var i = 0; i < paramsIndex; i++ {
@@ -4253,11 +4219,7 @@ internal partial class ExpressionBinder {
                     paramIdx,
                     capturedResolvedSymTypeArgs
                 )
-                let pointee = if sym is ByRefTypeSymbol byRef {
-                    byRef.PointeeType
-                } else {
-                    sym
-                }
+                let pointee = if sym is ByRefTypeSymbol byRef { byRef.PointeeType } else { sym }
                 return MemberLookupHandleQueries.GetReflectionTypeOrNull(
                     pointee.StripToBareShape(),
                     $scope.References,
@@ -4546,11 +4508,7 @@ internal partial class ExpressionBinder {
             }
         }
         if DeclarationBinderHandleQueries.TryGetMetadataDefinition(stripped, out _) {
-            let expectedRank = if openParamClr.IsSZArray {
-                1
-            } else {
-                openParamClr.GetArrayRank()
-            }
+            let expectedRank = if openParamClr.IsSZArray { 1 } else { openParamClr.GetArrayRank() }
             if MemberLookupHandleQueries.HasMetadataImplicitArrayConversion(
                 stripped,
                 openParamClr.IsSZArray,
@@ -4951,11 +4909,7 @@ internal partial class ExpressionBinder {
                 if !p0.IsGenericType {
                     continue
                 }
-                let openP0 = if p0.IsGenericTypeDefinition {
-                    p0
-                } else {
-                    p0.GetGenericTypeDefinition()
-                }
+                let openP0 = if p0.IsGenericTypeDefinition { p0 } else { p0.GetGenericTypeDefinition() }
                 if !MemberLookup.TryProjectConstructedHierarchyClrType(
                     symbolicReceiver,
                     openP0,
@@ -5334,11 +5288,7 @@ internal partial class ExpressionBinder {
         }
         let pattern = UnwrapByRefClrType(markerParams[0].ParameterType)
         openReceiverPattern = pattern
-        let arity = if groupingType.IsGenericTypeDefinition {
-            groupingType.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let arity = if groupingType.IsGenericTypeDefinition { groupingType.GetGenericArguments().Length } else { 0 }
         if arity == 0 {
             // Erased nullable value types (source struct/enum/`T : struct`) use a placeholder
             // `Nullable<int32>` carrier and must never match concrete `Nullable<ConcreteClr>` blocks (#6388).
@@ -5379,11 +5329,7 @@ internal partial class ExpressionBinder {
             return false
         }
         if pattern.IsGenericType {
-            let pDef = if pattern.IsGenericTypeDefinition {
-                pattern
-            } else {
-                pattern.GetGenericTypeDefinition()
-            }
+            let pDef = if pattern.IsGenericTypeDefinition { pattern } else { pattern.GetGenericTypeDefinition() }
             let pArgs = pattern.GetGenericArguments()
             var hasMissing = false
             for slot in symbolicBindings {
@@ -5488,11 +5434,7 @@ internal partial class ExpressionBinder {
             }
         }
         if pattern.IsGenericType {
-            let def = if pattern.IsGenericTypeDefinition {
-                pattern
-            } else {
-                pattern.GetGenericTypeDefinition()
-            }
+            let def = if pattern.IsGenericTypeDefinition { pattern } else { pattern.GetGenericTypeDefinition() }
             let args = pattern.GetGenericArguments()
             let subst = [args.Length]Type
             for var i = 0; i < args.Length; i++ {
@@ -5532,16 +5474,8 @@ internal partial class ExpressionBinder {
             if !pattern.IsGenericType || !actual.IsGenericType {
                 return false
             }
-            let pDef = if pattern.IsGenericTypeDefinition {
-                pattern
-            } else {
-                pattern.GetGenericTypeDefinition()
-            }
-            let aDef = if actual.IsGenericTypeDefinition {
-                actual
-            } else {
-                actual.GetGenericTypeDefinition()
-            }
+            let pDef = if pattern.IsGenericTypeDefinition { pattern } else { pattern.GetGenericTypeDefinition() }
+            let aDef = if actual.IsGenericTypeDefinition { actual } else { actual.GetGenericTypeDefinition() }
             if !ClrTypeUtilities.AreSame(pDef, aDef) {
                 return false
             }
@@ -5591,11 +5525,7 @@ internal partial class ExpressionBinder {
         if pattern.IsGenericType &&
             MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actual) is ConstructedMetadataTypeSymbol constructed &&
             !constructed.TypeArguments.IsDefaultOrEmpty {
-            let pDef = if pattern.IsGenericTypeDefinition {
-                pattern
-            } else {
-                pattern.GetGenericTypeDefinition()
-            }
+            let pDef = if pattern.IsGenericTypeDefinition { pattern } else { pattern.GetGenericTypeDefinition() }
             if MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(constructed.Definition, pDef) {
                 let pArgs = pattern.GetGenericArguments()
                 if pArgs.Length == constructed.TypeArguments.Length {
@@ -5609,11 +5539,7 @@ internal partial class ExpressionBinder {
             }
         }
         if pattern.IsGenericType && actual is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
-            let pDef = if pattern.IsGenericTypeDefinition {
-                pattern
-            } else {
-                pattern.GetGenericTypeDefinition()
-            }
+            let pDef = if pattern.IsGenericTypeDefinition { pattern } else { pattern.GetGenericTypeDefinition() }
             let aDef Type? = imported.OpenDefinition ??
                 (
                     if MemberLookupHandleQueries.TryGetLegacyClrType(imported, out var ac) && ac.IsGenericType {
@@ -5811,11 +5737,7 @@ internal partial class ExpressionBinder {
             autoDereference,
             associatedProperty: property
         )
-        return if statements.Count == 0 {
-            call
-        } else {
-            BoundBlockExpression(syntax, statements.ToImmutable(), call)
-        }
+        return if statements.Count == 0 { call } else { BoundBlockExpression(syntax, statements.ToImmutable(), call) }
     }
 
     private func BuildExtensionPropertySetterBlock(
@@ -5875,11 +5797,7 @@ internal partial class ExpressionBinder {
         function.AssociatedExtensionReceiverType = receiverType
         function.IsStaticExtensionMethodCall = isStaticExtensionMethod
         let call BoundExpression = BoundImportedCallExpression(syntax, function, arguments, refKinds, symbolicTypeArgs)
-        return if autoDereference {
-            ConversionClassifier.AutoDereferenceRefReturn(call)
-        } else {
-            call
-        }
+        return if autoDereference { ConversionClassifier.AutoDereferenceRefReturn(call) } else { call }
     }
 
     /// Prepares the receiver expression for parameter 0 of an imported extension accessor.
@@ -6084,11 +6002,7 @@ internal partial class ExpressionBinder {
         out otherRefKind RefKind
     ) BoundExpression {
         let params_ = otherAccessor.GetParameters()
-        otherRefKind = if params_.Length > 0 {
-            RefCapabilities.GetParameterRefKind(params_[0])
-        } else {
-            RefKind.None
-        }
+        otherRefKind = if params_.Length > 0 { RefCapabilities.GetParameterRefKind(params_[0]) } else { RefKind.None }
         if otherRefKind == sharedRefKind {
             return sharedReceiver
         }
@@ -6122,11 +6036,7 @@ internal partial class ExpressionBinder {
         let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedAccessor, symbolicTypeArgs)
         let argsBuilder = ImmutableArray.CreateBuilder[BoundExpression](indexCount)
         let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](indexCount)
-        let fixedCount = if isExpanded && indexCount > 0 {
-            indexCount - 1
-        } else {
-            indexCount
-        }
+        let fixedCount = if isExpanded && indexCount > 0 { indexCount - 1 } else { indexCount }
         for var k = 0; k < fixedCount; k++ {
             let paramPos = 1 + k
             let paramInfo = parameters[paramPos]
@@ -6357,11 +6267,7 @@ internal partial class ExpressionBinder {
             } else {
                 m
             }
-            return if writeOnlySetters.Contains(openMethod) {
-                1
-            } else {
-                0
-            }
+            return if writeOnlySetters.Contains(openMethod) { 1 } else { 0 }
         }
     }
 
@@ -6607,11 +6513,7 @@ internal partial class ExpressionBinder {
         isIncrementDecrement bool,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        let pointeeType = if refGetterCall.Type is ByRefTypeSymbol byRef {
-            byRef.PointeeType
-        } else {
-            TypeSymbol.Error
-        }
+        let pointeeType = if refGetterCall.Type is ByRefTypeSymbol byRef { byRef.PointeeType } else { TypeSymbol.Error }
         let refLocal = DeclareExtensionTemp("extRefTarget", refGetterCall.Type, refGetterCall, statements)
         let refRead = BoundVariableExpression(nil, refLocal)
         var derefRead BoundExpression = BoundDereferenceExpression(nil, refRead)
@@ -6970,11 +6872,7 @@ internal partial class ExpressionBinder {
     private func SubstituteKnownMethodClrType(type Type, impl MethodInfo, knownClr []Type?) Type? {
         if type.IsGenericMethodParameter {
             let pos = type.GenericParameterPosition
-            return if pos >= 0 && pos < knownClr.Length {
-                knownClr[pos]
-            } else {
-                default(Type?)
-            }
+            return if pos >= 0 && pos < knownClr.Length { knownClr[pos] } else { default(Type?) }
         }
         if !type.ContainsGenericParameters {
             return type
@@ -7082,13 +6980,7 @@ internal partial class ExpressionBinder {
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol?](count)
             for var i = 0; i < count; i++ {
-                builder.Add(
-                    if i < arguments.Length {
-                        InferenceArgType(arguments[i])
-                    } else {
-                        default(TypeSymbol?)
-                    }
-                )
+                builder.Add(if i < arguments.Length { InferenceArgType(arguments[i]) } else { default(TypeSymbol?) })
             }
             return builder.MoveToImmutable()
         }
@@ -7599,11 +7491,7 @@ internal partial class ExpressionBinder {
         rightGrouping Type,
         rightPattern Type
     ) int32 {
-        let leftArity = if leftGrouping.IsGenericTypeDefinition {
-            leftGrouping.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let leftArity = if leftGrouping.IsGenericTypeDefinition { leftGrouping.GetGenericArguments().Length } else { 0 }
         let rightArity = if rightGrouping.IsGenericTypeDefinition {
             rightGrouping.GetGenericArguments().Length
         } else {
@@ -7637,16 +7525,8 @@ internal partial class ExpressionBinder {
             return 0
         }
         if left.IsGenericType && right.IsGenericType {
-            let lDef = if left.IsGenericTypeDefinition {
-                left
-            } else {
-                left.GetGenericTypeDefinition()
-            }
-            let rDef = if right.IsGenericTypeDefinition {
-                right
-            } else {
-                right.GetGenericTypeDefinition()
-            }
+            let lDef = if left.IsGenericTypeDefinition { left } else { left.GetGenericTypeDefinition() }
+            let rDef = if right.IsGenericTypeDefinition { right } else { right.GetGenericTypeDefinition() }
             if ClrTypeUtilities.AreSame(lDef, rDef) {
                 let lArgs = left.GetGenericArguments()
                 let rArgs = right.GetGenericArguments()

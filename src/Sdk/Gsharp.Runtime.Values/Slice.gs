@@ -62,13 +62,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     prop this[index int32, fromEnd bool]ref T {
         get {
             ValidateIndexOperand(index)
-            return ref this[
-                if fromEnd {
-                    Length - index
-                } else {
-                    index
-                }
-            ]
+            return ref this[if fromEnd { Length - index } else { index }]
         }
     }
 
@@ -91,13 +85,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     /// @returns A persistent writable location.
     func GetManagedReference(index int32, fromEnd bool) ManagedRef[T] {
         ValidateIndexOperand(index)
-        return GetManagedReference(
-            if fromEnd {
-                Length - index
-            } else {
-                index
-            }
-        )
+        return GetManagedReference(if fromEnd { Length - index } else { index })
     }
 
     /// Retains a selected element with only readonly permission.
@@ -121,13 +109,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     /// @returns A persistent readonly location.
     func GetReadOnlyManagedReference(index int32, fromEnd bool) ReadOnlyManagedRef[T] {
         ValidateIndexOperand(index)
-        return GetReadOnlyManagedReference(
-            if fromEnd {
-                Length - index
-            } else {
-                index
-            }
-        )
+        return GetReadOnlyManagedReference(if fromEnd { Length - index } else { index })
     }
 
     /// Returns a shared view with an exclusive upper endpoint.
@@ -168,18 +150,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     func Subslice(lo int32, hi int32, lowerFromEnd bool, upperFromEnd bool) Slice[T] {
         ArgumentOutOfRangeException.ThrowIfNegative(lo, paramName: "lo")
         ArgumentOutOfRangeException.ThrowIfNegative(hi, paramName: "hi")
-        return Subslice(
-            if lowerFromEnd {
-                Length - lo
-            } else {
-                lo
-            },
-            if upperFromEnd {
-                Length - hi
-            } else {
-                hi
-            }
-        )
+        return Subslice(if lowerFromEnd { Length - lo } else { lo }, if upperFromEnd { Length - hi } else { hi })
     }
 
     /// Returns a descriptor extended by one element, retaining old aliases on growth.

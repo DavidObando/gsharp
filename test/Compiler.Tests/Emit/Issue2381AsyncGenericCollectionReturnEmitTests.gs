@@ -348,11 +348,7 @@ stderr:
                 compileExit = Program.Main(
                     []string{
                         "/out:" + outPath,
-                        if library {
-                            "/target:library"
-                        } else {
-                            "/target:exe"
-                        },
+                        if library { "/target:library" } else { "/target:exe" },
                         "/targetframework:net10.0",
                         srcPath
                     }

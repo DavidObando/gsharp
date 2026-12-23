@@ -80,11 +80,7 @@ internal sealed class PrefixTokenStream {
                     if member != nil {
                         openMemberStart = member.Span.Start
                     }
-                    let resume = if member != nil {
-                        member.Span.End
-                    } else {
-                        cut
-                    }
+                    let resume = if member != nil { member.Span.End } else { cut }
                     if layout.ContainerBraces.Count == 0 && layout.TopLevelStatementsOpen {
                         // The top-level statements after the cut belong to the open statement sequence.
                         laterDeclarationsPossible = true
@@ -103,16 +99,8 @@ internal sealed class PrefixTokenStream {
                     laterOverloadsPossible = true
                 }
             }
-            let lastToken = if tokens.Count > 0 {
-                tokens[tokens.Count - 1]
-            } else {
-                default(SyntaxToken?)
-            }
-            let previousToken = if tokens.Count >= 2 {
-                tokens[tokens.Count - 2]
-            } else {
-                default(SyntaxToken?)
-            }
+            let lastToken = if tokens.Count > 0 { tokens[tokens.Count - 1] } else { default(SyntaxToken?) }
+            let previousToken = if tokens.Count >= 2 { tokens[tokens.Count - 2] } else { default(SyntaxToken?) }
             let sealedTokens = ImmutableArray.CreateBuilder[SyntaxToken]()
             for var i = openers.Count - 1; i >= sealFrom; i-- {
                 let token = SyntaxToken.SealedAtCut(prefixTree, CloserOf(openers[i].Kind), cut)
@@ -125,11 +113,7 @@ internal sealed class PrefixTokenStream {
                 endOfFile = span.End
             }
             tokens.Add(SyntaxToken(prefixTree, SyntaxKind.EndOfFileToken, endOfFile, string.Empty, nil))
-            let keptStart = if kept.Count > 0 {
-                kept[0].Start
-            } else {
-                textLength
-            }
+            let keptStart = if kept.Count > 0 { kept[0].Start } else { textLength }
             let sealedArray = sealedTokens.ToImmutable()
             let facts = PrefixCut(
                 prefixTree.Text,

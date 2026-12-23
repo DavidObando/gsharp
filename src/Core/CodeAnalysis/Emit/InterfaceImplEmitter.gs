@@ -870,11 +870,7 @@ internal class InterfaceImplEmitter {
 
     internal func EmitImportedAccessorBridges(structSymbol StructSymbol) {
         for bridge in this.importedAccessorBridges[structSymbol] {
-            let slot = if bridge.IsSetter {
-                bridge.Property.SetterSymbol
-            } else {
-                bridge.Property.GetterSymbol
-            }
+            let slot = if bridge.IsSetter { bridge.Property.SetterSymbol } else { bridge.Property.GetterSymbol }
             let declaration = this
                 .outer
                 .userTokens
@@ -883,14 +879,7 @@ internal class InterfaceImplEmitter {
                     Invariant.Required(slot, "a selected interface accessor has its slot symbol", expression: "slot")
                 )
             var bodyOffset = -1
-            let parameterCount = bridge.Property.Parameters.Length +
-                (
-                    if bridge.IsSetter {
-                        1
-                    } else {
-                        0
-                    }
-                )
+            let parameterCount = bridge.Property.Parameters.Length + (if bridge.IsSetter { 1 } else { 0 })
             if !this.emitCtx.MetadataOnly {
                 let il = InstructionEncoder(BlobBuilder())
                 for var i = 0; i <= parameterCount; i++ {
@@ -921,16 +910,8 @@ internal class InterfaceImplEmitter {
                         .signatures
                         .EncodeReturnSymbol(
                             returnType,
-                            if bridge.IsSetter {
-                                TypeSymbol.Void
-                            } else {
-                                propertyType
-                            },
-                            if bridge.IsSetter {
-                                RefKind.None
-                            } else {
-                                bridge.Property.ReturnRefKind
-                            }
+                            if bridge.IsSetter { TypeSymbol.Void } else { propertyType },
+                            if bridge.IsSetter { RefKind.None } else { bridge.Property.ReturnRefKind }
                         )
                 },
                 (parameters ParametersEncoder) -> {
@@ -967,11 +948,7 @@ internal class InterfaceImplEmitter {
             let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
                 this.emitCtx,
                 this.outer.memberRefs.GetTypeReference,
-                if bridge.IsSetter {
-                    TypeSymbol.Void
-                } else {
-                    propertyType
-                },
+                if bridge.IsSetter { TypeSymbol.Void } else { propertyType },
                 RefKind.None,
                 bridgeParameters.MoveToImmutable()
             )
@@ -1170,11 +1147,7 @@ internal class InterfaceImplEmitter {
         }
         for bridge in this.inheritedEventBridges[implementingType] {
             if object.ReferenceEquals(bridge.Event, ev) {
-                return if isAdd {
-                    bridge.Add
-                } else {
-                    bridge.Remove
-                }
+                return if isAdd { bridge.Add } else { bridge.Remove }
             }
         }
         throw InvalidOperationException("Inherited event bridge was not planned.")
@@ -1187,36 +1160,20 @@ internal class InterfaceImplEmitter {
         isAdd bool
     ) {
         let accessors = this.cache.EventAccessorHandles[ev]
-        let accessor FunctionSymbol? = if isAdd {
-            ev.AddMethodSymbol
-        } else {
-            ev.RemoveMethodSymbol
-        }
+        let accessor FunctionSymbol? = if isAdd { ev.AddMethodSymbol } else { ev.RemoveMethodSymbol }
         let target = if declaringType.Definition != nil &&
             !object.ReferenceEquals(declaringType.Definition, declaringType) &&
             accessor != nil {
             this.outer.userTokens.ResolveUserInstanceMethodToken(declaringType, accessor)
         } else {
-            (
-                if isAdd {
-                    accessors.Add
-                } else {
-                    accessors.Remove
-                }
-            )
+            (if isAdd { accessors.Add } else { accessors.Remove })
         }
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let il = InstructionEncoder(BlobBuilder())
             il.LoadArgument(0)
             il.LoadArgument(1)
-            il.OpCode(
-                if ev.IsVirtual || ev.IsOverride {
-                    ILOpCode.Callvirt
-                } else {
-                    ILOpCode.Call
-                }
-            )
+            il.OpCode(if ev.IsVirtual || ev.IsOverride { ILOpCode.Callvirt } else { ILOpCode.Call })
             il.Token(target)
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
@@ -1252,19 +1209,7 @@ internal class InterfaceImplEmitter {
             .AddMethodDefinition(
                 MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                        (
-                            if isAdd {
-                                "add_"
-                            } else {
-                                "remove_"
-                            }
-                        ) +
-                            ev.Name
-                    ),
+                this.emitCtx.Metadata.GetOrAddString((if isAdd { "add_" } else { "remove_" }) + ev.Name),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
                 bodyOffset,
                 firstParameter
@@ -1333,11 +1278,7 @@ internal class InterfaceImplEmitter {
             }
             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             nextMethodRow++
-            let prefix = if isSetter {
-                "set_"
-            } else {
-                "get_"
-            }
+            let prefix = if isSetter { "set_" } else { "get_" }
             bridges.Add(
                 InheritedStaticBridge(
                     DeclaringType: declaringType,
@@ -1359,11 +1300,7 @@ internal class InterfaceImplEmitter {
             }
             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             nextMethodRow++
-            let prefix = if isAdd {
-                "add_"
-            } else {
-                "remove_"
-            }
+            let prefix = if isAdd { "add_" } else { "remove_" }
             bridges.Add(
                 InheritedStaticBridge(
                     DeclaringType: declaringType,
@@ -1718,14 +1655,7 @@ internal class InterfaceImplEmitter {
     private func EmitInheritedStaticPropertyBridge(bridge InheritedStaticBridge) {
         let prop = Invariant.Required(bridge.Property, "a static property bridge has a property")
         let isSetter = bridge.Flag
-        let parameterCount = prop.Parameters.Length +
-            (
-                if isSetter {
-                    1
-                } else {
-                    0
-                }
-            )
+        let parameterCount = prop.Parameters.Length + (if isSetter { 1 } else { 0 })
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let target = this
@@ -1755,16 +1685,8 @@ internal class InterfaceImplEmitter {
         let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
             this.outer.memberRefs.GetTypeReference,
-            if isSetter {
-                TypeSymbol.Void
-            } else {
-                prop.Type
-            },
-            if isSetter {
-                RefKind.None
-            } else {
-                prop.ReturnRefKind
-            },
+            if isSetter { TypeSymbol.Void } else { prop.Type },
+            if isSetter { RefKind.None } else { prop.ReturnRefKind },
             bridgeParameters.MoveToImmutable()
         )
         for var i = 0; i < bridgeRows.Rows.Length; i++ {
@@ -1796,16 +1718,8 @@ internal class InterfaceImplEmitter {
         let ev = Invariant.Required(bridge.Event, "a static event bridge has an event")
         let isAdd = bridge.Flag
         let accessors = this.cache.EventAccessorHandles[ev]
-        let accessorHandle = if isAdd {
-            accessors.Add
-        } else {
-            accessors.Remove
-        }
-        let accessorSymbol FunctionSymbol? = if isAdd {
-            ev.AddMethodSymbol
-        } else {
-            ev.RemoveMethodSymbol
-        }
+        let accessorHandle = if isAdd { accessors.Add } else { accessors.Remove }
+        let accessorSymbol FunctionSymbol? = if isAdd { ev.AddMethodSymbol } else { ev.RemoveMethodSymbol }
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let target = if ReflectionMetadataEmitter.IsUserGenericTypeReference(bridge.DeclaringType) &&
@@ -1898,11 +1812,7 @@ internal class InterfaceImplEmitter {
     ) bool {
         if object.ReferenceEquals(implementingType, declaringType) {
             if this.cache.PropertyAccessorHandles.TryGetValue(property, out var implAccessors) {
-                let handle = if isSetter {
-                    implAccessors.Setter
-                } else {
-                    implAccessors.Getter
-                }
+                let handle = if isSetter { implAccessors.Setter } else { implAccessors.Getter }
                 if handle != nil {
                     body = handle
                     return true
@@ -1932,11 +1842,7 @@ internal class InterfaceImplEmitter {
     ) bool {
         if object.ReferenceEquals(implementingType, declaringType) {
             if this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
-                body = if isAdd {
-                    implAccessors.Add
-                } else {
-                    implAccessors.Remove
-                }
+                body = if isAdd { implAccessors.Add } else { implAccessors.Remove }
                 return true
             }
             body = default(EntityHandle)
@@ -3459,11 +3365,7 @@ internal class InterfaceImplEmitter {
                     if !this.cache.PropertyAccessorHandles.TryGetValue(defProp, out var accessors) {
                         continue
                     }
-                    let accessor = if entry.IsSetter {
-                        accessors.Setter
-                    } else {
-                        accessors.Getter
-                    }
+                    let accessor = if entry.IsSetter { accessors.Setter } else { accessors.Getter }
                     if accessor == nil {
                         continue
                     }
@@ -3505,11 +3407,7 @@ internal class InterfaceImplEmitter {
             }
         }
         if userInterface != nil && userPropertySlot != nil {
-            let accessorSlot = if isSetter {
-                userPropertySlot.SetterSymbol
-            } else {
-                userPropertySlot.GetterSymbol
-            }
+            let accessorSlot = if isSetter { userPropertySlot.SetterSymbol } else { userPropertySlot.GetterSymbol }
             if accessorSlot == nil {
                 return default(EntityHandle)
             }
@@ -3561,13 +3459,7 @@ internal class InterfaceImplEmitter {
             for var i = 0; i <= callableParams.Length; i++ {
                 il.LoadArgument(i)
             }
-            il.OpCode(
-                if defMethod.IsOpen || defMethod.IsOverride {
-                    ILOpCode.Callvirt
-                } else {
-                    ILOpCode.Call
-                }
-            )
+            il.OpCode(if defMethod.IsOpen || defMethod.IsOverride { ILOpCode.Callvirt } else { ILOpCode.Call })
             il.Token(target)
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
@@ -3688,14 +3580,7 @@ internal class InterfaceImplEmitter {
         let prop = Invariant.Required(bridge.TargetProperty, "a source property bridge has a property")
         let defProp = prop.OriginalDefinition ?? prop
         let isSetter = bridge.IsSetter
-        let parameterCount = prop.Parameters.Length +
-            (
-                if isSetter {
-                    1
-                } else {
-                    0
-                }
-            )
+        let parameterCount = prop.Parameters.Length + (if isSetter { 1 } else { 0 })
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let target = this
@@ -3706,13 +3591,7 @@ internal class InterfaceImplEmitter {
             for var i = 0; i <= parameterCount; i++ {
                 il.LoadArgument(i)
             }
-            il.OpCode(
-                if defProp.IsVirtual || defProp.IsOverride {
-                    ILOpCode.Callvirt
-                } else {
-                    ILOpCode.Call
-                }
-            )
+            il.OpCode(if defProp.IsVirtual || defProp.IsOverride { ILOpCode.Callvirt } else { ILOpCode.Call })
             il.Token(target)
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
@@ -3730,19 +3609,11 @@ internal class InterfaceImplEmitter {
         if isSetter {
             bridgeParameters.Add(ParameterSymbol("value", prop.Type))
         }
-        let returnRefKind = if isSetter {
-            RefKind.None
-        } else {
-            prop.ReturnRefKind
-        }
+        let returnRefKind = if isSetter { RefKind.None } else { prop.ReturnRefKind }
         let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
             this.outer.memberRefs.GetTypeReference,
-            if isSetter {
-                TypeSymbol.Void
-            } else {
-                prop.Type
-            },
+            if isSetter { TypeSymbol.Void } else { prop.Type },
             returnRefKind,
             bridgeParameters.MoveToImmutable()
         )
@@ -3846,13 +3717,7 @@ internal class InterfaceImplEmitter {
             for var i = 0; i <= bridgeParams.Length; i++ {
                 il.LoadArgument(i)
             }
-            il.OpCode(
-                if importedTarget.IsVirtual {
-                    ILOpCode.Callvirt
-                } else {
-                    ILOpCode.Call
-                }
-            )
+            il.OpCode(if importedTarget.IsVirtual { ILOpCode.Callvirt } else { ILOpCode.Call })
             il.Token(target)
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
@@ -3886,11 +3751,7 @@ internal class InterfaceImplEmitter {
                             bridgeParams[i],
                             this.outer.signatures.EncodeTypeSymbol,
                             this.outer.wellKnown,
-                            if i < slotParams.Length {
-                                slotParams[i]
-                            } else {
-                                rawParams[i]
-                            }
+                            if i < slotParams.Length { slotParams[i] } else { rawParams[i] }
                         )
                     }
                 }

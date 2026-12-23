@@ -202,11 +202,7 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
                 result.Add(diagnostic)
             }
-            return if result.Count == input.Length {
-                input
-            } else {
-                result.ToImmutable()
-            }
+            return if result.Count == input.Length { input } else { result.ToImmutable() }
         }
     }
 

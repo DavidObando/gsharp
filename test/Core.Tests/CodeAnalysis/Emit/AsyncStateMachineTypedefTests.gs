@@ -163,11 +163,7 @@ func numbers() IAsyncEnumerable[int32] {
             let interfaces = smType!!
                 .GetInterfaces()
                 .Select(
-                    (i Type) -> if i.IsGenericType {
-                        i.GetGenericTypeDefinition().FullName!!
-                    } else {
-                        i.FullName!!
-                    }
+                    (i Type) -> if i.IsGenericType { i.GetGenericTypeDefinition().FullName!! } else { i.FullName!! }
                 )
                 .ToHashSet()
             // Async iterators implement IAsyncEnumerable<T> and IAsyncEnumerator<T>
