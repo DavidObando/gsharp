@@ -20,20 +20,17 @@ import Xunit
 open class Issue6716SuppressMessageTests {
     @Fact
     func Local_OnFunction_SuppressesOnlyInsideIt() {
-        let hits = Run(
-            Header + `@SuppressMessage("Any", "PROBE001:Title")
+        let hits = Run(Header + `@SuppressMessage("Any", "PROBE001:Title")
 func Suppressed() int32 {
     return Ping()
 }
-` + Other
-        )
+` + Other)
         Assert.Equal("Other", hits)
     }
 
     @Fact
     func Local_OnClass_SuppressesItsMembers() {
-        let hits = Run(
-            Header + `@SuppressMessage("Any", "PROBE001")
+        let hits = Run(Header + `@SuppressMessage("Any", "PROBE001")
 class Widget {
     func Go() int32 {
         return Ping()
@@ -43,45 +40,38 @@ class Widget {
         get -> Ping()
     }
 }
-` + Other
-        )
+` + Other)
         Assert.Equal("Other", hits)
     }
 
     @Fact
     func Local_OtherId_DoesNotSuppress() {
-        let hits = Run(
-            Header + `@SuppressMessage("Any", "PROBE002")
+        let hits = Run(Header + `@SuppressMessage("Any", "PROBE002")
 func Suppressed() int32 {
     return Ping()
 }
-` + Other
-        )
+` + Other)
         Assert.Equal("Suppressed,Other", hits)
     }
 
     @Fact
     func Global_MemberTarget_SuppressesOnlyThatMember() {
-        let hits = Run(
-            Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "member", Target = "~M:App.Suppressed")
+        let hits = Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "member", Target = "~M:App.Suppressed")
 
-` + PingDeclaration + Suppressed + Other
-        )
+` + PingDeclaration + Suppressed + Other)
         Assert.Equal("Other", hits)
     }
 
     @Fact
     func Global_TypeTarget_SuppressesItsMembers() {
-        let hits = Run(
-            Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "type", Target = "T:App.Widget")
+        let hits = Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "type", Target = "T:App.Widget")
 
 ` + PingDeclaration + `class Widget {
     func Go() int32 {
         return Ping()
     }
 }
-` + Other
-        )
+` + Other)
         Assert.Equal("Other", hits)
     }
 
@@ -90,21 +80,16 @@ func Suppressed() int32 {
         Assert.Equal("", Run(Prelude + `@module:SuppressMessage("Any", "PROBE001")
 
 ` + PingDeclaration + Suppressed + Other))
-        Assert.Equal(
-            "",
-            Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "module")
+        Assert.Equal("", Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "module")
 
-` + PingDeclaration + Suppressed + Other)
-        )
+` + PingDeclaration + Suppressed + Other))
     }
 
     @Fact
     func Global_NamespaceAndDescendants_SuppressesThePackage() {
-        let hits = Run(
-            Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "namespaceanddescendants", Target = "~N:App")
+        let hits = Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "namespaceanddescendants", Target = "~N:App")
 
-` + PingDeclaration + Suppressed + Other
-        )
+` + PingDeclaration + Suppressed + Other)
         Assert.Equal("", hits)
     }
 
@@ -136,9 +121,12 @@ func Suppressed() int32 {
         let user = SyntaxTree.Parse(SourceText.From("package App\n\n" + Other, "app.gs"))
         let compilation = Compilation(generated, user)
         Assert.Empty(compilation.BoundProgram.Diagnostics.Where((d Diagnostic) -> d.IsError))
-        let produced = GSharpAnalyzerDriver.Run(compilation, ImmutableArray.Create[GSharpDiagnosticAnalyzer](
-            CallProbeAnalyzer(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics)
-        ))
+        let produced = GSharpAnalyzerDriver.Run(
+            compilation,
+            ImmutableArray.Create[GSharpDiagnosticAnalyzer](
+                CallProbeAnalyzer(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics)
+            )
+        )
         let hit = Assert.Single(produced.Where((d Diagnostic) -> d.Id == "PROBE001"))
         Assert.Equal("app.gs", hit.Location.Text!!.FileName)
     }
@@ -207,20 +195,26 @@ import System.Diagnostics.CodeAnalysis
             let tree = SyntaxTree.Parse(SourceText.From(source, "app.gs"))
             let compilation = Compilation(tree)
             Assert.Empty(compilation.BoundProgram.Diagnostics.Where((d Diagnostic) -> d.IsError))
-            let produced = GSharpAnalyzerDriver.Run(compilation, ImmutableArray.Create[GSharpDiagnosticAnalyzer](
-                CallProbeAnalyzer()
-            ))
+            let produced = GSharpAnalyzerDriver.Run(
+                compilation,
+                ImmutableArray.Create[GSharpDiagnosticAnalyzer](CallProbeAnalyzer())
+            )
             let lines = source.Split('\n')
             let names = ImmutableArray.CreateBuilder[string]()
-            for d in produced.Where((d Diagnostic) -> d.Id == "PROBE001").OrderBy((d Diagnostic) -> d.Location.Span.Start) {
+            for d in produced
+                .Where((d Diagnostic) -> d.Id == "PROBE001")
+                .OrderBy((d Diagnostic) -> d.Location.Span.Start) {
                 for var i = d.Location.StartLine; i >= 0; i-- {
                     let line = lines[i].TrimStart()
-                    if line.StartsWith("func ", StringComparison.Ordinal) || line.StartsWith("prop ", StringComparison.Ordinal) {
-                        names.Add(if line.StartsWith("func ", StringComparison.Ordinal) {
-                            line.Substring(5, line.IndexOf('(') - 5)
-                        } else {
-                            line.Split(' ')[1]
-                        })
+                    if line.StartsWith("func ", StringComparison.Ordinal) ||
+                        line.StartsWith("prop ", StringComparison.Ordinal) {
+                        names.Add(
+                            if line.StartsWith("func ", StringComparison.Ordinal) {
+                                line.Substring(5, line.IndexOf('(') - 5)
+                            } else {
+                                line.Split(' ')[1]
+                            }
+                        )
                         break
                     }
                 }

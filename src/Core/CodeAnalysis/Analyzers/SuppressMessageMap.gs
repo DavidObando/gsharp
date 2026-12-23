@@ -49,9 +49,18 @@ class SuppressMessageMap {
         }
         let id = diagnostic.Id
         for attr in global {
-            if KnownAttributes.TryDecodeSuppression(attr, AttributeName, id, out var suppressionScope, out var target) &&
+            if KnownAttributes.TryDecodeSuppression(
+                attr,
+                AttributeName,
+                id,
+                out var suppressionScope,
+                out var target
+            ) &&
                 string.IsNullOrEmpty(target) &&
-                (string.IsNullOrEmpty(suppressionScope) || string.Equals(suppressionScope, "module", StringComparison.OrdinalIgnoreCase)) {
+                (
+                    string.IsNullOrEmpty(suppressionScope) ||
+                        string.Equals(suppressionScope, "module", StringComparison.OrdinalIgnoreCase)
+                ) {
                 return true
             }
         }
@@ -86,7 +95,13 @@ class SuppressMessageMap {
     private func HasGlobal(symbol Symbol, id string) bool {
         var documentationId string? = nil
         for attr in global {
-            if !KnownAttributes.TryDecodeSuppression(attr, AttributeName, id, out var suppressionScope, out var target) ||
+            if !KnownAttributes.TryDecodeSuppression(
+                attr,
+                AttributeName,
+                id,
+                out var suppressionScope,
+                out var target
+            ) ||
                 string.IsNullOrEmpty(target) {
                 continue
             }
@@ -147,7 +162,10 @@ class SuppressMessageMap {
                 return Empty
             }
             let globalScope = compilation.GetGlobalScope(cancellationToken)
-            return SuppressMessageMap(compilation, globalScope.AssemblyAttributes.AddRange(globalScope.ModuleAttributes))
+            return SuppressMessageMap(
+                compilation,
+                globalScope.AssemblyAttributes.AddRange(globalScope.ModuleAttributes)
+            )
         }
     }
 }
