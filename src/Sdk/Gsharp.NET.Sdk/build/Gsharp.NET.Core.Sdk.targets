@@ -410,6 +410,10 @@
       <_GsharpCoreCompileInputsToHash Include="EnableTrimAnalyzer=$(EnableTrimAnalyzer)" />
       <_GsharpCoreCompileInputsToHash Include="EnableAotAnalyzer=$(EnableAotAnalyzer)" />
       <_GsharpCoreCompileInputsToHash Include="EnableSingleFileAnalyzer=$(EnableSingleFileAnalyzer)" />
+      <!-- #6714: removing an analyzer drops a CoreCompile input but leaves the outputs newer
+           than the remaining inputs, so the analyzer set itself is hashed. -->
+      <_GsharpCoreCompileInputsToHash Include="GsharpEnableXunitAnalyzers=$(GsharpEnableXunitAnalyzers)" />
+      <_GsharpCoreCompileInputsToHash Include="@(GsharpCodeAnalyzer->'GsharpCodeAnalyzer=%(FullPath)')" />
       <_GsharpCoreCompileInputsToHash Include="$(SourceLink)" />
       <_GsharpCoreCompileInputsToHash Include="$(EmbedAllSources)" />
       <_GsharpCoreCompileInputsToHash Include="$(ProduceReferenceAssembly)" />
