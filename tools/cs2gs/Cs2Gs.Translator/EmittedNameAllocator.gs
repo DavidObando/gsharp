@@ -895,8 +895,8 @@ internal class EmittedNameAllocator {
                     .CSharp
                     .Syntax
                     .ExpressionStatementSyntax{
-                    Expression: Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment
-                }
+                        Expression: Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment
+                    }
             ) ||
                 !assignment.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsToken) ||
                 model.GetSymbolInfo(assignment.Left).Symbol is not ISymbol target ||

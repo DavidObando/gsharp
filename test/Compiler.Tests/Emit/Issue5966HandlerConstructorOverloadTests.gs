@@ -101,7 +101,7 @@ AddressEffects.WritePair(ref values[AddressEffects.NextIndex()], ref values[Addr
 AddressEffects.Dump()`, `var values = AddressEffects.Values;
 AddressEffects.WritePair(ref values[AddressEffects.NextIndex()], ref values[AddressEffects.NextIndex()], $"p{Effects.Hole("x")}");
 AddressEffects.Dump()`, "I0;I1;CPair;Lp;Hx;Fx;WPairFalse/True;AFalse/True/True/True;N2;R0;BTrue/True;|0/1/2/0/0", ReferenceLibrary +
-                AddressLibrary)
+            AddressLibrary)
     }
 
     @Fact
@@ -156,9 +156,9 @@ AddressEffects.Dump()`, "var values = AddressEffects.Values;\ntry {\n" + method 
 } catch (System.Exception ex) { Effects.Trace += ex.GetType().Name + ";"; }
 BoundaryEffects.DumpTags();
 AddressEffects.Dump()`, exception +
-                ";Tags0;ATrue/True/True/True;N0;R0;BTrue/True;|0/0/0/0/0", ReferenceLibrary +
-                AddressLibrary +
-                BoundaryLibrary)
+            ";Tags0;ATrue/True/True/True;N0;R0;BTrue/True;|0/0/0/0/0", ReferenceLibrary +
+            AddressLibrary +
+            BoundaryLibrary)
     }
 
     @Theory
@@ -216,8 +216,8 @@ long converted = value;
 var handler = new WideInHandler(1, 1, in converted, out bool gate);
 if (gate) { handler.AppendLiteral("p"); handler.AppendFormatted(Effects.Hole("x")); }
 BoundaryEffects.WriteInWideSource(in value, handler)`, "N;IW7;Lp;Hx;Fx;WValue7;|0/1/2/0/0", ReferenceLibrary +
-                AddressLibrary +
-                BoundaryLibrary)
+            AddressLibrary +
+            BoundaryLibrary)
     }
 
     @Theory

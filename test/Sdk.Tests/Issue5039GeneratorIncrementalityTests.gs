@@ -160,13 +160,13 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
         });
     }
 }`.Replace(
-                "__WRITER__",
-                if stderr {
-                    "System.Console.Error"
-                } else {
-                    "System.Console"
-                }
-            ), "RawDiagnosticGenerator", executable: false)
+            "__WRITER__",
+            if stderr {
+                "System.Console.Error"
+            } else {
+                "System.Console"
+            }
+        ), "RawDiagnosticGenerator", executable: false)
         let projectFile = Path.Combine(directory, "Generators.proj")
         let project = XDocument.Load(projectFile)
         project.Root?.Element("PropertyGroup")?.SetElementValue("GeneratorAssembly", generator)

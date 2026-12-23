@@ -502,9 +502,9 @@ Console.WriteLine(ConversionTargets.Params(
 Console.WriteLine(ConversionTargets.GenericParamsRank(Celsius{ Degrees: 8.0 }))`, []string{"generic", "generic"}}
             yield []object{"an-implicit-operator-beats-an-explicit-reference-cross-cast", `Console.WriteLine(ConversionTargets.InterfaceValue(CrossCastSource()))
 Console.WriteLine(ConversionTargets.ParamsDisposable(CrossCastSource()))`, []string{
-                    "DisposableValue",
-                    "DisposableValue"
-                }}
+                "DisposableValue",
+                "DisposableValue"
+            }}
             yield []object{
                 "a-user-conversion-survives-the-erased-mismatch-check",
                 "Console.WriteLine(ConversionTargets.GenericTarget(\n    GenericSource{ Text: \"generic-target\" }))",

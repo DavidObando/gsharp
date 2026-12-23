@@ -1103,9 +1103,11 @@ partial class CSharpToGSharpTranslator {
                         .ArgumentList
                         .Arguments[0]
                         .Expression is SimpleLambdaExpressionSyntax{
-                        Parameter: {Identifier: {Text: {} sectionParameterName}},
-                        ExpressionBody: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Labels"}}} labelsAccess
-                    }
+                            Parameter: {Identifier: {Text: {} sectionParameterName}},
+                            ExpressionBody: MemberAccessExpressionSyntax{
+                                Name: {Identifier: {Text: "Labels"}}
+                            } labelsAccess
+                        }
                 ) ||
                 !(labelsAccess.Expression is IdentifierNameSyntax{Identifier: {Text: {} labelsReceiverName}}) ||
                 labelsReceiverName != sectionParameterName ||

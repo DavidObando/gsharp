@@ -238,8 +238,8 @@ func Run() {
                 .CodeAnalysis
                 .Compilation
                 .Compilation(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))){
-                IsLibrary = true
-            }
+                    IsLibrary = true
+                }
             return EmittedOracle.CompileDiagnostics(compilation)
         }
 
@@ -258,8 +258,8 @@ func Run() {
                 .CodeAnalysis
                 .Compilation
                 .Compilation(references, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))){
-                IsLibrary = true
-            }
+                    IsLibrary = true
+                }
             if mode is {} pinned {
                 compilation.Nullability = pinned
             }

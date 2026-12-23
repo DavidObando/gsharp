@@ -1360,13 +1360,13 @@ partial class CSharpToGSharpTranslator {
                     .PatternBindings[binder] = if TranslationContext
                     .GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
                     .IsReferenceType &&
-                    !gscNarrowsAssignedLocal &&
-                    !nullableReceiverCapture &&
-                    !NullabilityImportAdapter.IsLocalDeclaredNullable(binder) {
-                    cast[GExpression](NonNullAssertionExpression(local))
-                } else {
-                    cast[GExpression](local)
-                }
+                        !gscNarrowsAssignedLocal &&
+                        !nullableReceiverCapture &&
+                        !NullabilityImportAdapter.IsLocalDeclaredNullable(binder) {
+                        cast[GExpression](NonNullAssertionExpression(local))
+                    } else {
+                        cast[GExpression](local)
+                    }
             }
             if assignments.Count == 0 {
                 return test
@@ -2125,8 +2125,8 @@ partial class CSharpToGSharpTranslator {
                             this
                                 .state
                                 .PatternBindings[boundSymbol] = NonNullAssertionExpression(
-                                this.InvokeNullConditionalChain("AsNullConditionalHop", receiver)
-                            )
+                                    this.InvokeNullConditionalChain("AsNullConditionalHop", receiver)
+                                )
                         } else if this.IsPlainAccessAnalyzerType(declaration.Type, out var sharedGsNodeName) {
                             // A shared-node analyzer type (e.g.
                             // MemberAccessExpressionSyntax -> AccessorExpressionSyntax)
@@ -2145,10 +2145,10 @@ partial class CSharpToGSharpTranslator {
                             this
                                 .state
                                 .PatternBindings[boundSymbol] = ConversionExpression(
-                                this.MapTypeSyntax(declaration.Type),
-                                receiver,
-                                isCheckedReferenceCast: true
-                            )
+                                    this.MapTypeSyntax(declaration.Type),
+                                    receiver,
+                                    isCheckedReferenceCast: true
+                                )
                         } else {
                             this.state.PatternBindings[boundSymbol] = this.BuildPatternNarrowingReplacement(
                                 receiver,
@@ -2253,19 +2253,19 @@ partial class CSharpToGSharpTranslator {
                             this
                                 .state
                                 .PatternBindings[varBound] = ConversionExpression(
-                                this.typeMapper.Map(
-                                    NullabilityImportAdapter.WithDeclaredNonNull(
-                                        TranslationContext.GetRawCSharpLocalType(
-                                            capturedLocal,
-                                            RawRoslynTypeReason.SyntaxDispatch
-                                        )
+                                    this.typeMapper.Map(
+                                        NullabilityImportAdapter.WithDeclaredNonNull(
+                                            TranslationContext.GetRawCSharpLocalType(
+                                                capturedLocal,
+                                                RawRoslynTypeReason.SyntaxDispatch
+                                            )
+                                        ),
+                                        this.context,
+                                        varSingle.GetLocation()
                                     ),
-                                    this.context,
-                                    varSingle.GetLocation()
-                                ),
-                                receiver,
-                                isCheckedReferenceCast: true
-                            )
+                                    receiver,
+                                    isCheckedReferenceCast: true
+                                )
                         }
                         if varBound is ILocalSymbol varLocal {
                             this.InvalidateLocalPromotedValue(varLocal)
@@ -2997,8 +2997,8 @@ partial class CSharpToGSharpTranslator {
                     this
                         .state
                         .PatternBindings[recBound] = NonNullAssertionExpression(
-                        this.InvokeNullConditionalChain("AsNullConditionalHop", receiver)
-                    )
+                            this.InvokeNullConditionalChain("AsNullConditionalHop", receiver)
+                        )
                 } else if this.IsPlainAccessAnalyzerType(recursive.Type, out var sharedGsNodeName) {
                     this.state.PatternBindings[recBound] = NarrowToType(receiver, sharedGsNodeName)
                 } else if this.IsVariableReferenceAnalyzerType(recursive.Type, out _) {

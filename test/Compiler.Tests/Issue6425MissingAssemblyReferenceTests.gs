@@ -1670,11 +1670,11 @@ namespace DirectRef {
         let psi = System
             .Diagnostics
             .ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = directory
-        }
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = directory
+            }
         using let proc = System.Diagnostics.Process.Start(psi)!!
         let stdoutTask = proc.StandardOutput.ReadToEndAsync()
         let stderrTask = proc.StandardError.ReadToEndAsync()
@@ -1688,10 +1688,10 @@ namespace DirectRef {
         let psi = System
             .Diagnostics
             .ProcessStartInfo("dotnet", "--list-sdks"){
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        }
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
         using let proc = System.Diagnostics.Process.Start(psi)!!
         let output = proc.StandardOutput.ReadToEnd()
         Assert.True(proc.WaitForExit(15000))

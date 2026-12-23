@@ -704,8 +704,8 @@ var ds = List[D]{D()}
 var d = D()
 var rv = 10
 Console.WriteLine("${int32(h.Value)} ${S.Read(&a)} ${S.ReadG[int32](&a)} ${int32(xs.ReadExt[E](&next))} ${S.RTPair(&pairRt)} ${S.RT8(&rt8)} ${S.RT9(&rt9)} ${ds.ReadExt(&d) == ds[0]} ${S.PickRefKind(ref rv, 1)} ${S.MG[int16](5)} ${S.PickNil(nil)}")`, []string{
-                fixture.AssemblyPath
-            })
+            fixture.AssemblyPath
+        })
         Assert.Empty(result.Diagnostics)
         Assert.Equal("2 7 7 2 4 8 9 True ref:11 long:5 val:null", result.Output.Trim())
 

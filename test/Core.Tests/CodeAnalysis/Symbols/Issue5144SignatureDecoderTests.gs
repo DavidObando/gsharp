@@ -130,9 +130,9 @@ open class Issue5144SignatureDecoderTests {
             []Microsoft
                 .CodeAnalysis
                 .MetadataReference{
-                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(baseLib.AssemblyPath),
-                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(goneLib.AssemblyPath)
-            },
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(baseLib.AssemblyPath),
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(goneLib.AssemblyPath)
+                },
             assemblyName: "Derived5144M"
         )
         // GoneLib5144M is not in the set; BaseLib5144M is.
