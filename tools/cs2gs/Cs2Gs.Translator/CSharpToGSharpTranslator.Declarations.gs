@@ -2815,9 +2815,7 @@ partial class CSharpToGSharpTranslator {
                                 return true
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
@@ -2868,9 +2866,7 @@ partial class CSharpToGSharpTranslator {
                         case SymbolKind.Method, SymbolKind.Property, SymbolKind.Event {
                             return true
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
