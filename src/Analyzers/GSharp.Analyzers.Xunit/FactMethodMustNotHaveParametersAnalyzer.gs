@@ -33,6 +33,10 @@ class FactMethodMustNotHaveParametersAnalyzer : GSharpDiagnosticAnalyzer {
     override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
 
     override func Initialize(context AnalysisContext) {
+        // Upstream's XunitDiagnosticAnalyzer also analyzes and reports in generated code.
+        context.ConfigureGeneratedCodeAnalysis(
+            GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics
+        )
         context.RegisterSymbolAction(
             (symbolContext SymbolAnalysisContext) -> {
                 if symbolContext.Symbol is FunctionSymbol function &&

@@ -133,6 +133,17 @@ class TestClass {
         Assert.Empty(Run(compilation, DiagnosticSeverityOptions.Default))
     }
 
+    /// Upstream's `XunitDiagnosticAnalyzer` analyzes and reports in generated code too.
+    @Fact
+    func GeneratedTree_IsAnalyzedAndReported() {
+        using let fixture = CSharpFixture(V2Contract, assemblyName: "xunit.core")
+        using let resolver = ReferenceResolver.WithRuntimeReferences([]string{fixture.AssemblyPath})
+        let tree = SyntaxTree.Parse(SourceText.From(Source, "tests.g.gs"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        let report = Assert.Single(Run(compilation, DiagnosticSeverityOptions.Default))
+        Assert.Equal("xUnit1001", report.Id)
+    }
+
     /// Records the rule's work for the ADR-0239 measurement: one symbol callback per declared
     /// function and no syntax, body or operation callbacks.
     @Fact
