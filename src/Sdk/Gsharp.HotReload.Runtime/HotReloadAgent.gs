@@ -342,17 +342,18 @@ shared class HotReloadAgent {
                 return
             }
             try {
-                let agent = Agents.GetOrAdd(
-                    manifestPath,
-                    (_ string) -> Lazy[ProjectAgent](
-                        () -> {
-                            let newAgent = ProjectAgent(assembly, manifest, processGuard)
-                            newAgent.Start()
-                            return newAgent
-                        },
-                        LazyThreadSafetyMode.ExecutionAndPublication
+                let agent = Agents
+                    .GetOrAdd(
+                        manifestPath,
+                        (_ string) -> Lazy[ProjectAgent](
+                            () -> {
+                                let newAgent = ProjectAgent(assembly, manifest, processGuard)
+                                newAgent.Start()
+                                return newAgent
+                            },
+                            LazyThreadSafetyMode.ExecutionAndPublication
+                        )
                     )
-                )
                     .Value
                 if !object.ReferenceEquals(agent.ProcessGuard, processGuard) {
                     processGuard.Dispose()

@@ -1216,14 +1216,15 @@ internal class UserTokenResolver {
         } else {
             Array.Empty[ParameterInfo]()
         }
-        BlobEncoder(sigBlob).MethodSignature(
-            isInstanceMethod: openMethod.IsInstanceMethod,
-            genericParameterCount: if openMethod.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                openMethod.TypeParameters.Length
-            }
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(
+                isInstanceMethod: openMethod.IsInstanceMethod,
+                genericParameterCount: if openMethod.TypeParameters.IsDefaultOrEmpty {
+                    0
+                } else {
+                    openMethod.TypeParameters.Length
+                }
+            )
             .Parameters(
                 paramCount,
                 (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),

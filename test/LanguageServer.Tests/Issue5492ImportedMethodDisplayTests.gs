@@ -89,13 +89,11 @@ class Box[T any] { }
 INHERITED
 func Use(d RECEIVER, s sequence[ELEMENT], value ELEMENT) {
     EXPRESSION
-}`.Replace(
-                "INHERITED",
-                if inherited { "class Items : Dictionary[string, Item] { }" } else { "" }
-            ).Replace(
-                "RECEIVER",
-                if inherited { "Items" } else { "Dictionary[string, ELEMENT]" }
-            ).Replace("ELEMENT", element).Replace("EXPRESSION", expression)
+}`
+            .Replace("INHERITED", if inherited { "class Items : Dictionary[string, Item] { }" } else { "" })
+            .Replace("RECEIVER", if inherited { "Items" } else { "Dictionary[string, ELEMENT]" })
+            .Replace("ELEMENT", element)
+            .Replace("EXPRESSION", expression)
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = ServerCompilation.Create(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)

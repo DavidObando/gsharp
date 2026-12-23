@@ -387,11 +387,12 @@ internal shared class PartialTypeMerger {
             SharedModifier = parts
                 .Select((p StructDeclarationSyntax) -> p.SharedModifier)
                 .FirstOrDefault((t SyntaxToken?) -> t != nil),
-            SharedInitializers = parts.SelectMany(
-                func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
-                    return p.SharedInitializers
-                }
-            )
+            SharedInitializers = parts
+                .SelectMany(
+                    func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
+                        return p.SharedInitializers
+                    }
+                )
                 .ToImmutableArray(),
             UnsafeModifier = parts
                 .Select((p StructDeclarationSyntax) -> p.UnsafeModifier)

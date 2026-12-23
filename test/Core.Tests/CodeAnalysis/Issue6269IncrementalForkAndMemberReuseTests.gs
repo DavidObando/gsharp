@@ -1878,25 +1878,26 @@ class Helper {
         for var round = 0; round < 15; round++ {
             using let gate = System.Threading.ManualResetEventSlim(false)
             let targets = Enumerable.Repeat(baseComp, 1).Concat(forks).ToArray()
-            let tasks = targets.Select(
-                (comp Compilation) -> Task.Run(
-                    () -> {
-                        gate.Wait()
-                        using let pe = MemoryStream()
-                        using let refPe = MemoryStream()
-                        let res = comp.Emit(pe, pdbStream: nil, refStream: refPe)
-                        Assert.True(
-                            res.Success,
-                            string.Join("\n", res.Diagnostics.Select((d Diagnostic) -> d.ToString()))
-                        )
-                        let arities = ReadTypeDefGenericArities(pe.ToArray())
-                        Assert.Equal(1, arities["Outer`1"])
-                        Assert.Equal(2, arities["Middle`1"])
-                        Assert.Equal(2, arities["IInner`1"])
-                        Assert.Equal(1, arities["Tag"])
-                    }
+            let tasks = targets
+                .Select(
+                    (comp Compilation) -> Task.Run(
+                        () -> {
+                            gate.Wait()
+                            using let pe = MemoryStream()
+                            using let refPe = MemoryStream()
+                            let res = comp.Emit(pe, pdbStream: nil, refStream: refPe)
+                            Assert.True(
+                                res.Success,
+                                string.Join("\n", res.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+                            )
+                            let arities = ReadTypeDefGenericArities(pe.ToArray())
+                            Assert.Equal(1, arities["Outer`1"])
+                            Assert.Equal(2, arities["Middle`1"])
+                            Assert.Equal(2, arities["IInner`1"])
+                            Assert.Equal(1, arities["Tag"])
+                        }
+                    )
                 )
-            )
                 .ToArray()
             gate.Set()
             Task.WaitAll(tasks)

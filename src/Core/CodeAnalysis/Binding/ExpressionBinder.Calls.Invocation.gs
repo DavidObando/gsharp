@@ -5557,33 +5557,35 @@ internal partial class ExpressionBinder {
         // fits `key: string`, concluded the receiver's own `Add` could not take
         // the call, removed the widening member, and reported GS0159 for a
         // valid call.
-        let candidates = MemberLookup.ExcludeUnreachableNonGenericInterfaceCandidates(
-            MemberLookup.ExcludeErasureOnlyEnumCandidates(
-                MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
-                    clrType,
-                    methodName,
-                    includeInternal: receiverGrantsInternals,
-                    includeExplicitInterfaceMembers: isSynthesizedCollectionAdd || anyArgumentIsErased,
-                    canAccessInternals: CanAccessInternalsOf
-                ),
-                instSymbolicArgs,
+        let candidates = MemberLookup
+            .ExcludeUnreachableNonGenericInterfaceCandidates(
+                MemberLookup
+                    .ExcludeErasureOnlyEnumCandidates(
+                        MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
+                            clrType,
+                            methodName,
+                            includeInternal: receiverGrantsInternals,
+                            includeExplicitInterfaceMembers: isSynthesizedCollectionAdd || anyArgumentIsErased,
+                            canAccessInternals: CanAccessInternalsOf
+                        ),
+                        instSymbolicArgs,
+                        if argumentNames.IsDefault {
+                            default(IReadOnlyList[string]?)
+                        } else {
+                            cast[IReadOnlyList[string]](argumentNames)
+                        },
+                        effectiveReceiverType
+                    )
+                    .ToList(),
+                clrType,
+                effectiveReceiverType,
+                arguments.Select((argument BoundExpression) -> argument.Type).ToList(),
                 if argumentNames.IsDefault {
-                    default(IReadOnlyList[string]?)
+                    default(IReadOnlyList[string?]?)
                 } else {
-                    cast[IReadOnlyList[string]](argumentNames)
-                },
-                effectiveReceiverType
+                    cast[IReadOnlyList[string?]](argumentNames)
+                }
             )
-                .ToList(),
-            clrType,
-            effectiveReceiverType,
-            arguments.Select((argument BoundExpression) -> argument.Type).ToList(),
-            if argumentNames.IsDefault {
-                default(IReadOnlyList[string?]?)
-            } else {
-                cast[IReadOnlyList[string?]](argumentNames)
-            }
-        )
             .ToList()
         // Issue #6480: when a deferred or naturally-unified branchy argument
         // (`if`/`else`, `?:`, `switch`, `??`) is passed to a class receiver

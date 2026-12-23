@@ -3960,10 +3960,13 @@ internal partial class ExpressionBinder {
             type == TypeSymbol.NInt ||
             type == TypeSymbol.NUInt
 
-        private func StaticPointeeSize(pointee TypeSymbol) int32 {
-            // Issue #2838: an open type parameter has no compile-time size, so
-            // IsStructPointee must route it to the runtime `sizeof` opcode instead.
-            Debug.Assert(!(pointee is TypeParameterSymbol), "open type-parameter pointee reached StaticPointeeSize")
+        /// Issue #6766: gets the byte size of a pointee whose size is the same on every target, or `0` when the
+        /// size depends on the target. Only fixed-size primitives have a constant size. `nint`, `nuint`, pointers,
+        /// function pointers, enums, structs and type parameters return `0`, because their size can depend on the
+        /// target pointer size (4 bytes on 32-bit targets) and the compiler process size is not the target size.
+        /// @param pointee The pointee type.
+        /// @returns The constant byte size, or `0` when the stride must come from the CIL `sizeof` opcode.
+        private func FixedPointeeSize(pointee TypeSymbol) int32 {
             if pointee == TypeSymbol.Int8 || pointee == TypeSymbol.UInt8 || pointee == TypeSymbol.Bool {
                 return 1
             }
@@ -3976,46 +3979,21 @@ internal partial class ExpressionBinder {
             if pointee == TypeSymbol.Int64 || pointee == TypeSymbol.UInt64 || pointee == TypeSymbol.Float64 {
                 return 8
             }
-            // nint/nuint and pointer-to-pointer are pointer-sized; the supported
-            // execution targets are 64-bit.
-            return nint.Size
+            return 0
         }
 
-        /// ADR-0122 §4 / issue #1034. Returns whether [`pointee`](paramref) is a
-        /// pointee whose unmanaged size is not a known compile-time constant — so
-        /// pointer arithmetic must scale by the emitted CIL `sizeof` opcode
-        /// rather than a literal.
-        ///
-        /// Issue #2838: an open type parameter (`*T` under
-        /// `where T : unmanaged`) belongs in this bucket. A
-        /// `TypeParameterSymbol` carries no (cref:TypeSymbol.ClrType)
-        /// at all, so it matched neither the struct case nor the value-type case
-        /// and fell through to (cref:StaticPointeeSize), silently scaling by
-        /// `nint.Size` (8) for EVERY instantiation. That produced no
-        /// diagnostic and no exception, just wrong answers for any `T` whose
-        /// size is not 8. The size is only known per-instantiation at runtime, so
-        /// it must always come from `sizeof !!T`.
-        private func IsStructPointee(pointee TypeSymbol) bool -> pointee is TypeParameterSymbol ||
-            pointee is StructSymbol &&
-            pointee.IsClass == false ||
-            (
-                !(pointee is StructSymbol) &&
-                    !(pointee is PointerTypeSymbol) &&
-                    MemberLookupHandleQueries.IsImportedValueType(pointee) &&
-                    !TypeSymbol.IsLegalPointeeType(pointee)
-            )
-
-        /// ADR-0122 §3-§4 / issues #1014, #1032, #1034. Builds an `nint`-typed
-        /// expression for the size of a pointee. For a blittable struct pointee it
-        /// emits the runtime `sizeof(T)` (size unknown at G# compile time); for
-        /// a primitive/pointer pointee it is the static compile-time byte size.
-        /// [`isOne`](paramref) reports the static-size==1 fast path (no scaling).
+        /// ADR-0122 §3-§4 / issues #1014, #1032, #1034, #2838, #6766. Builds an `nint`-typed expression for the
+        /// element stride of a pointer. This is the one place that computes the stride for pointer offsets,
+        /// element access, increments, compound assignment and pointer difference. A fixed-size primitive uses a
+        /// literal. Every other pointee uses the CIL `sizeof` opcode, like Roslyn, so the runtime gives the size
+        /// for the target: `nint`/`nuint`/pointers are 4 bytes on 32-bit targets, and an open type parameter has a
+        /// size per instantiation. [`isOne`](paramref) reports the size-1 fast path (no scaling).
         private func PointeeSizeAsNint(pointee TypeSymbol, out isOne bool) BoundExpression {
-            if IsStructPointee(pointee) {
+            let size = FixedPointeeSize(pointee)
+            if size == 0 {
                 isOne = false
                 return BoundConversionExpression(nil, TypeSymbol.NInt, BoundSizeOfExpression(nil, pointee))
             }
-            let size = StaticPointeeSize(pointee)
             isOne = size == 1
             return BoundConversionExpression(nil, TypeSymbol.NInt, BoundLiteralExpression(nil, size, TypeSymbol.Int32))
         }

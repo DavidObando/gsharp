@@ -387,19 +387,20 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
-            return targetNames.Select(
-                (name string) -> {
-                    let target = assembly.GetTypes().Single((type Type) -> type.Name == name)
-                    let marker = target
-                        .GetCustomAttributesData()
-                        .Single(
-                            (attribute CustomAttributeData) -> attribute
-                                .AttributeType
-                                .FullName == "HelperLib4095.MarkerAttribute"
-                        )
-                    return Describe(cast[Type](marker.ConstructorArguments[0].Value!!))
-                }
-            )
+            return targetNames
+                .Select(
+                    (name string) -> {
+                        let target = assembly.GetTypes().Single((type Type) -> type.Name == name)
+                        let marker = target
+                            .GetCustomAttributesData()
+                            .Single(
+                                (attribute CustomAttributeData) -> attribute
+                                    .AttributeType
+                                    .FullName == "HelperLib4095.MarkerAttribute"
+                            )
+                        return Describe(cast[Type](marker.ConstructorArguments[0].Value!!))
+                    }
+                )
                 .ToArray()
         }
 
