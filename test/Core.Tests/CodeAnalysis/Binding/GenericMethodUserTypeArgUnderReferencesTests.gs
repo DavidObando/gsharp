@@ -228,7 +228,7 @@ class Derived : LiveConstraintBase {
 func main() {
     LiveConstraintHost.Accept[Derived]()
 }`
-        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0159")
+        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0152")
     }
 
     @Fact
@@ -244,7 +244,7 @@ class Derived : LiveConstraintBase {
 func main() {
     LiveConstraintHost.Accept[Derived]()
 }`
-        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0159")
+        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0152")
     }
 
     @Fact
@@ -259,7 +259,7 @@ open class Derived : LiveConstraintBase {
 func main() {
     LiveConstraintHost.Accept[Derived]()
 }`
-        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0159")
+        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0152")
     }
 
     @Fact
@@ -274,7 +274,7 @@ open class Derived : LiveConstraintBase {
 func main() {
     LiveConstraintReceiver().Accept[Derived]()
 }`
-        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0159")
+        Assert.Contains(BindLive(source), (diagnostic Diagnostic) -> diagnostic.Id == "GS0152")
     }
 
     @Fact
