@@ -70,7 +70,7 @@ PROJECT_SDK_RE = re.compile(r'(<Project\b[^>]*?\bSdk=")([^"]*)(")', re.DOTALL)
 TOOLCHAIN_ROOTS = ("src/Compiler", "src/Core", "src/Formatting", "src/Sdk/Gsharp.NET.Sdk",
                    "src/Sdk/Gsharp.Extensions", "src/Sdk/Gsharp.HotReload.Runtime",
                    "src/Sdk/Gsharp.Runtime.Channels", "src/Sdk/Gsharp.Runtime.Values",
-                   "src/InternalAnalyzers", "tools/gsgen", "tools/cs2gs")
+                   "src/InternalAnalyzers", "src/Analyzers/GSharp.Analyzers.NetAnalyzers", "tools/gsgen", "tools/cs2gs")
 # Assemblies that must be compiled from G# in a stage-1 package, proven from
 # their portable PDBs. (tools/task/Gsharp.NET.Sdk.dll ships without a PDB in
 # both stages, so its provenance is not checkable this way.)

@@ -21,6 +21,31 @@ Member checks include the selected property, indexer, or event accessor. Unused 
 
 A matching caller annotation suppresses the diagnostic inside nested functions and declaration signatures. Assembly and module `UnconditionalSuppressMessage` annotations require a matching `Scope` (`member` or `type`) and documentation-ID `Target`. They do not suppress unrelated callers.
 
+### Built-in .NET code-analysis rules
+
+The SDK includes G#-native versions of selected [.NET code-analysis rules](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/), because the Roslyn NetAnalyzers package can't inspect G# source. Turn them on with one property:
+
+```xml
+<PropertyGroup>
+  <GsharpEnableNetAnalyzers>true</GsharpEnableNetAnalyzers>
+</PropertyGroup>
+```
+
+C#'s `EnableNETAnalyzers` property doesn't select them.
+
+| Rule | Reports | Default severity |
+| --- | --- | --- |
+| [CA1018](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1018) | A non-abstract class that derives directly from `System.Attribute` and has no `@AttributeUsage`. | Info |
+
+Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.CA1018.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("CA1018")`. As upstream does, CA1018 reports at the class name and ignores a class that derives from another attribute class, because that class inherits its base's usage.
+
+Limitations:
+
+- There are no code fixes.
+- `[SuppressMessage]` doesn't suppress these rules. Use `@SuppressDiagnostic` or `.editorconfig`.
+- Generated (`.g.gs`) files aren't analyzed.
+- CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
+
 ## Using analyzers in a project
 
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:

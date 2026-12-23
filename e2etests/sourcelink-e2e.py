@@ -299,9 +299,7 @@ def stage1_package():
     fixture = PublishedFixture()
     projects = {
         "src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj": "Gsharp.NET.Sdk",
-        "src/Sdk/Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj": "Gsharp.HotReload.Runtime",
-        "src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj": "Gsharp.Runtime.Channels",
-        "src/Sdk/Gsharp.Runtime.Values/Gsharp.Runtime.Values.gsproj": "Gsharp.Runtime.Values",
+        **{project: Path(project).stem for project, _ in module.PACKAGE_PAYLOAD_PROJECTS},
     }
     plan = {"isolated": {}}
     for project_path, name in projects.items():
