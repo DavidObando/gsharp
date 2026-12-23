@@ -8098,11 +8098,12 @@ internal shared class ClrOverloadResolution {
             }
         }
         // The legacy tie-break phases below assume equivalent argument targets.
-        // Mixed forms with incomparable conversions must not reach those phases:
-        // a smaller parameter count or a non-generic method cannot win them.
+        // A pair involving an expanded form with incomparable conversions must
+        // not reach those phases: a smaller parameter count or a non-generic
+        // method cannot win them (#6676).
         for candidate in pool {
             for other in pool {
-                if candidate.IsExpanded != other.IsExpanded &&
+                if (candidate.IsExpanded || other.IsExpanded) &&
                     !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
                             candidate.Method,
@@ -9141,20 +9142,14 @@ internal shared class ClrOverloadResolution {
             let kindA = UnwrapDiagnosticConversion(a[i])
             let kindB = UnwrapDiagnosticConversion(b[i])
             var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i])
-            if (
-                kindA == kindB &&
-                    kindA == ImplicitConversionKind.UserDefinedImplicit ||
-                    (
-                        kindA is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    ) &&
-                    (
-                        kindB is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    )
-            ) &&
+            // C# ranks these conversions by better conversion target, not by
+            // mechanism: when neither target converts to the other, neither
+            // conversion is better (#6676). Array/string-to-span conversions
+            // keep their mechanism order; C# 13 does not apply them to an
+            // extension receiver at all.
+            if IsTargetRankedConversion(kindA) &&
+                IsTargetRankedConversion(kindB) &&
+                (kindA == kindB || !IsSpanTarget(paramsA[i]) && !IsSpanTarget(paramsB[i])) &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
@@ -9167,7 +9162,7 @@ internal shared class ClrOverloadResolution {
                     } else {
                         1
                     }
-                } else if kindA == kindB {
+                } else if kindA == kindB || !aToB {
                     cmp = 0
                 }
             }
@@ -9206,6 +9201,17 @@ internal shared class ClrOverloadResolution {
         }
         return hasStrictlyBetter
     }
+
+    private func IsTargetRankedConversion(
+        kind ImplicitConversionKind
+    ) bool -> kind is ImplicitConversionKind.Reference or
+        ImplicitConversionKind.Boxing or
+        ImplicitConversionKind.StructuralProjection or
+        ImplicitConversionKind.UserDefinedImplicit
+
+    private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
+        generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
+        "System.Span`1"
 
     private func IsBetterOmittedByRefPassingMode(
         candidateMethod MethodBase,

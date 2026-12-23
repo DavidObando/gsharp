@@ -2382,6 +2382,26 @@ internal partial class ExpressionBinder {
                 cast[IReadOnlyList[string]](argumentNames)
             },
             recoverTypeArgSymbols: recoverInheritedTypeArgs,
+            // #6676: read inherited parameters through the receiver's imported
+            // base so source type arguments (`Dual[A, B]`) are not erased.
+            symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
+                .GetClrMethodParameterTypeSymbol(
+                    if nonVirtualBaseTargetType == nil &&
+                        method.DeclaringType?.IsInterface != true &&
+                        receiver.Type.StripTopLevelReferenceNullability() is StructSymbol userReceiver &&
+                        DeclarationBinderHandleQueries.GetNearestImportedBase(userReceiver) is {} importedBase {
+                        importedBase
+                    } else {
+                        symbolicReceiverType
+                    },
+                    method,
+                    index,
+                    if method is MethodInfo info {
+                        recoverInheritedTypeArgs(info, isExpanded)
+                    } else {
+                        default(ImmutableArray[TypeSymbol?])
+                    }
+                ),
             supplementaryInterfaceCheck: supplementaryInterfaceCheck,
             constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
             structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(

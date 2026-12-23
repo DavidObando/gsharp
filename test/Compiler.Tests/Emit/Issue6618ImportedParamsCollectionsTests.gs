@@ -345,6 +345,53 @@ Console.WriteLine(Derived().Kind)
     }
 
     @Fact
+    func IncomparableExpandedTargetsAreAmbiguous() {
+        // #6676: Roslyn reports CS0121 for each call; each candidate is better
+        // for a different argument, or neither target converts to the other.
+        using let fixture = Fixture()
+        let unexpected = List[string]()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for source in[]string{`import Probe
+func f() string -> Rank.F(1, 1)
+`, `import Probe
+class A { }
+class B { }
+class Derived : Dual[A, B] { init() : base(0) { } }
+func f() string -> Derived().Pick()
+`, `import Probe
+func f() string -> Rank.Pick(1)
+`} {
+                let (exit, log) = fixture.Compile(source, library: true)
+                if exit == 0 || !log.Contains("GS0160", StringComparison.Ordinal) {
+                    unexpected.Add("$mode $source")
+                }
+            }
+        }
+        Assert.True(unexpected.Count == 0, string.Join("\n", unexpected))
+        AssertRuntime(`import System
+import Probe
+class A { }
+class Derived : Dual[A, A] { init() : base(0) { } }
+Console.WriteLine(Rank.G(1, 2))
+Console.WriteLine(Rank.Choose(1))
+Console.WriteLine(Derived().Pick())
+`, "array\nspan:1\nspan\n")
+    }
+
+    @Fact
+    func BareDefaultBaseInitializerArgumentsTakeTheParameterType() {
+        // #6734: C# binds `base(default)` against the imported constructor.
+        AssertRuntime(`import System
+import Probe
+class ListDerived : DefaultListBase { init() : base(default) { } }
+class ValueDerived : DefaultValueBase { init() : base(default, default) { } }
+Console.WriteLine(ListDerived().Kind)
+Console.WriteLine(ValueDerived().Kind)
+`, "null\n0:null\n")
+    }
+
+    @Fact
     func ArrayIsNormalFormForGenericSpanParams() {
         AssertRuntime(`import System
 import Probe
@@ -1256,6 +1303,19 @@ namespace Probe {
   public static ReadOnlySpan<int> Echo([System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<int> xs) => xs;
   public static Retained<int> EchoRetained([System.Diagnostics.CodeAnalysis.UnscopedRef] params Retained<int> xs) => xs;
  }
+ public struct Token { public int Value; public static implicit operator Token(int x) => new Token { Value = x }; }
+ public static class Rank {
+  public static string F(int a, object b, params int[] tail) => "array";
+  public static string F(object a, params ReadOnlySpan<int> tail) => "span";
+  public static string G(int a, int b, params int[] tail) => "array";
+  public static string G(object a, params ReadOnlySpan<int> tail) => "span";
+  public static string Pick(IComparable x) => "comparable";
+  public static string Pick(params ReadOnlySpan<Token> xs) => "span";
+  public static string Choose(object x) => "object";
+  public static string Choose(params ReadOnlySpan<Token> xs) => "span:" + xs[0].Value;
+ }
+ public class DefaultListBase { public string Kind; public DefaultListBase(List<int>? xs) => Kind = xs == null ? "null" : "list"; }
+ public class DefaultValueBase { public string Kind; public DefaultValueBase(int x, string? s) => Kind = x + ":" + (s ?? "null"); }
 }`
     }
 }
