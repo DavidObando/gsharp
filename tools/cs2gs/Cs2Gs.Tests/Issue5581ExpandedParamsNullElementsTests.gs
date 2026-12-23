@@ -364,6 +364,41 @@ public static class P {
         }, "1|0")
     }
 
+    // Issue #6746: the conversion boundary pins `List[string]`, so the authored `null!` element keeps
+    // C#'s assertion (ADR-0115): it compiles, and it throws where C# stores the null.
+    @Theory
+    @InlineData("default(Carrier)")
+    @InlineData("outer ? (List<string>)default(Carrier) : new List<string>()")
+    @InlineData("(outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>()) ?? new List<string>()")
+    func Issue6746_PinnedNullForgivenElement_KeepsTheAuthoredAssertion(fallback string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) {
+        if (!outer && inner) return new List<string> { null! };
+        return ` + fallback + `;
+    }
+    public static void Main() {
+        Console.Write(Create(true, true).Count + "|");
+        try { Console.Write(Create(false, true).Count); } catch (NullReferenceException) { Console.Write("NRE"); }
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain("List[string?]", printed)
+            Assert.Contains("List[string]{default(string?)!!}", printed)
+            AssertSuccessfulTarget(directory, compiled, "1|NRE")
+        }, "1|1")
+    }
+
     @Fact
     func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
         WithTranslation(`

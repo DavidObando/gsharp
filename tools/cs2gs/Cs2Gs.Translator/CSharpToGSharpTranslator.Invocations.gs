@@ -630,6 +630,24 @@ partial class CSharpToGSharpTranslator {
                 this.ErasureCollisionTypeArguments(invocation)
         }
 
+        // Issue #6750: the type arguments a call emits, authored or inferred. A coordinated
+        // interpolated-string handler spells its method type parameters through this same
+        // decision, so the handler and the call agree.
+        private func EmittedCallTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[
+            GTypeReference
+        ]? {
+            var name = invocation.Expression
+            if name is MemberAccessExpressionSyntax member {
+                name = member.Name
+            } else if name is MemberBindingExpressionSyntax binding {
+                name = binding.Name
+            }
+            return this.ResolveCallTypeArguments(
+                invocation,
+                if name is GenericNameSyntax generic { this.MapTypeArguments(generic) } else { nil }
+            )
+        }
+
         // Issue #3501 (GS0155): C# inferred a generic overload whose type
         // arguments include a same-compilation user type (e.g.
         // `builder.AddRange(fields)` selecting `AddRange<TDerived>` with
@@ -4569,6 +4587,9 @@ partial class CSharpToGSharpTranslator {
                 )
             if !isCollectionInitializer && !isIndexedObjectInitializer {
                 return false
+            }
+            if isCollectionInitializer && type != nil {
+                this.state.EmittedCollectionInitializerTypes[initializer!!] = type
             }
             let unsupportedNullParamsCarrier Microsoft
                 .CodeAnalysis
@@ -13123,6 +13144,10 @@ partial class CSharpToGSharpTranslator {
             var mapped GTypeReference? = this
                 .MapParameter(parameter, site, spellingLocation: site.GetLocation(), includeDefault: false)
                 .Type
+            if site.FirstAncestorOrSelf[InvocationExpressionSyntax]() is {} invocation &&
+                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation call {
+                mapped = this.ProjectThroughCallTypeArguments(mapped, parameter, call)
+            }
             let exprSyntax = (site as ArgumentSyntax)?.Expression ??
                 (site as Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax)
             if mapped != nil &&
@@ -14186,6 +14211,63 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        // Issue #6750: a handler type argument that is the call's method type parameter
+        // (`Handler2<T>` for `Touch2<T>`) takes the type argument the call emits.
+        private func ProjectHandlerTypeThroughCall(
+            handlerOp IInterpolatedStringHandlerCreationOperation,
+            mapped GTypeReference?
+        ) GTypeReference? {
+            var owner IOperation? = handlerOp.Parent
+            while owner is IConversionOperation or IParenthesizedOperation {
+                owner = owner?.Parent
+            }
+            return if owner is IArgumentOperation{Parameter: {} parameter} argument &&
+                argument.Parent is IInvocationOperation call {
+                this.ProjectThroughCallTypeArguments(mapped, parameter, call)
+            } else {
+                mapped
+            }
+        }
+
+        // Issue #6750: the one projection of a call parameter's type through the type
+        // arguments the call emits (EmittedCallTypeArguments), shared by the coordinated
+        // handler construction and the temps that hoist the handler's arguments.
+        // ponytail: only direct method type-parameter arguments of a named type; nested
+        // mentions (`Handler<List<T>>`) keep the mapped type.
+        private func ProjectThroughCallTypeArguments(
+            mapped GTypeReference?,
+            parameter IParameterSymbol,
+            call IInvocationOperation
+        ) GTypeReference? {
+            if mapped is NamedTypeReference named &&
+                call.TargetMethod is {IsGenericMethod: true} method &&
+                SymbolEqualityComparer.Default.Equals(
+                    parameter.ContainingSymbol?.OriginalDefinition,
+                    method.OriginalDefinition
+                ) &&
+                call.Syntax is InvocationExpressionSyntax invocation &&
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.OverloadResolution
+                ) is INamedTypeSymbol declared &&
+                declared.TypeArguments.Length == named.TypeArguments.Count &&
+                declared.TypeArguments.Any(
+                    (t ITypeSymbol) -> t is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method}
+                ) &&
+                this.EmittedCallTypeArguments(invocation) is {} emitted &&
+                emitted.Count == method.TypeParameters.Length {
+                let arguments = List[GTypeReference](named.TypeArguments)
+                for var i = 0; i < arguments.Count; i++ {
+                    if declared.TypeArguments[i] is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} typeParameter &&
+                        typeParameter.Ordinal < emitted.Count {
+                        arguments[i] = emitted[typeParameter.Ordinal]
+                    }
+                }
+                return NamedTypeReference(named.Name, arguments, named.ContainingType){IsNullable = named.IsNullable}
+            }
+            return mapped
+        }
+
         private func EmitInterpolatedStringHandlerStatements(
             handlerOp IInterpolatedStringHandlerCreationOperation,
             captures CallSiteHandlerCaptureState?,
@@ -14203,7 +14285,10 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.OverloadResolution
             ) ??
                 TranslationContext.GetRawCSharpOpType(ctorOp, RawRoslynTypeReason.OverloadResolution)
-            let handlerType = this.typeMapper.Map(handlerTypeSymbol, this.context, location)
+            let handlerType = this.ProjectHandlerTypeThroughCall(
+                handlerOp,
+                this.typeMapper.Map(handlerTypeSymbol, this.context, location)
+            )
             let hasSuccessParam = handlerOp.HandlerCreationHasSuccessParameter
             var validName string? = nil
             if hasSuccessParam {

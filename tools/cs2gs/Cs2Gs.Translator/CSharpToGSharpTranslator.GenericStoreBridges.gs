@@ -398,6 +398,27 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // Issue #6746: the emitted non-null type argument of the collection-initializer
+        // slot `element` fills (recorded in EmittedCollectionInitializerTypes), or nil.
+        private func PinnedCollectionElementType(element ExpressionSyntax) GTypeReference? {
+            if element.Parent is InitializerExpressionSyntax initializer &&
+                this.state.EmittedCollectionInitializerTypes.TryGetValue(initializer, out var emitted) &&
+                emitted is NamedTypeReference named &&
+                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(element).Symbol is IMethodSymbol add &&
+                add.Parameters.Length == 1 &&
+                TranslationContext.GetRawCSharpParameterType(
+                    add.OriginalDefinition.Parameters[0],
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) is ITypeParameterSymbol slot &&
+                slot.TypeParameterKind == TypeParameterKind.Type &&
+                SymbolEqualityComparer.Default.Equals(add.ContainingType.OriginalDefinition, slot.ContainingSymbol) &&
+                slot.Ordinal < named.TypeArguments.Count {
+                let slotType = named.TypeArguments[slot.Ordinal]
+                return if slotType.IsNullable { nil } else { slotType }
+            }
+            return nil
+        }
+
         /// Called by the translation of a user-written C# `expr!`, which C#
         /// erases and G# checks at run time. Reports when the translation added
         /// a `!!` and either the operand's type is a type parameter (the

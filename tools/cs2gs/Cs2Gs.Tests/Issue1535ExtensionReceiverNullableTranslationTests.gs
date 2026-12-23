@@ -144,6 +144,35 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "3:4:1")
     }
 
+    // Issue #6750: the generic handler's type argument uses the extension call's projection.
+    // The handler constructor takes the row by value; `in` there hits gsc defect #6785.
+    @Theory
+    @InlineData("F.Touch2<string>($\"x{1}\")")
+    @InlineData("F.Touch2($\"x{1}\")")
+    func GenericHandlerInExtensionReceiver_UsesTheCallProjection(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler2<T> {
+    public readonly bool Missing;
+    public Handler2(int literalLength, int formattedCount, Row<T> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch2<T>(this Row<T> row, [InterpolatedStringHandlerArgument("row")] Handler2<T> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Handler2[string?](", printed)
+    }
+
     @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`

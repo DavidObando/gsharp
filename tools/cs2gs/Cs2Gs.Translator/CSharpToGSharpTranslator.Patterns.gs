@@ -634,7 +634,21 @@ partial class CSharpToGSharpTranslator {
                         this.context.SemanticModel,
                         suppressNullable.Operand
                     ) {
-                        return this.TranslateExpression(suppressNullable.Operand)
+                        let authoredNil = this.TranslateExpression(suppressNullable.Operand)
+                        // Issue #6746: a pinned non-null element slot cannot hold the nil, so
+                        // the authored `!` keeps its G# check (ADR-0115) on a typed nil.
+                        let pinnedSlot = this.PinnedCollectionElementType(suppressNullable)
+                        return if pinnedSlot != nil {
+                            let typedNil GExpression = DefaultValueExpression(CSharpTypeMapper.WithNullable(pinnedSlot, true))
+                            this.ReportForgivenStoreBridge(
+                                suppressNullable,
+                                typedNil,
+                                EnsureNonNullAssertion(typedNil),
+                                nil
+                            )
+                        } else {
+                            authoredNil
+                        }
                     }
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
