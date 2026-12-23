@@ -13039,7 +13039,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: constraintType
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
