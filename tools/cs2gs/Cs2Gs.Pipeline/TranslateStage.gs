@@ -493,11 +493,12 @@ class TranslateStage : IMigrationStage {
                 }
                 translatedDocuments.Add(translatedDocument)
             }
-            let allUnits = translatedDocuments.SelectMany(
-                func(d TranslatedDocument) IEnumerable[TranslatedUnit] {
-                    return d.Units
-                }
-            )
+            let allUnits = translatedDocuments
+                .SelectMany(
+                    func(d TranslatedDocument) IEnumerable[TranslatedUnit] {
+                        return d.Units
+                    }
+                )
                 .ToList()
             let stableUnits = PartialMethodPairReconciler.TranslateUntilStable(
                 allUnits.Count,

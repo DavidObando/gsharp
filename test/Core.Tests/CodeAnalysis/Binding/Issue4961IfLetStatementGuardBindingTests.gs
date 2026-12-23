@@ -331,10 +331,9 @@ Run(true, nil, false)`
     } else { text = "ok" }
     return text.Length
 }
-Run(false, "s", "t")`.Replace(
-                "INITIAL",
-                if initiallyNonNull { `"initial"` } else { "nil" }
-            ).Replace("MUTATE", if initiallyNonNull { "text = nil" } else { "" })
+Run(false, "s", "t")`
+            .Replace("INITIAL", if initiallyNonNull { `"initial"` } else { "nil" })
+            .Replace("MUTATE", if initiallyNonNull { "text = nil" } else { "" })
         let result = EmittedOracle.Evaluate(source)
         Assert.Equal([]string{"GS0158@6:17"}, Ids(result))
     }
