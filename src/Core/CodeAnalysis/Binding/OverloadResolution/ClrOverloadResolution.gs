@@ -9575,91 +9575,48 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func CreateSpecificityTypeParameter(generic Type) TypeParameterSymbol -> TypeParameterSymbol(
+    // Placeholders keep their metadata constraints, so a `where T: struct`
+    // parameter's `Nullable<T>` stays a value nullable rather than an annotation.
+    private func CreateSpecificityTypeParameter(generic Type) TypeParameterSymbol -> MetadataTypeParameters.Create(
         generic.Name,
         generic.GenericParameterPosition,
-        TypeParameterConstraint.Any,
-        TypeParameterVariance.None
+        generic.GenericParameterAttributes
     )
+
+    private enum SpecificityKind {
+        TypeParameter,
+        Leaf,
+        ValueNullable,
+        Array,
+        Tuple,
+        Pointer,
+        Function,
+        Generic
+    }
 
     /// C# §12.6.4.7 "more specific" over symbolic type structure, shared by the
     /// source and imported tie-breaks (Roslyn's `MoreSpecificType`): a type
     /// parameter is less specific than any other type, and a composite type is
     /// more specific when one component is more specific and none is less.
-    /// Reference-nullable, platform, annotation and by-ref wrappers are ignored
-    /// (betterness ignores nullability). It fails closed: an unmodelled or
-    /// mismatched kind, or components that disagree, compare as neither, so
-    /// they never produce a winner on their own.
+    /// Both sides go through (cref:GetSpecificityShape) first, so one type has
+    /// one shape whatever symbol represents it. It fails closed: a leaf, a
+    /// kind or key mismatch, or components that disagree compare as neither,
+    /// so they never produce a winner on their own.
     /// @returns `1` when [`candidate`](paramref) is more specific, `-1` when
     /// [`other`](paramref) is, and `0` when neither is.
     internal func CompareOpenTypeSpecificity(candidate TypeSymbol, other TypeSymbol) int32 {
-        let candidate = StripSpecificityWrappers(candidate)
-        let other = StripSpecificityWrappers(other)
-        let candidateIsParameter = candidate is TypeParameterSymbol
-        let otherIsParameter = other is TypeParameterSymbol
+        let candidateKind = GetSpecificityShape(candidate, out var candidateKey, out var candidateComponents)
+        let otherKind = GetSpecificityShape(other, out var otherKey, out var otherComponents)
+        let candidateIsParameter = candidateKind == SpecificityKind.TypeParameter
+        let otherIsParameter = otherKind == SpecificityKind.TypeParameter
         if candidateIsParameter || otherIsParameter {
             return if candidateIsParameter == otherIsParameter { 0 } else if otherIsParameter { 1 } else { -1 }
         }
-        if candidate.TryGetValueNullableUnderlying(out var candidateValue) {
-            return if other.TryGetValueNullableUnderlying(out var otherValue) {
-                CompareOpenTypeSpecificity(candidateValue, otherValue)
-            } else {
-                0
-            }
+        if candidateKind != otherKind || candidateKind == SpecificityKind.Leaf ||
+            !AreSameSpecificityKey(candidateKey, otherKey) {
+            return 0
         }
-        return switch candidate {
-            case candidateArray is ArrayTypeSymbol: if other is ArrayTypeSymbol otherArray {
-                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
-            } else {
-                0
-            }
-            case candidateArray is MetadataArrayTypeSymbol: if candidateArray.IsVector &&
-                other is MetadataArrayTypeSymbol{IsVector: true} otherArray {
-                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
-            } else {
-                0
-            }
-            case candidateArray is RectangularArrayTypeSymbol: if other is RectangularArrayTypeSymbol otherArray &&
-                candidateArray.Rank == otherArray.Rank {
-                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
-            } else {
-                0
-            }
-            case candidateSlice is SliceTypeSymbol: if other is SliceTypeSymbol otherSlice {
-                CompareOpenTypeSpecificity(candidateSlice.ElementType, otherSlice.ElementType)
-            } else {
-                0
-            }
-            case candidateTuple is TupleTypeSymbol: if other is TupleTypeSymbol otherTuple {
-                CompareAllOpenTypeSpecificity(candidateTuple.ElementTypes, otherTuple.ElementTypes)
-            } else {
-                0
-            }
-            case candidatePointer is PointerTypeSymbol: if other is PointerTypeSymbol otherPointer {
-                CompareOpenTypeSpecificity(candidatePointer.PointeeType, otherPointer.PointeeType)
-            } else {
-                0
-            }
-            case candidateFunction is FunctionTypeSymbol: if other is FunctionTypeSymbol otherFunction {
-                CompareAllOpenTypeSpecificity(
-                    candidateFunction.ParameterTypes.Add(candidateFunction.ReturnType),
-                    otherFunction.ParameterTypes.Add(otherFunction.ReturnType)
-                )
-            } else {
-                0
-            }
-            default: if TryGetSpecificityGenericShape(
-                candidate,
-                out var candidateDefinition,
-                out var candidateArguments
-            ) &&
-                TryGetSpecificityGenericShape(other, out var otherDefinition, out var otherArguments) &&
-                AreSameSpecificityDefinition(candidateDefinition, otherDefinition) {
-                CompareAllOpenTypeSpecificity(candidateArguments, otherArguments)
-            } else {
-                0
-            }
-        }
+        return CompareAllOpenTypeSpecificity(candidateComponents, otherComponents)
     }
 
     /// Aggregates component comparisons as Roslyn does: one direction wins only
@@ -9684,6 +9641,132 @@ internal shared class ClrOverloadResolution {
             }
         }
         return result
+    }
+
+    /// The one canonical view of a type for (cref:CompareOpenTypeSpecificity).
+    /// Reference-nullable, platform, annotation and by-ref wrappers are
+    /// stripped (betterness ignores nullability). Slices, fixed arrays,
+    /// metadata arrays, rectangular arrays and imported CLR arrays become
+    /// `Array` keyed by their CLR shape (vector or rank); tuples and imported
+    /// `ValueTuple`s become `Tuple`; constructed generics expose their
+    /// definition and arguments, symbolic ones when present and otherwise
+    /// the CLR ones of a closed imported construction (which can't be erased).
+    /// Anything else is a `Leaf`, which never orders.
+    private func GetSpecificityShape(
+        type TypeSymbol,
+        out key object?,
+        out components ImmutableArray[TypeSymbol]
+    ) SpecificityKind {
+        let type = StripSpecificityWrappers(type)
+        key = nil
+        components = ImmutableArray[TypeSymbol].Empty
+        if type is TypeParameterSymbol {
+            return SpecificityKind.TypeParameter
+        }
+        if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            components = ImmutableArray.Create(valueUnderlying)
+            return SpecificityKind.ValueNullable
+        }
+        switch type {
+            case slice is SliceTypeSymbol {
+                key = 0
+                components = ImmutableArray.Create(slice.ElementType)
+                return SpecificityKind.Array
+            }
+            case array is ArrayTypeSymbol {
+                key = 0
+                components = ImmutableArray.Create(array.ElementType)
+                return SpecificityKind.Array
+            }
+            case array is MetadataArrayTypeSymbol {
+                key = if array.IsVector { 0 } else { 1 }
+                components = ImmutableArray.Create(array.ElementType)
+                return SpecificityKind.Array
+            }
+            case array is RectangularArrayTypeSymbol {
+                key = array.Rank
+                components = ImmutableArray.Create(array.ElementType)
+                return SpecificityKind.Array
+            }
+            case tuple is TupleTypeSymbol {
+                components = tuple.ElementTypes
+                return SpecificityKind.Tuple
+            }
+            case pointer is PointerTypeSymbol {
+                components = ImmutableArray.Create(pointer.PointeeType)
+                return SpecificityKind.Pointer
+            }
+            case function is FunctionTypeSymbol {
+                key = function.ParameterTypes.Length
+                components = function.ParameterTypes.Add(function.ReturnType)
+                return SpecificityKind.Function
+            }
+            case imported is ImportedTypeSymbol when imported.TypeArguments.IsDefaultOrEmpty &&
+                imported.ClrType is {ContainsGenericParameters: false} clr {
+                return GetClrSpecificityShape(clr, out key, out components)
+            }
+            default {
+                if TryGetSpecificityGenericShape(type, out var definition, out var arguments) {
+                    return GetGenericSpecificityShape(definition, arguments, out key, out components)
+                }
+                return SpecificityKind.Leaf
+            }
+        }
+    }
+
+    private func GetClrSpecificityShape(
+        clr Type,
+        out key object?,
+        out components ImmutableArray[TypeSymbol]
+    ) SpecificityKind {
+        key = nil
+        components = ImmutableArray[TypeSymbol].Empty
+        if clr.IsArray {
+            key = if clr.IsSZArray { 0 } else { clr.GetArrayRank() }
+            components = ImmutableArray.Create(ClrSpecificityComponent(clr.GetElementType()!!))
+            return SpecificityKind.Array
+        }
+        if clr.IsPointer {
+            components = ImmutableArray.Create(ClrSpecificityComponent(clr.GetElementType()!!))
+            return SpecificityKind.Pointer
+        }
+        if !clr.IsGenericType {
+            return SpecificityKind.Leaf
+        }
+        let definition = clr.GetGenericTypeDefinition()
+        let arguments = clr.GetGenericArguments()
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](arguments.Length)
+        for argument in arguments {
+            builder.Add(ClrSpecificityComponent(argument))
+        }
+        if definition.FullName == "System.Nullable`1" {
+            components = builder.MoveToImmutable()
+            return SpecificityKind.ValueNullable
+        }
+        return GetGenericSpecificityShape(definition, builder.MoveToImmutable(), out key, out components)
+    }
+
+    private func ClrSpecificityComponent(clr Type) TypeSymbol -> TypeSymbol.FromClrTypeWithoutNullability(
+        clr,
+        NullabilityFreeReason.TypeStructure
+    )
+
+    private func GetGenericSpecificityShape(
+        definition object,
+        arguments ImmutableArray[TypeSymbol],
+        out key object?,
+        out components ImmutableArray[TypeSymbol]
+    ) SpecificityKind {
+        components = arguments
+        if definition is Type definitionType &&
+            definitionType.Namespace == "System" &&
+            definitionType.Name.StartsWith("ValueTuple`", StringComparison.Ordinal) &&
+            arguments.Length < 8 {
+            key = nil
+            return SpecificityKind.Tuple
+        }
+        key = definition
+        return SpecificityKind.Generic
     }
 
     private func StripSpecificityWrappers(type TypeSymbol) TypeSymbol {
@@ -9741,10 +9824,10 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func AreSameSpecificityDefinition(a object, b object) bool -> if a is Type aType && b is Type bType {
+    private func AreSameSpecificityKey(a object?, b object?) bool -> if a is Type aType && b is Type bType {
         ClrTypeUtilities.AreSame(aType, bType)
     } else {
-        object.ReferenceEquals(a, b)
+        object.Equals(a, b)
     }
 
     private func TryRecoverErasedTypeArguments(

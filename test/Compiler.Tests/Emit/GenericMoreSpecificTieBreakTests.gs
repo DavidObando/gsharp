@@ -122,11 +122,13 @@ Console.WriteLine(Spec.N(n))
 let f Func[int32, int32] = x -> x
 Console.WriteLine(Spec.F(f))
 Console.WriteLine(Spec.C((1, 1), 1))
+Console.WriteLine(Spec.L(List[int32](), 1))
 Console.WriteLine(G(List[int32]()))
 Console.WriteLine(R([][]int32{}))
 Console.WriteLine(U((1, 2)))
 Console.WriteLine(F((x int32) -> x))
 Console.WriteLine(C((1, 1), 1))
+Console.WriteLine(L(List[int32](), 1))
 func G[T](x List[T]?) string -> "generic"
 func G[T](x T) string -> "T"
 func R[T](x [][]T) string -> "slice2"
@@ -137,12 +139,14 @@ func F[T](f func(T) int32) string -> "func-int"
 func F[T](f func(T) T) string -> "func-T"
 func C[T](a (T, int32), b T) string -> "c1"
 func C[T](a (int32, T), b int32) string -> "c2"
+func L[T](a List[T], b T) string -> "l1"
+func L[T](a List[int32], b T) string -> "l2"
 `)
             Assert.True(exit == 0, "$mode: $log")
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\n"
+                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\nl2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\nl2\n"
                 ),
                 fixture.Run()
             )
@@ -151,14 +155,19 @@ func C[T](a (int32, T), b int32) string -> "c2"
 
     /// Components that favour opposite overloads leave the call ambiguous, as
     /// in C# (CS0121): reference-nullable wrappers don't expose erased
-    /// arguments, and slices and arrays compare their element types. Source
+    /// arguments, slices and arrays compare their element types whatever symbol
+    /// represents them, and a `where T: struct` `T?` stays `Nullable<T>`. Source
     /// cases compile with gsc's default references because #6801 separates
     /// nested source generics against explicit references before any
     /// tie-break runs.
     @Theory
     @InlineData("import Probe", "Spec.A(List[List[int32]](), List[int32]())", "GS0160")
     @InlineData("import Probe", "Spec.B([][]string{}, \"s\")", "GS0160")
+    @InlineData("import Probe", "Spec.P(n, 2, 3)", "GS0160")
+    @InlineData("import Probe", "Spec.M([]int32{}, 1)", "GS0160")
     @InlineData("", "A(List[List[int32]](), List[int32]())", "GS0266")
+    @InlineData("", "P(n, 2, 3)", "GS0266")
+    @InlineData("", "M([]int32{}, 1)", "GS0266")
     @InlineData("", "B([][]string{}, \"s\")", "GS0266")
     func DisagreeingComponents_StayAmbiguous(header string, call string, code string) {
         using let fixture = Fixture()
@@ -168,11 +177,16 @@ func C[T](a (int32, T), b int32) string -> "c2"
             let (exit, log) = fixture.Compile(`import System
 import System.Collections.Generic
 ` + header + `
+let n int32? = 1
 Console.WriteLine(` + call + `)
 func A[T, U](a List[T]?, b List[U]) string -> "a1"
 func A[T, U](a List[List[T]]?, b U) string -> "a2"
 func B[T](a []T, b string) string -> "b1"
 func B[T](a [][]T, b T) string -> "b2"
+func P[T struct, U](a T?, b U, c T) string -> "p1"
+func P[T struct, U](a U, b int32, c T) string -> "p2"
+func M[T](a []int32, b T) string -> "m1"
+func M[T](a []T, b int32) string -> "m2"
 `, references)
             Assert.True(exit != 0, "$mode: expected ambiguity for $call")
             Assert.Contains(code, log)
@@ -307,6 +321,12 @@ namespace Probe {
    public static string N<T>(T x) => "T";
    public static string F<T>(Func<T, int> f) => "func-int";
    public static string F<T>(Func<T, T> f) => "func-T";
+   public static string P<T, U>(T? a, U b, T c) where T : struct => "p1";
+   public static string P<T, U>(U a, int b, T c) where T : struct => "p2";
+   public static string M<T>(int[] a, T b) => "m1";
+   public static string M<T>(T[] a, int b) => "m2";
+   public static string L<T>(System.Collections.Generic.List<T> a, T b) => "l1";
+   public static string L<T>(System.Collections.Generic.List<int> a, T b) => "l2";
  }
  public static class Use {
    public static string Take(COpts? o) => "ok";
