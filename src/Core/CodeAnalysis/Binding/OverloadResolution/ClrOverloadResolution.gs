@@ -8757,7 +8757,11 @@ internal shared class ClrOverloadResolution {
             if IsReferenceElementArray(betterCarrier) && IsReferenceElementArray(worseCarrier) {
                 let betterElement = VariadicCarriers.GetElementType(betterSymbol)
                 let worseElement = VariadicCarriers.GetElementType(worseSymbol)
-                return Conversion.IsVarianceArgumentCompatible(betterElement, worseElement, allowPlatformNilCheck: true) &&
+                return Conversion.IsVarianceArgumentCompatible(
+                    betterElement,
+                    worseElement,
+                    allowPlatformNilCheck: true
+                ) &&
                     !Conversion.IsVarianceArgumentCompatible(worseElement, betterElement, allowPlatformNilCheck: true)
             }
             return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
