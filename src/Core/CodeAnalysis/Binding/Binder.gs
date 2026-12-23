@@ -17042,6 +17042,13 @@ partial class Binder {
                     return type
                 }
                 let substitutedArgs = newArgs.MoveToImmutable()
+                // Issue #6801: primitive TypeSymbols carry the host runtime's
+                // CLR type, but with explicit references `it.OpenDefinition`
+                // comes from a MetadataLoadContext. Without a caller-supplied
+                // projection, MakeGenericType rejected the mix and the nested
+                // closure fell back to an `object`-erased CLR type, so
+                // `List[List[T]]` over `T = int32` became `List[List[object]]`.
+                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17087,7 +17094,7 @@ partial class Binder {
                             allClr = false
                             break
                         }
-                        clrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
+                        clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
                     if allClr {
                         try {
@@ -17127,7 +17134,7 @@ partial class Binder {
                             allErased = false
                             break
                         }
-                        erasedArgs[i] = if mapClrType != nil { mapClrType(erased) } else { erased }
+                        erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
                     if allErased {
                         try {
@@ -17150,6 +17157,15 @@ partial class Binder {
                 )
             }
             return type
+        }
+
+        private func DefaultClrProjection(openDefinition Type?)((Type) -> Type)? {
+            if openDefinition != nil &&
+                ClrTypeUtilities.IsMetadataLoadContextMember(openDefinition) &&
+                TupleTypeSymbol.FindLoadContextObject(openDefinition) is {} contextObject {
+                return (clr Type) -> ClrTypeUtilities.RemapHostCoreTypeToContext(clr, contextObject) ?? clr
+            }
+            return nil
         }
 
         private func FormatClrTypes(types []Type) string {
