@@ -5,7 +5,7 @@ The data file build/roslyn-rule-inventory.json holds facts extracted from pinned
 upstream sources plus the per-family recommendations. The two documentation
 pages are generated from it, so they cannot drift from the data.
 
-  roslyn-rule-inventory.py                 render both pages from the data file
+  roslyn-rule-inventory.py                 normalize the data file and render both pages from it
   roslyn-rule-inventory.py --check         exit 1 when a page or the data file is invalid or stale
   roslyn-rule-inventory.py --extract --netanalyzers SDK_CHECKOUT --xunit XUNIT_CHECKOUT
                                            rebuild the rule list from checkouts of the pinned commits
@@ -375,8 +375,7 @@ def main() -> int:
         for path in stale:
             print(f"{path.relative_to(ROOT)} is out of date; run python3 build/roslyn-rule-inventory.py", file=sys.stderr)
         return 1 if stale else 0
-    if args.extract:
-        DATA.write_text(dump(data), encoding="utf-8")
+    DATA.write_text(dump(data), encoding="utf-8")
     for path, text in outputs.items():
         path.write_text(text, encoding="utf-8")
     return 0

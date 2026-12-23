@@ -164,6 +164,22 @@ class ClassificationTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_regeneration_repairs_noncanonical_json(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        saved = (inv.ROOT, inv.DATA, inv.DOCS_PAGE, inv.WEBSITE_PAGE, sys.argv)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inv.ROOT, inv.DATA = root, root / "inventory.json"
+            inv.DOCS_PAGE, inv.WEBSITE_PAGE = root / "docs.md", root / "website.md"
+            inv.DATA.write_text(json.dumps(data, indent=4), encoding="utf-8")
+            try:
+                sys.argv = ["inventory"]
+                self.assertEqual(inv.main(), 0)
+                sys.argv = ["inventory", "--check"]
+                self.assertEqual(inv.main(), 0)
+            finally:
+                inv.ROOT, inv.DATA, inv.DOCS_PAGE, inv.WEBSITE_PAGE, sys.argv = saved
+
 
 if __name__ == "__main__":
     unittest.main()
