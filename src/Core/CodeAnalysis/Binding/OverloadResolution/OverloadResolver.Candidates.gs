@@ -3407,7 +3407,7 @@ internal partial class OverloadResolver {
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }
-                return 0
+                return CompareOpenParameterSpecificity(w, o)
             }
             if !wHasDef {
                 let wParams = w
@@ -3422,7 +3422,29 @@ internal partial class OverloadResolver {
                     return if wParams > oParams { 1 } else { -1 }
                 }
             }
-            return 0
+            return CompareOpenParameterSpecificity(w, o)
+        }
+
+        /// C# §12.6.4.3: when the substituted parameter types tie, the candidate
+        /// whose original (uninstantiated) parameter types are more specific
+        /// wins, so `Add[T](f Func[IServiceProvider, T])` beats `Add[T](x T)`.
+        private func CompareOpenParameterSpecificity(w UserCandidateRankData, o UserCandidateRankData) int32 {
+            var wAtLeast = true
+            var oAtLeast = true
+            let count = Math.Min(w.OpenParamTypes.Length, o.OpenParamTypes.Length)
+            for var i = 0; i < count; i++ {
+                let wType TypeSymbol? = w.OpenParamTypes[i]
+                let oType TypeSymbol? = o.OpenParamTypes[i]
+                if wType == nil || oType == nil {
+                    continue
+                }
+                wAtLeast = wAtLeast && ClrOverloadResolution.IsOpenTypeAtLeastAsSpecific(wType, oType)
+                oAtLeast = oAtLeast && ClrOverloadResolution.IsOpenTypeAtLeastAsSpecific(oType, wType)
+            }
+            if wAtLeast == oAtLeast {
+                return 0
+            }
+            return if wAtLeast { 1 } else { -1 }
         }
 
         private func AreUserCandidateConversionsTied(

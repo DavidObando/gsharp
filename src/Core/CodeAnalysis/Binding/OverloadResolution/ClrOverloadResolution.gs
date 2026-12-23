@@ -8533,6 +8533,22 @@ internal shared class ClrOverloadResolution {
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
         isExpanded bool = true
+    ) TypeSymbol -> GetExpandedCarrierSymbolCore(
+        method,
+        index,
+        symbolicParameterType,
+        recoverTypeArgSymbols,
+        isExpanded
+    ).StripReferenceNullability(deep: true)
+
+    // Betterness ignores reference nullability (C# §12.6.4.3), so ranking reads
+    // these symbols through GetExpandedCarrierSymbol, which strips it.
+    private func GetExpandedCarrierSymbolCore(
+        method MethodBase,
+        index int32,
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        isExpanded bool
     ) TypeSymbol {
         if symbolicParameterType != nil {
             return symbolicParameterType(method, index, isExpanded)
@@ -8697,29 +8713,20 @@ internal shared class ClrOverloadResolution {
         return HaveIdenticalSymbolicTargets(aTargets.MoveToImmutable(), bTargets.MoveToImmutable())
     }
 
-    private func AreFrameworkContractAndImplementation(a Assembly, b Assembly) bool {
-        let aName = a.GetName()
-        let bName = b.GetName()
-        let contract = if aName.Name == "System.Private.CoreLib" {
-            bName
-        } else if bName.Name == "System.Private.CoreLib" {
-            aName
-        } else {
+    // A framework type can surface from a reference contract and from the
+    // runtime assembly that implements it (`System.Xml.XDocument` and
+    // `System.Private.Xml.Linq`, or a contract and CoreLib). Both copies are
+    // the same definition when both assemblies are framework assemblies.
+    private func AreFrameworkContractAndImplementation(a Assembly, b Assembly) bool ->
+        IsFrameworkAssembly(a.GetName()) && IsFrameworkAssembly(b.GetName())
+
+    private func IsFrameworkAssembly(name AssemblyName) bool {
+        let token = name.GetPublicKeyToken()
+        if token == nil || name.Name?.StartsWith("System.", StringComparison.Ordinal) != true {
             return false
         }
-        let implementation = if aName.Name == "System.Private.CoreLib" { aName } else { bName }
-        let implToken = implementation.GetPublicKeyToken()
-        let contractToken = contract.GetPublicKeyToken()
-        let contractName = contract.Name
-        if implToken == nil ||
-            contractToken == nil ||
-            contractName == nil ||
-            !contractName.StartsWith("System.", StringComparison.Ordinal) {
-            return false
-        }
-        let token = Convert.ToHexString(contractToken)
-        return Convert.ToHexString(implToken) == "7CEC85D7BEA7798E" &&
-            (token == "B03F5F7F11D50A3A" || token == "CC7B13FFCD2DDD51" || token == "7CEC85D7BEA7798E")
+        let hex = Convert.ToHexString(token)
+        return hex == "7CEC85D7BEA7798E" || hex == "B03F5F7F11D50A3A" || hex == "CC7B13FFCD2DDD51"
     }
 
     private func HaveSameOpenSignature(a MethodBase, b MethodBase) bool {
@@ -9378,14 +9385,20 @@ internal shared class ClrOverloadResolution {
                 if !Conversion.ClassifyNonStructural(aSymbol, bSymbol).IsImplicit {
                     return false
                 }
-            } else {
-                let aType = pa[pair.A].ParameterType
-                let bType = pb[pair.B].ParameterType
-                let aClr = if aTail { GetParamsElementClrType(aType) ?? aType } else { aType }
-                let bClr = if bTail { GetParamsElementClrType(bType) ?? bType } else { bType }
-                if !IsParameterTypeAtLeastAsSpecific(aClr, bClr) {
-                    return false
+                // Substituted types that convert both ways (a G# function type
+                // and its `Func` delegate) are the same parameter type here, so
+                // the original declarations decide, as in C# §12.6.4.3:
+                // `Func<IServiceProvider, T>` is more specific than `T`.
+                if !Conversion.ClassifyNonStructural(bSymbol, aSymbol).IsImplicit {
+                    continue
                 }
+            }
+            let aType = pa[pair.A].ParameterType
+            let bType = pb[pair.B].ParameterType
+            let aClr = if aTail { GetParamsElementClrType(aType) ?? aType } else { aType }
+            let bClr = if bTail { GetParamsElementClrType(bType) ?? bType } else { bType }
+            if !IsParameterTypeAtLeastAsSpecific(aClr, bClr) {
+                return false
             }
         }
         return true
@@ -9463,6 +9476,40 @@ internal shared class ClrOverloadResolution {
             return true
         }
         return ClrTypeUtilities.IsAssignableByName(other, candidate)
+    }
+
+    /// Symbolic form of (cref:IsParameterTypeAtLeastAsSpecific) for source
+    /// candidates whose substituted parameter types already tie: a type
+    /// parameter is less specific than any constructed type (C# §12.6.4.3).
+    internal func IsOpenTypeAtLeastAsSpecific(candidate TypeSymbol, other TypeSymbol) bool {
+        if candidate is TypeParameterSymbol || other is TypeParameterSymbol {
+            return other is TypeParameterSymbol
+        }
+        if candidate is FunctionTypeSymbol candidateFn && other is FunctionTypeSymbol otherFn {
+            if candidateFn.ParameterTypes.Length != otherFn.ParameterTypes.Length {
+                return false
+            }
+            for var i = 0; i < candidateFn.ParameterTypes.Length; i++ {
+                if !IsOpenTypeAtLeastAsSpecific(candidateFn.ParameterTypes[i], otherFn.ParameterTypes[i]) {
+                    return false
+                }
+            }
+            return IsOpenTypeAtLeastAsSpecific(candidateFn.ReturnType, otherFn.ReturnType)
+        }
+        if candidate is ArrayTypeSymbol candidateArray && other is ArrayTypeSymbol otherArray {
+            return IsOpenTypeAtLeastAsSpecific(candidateArray.ElementType, otherArray.ElementType)
+        }
+        let candidateArguments = candidate.ConstructedTypeArguments
+        let otherArguments = other.ConstructedTypeArguments
+        if !candidateArguments.IsDefaultOrEmpty && candidateArguments.Length == otherArguments.Length {
+            for var i = 0; i < candidateArguments.Length; i++ {
+                if !IsOpenTypeAtLeastAsSpecific(candidateArguments[i], otherArguments[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        return !TypeSymbol.ContainsTypeParameter(candidate) || TypeSymbol.ContainsTypeParameter(other)
     }
 
     private func TryRecoverErasedTypeArguments(
