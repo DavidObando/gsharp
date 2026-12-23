@@ -287,6 +287,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0237](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0237-generator-invocation-interception.md) | Accepted | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
 | [0238](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0238-compiler-event-source-for-test-measurements.md) | Accepted | Compiler event source for test measurements | Tests assert compiler event counts and growth, never elapsed time. |
 | [0239](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0239-roslyn-analyzer-compatibility.md) | Accepted | Selective compatibility with Roslyn analyzer rules | Adopts tested G#-native ports of selected rules, not general Roslyn analyzer execution. |
+| [0240](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0240-ranking-only-array-covariance-for-imported-params-carriers.md) | Accepted | Ranking-only array covariance for imported params carriers | Imported reference-element array carriers rank by CLR array covariance; G# arrays stay invariant. |
 
 ## Build and source identity
 
