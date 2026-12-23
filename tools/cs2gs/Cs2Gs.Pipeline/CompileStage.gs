@@ -8,6 +8,7 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Reflection.PortableExecutable
 import System.Threading
 import System.Threading.Tasks
 import GSharp.Core.CodeAnalysis
@@ -883,7 +884,8 @@ class CompileStage : IMigrationStage {
         /// Enumerates the shared-framework assemblies for the running runtime (the
         /// `Microsoft.NETCore.App` directory). This is the same shared framework
         /// the out-of-process `gsc` resolves against, so the paths are valid for
-        /// the compiler subprocess.
+        /// the compiler subprocess. On Windows the directory also holds native
+        /// libraries with the `.dll` extension, which gsc rejects as references.
         /// @returns The absolute paths of the shared-framework assemblies.
         private func FrameworkReferencePaths() IReadOnlyList[string] {
             let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
@@ -892,8 +894,19 @@ class CompileStage : IMigrationStage {
             }
             return Directory
                 .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
+                .Where(HasMetadata)
                 .OrderBy((p string) -> p, StringComparer.Ordinal)
                 .ToList()
+        }
+
+        /// Distinguishes a managed assembly from a native library by its PE header;
+        /// the name does not tell them apart (`System.IO.Compression.Native.dll`).
+        /// @param path The file to read.
+        /// @returns `true` when the file holds .NET metadata.
+        private func HasMetadata(path string) bool {
+            using let stream = File.OpenRead(path)
+            using let reader = PEReader(stream)
+            return reader.HasMetadata
         }
 
         /// Issue #3905: recognises a compiler process that DIED rather than

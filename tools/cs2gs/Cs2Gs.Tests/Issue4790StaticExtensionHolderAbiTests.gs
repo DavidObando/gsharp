@@ -9,6 +9,7 @@ import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Core.Tests
+import GSharp.Tests
 import Gsharp.Concurrency
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -18,7 +19,6 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
-import System.Runtime.InteropServices
 import System.Security.Cryptography
 import System.Text.Json
 import System.Threading.Tasks
@@ -1232,10 +1232,7 @@ public static class NativeConsumer
                     CSharpParseOptions(LanguageVersion.Latest),
                     path: "Producer.cs"
                 )
-                let references = Directory
-                    .GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")
-                    .Append(runtime)
-                    .ToArray()
+                let references = HostRuntime.Assemblies().Append(runtime).ToArray()
                 Assert.NotEmpty(references)
                 let compilation = CSharpCompilation.Create(
                     Path.GetFileNameWithoutExtension(native.AssemblyPath),
