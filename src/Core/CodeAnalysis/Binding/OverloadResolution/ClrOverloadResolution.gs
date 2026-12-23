@@ -1561,7 +1561,12 @@ internal shared class ClrOverloadResolution {
         // Signed integral T1 beats unsigned integral T2 (and vice versa) per
         // the signed-vs-unsigned subclause when neither dominates by the
         // conversion-direction rule above (e.g. int vs. uint).
-        // The subclause also covers `S1?` against `S2?`, in either nullable shape.
+        return CompareSignedOverUnsigned(t1, t2)
+    }
+
+    /// The signed-over-unsigned subclause of C#'s better conversion target, which also covers
+    /// `S1?` against `S2?` in either nullable shape.
+    private func CompareSignedOverUnsigned(t1 Type, t2 Type) int32 {
         if (NullableLifting.GetValueTypeNullableUnderlyingClr(t1) ?? t1).FullName is {} t1Name &&
             (NullableLifting.GetValueTypeNullableUnderlyingClr(t2) ?? t2).FullName is {} t2Name {
             if SignedBeatsUnsigned.TryGetValue(t1Name, out var t1Beats) && t1Beats.Contains(t2Name) {
@@ -9398,8 +9403,10 @@ internal shared class ClrOverloadResolution {
             (ClrTypeUtilities.AreSame(numericA, numericB) || IsNumericWidening(numericA, numericB))
         let bToA = (underlyingB == nil || underlyingA != nil) &&
             (ClrTypeUtilities.AreSame(numericA, numericB) || IsNumericWidening(numericB, numericA))
+        // Issue #6705: when neither return converts to the other, C#'s better-conversion-target rule still
+        // prefers a signed `S1`/`S1?` over an unsigned `S2`/`S2?` (`long?` over `ulong?`).
         return if aToB == bToA {
-            0
+            CompareSignedOverUnsigned(numericA, numericB)
         } else if aToB {
             -1
         } else {
