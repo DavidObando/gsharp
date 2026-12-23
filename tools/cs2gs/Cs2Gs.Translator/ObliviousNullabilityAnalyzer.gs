@@ -1941,13 +1941,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         let keys = NullArgumentKeys(OriginalNullArgumentDeclaration(symbol))
         return run != nil &&
             keys.Count > 0 &&
-            (
-                if contractOnly {
-                    run.ContractPinnedHierarchy
-                } else {
-                    run.PinnedHierarchy
-                }
-            ).Contains(CanonicalNullArgumentKey(keys[0], run))
+            (if contractOnly { run.ContractPinnedHierarchy } else { run.PinnedHierarchy }).Contains(
+                CanonicalNullArgumentKey(keys[0], run)
+            )
     }
 
     private func NullArgumentRunForSymbol(
