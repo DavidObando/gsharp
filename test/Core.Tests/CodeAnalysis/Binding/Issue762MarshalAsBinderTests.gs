@@ -195,6 +195,32 @@ func native_x(@MarshalAs(UnmanagedType.LPWStr) p int32) void;
         Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0358")
     }
 
+    /// Issue #6639: every string-only native type is rejected on a non-string
+    /// parameter, return, and field, not only the forms the table listed first.
+    @Theory
+    @InlineData("LPTStr")
+    @InlineData("AnsiBStr")
+    @InlineData("TBStr")
+    @InlineData("VBByRefStr")
+    func MarshalAs_StringOnlyForm_OnNonString_ReportsGS0358(form string) {
+        let source = `
+package P
+import System.Runtime.InteropServices
+
+@DllImport("libfoo", EntryPoint: "x")
+func native_x(@MarshalAs(UnmanagedType.` + form + `) p int32) void;
+
+@DllImport("libfoo", EntryPoint: "y")
+@return:MarshalAs(UnmanagedType.` + form + `)
+func native_y() int64;
+
+@StructLayout(LayoutKind.Sequential)
+struct Holder { @MarshalAs(UnmanagedType.` + form + `) var Value uint16 }
+`
+        let scope_ = BindSource(source)
+        Assert.Equal(3, scope_.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0358"))
+    }
+
     @Fact
     func MarshalAs_Bool_OnInt32_ReportsGS0358() {
         const source = `

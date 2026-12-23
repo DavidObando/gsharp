@@ -76,6 +76,11 @@ internal shared class MetadataModelComparison {
     ) bool -> !skipHostFallback ||
         !resolver.IsHostFallbackName(module.Identity.Name)
 
+    /// Tells whether COM interop gives a type of the running process another shape than its metadata rows:
+    /// `System.__ComObject` reflects as public, and a `[ComImport]` class reflects with it as the base type.
+    internal func IsRuntimeComProjection(type Type) bool -> type.IsRuntimeProvidedType() &&
+        ((type.IsImport && type.IsClass) || type.FullName == "System.__ComObject")
+
     private func Compare(resolver ReferenceResolver, set ReferenceImageSet?, skipHostFallback bool) List[
         ModelDisagreement
     ] {
@@ -310,7 +315,7 @@ internal shared class MetadataModelComparison {
                     DescribeType(type)
                 }
                 let actual = DescribeSymbol(symbol)
-                if expected != actual {
+                if expected != actual && (type == nil || !IsRuntimeComProjection(type)) {
                     result.Add(
                         ModelDisagreement("Q2.type-definition", module.Identity.Name + "!" + fullName, expected, actual)
                     )
