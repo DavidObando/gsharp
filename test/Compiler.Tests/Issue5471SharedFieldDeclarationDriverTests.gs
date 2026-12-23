@@ -61,32 +61,17 @@ interface Forward[T] : IBox[T] {
     func Read(value T) T { return Echo(value) }
 }
 `
-        let source = (
-            if storageFirst {
-                declarations + interfaces
-            } else {
-                interfaces + declarations
-            }
-        ) +
-            `
-class Default : Forward[` +
-            type +
-            `] { }
+        let source = (if storageFirst { declarations + interfaces } else { interfaces + declarations }) + `
+class Default : Forward[` + type + `] { }
 class Factory {
     shared {
-        func Target() Forward[` +
-            type +
-            `] {
+        func Target() Forward[` + type + `] {
             Trace.Events += "R"
             return Default()
         }
-        func Argument() ` +
-            type +
-            ` {
+        func Argument() ` + type + ` {
             Trace.Events += "A"
-            return ` +
-            argument +
-            `
+            return ` + argument + `
         }
     }
 }
@@ -175,13 +160,7 @@ public static class Probe {
         return before
     }
 }
-` + (
-            if derivedFirst {
-                derivedType + baseType
-            } else {
-                baseType + derivedType
-            }
-        ) + `
+` + (if derivedFirst { derivedType + baseType } else { baseType + derivedType }) + `
 class Tail { var Canary int32 = 89 }
 class Trace {
     shared {

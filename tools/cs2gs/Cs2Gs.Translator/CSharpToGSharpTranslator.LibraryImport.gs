@@ -63,11 +63,7 @@ partial class CSharpToGSharpTranslator {
                 for var i = 0; i < listMapped.Count; i++ {
                     mapped.Add(listMapped[i])
                     resolvedTypes.Add(
-                        if listMapped.Count == listTypes.Count {
-                            listTypes[i]
-                        } else {
-                            default(INamedTypeSymbol?)
-                        }
+                        if listMapped.Count == listTypes.Count { listTypes[i] } else { default(INamedTypeSymbol?) }
                     )
                 }
             }
@@ -180,11 +176,7 @@ partial class CSharpToGSharpTranslator {
                     // LibraryImport constructor arguments are normalized to
                     // positional form after Roslyn has selected the overload.
                     let constructorIndex = ConstructorParameterIndex(data, argument.Name)
-                    let emittedName string? = if constructorIndex >= 0 {
-                        default(string?)
-                    } else {
-                        argument.Name
-                    }
+                    let emittedName string? = if constructorIndex >= 0 { default(string?) } else { argument.Name }
                     let isMemberAssignment = constructorIndex < 0 && argument.IsMemberAssignment
                     let constant GExpression? = if constructorIndex >= 0 {
                         MapConstructorArgumentConstant(data, constructorIndex)
@@ -372,11 +364,7 @@ partial class CSharpToGSharpTranslator {
                     "(ADR-0092)."
                 this.context.ReportUnsupported(node, message)
             }
-            let marshalledType ITypeSymbol? = if type is IArrayTypeSymbol array {
-                array.ElementType
-            } else {
-                type
-            }
+            let marshalledType ITypeSymbol? = if type is IArrayTypeSymbol array { array.ElementType } else { type }
             if marshalledType != nil &&
                 marshalledType
                     .GetAttributes()
@@ -618,11 +606,7 @@ partial class CSharpToGSharpTranslator {
                 problem = "its string parameters/return use different encodings, but gsc applies one " +
                     "StringMarshalling to every string of an @LibraryImport"
             }
-            return if problem == nil && encodings.Count == 1 {
-                encodings.First()
-            } else {
-                0
-            }
+            return if problem == nil && encodings.Count == 1 { encodings.First() } else { 0 }
         }
     }
 }

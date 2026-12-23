@@ -86,13 +86,7 @@ open class Issue6116BodylessFunctionDriverTests {
         Assert.Contains(": error $expectedId:", output, StringComparison.Ordinal)
         Assert.Contains(
             "$expectedLocation" +
-                (
-                    if expectedLocation.EndsWith(",", StringComparison.Ordinal) {
-                        ""
-                    } else {
-                        ": error $expectedId:"
-                    }
-                ),
+                (if expectedLocation.EndsWith(",", StringComparison.Ordinal) { "" } else { ": error $expectedId:" }),
             output,
             StringComparison.Ordinal
         )

@@ -155,11 +155,7 @@ class BoundStructLiteralExpression : BoundExpression {
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(StructType, out var imported) {
             if !StructType.IsClass {
-                return if CallsDataConstructor {
-                    StructType.GetDataConstructionConstructor()
-                } else {
-                    nil
-                }
+                return if CallsDataConstructor { StructType.GetDataConstructionConstructor() } else { nil }
             }
             let defaultConstructor = imported.GetConstructor(Type.EmptyTypes)
             if ReflectionMetadataEmitter.IsUserGenericTypeReference(StructType) ||

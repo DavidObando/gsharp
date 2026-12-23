@@ -61,11 +61,7 @@ open class Root2517[T] {
 open class Layer2517[T] : Root2517[T] {
     init(value T) : base(value) { }
 }`)
-        let trees = if reverse {
-            []SyntaxTree{layers, derived, early}
-        } else {
-            []SyntaxTree{early, derived, layers}
-        }
+        let trees = if reverse { []SyntaxTree{layers, derived, early} } else { []SyntaxTree{early, derived, layers} }
         let compilation = Compilation(trees)
         Assert.Empty(EmittedOracle.CompileDiagnostics(compilation))
     }

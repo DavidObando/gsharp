@@ -123,16 +123,8 @@ async func Run() {
 ` + "$compileErr"))
                 IlVerifier.Verify(
                     outPath,
-                    if helperPath == nil {
-                        default([]?string)
-                    } else {
-                        []string{helperPath}
-                    },
-                    if helperPath == nil {
-                        []string{"StackUnexpected"}
-                    } else {
-                        default([]?string)
-                    }
+                    if helperPath == nil { default([]?string) } else { []string{helperPath} },
+                    if helperPath == nil { []string{"StackUnexpected"} } else { default([]?string) }
                 )
                 let process = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,

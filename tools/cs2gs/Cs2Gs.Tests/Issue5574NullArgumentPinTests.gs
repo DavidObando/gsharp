@@ -153,13 +153,7 @@ namespace Demo
     public class Holder
     {
         public Node Stored = new Node();
-        ` + (
-            if aFirst {
-                a + "\n        " + b
-            } else {
-                b + "\n        " + a
-            }
-        ) + `
+        ` + (if aFirst { a + "\n        " + b } else { b + "\n        " + a }) + `
         public static void Go(Holder h, Sink s) => h.B(default(Node)!, s, 1);
     }
 }`))
@@ -498,13 +492,7 @@ public record Entry(Node Item, int Id);
 public record Envelope(Entry Inner);
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
-    static Entry Empty() => new Entry(` + (
-            if literal {
-                "null!"
-            } else {
-                "default(Node)!"
-            }
-        ) + `, 0);
+    static Entry Empty() => new Entry(` + (if literal { "null!" } else { "default(Node)!" }) + `, 0);
     public static string Run() => ` + pattern + ` ? new Sink().Take(item) : "none";
 }`))
         let printed = TranslateFile(compilation, "Patterns.cs", []CSharpCompilation{compilation})
@@ -524,13 +512,7 @@ using System.Collections.Generic;
 public class Node { }
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
-    static List<Node> Create() => new List<Node> { ` + (
-            if literal {
-                "null!"
-            } else {
-                "default(Node)!"
-            }
-        ) + ` };
+    static List<Node> Create() => new List<Node> { ` + (if literal { "null!" } else { "default(Node)!" }) + ` };
     public static string Run() {
         string result = "";
         foreach (var item in Create()) result += new Sink().Take(item);
@@ -616,24 +598,14 @@ namespace Incoming { public static class Interop { public static List<string> Re
             let compilation = CompileFiles(
                 "App",
                 MetadataReference.CreateFromFile(path),
-                (
-                    "Incoming.cs",
-                    (
-                        if nullableEnabled {
-                            "#nullable enable"
-                        } else {
-                            "#nullable disable"
-                        }
-                    ) +
-                        `
+                ("Incoming.cs", (if nullableEnabled { "#nullable enable" } else { "#nullable disable" }) + `
 using System.Collections.Generic;
 using Incoming;
 public static class Use {
     static List<string> Create(string value) => new List<string> { value };
     static int Count(List<string> items) => items.Count;
     public static int Run() => Count(Create(default(string)!)) + Count(Interop.Read());
-}`
-                )
+}`)
             )
             let repository = []CSharpCompilation{compilation}
             let count = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Count").OfType[IMethodSymbol]().Single()
@@ -660,16 +632,8 @@ public static class Use {
     @InlineData(false)
     @InlineData(true)
     func UnboundSameNamedConsumers_PinScalarAndElementKeys(container bool) {
-        let resultType = if container {
-            "List<Node>"
-        } else {
-            "Node"
-        }
-        let returned = if container {
-            "new List<Node> { value }"
-        } else {
-            "value"
-        }
+        let resultType = if container { "List<Node>" } else { "Node" }
+        let returned = if container { "new List<Node> { value }" } else { "value" }
         let typedRead = if container {
             "_ = factory.Create(default(Node)!).Count;"
         } else {
@@ -915,23 +879,11 @@ public static class Use {
         }
         let store = if kind is "parameter" or "virtual-parameter" {
             "public class Store { public " +
-                (
-                    if kind == "virtual-parameter" {
-                        "virtual "
-                    } else {
-                        ""
-                    }
-                ) +
+                (if kind == "virtual-parameter" { "virtual " } else { "" }) +
                 "string Take(Node value) { int id; (value, id) = new Entry(default(Node)!, 0); return value == null ? \"nil\" : \"value\"; } }"
         } else {
             "public class Store { public string Take(Node ignored) { var holder = new Holder(); int id; (" +
-                (
-                    if kind == "indexer" {
-                        "holder[0]"
-                    } else {
-                        "holder.Value"
-                    }
-                ) +
+                (if kind == "indexer" { "holder[0]" } else { "holder.Value" }) +
                 ", id) = new Entry(default(Node)!, 0); return holder.Value == null ? \"nil\" : \"value\"; } }"
         }
         let compilation = CompileFiles(
@@ -955,11 +907,7 @@ public static class Use {
     @InlineData(false)
     @InlineData(true)
     func WrappedCollectionElementReadIntoAFixedConsumer_KeepsTheClosurePinned(suppressed bool) {
-        let call = if suppressed {
-            "(Create(default(Node)!)!)"
-        } else {
-            "((Create(default(Node)!)))"
-        }
+        let call = if suppressed { "(Create(default(Node)!)!)" } else { "((Create(default(Node)!)))" }
         let compilation = CompileFiles("App", nil, ("Elements.cs", `
 using System.Collections.Generic;
 public class Node { }
@@ -993,22 +941,8 @@ public static class B {
         let compilation = CompileFiles(
             "App",
             nil,
-            (
-                if pathless {
-                    ""
-                } else {
-                    "A.cs"
-                },
-                first
-            ),
-            (
-                if pathless {
-                    ""
-                } else {
-                    "B.cs"
-                },
-                second
-            )
+            (if pathless { "" } else { "A.cs" }, first),
+            (if pathless { "" } else { "B.cs" }, second)
         )
         let printed = compilation
             .SyntaxTrees

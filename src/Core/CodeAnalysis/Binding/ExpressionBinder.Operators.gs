@@ -359,13 +359,7 @@ internal partial class ExpressionBinder {
             let fpParamTypes = ImmutableArray.CreateBuilder[TypeSymbol](target.Parameters.Length)
             let fpParamKinds = ImmutableArray.CreateBuilder[RefKind](target.Parameters.Length)
             for p in target.Parameters {
-                fpParamTypes.Add(
-                    if p.RefKind == RefKind.None {
-                        p.Type
-                    } else {
-                        ByRefTypeSymbol.Get(p.Type)
-                    }
-                )
+                fpParamTypes.Add(if p.RefKind == RefKind.None { p.Type } else { ByRefTypeSymbol.Get(p.Type) })
                 fpParamKinds.Add(p.RefKind)
             }
             let resultType = target.Type ?? TypeSymbol.Void
@@ -373,11 +367,7 @@ internal partial class ExpressionBinder {
                 syntax,
                 target,
                 fpParamTypes.MoveToImmutable(),
-                if target.ReturnRefKind == RefKind.None {
-                    resultType
-                } else {
-                    ByRefTypeSymbol.Get(resultType)
-                }
+                if target.ReturnRefKind == RefKind.None { resultType } else { ByRefTypeSymbol.Get(resultType) }
             )
             if fpType == nil {
                 return BoundErrorExpression.WithFailedOperands(methodGroup)
@@ -816,11 +806,7 @@ internal partial class ExpressionBinder {
             scaled = BoundBinaryExpression(nil, offsetNint, mulOp, sizeExpr)
         }
         let pointerNint = BoundConversionExpression(nil, TypeSymbol.NInt, pointer)
-        let addKind = if subtract {
-            SyntaxKind.MinusToken
-        } else {
-            SyntaxKind.PlusToken
-        }
+        let addKind = if subtract { SyntaxKind.MinusToken } else { SyntaxKind.PlusToken }
         let addOp = Invariant.Required(
             BoundBinaryOperator.Bind(addKind, TypeSymbol.NInt, TypeSymbol.NInt),
             "native-int addition is a built-in operator",
@@ -874,11 +860,7 @@ internal partial class ExpressionBinder {
         if !CanLowerPointerComparisonOperand(left.Type) || !CanLowerPointerComparisonOperand(right.Type) {
             return nil
         }
-        let pointerType = if left.Type == TypeSymbol.Null {
-            right.Type
-        } else {
-            left.Type
-        }
+        let pointerType = if left.Type == TypeSymbol.Null { right.Type } else { left.Type }
         let leftNint = ToNativeIntForPointerComparison(left, pointerType)
         let rightNint = ToNativeIntForPointerComparison(right, pointerType)
         let op BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, TypeSymbol.NInt, TypeSymbol.NInt)
@@ -2658,11 +2640,7 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
             }
-            let name = if operatorKind == SyntaxKind.EqualsEqualsToken {
-                "op_Equality"
-            } else {
-                "op_Inequality"
-            }
+            let name = if operatorKind == SyntaxKind.EqualsEqualsToken { "op_Equality" } else { "op_Inequality" }
             let method = Invariant.Required(
                 Invariant
                     .Required(nativeLeftClr, "managed handles have a CLR type", expression: "nativeLeftClr")
@@ -2692,11 +2670,7 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
             }
-            let methodName = if operatorKind == SyntaxKind.EqualsEqualsToken {
-                "op_Equality"
-            } else {
-                "op_Inequality"
-            }
+            let methodName = if operatorKind == SyntaxKind.EqualsEqualsToken { "op_Equality" } else { "op_Inequality" }
             let clrType = Invariant.Required(
                 nativeLeftClr,
                 "the enclosing TryGetElement success establishes the native CLR type",
@@ -3032,11 +3006,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportNilComparisonAlwaysConstant(
                     location,
                     nilCompareOperand.Type,
-                    if boundOperator.Kind == BoundBinaryOperatorKind.Equals {
-                        "false"
-                    } else {
-                        "true"
-                    }
+                    if boundOperator.Kind == BoundBinaryOperatorKind.Equals { "false" } else { "true" }
                 )
             }
         }
@@ -3189,11 +3159,7 @@ internal partial class ExpressionBinder {
         }
         // A receiver-clause declaration (`func (b Bag) operator +=(n int32)`)
         // carries its receiver in Parameters[0]; the in-body form does not.
-        let parameterOffset = if op.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if op.ExplicitReceiverParameter == nil { 0 } else { 1 }
         if op.Parameters.Length != parameterOffset + 1 {
             return nil
         }
@@ -4097,11 +4063,7 @@ internal partial class ExpressionBinder {
                     IsNestedLambdaExpression(binary.Right)
                 case tupleLiteral is TupleLiteralExpressionSyntax: tupleLiteral.Elements.Any(
                     (element ExpressionSyntax) -> IsNestedLambdaExpression(
-                        if element is NamedTupleElementSyntax named {
-                            named.Expression
-                        } else {
-                            element
-                        }
+                        if element is NamedTupleElementSyntax named { named.Expression } else { element }
                     )
                 )
                 default: false
@@ -4294,11 +4256,7 @@ internal partial class ExpressionBinder {
             if ra == 0 || rb == 0 {
                 return nil
             }
-            return if ra >= rb {
-                a
-            } else {
-                b
-            }
+            return if ra >= rb { a } else { b }
         }
 
         private func NumericRank(t TypeSymbol) int32 {
@@ -4429,11 +4387,7 @@ internal partial class ExpressionBinder {
             type == TypeSymbol.Decimal
 
         private func GetConcreteDelegateType(type TypeSymbol) TypeSymbol? {
-            let candidate = if type.TryGetStatedNullableUnderlying(out var nullable) {
-                nullable
-            } else {
-                type
-            }
+            let candidate = if type.TryGetStatedNullableUnderlying(out var nullable) { nullable } else { type }
             if (candidate is FunctionTypeSymbol or DelegateTypeSymbol) {
                 return candidate
             }
@@ -4531,13 +4485,7 @@ internal partial class ExpressionBinder {
             out promotedType TypeSymbol?
         ) bool {
             let isNullable = operandType.TryGetStatedNullableUnderlying(out var nullableUnderlying)
-            if (
-                if isNullable {
-                    nullableUnderlying!!
-                } else {
-                    operandType
-                }
-            ) == TypeSymbol.Char &&
+            if (if isNullable { nullableUnderlying!! } else { operandType }) == TypeSymbol.Char &&
                 (
                     operatorKind == SyntaxKind.PlusToken ||
                         operatorKind == SyntaxKind.MinusToken ||
@@ -4566,24 +4514,12 @@ internal partial class ExpressionBinder {
             }
             let leftIsNullable = leftType.TryGetStatedNullableUnderlying(out var leftNullableUnderlying)
             let rightIsNullable = rightType.TryGetStatedNullableUnderlying(out var rightNullableUnderlying)
-            let left = if leftIsNullable {
-                leftNullableUnderlying!!
-            } else {
-                leftType
-            }
-            let right = if rightIsNullable {
-                rightNullableUnderlying!!
-            } else {
-                rightType
-            }
+            let left = if leftIsNullable { leftNullableUnderlying!! } else { leftType }
+            let right = if rightIsNullable { rightNullableUnderlying!! } else { rightType }
             if left != TypeSymbol.Char && right != TypeSymbol.Char {
                 return false
             }
-            let other = if left == TypeSymbol.Char {
-                right
-            } else {
-                left
-            }
+            let other = if left == TypeSymbol.Char { right } else { left }
             var target TypeSymbol
             if other == TypeSymbol.Decimal {
                 target = TypeSymbol.Decimal
@@ -4978,13 +4914,7 @@ internal partial class ExpressionBinder {
                     // against the substituted symbolic pointee.
                     let storageType = ByRefStorageMatching.TryGetStorageType(argument)
                     let effectiveStorageType = storageType ??
-                        (
-                            if hasRefKindOrReadOnlyMismatch {
-                                argument.Type
-                            } else {
-                                default(TypeSymbol?)
-                            }
-                        )
+                        (if hasRefKindOrReadOnlyMismatch { argument.Type } else { default(TypeSymbol?) })
                     if effectiveStorageType != nil && effectiveStorageType != TypeSymbol.Error {
                         var symbolicPointee = TryResolveSymbolicByRefParameterPointee(
                             parameter,
@@ -5389,11 +5319,7 @@ internal partial class ExpressionBinder {
                         openParams[parameter.Position],
                         openDef,
                         declaringTypeArgs,
-                        if nullableMethodTypeArgs.IsDefaultOrEmpty {
-                            default(MethodInfo?)
-                        } else {
-                            openMethod
-                        },
+                        if nullableMethodTypeArgs.IsDefaultOrEmpty { default(MethodInfo?) } else { openMethod },
                         nullableMethodTypeArgs
                     )
                 )
@@ -5963,11 +5889,7 @@ internal partial class ExpressionBinder {
             if boundArguments == nil {
                 return nil
             }
-            let argumentOffset = if receiver != nil {
-                1
-            } else {
-                0
-            }
+            let argumentOffset = if receiver != nil { 1 } else { 0 }
             return (index int32, clrParameterType Type?) -> {
                 let argIndex = index - argumentOffset
                 if argIndex >= boundArguments.Count || clrParameterType == nil {

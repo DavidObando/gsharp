@@ -42,13 +42,7 @@ internal shared class RequiredMembersMetadata {
     private func MergeAssignments(existing ImmutableArray[MemberInfo], added ImmutableArray[MemberInfo]) ImmutableArray[
         MemberInfo
     ] ->
-    if existing.IsDefaultOrEmpty {
-        added
-    } else if added.IsDefaultOrEmpty {
-        existing
-    } else {
-        existing.AddRange(added)
-    }
+    if existing.IsDefaultOrEmpty { added } else if added.IsDefaultOrEmpty { existing } else { existing.AddRange(added) }
 
     internal func RecordProjectionAssignments(target BoundExpression, slots ImmutableArray[StructuralProjectionSlot]) {
         let assigned = ImmutableArray.CreateBuilder[MemberInfo]()
@@ -119,11 +113,7 @@ internal shared class RequiredMembersMetadata {
             let visited = HashSet[Type]()
             var current Type? = type
             while current != nil {
-                let definition = if current.IsGenericType {
-                    current.GetGenericTypeDefinition()
-                } else {
-                    current
-                }
+                let definition = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
                 if !visited.Add(definition) {
                     return false
                 }

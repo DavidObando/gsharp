@@ -192,20 +192,12 @@ internal shared class SmartCastStability {
             IsAcceptableBareVariable(lv.Variable, restrictBareVariableToLocalsAndParams) &&
             StatementBinder.IsNilLiteral(right) {
             target = lv.Variable
-            targetType = if lv.NarrowedType?.IsStatedNullable == true {
-                lv.NarrowedType
-            } else {
-                lv.Variable.Type
-            }
+            targetType = if lv.NarrowedType?.IsStatedNullable == true { lv.NarrowedType } else { lv.Variable.Type }
         } else if right is BoundVariableExpression rv &&
             IsAcceptableBareVariable(rv.Variable, restrictBareVariableToLocalsAndParams) &&
             StatementBinder.IsNilLiteral(left) {
             target = rv.Variable
-            targetType = if rv.NarrowedType?.IsStatedNullable == true {
-                rv.NarrowedType
-            } else {
-                rv.Variable.Type
-            }
+            targetType = if rv.NarrowedType?.IsStatedNullable == true { rv.NarrowedType } else { rv.Variable.Type }
         } else if StatementBinder.IsNilLiteral(right) &&
             TryGetStableMemberPath(left, out var leftPath, out var leftType) {
             target = leftPath

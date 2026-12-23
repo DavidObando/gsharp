@@ -692,11 +692,7 @@ internal class CustomAttributeEncoder {
                 marshalType ?? this.GetMarshallingTypeName(marshalTypeRef),
                 this.GetMarshallingTypeName(safeArrayType),
                 cookie,
-                if iid != nil {
-                    Convert.ToInt32(iid)
-                } else {
-                    default(int32?)
-                }
+                if iid != nil { Convert.ToInt32(iid) } else { default(int32?) }
             )
         )
         this.emitCtx.Metadata.AddMarshallingDescriptor(parent, this.emitCtx.Metadata.GetOrAddBlob(blob))
@@ -940,11 +936,7 @@ internal class CustomAttributeEncoder {
                     changed = true
                 }
             }
-            return if changed {
-                copy
-            } else {
-                objArray
-            }
+            return if changed { copy } else { objArray }
         }
         return value
     }
@@ -1304,11 +1296,7 @@ internal class CustomAttributeEncoder {
         let hasParams = !parameters.IsEmpty &&
             parameters[parameters.Length - 1].IsParams &&
             TryGetMetadataArrayElementType(parameters[parameters.Length - 1].Type, out _)
-        let fixedCount = if expanded && hasParams {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
+        let fixedCount = if expanded && hasParams { parameters.Length - 1 } else { parameters.Length }
         if expanded && !hasParams {
             return false
         }
@@ -2095,13 +2083,7 @@ internal class CustomAttributeEncoder {
             return
         }
         if paramType.IsSameAs(typeof(bool)) {
-            bb.WriteByte(
-                if object.Equals(value, true) {
-                    uint8(1)
-                } else {
-                    uint8(0)
-                }
-            )
+            bb.WriteByte(if object.Equals(value, true) { uint8(1) } else { uint8(0) })
         } else if paramType.IsSameAs(typeof(char)) {
             let charValue = Convert.ToUInt16(value, CultureInfo.InvariantCulture)
             bb.WriteByte(uint8(charValue))
@@ -2123,21 +2105,9 @@ internal class CustomAttributeEncoder {
         } else if paramType.IsSameAs(typeof(uint64)) {
             bb.WriteUInt64(Convert.ToUInt64(value))
         } else if paramType.IsSameAs(typeof(float32)) {
-            bb.WriteSingle(
-                if value is char charSingle {
-                    float32(uint16(charSingle))
-                } else {
-                    Convert.ToSingle(value)
-                }
-            )
+            bb.WriteSingle(if value is char charSingle { float32(uint16(charSingle)) } else { Convert.ToSingle(value) })
         } else if paramType.IsSameAs(typeof(float64)) {
-            bb.WriteDouble(
-                if value is char charDouble {
-                    float64(uint16(charDouble))
-                } else {
-                    Convert.ToDouble(value)
-                }
-            )
+            bb.WriteDouble(if value is char charDouble { float64(uint16(charDouble)) } else { Convert.ToDouble(value) })
         } else if paramType.IsSameAs(typeof(string)) {
             bb.WriteSerializedString(cast[string?](value))
         } else if paramType.IsSameAs(typeof(Type)) {
@@ -2161,11 +2131,7 @@ internal class CustomAttributeEncoder {
                 WriteCustomAttributeFieldOrPropertyType(bb, typeof(string))
                 bb.WriteSerializedString(nil)
             } else {
-                let runtimeType = if (value is Type or TypeSymbol) {
-                    typeof(Type)
-                } else {
-                    value.GetType()
-                }
+                let runtimeType = if (value is Type or TypeSymbol) { typeof(Type) } else { value.GetType() }
                 WriteCustomAttributeFieldOrPropertyType(bb, runtimeType)
                 WriteCustomAttributeFixedArg(bb, runtimeType, value)
             }
@@ -2273,11 +2239,7 @@ internal class CustomAttributeEncoder {
             case mdArray is MetadataArrayTypeSymbol {
                 return AppendNameSuffix(
                     this.GetSerializedTypeParts(mdArray.ElementType),
-                    if mdArray.IsVector {
-                        "[]"
-                    } else {
-                        "[*]"
-                    }
+                    if mdArray.IsVector { "[]" } else { "[*]" }
                 )
             }
             case ptr is PointerTypeSymbol {
@@ -2643,13 +2605,7 @@ internal class CustomAttributeEncoder {
         ) {
             throw InvalidOperationException("Named attribute members must be validated before encoding.")
         }
-        bb.WriteByte(
-            if isProperty {
-                uint8(0x54)
-            } else {
-                uint8(0x53)
-            }
-        )
+        bb.WriteByte(if isProperty { uint8(0x54) } else { uint8(0x53) })
         this.WriteUserCustomAttributeFieldOrPropertyType(bb, memberType!!, writeType!!)
         bb.WriteSerializedString(name)
         let normalizedWriteType = NormalizeWellKnownType(writeType)!!
@@ -2750,11 +2706,7 @@ internal class CustomAttributeEncoder {
             let arguments = attribute.PositionalArguments
             let expanded = desiredForm == AttributeConstructorArgumentForm.ParamsExpanded
             let hasParams = parameters.Length > 0 && parameters[parameters.Length - 1].IsVariadic
-            let fixedCount = if expanded && hasParams {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let fixedCount = if expanded && hasParams { parameters.Length - 1 } else { parameters.Length }
             if (expanded && !hasParams) || (!expanded && arguments.Length > parameters.Length) {
                 return false
             }
@@ -2842,11 +2794,7 @@ internal class CustomAttributeEncoder {
             effectiveArguments = nil
             conversions = nil
             let expanded = desiredForm == AttributeConstructorArgumentForm.ParamsExpanded
-            let fixedCount = if expanded {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let fixedCount = if expanded { parameters.Length - 1 } else { parameters.Length }
             let slotConversions = [parameters.Length]AttributeArgumentConversionKind
             for var i = 0; i < fixedCount; i++ {
                 if slots[i] is not BoundAttributeArgument supplied {
@@ -3074,13 +3022,7 @@ internal class CustomAttributeEncoder {
             ", ",
             positional.Select(
                 (argument BoundAttributeArgument) -> argument.Type?.Name ??
-                    (
-                        if argument.Value is {} value {
-                            value.GetType().Name
-                        } else {
-                            "nil"
-                        }
-                    )
+                    (if argument.Value is {} value { value.GetType().Name } else { "nil" })
             )
         )
 
@@ -3384,11 +3326,7 @@ internal class CustomAttributeEncoder {
                     }
                 }
                 ambiguous = bestIndex < 0
-                return if ambiguous {
-                    nil
-                } else {
-                    candidates[bestIndex]
-                }
+                return if ambiguous { nil } else { candidates[bestIndex] }
             }
             if sawProjectableCandidate {
                 // Review feedback on PR #4137: an unprojectable parameter was
@@ -3425,11 +3363,7 @@ internal class CustomAttributeEncoder {
                 )
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
-                return if TryResolveNamedMember(clrType, argument, out var member, out _) {
-                    member
-                } else {
-                    nil
-                }
+                return if TryResolveNamedMember(clrType, argument, out var member, out _) { member } else { nil }
             }
             if type is StructSymbol aggregate &&
                 TryResolveUserNamedMember(
@@ -3745,11 +3679,7 @@ internal class CustomAttributeEncoder {
             isSlotMatch = false
             let expanded = desiredForm == AttributeConstructorArgumentForm.ParamsExpanded
             let hasParams = parameters.Length > 0 && IsParamsArray(parameters[parameters.Length - 1])
-            let fixedCount = if expanded && hasParams {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let fixedCount = if expanded && hasParams { parameters.Length - 1 } else { parameters.Length }
             if (expanded && !hasParams) || (!expanded && arguments.Length > parameters.Length) {
                 return false
             }
@@ -4488,16 +4418,8 @@ internal class CustomAttributeEncoder {
         private func Flatten(enclosing ImmutableArray[TypeSymbol], own ImmutableArray[TypeSymbol]) ImmutableArray[
             TypeSymbol
         ] {
-            let head = if enclosing.IsDefault {
-                ImmutableArray[TypeSymbol].Empty
-            } else {
-                enclosing
-            }
-            return if own.IsDefaultOrEmpty {
-                head
-            } else {
-                head.AddRange(own)
-            }
+            let head = if enclosing.IsDefault { ImmutableArray[TypeSymbol].Empty } else { enclosing }
+            return if own.IsDefaultOrEmpty { head } else { head.AddRange(own) }
         }
 
         internal func GetMetadataTypeName(type TypeSymbol) string {
@@ -4543,19 +4465,11 @@ internal class CustomAttributeEncoder {
                     return type.Name
                 }
             }
-            let name = if arity == 0 {
-                type.Name
-            } else {
-                type.Name + "`" + arity.ToString()
-            }
+            let name = if arity == 0 { type.Name } else { type.Name + "`" + arity.ToString() }
             if containingType != nil {
                 return GetMetadataTypeName(containingType) + "+" + name
             }
-            return if string.IsNullOrEmpty(packageName) {
-                name
-            } else {
-                packageName + "." + name
-            }
+            return if string.IsNullOrEmpty(packageName) { name } else { packageName + "." + name }
         }
 
         /// Returns the underlying primitive type of an enum in a way that works for

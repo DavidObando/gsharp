@@ -34,12 +34,7 @@ System.Console.WriteLine(ScalarBox(11).Extra)
             "EXPRESSION",
             expression,
             StringComparison.Ordinal
-        ), "OptionalProjection", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+        ), "OptionalProjection", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(ConsoleBytes("7\n9\n9\n"), fixture.RunBytes(dll))
     }
@@ -118,12 +113,7 @@ Print(implicit)
 Print(Input())
 Print(Read.Accept(cast[Box[string]](Input())))
 Print(Box[string]{...Input(), Tail: Tail(), Value: Override()})
-`, "ProjectionRoutes", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "ProjectionRoutes", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         let projected = "source\nget-value\nconstructor\nget-tail\nset-tail\npayload\n0\nTrue\n9\n2\n"
         let overridden = "source\noverride\nconstructor\ntail\nset-tail\noverride\n0\nTrue\n9\n3\n"

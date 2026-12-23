@@ -641,20 +641,9 @@ internal class ReflectionMetadataEmitter {
                 this.remaps.SetNestedTypeEnclosingArity(def, enclosing.Length)
                 continue
             }
-            let own = if originalOwnParams.TryGetValue(def, out var snapshot) {
-                snapshot
-            } else {
-                def.TypeParameters
-            }
+            let own = if originalOwnParams.TryGetValue(def, out var snapshot) { snapshot } else { def.TypeParameters }
             let combined = ImmutableArray.CreateBuilder[TypeParameterSymbol](
-                enclosing.Length +
-                    (
-                        if own.IsDefaultOrEmpty {
-                            0
-                        } else {
-                            own.Length
-                        }
-                    )
+                enclosing.Length + (if own.IsDefaultOrEmpty { 0 } else { own.Length })
             )
             combined.AddRange(enclosing)
             if !own.IsDefaultOrEmpty {
@@ -698,14 +687,7 @@ internal class ReflectionMetadataEmitter {
             let def = i.Definition ?? i
             let own = def.DeclaredTypeParameters
             let combined = ImmutableArray.CreateBuilder[TypeParameterSymbol](
-                enclosing.Length +
-                    (
-                        if own.IsDefaultOrEmpty {
-                            0
-                        } else {
-                            own.Length
-                        }
-                    )
+                enclosing.Length + (if own.IsDefaultOrEmpty { 0 } else { own.Length })
             )
             combined.AddRange(enclosing)
             if !own.IsDefaultOrEmpty {
@@ -1828,11 +1810,7 @@ internal class ReflectionMetadataEmitter {
         // Every ordinary MethodDef shifts by one only when at least one valid
         // [ModuleInitializer] method exists, preserving historical PE hashes
         // for all other compilations.
-        var methodRow = if this.moduleInitializers.IsDefaultOrEmpty {
-            1
-        } else {
-            2
-        }
+        var methodRow = if this.moduleInitializers.IsDefaultOrEmpty { 1 } else { 2 }
         let interfaceFirstMethodRow = Dictionary[InterfaceSymbol, int32]()
         let interfaceCctorRows = Dictionary[InterfaceSymbol, int32]()
         let PlanInterfaceMethods = func(i InterfaceSymbol) {
@@ -2048,25 +2026,9 @@ internal class ReflectionMetadataEmitter {
                 }
                 this.cache.MethodHandles[c.DataClassCloneMethod] = this.cache.DataClassCloneHandles[c]
                 var synthesizedRows = 10 +
-                    (
-                        if c.DataEqualsBase != nil {
-                            1
-                        } else {
-                            0
-                        }
-                    ) - (
-                        if DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
-                            1
-                        } else {
-                            0
-                        }
-                    ) - (
-                        if DataStructSynthesizer.HasUserToStringOverride(c) {
-                            1
-                        } else {
-                            0
-                        }
-                    )
+                    (if c.DataEqualsBase != nil { 1 } else { 0 }) - (
+                        if DataStructSynthesizer.HasZeroDeconstructionMembers(c) { 1 } else { 0 }
+                    ) - (if DataStructSynthesizer.HasUserToStringOverride(c) { 1 } else { 0 })
                 if !DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
                     this.cache.MethodHandles[c.DataDeconstruct] = MetadataTokens.MethodDefinitionHandle(
                         methodRow + synthesizedRows - 1
@@ -2226,18 +2188,8 @@ internal class ReflectionMetadataEmitter {
                 // class-side comment in PlanClassMethods above. The two
                 // skips compose independently.
                 var structSynthesizedRows = 7 - (
-                    if DataStructSynthesizer.HasZeroDeconstructionMembers(s) {
-                        1
-                    } else {
-                        0
-                    }
-                ) - (
-                    if DataStructSynthesizer.HasUserToStringOverride(s) {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                    if DataStructSynthesizer.HasZeroDeconstructionMembers(s) { 1 } else { 0 }
+                ) - (if DataStructSynthesizer.HasUserToStringOverride(s) { 1 } else { 0 })
                 if !DataStructSynthesizer.HasZeroDeconstructionMembers(s) {
                     this.cache.MethodHandles[s.DataDeconstruct] = MetadataTokens.MethodDefinitionHandle(
                         methodRow + structSynthesizedRows - 1
@@ -3034,13 +2986,7 @@ internal class ReflectionMetadataEmitter {
         // loop below (row planning, method-body emission, and the TypeDef
         // loop itself) shares one entry-point-first order.
         let programEntryPackage PackageSymbol? = entryPointPackage ??
-            (
-                if packages.IsDefaultOrEmpty {
-                    default(PackageSymbol?)
-                } else {
-                    packages[0]
-                }
-            )
+            (if packages.IsDefaultOrEmpty { default(PackageSymbol?) } else { packages[0] })
         if programEntryPackage != nil && packages.Length > 0 && packages[0] != programEntryPackage {
             let reorderedPackages = ImmutableArray.CreateBuilder[PackageSymbol](packages.Length)
             reorderedPackages.Add(programEntryPackage)
@@ -3160,13 +3106,7 @@ internal class ReflectionMetadataEmitter {
         // is emitted first so its fieldList (= start of globals) is strictly
         // less than every subsequent <Program>'s fieldList (= past globals).
         let globalsHostPkg PackageSymbol? = entryPointPackage ??
-            (
-                if packages.IsDefaultOrEmpty {
-                    default(PackageSymbol?)
-                } else {
-                    packages[0]
-                }
-            )
+            (if packages.IsDefaultOrEmpty { default(PackageSymbol?) } else { packages[0] })
         if globals.Length > 0 && globalsHostPkg != nil && packages.Contains(globalsHostPkg) {
             // Globals whose type is a constructed generic (e.g. Box[int]) need
             // the alias map populated so EncodeTypeSymbol can resolve the
@@ -3849,13 +3789,7 @@ internal class ReflectionMetadataEmitter {
         // kickoff method retains access to the SM's `<>t__builder` field —
         // issue #502), and all others inside the per-package <Program>.
         let hostPkg PackageSymbol? = entryPointPackage ??
-            (
-                if packages.IsDefaultOrEmpty {
-                    default(PackageSymbol?)
-                } else {
-                    packages[0]
-                }
-            )
+            (if packages.IsDefaultOrEmpty { default(PackageSymbol?) } else { packages[0] })
         let defaultProgramHandle = if hostPkg != nil && programTypeDefHandles.TryGetValue(hostPkg, out var h) {
             h
         } else {
@@ -3903,11 +3837,7 @@ internal class ReflectionMetadataEmitter {
                 } else {
                     hostPkg
                 }
-                enclosingTypeName = if programPkg == nil {
-                    "<Program>"
-                } else {
-                    programPkg.Name + ".<Program>"
-                }
+                enclosingTypeName = if programPkg == nil { "<Program>" } else { programPkg.Name + ".<Program>" }
             }
             this.EmitCompilerGeneratedAttribute(nestedHandle)
             this.EmitStateMachineKickoffDebugAttributes(s, enclosingTypeName)
@@ -6046,11 +5976,7 @@ internal class ReflectionMetadataEmitter {
             let peRowCounts = this.emitCtx.Metadata.GetRowCounts()
             pdbBlob, pdbContentId = pdb.Serialize(
                 peRowCounts,
-                if this.emitCtx.MetadataOnly {
-                    default(MethodDefinitionHandle)
-                } else {
-                    entryHandle
-                },
+                if this.emitCtx.MetadataOnly { default(MethodDefinitionHandle) } else { entryHandle },
                 (content IEnumerable[Blob]) -> {
                     let hash = ComputeContentHash(content)
                     pdbChecksum = hash
@@ -6712,11 +6638,7 @@ internal class ReflectionMetadataEmitter {
             isRuntimeAsync bool = false
         ) MethodBodyEmitter {
             let emitter = MethodBodyEmitter(
-                if isolated {
-                    nil
-                } else {
-                    this.outer
-                },
+                if isolated { nil } else { this.outer },
                 this.Il,
                 this.locals,
                 parameters,

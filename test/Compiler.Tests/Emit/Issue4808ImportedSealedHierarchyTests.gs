@@ -57,14 +57,7 @@ public class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0)`)
             executable: false,
             "/assemblyname:" + consumerName,
             "/refout:" + consumerReference,
-            "/r:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        owner
-                    }
-                )
+            "/r:" + (if referenceAssembly { reference } else { owner })
         )
         Assert.True(code != 0, "Foreign sealed hierarchy was admitted:\n" + output)
         let identifier = baseType.Split('[')[0]
@@ -98,11 +91,7 @@ public class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0)`)
         foreign bool
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let modifier = if foreign {
-            "open"
-        } else {
-            "sealed"
-        }
+        let modifier = if foreign { "open" } else { "sealed" }
         let ownerSource = (`package SealedImported
 public ` + "$modifier" + ` ` + "$kind" + `class Root(Tag int32)
 public ` + "$modifier" + ` ` + "$kind" + `class GenericRoot[T any](Tag int32)`)
@@ -112,11 +101,7 @@ public ` + "$modifier" + ` ` + "$kind" + `class GenericRoot[T any](Tag int32)`)
         } else {
             default(string?)
         }
-        let constructor = if declaration.Contains("[", StringComparison.Ordinal) {
-            "Leaf[string]"
-        } else {
-            "Leaf"
-        }
+        let constructor = if declaration.Contains("[", StringComparison.Ordinal) { "Leaf[string]" } else { "Leaf" }
         let source = (`package SealedImported
 public class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(41)
 func Main() {
@@ -124,31 +109,16 @@ func Main() {
     System.Console.WriteLine(leaf.Tag.ToString() + ":" + leaf.Extra.ToString())
 }`)
         let program = fixture.Compile(
-            if foreign {
-                source
-            } else {
-                ownerSource + "\n" + source.Substring("package SealedImported\n".Length)
-            },
+            if foreign { source } else { ownerSource + "\n" + source.Substring("package SealedImported\n".Length) },
             "Legal",
             executable: true,
             "/assemblyname:Legal",
-            if foreign {
-                "/r:" + ownerReference
-            } else {
-                "/targetframework:net10.0"
-            }
+            if foreign { "/r:" + ownerReference } else { "/targetframework:net10.0" }
         )
         if owner != nil {
             IlVerifier.Verify(owner)
         }
-        IlVerifier.Verify(
-            program,
-            if owner == nil {
-                default([]?string)
-            } else {
-                []string{owner}
-            }
-        )
+        IlVerifier.Verify(program, if owner == nil { default([]?string) } else { []string{owner} })
         Assert.Equal("41:7\n", fixture.Run(program))
     }
 

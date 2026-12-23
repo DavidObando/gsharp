@@ -77,11 +77,7 @@ class DebugInformationOptions {
             return _pathMap
         }
         set {
-            _pathMap = if value.IsDefault {
-                ImmutableArray[KeyValuePair[string, string]].Empty
-            } else {
-                value
-            }
+            _pathMap = if value.IsDefault { ImmutableArray[KeyValuePair[string, string]].Empty } else { value }
         }
     }
 

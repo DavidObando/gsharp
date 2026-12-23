@@ -169,11 +169,7 @@ internal partial class StatementBinder {
                         )
                     }
                     AddBranchExits(joinExits, defaultBody)
-                    fallthroughState = if endsInFallthrough {
-                        listExitState
-                    } else {
-                        default(NarrowingState?)
-                    }
+                    fallthroughState = if endsInFallthrough { listExitState } else { default(NarrowingState?) }
                     RestoreThenBranchConditionKills(defaultOuterKills, defaultEntry)
                     defaultBody = PrependArmEntryLabel(defaultBody, armEntryLabels[caseIndex])
                     arms.Add(BoundPatternSwitchArm(nil, pattern: nil, $guard: nil, defaultBody))
@@ -262,11 +258,7 @@ internal partial class StatementBinder {
                 )
                 $scope = $scope.Pop()
                 AddBranchExits(joinExits, body)
-                fallthroughState = if endsInFallthrough {
-                    listExitState
-                } else {
-                    default(NarrowingState?)
-                }
+                fallthroughState = if endsInFallthrough { listExitState } else { default(NarrowingState?) }
                 RestoreThenBranchConditionKills(armOuterKills, armEntry)
                 body = PrependArmEntryLabel(body, armEntryLabels[caseIndex])
                 arms.Add(BoundPatternSwitchArm(nil, pattern, guard_, body))
@@ -1568,11 +1560,7 @@ internal partial class StatementBinder {
         operand BoundExpression,
         prefix ImmutableArray[BoundStatement].Builder,
         isDefer bool
-    ) BoundExpression -> if isDefer {
-        CaptureExpression(operand, prefix)
-    } else {
-        CaptureGoOperand(operand, prefix)
-    }
+    ) BoundExpression -> if isDefer { CaptureExpression(operand, prefix) } else { CaptureGoOperand(operand, prefix) }
 
     private func CaptureCallReceiverCore(
         receiver BoundExpression,
@@ -2602,11 +2590,7 @@ internal partial class StatementBinder {
                 BoundAssignmentExpression(
                     nil,
                     winner,
-                    if hasDefault {
-                        runtime.BindSelectTryNow(waiter)
-                    } else {
-                        runtime.BindSelectWait(waiter)
-                    }
+                    if hasDefault { runtime.BindSelectTryNow(waiter) } else { runtime.BindSelectWait(waiter) }
                 )
             )
         )

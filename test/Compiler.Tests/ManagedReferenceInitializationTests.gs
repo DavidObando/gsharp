@@ -33,15 +33,7 @@ class ManagedReferenceInitializationTests {
         for refout in[]bool{firstRefout, secondRefout} {
             using let pe = MemoryStream()
             using let reference = MemoryStream()
-            let result = compilation.Emit(
-                pe,
-                nil,
-                if refout {
-                    reference
-                } else {
-                    default(MemoryStream?)
-                }
-            )
+            let result = compilation.Emit(pe, nil, if refout { reference } else { default(MemoryStream?) })
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             Assert.Same(original, holder.InstanceFieldInitializers)
             Assert.Same(originalBase, holder.BaseConstructorInitializer)

@@ -252,11 +252,7 @@ func Bad(value Outer[string].$missing[int32]) { }
             let sourcePath = Path.Combine(directory, "Fixture.gs")
             let assemblyPath = Path.Combine(directory, "Fixture.dll")
             File.WriteAllText(sourcePath, source)
-            let target = if library {
-                "/target:library"
-            } else {
-                "/target:exe"
-            }
+            let target = if library { "/target:library" } else { "/target:exe" }
             let arguments = []string{target, "/out:" + assemblyPath, "/targetframework:net10.0"}
                 .Concat(HostRuntime.Assemblies().Concat(references).Select((path string) -> ("/reference:" + path)))
                 .Append(sourcePath)

@@ -136,13 +136,7 @@ internal shared class DiagnosticPayloads {
         if currentFunction != nil && !IsSyntheticFunction(currentFunction) {
             let isCtor = IsConstructor(currentFunction)
             let owner TypeSymbol? = GetSourceMethodOwner(currentFunction)
-            let scopeKind = if isCtor {
-                "Constructor"
-            } else if owner != nil {
-                "Method"
-            } else {
-                "Function"
-            }
+            let scopeKind = if isCtor { "Constructor" } else if owner != nil { "Method" } else { "Function" }
             builder[DiagnosticPropertyKeys.ScopeKind] = scopeKind
             let enclosingDisplay = FormatScopeFunctionName(currentFunction, owner, isCtor)
             if !string.IsNullOrEmpty(enclosingDisplay) {
@@ -337,11 +331,7 @@ internal shared class DiagnosticPayloads {
         string.Equals(function.Name, ".cctor", StringComparison.Ordinal)
 
     private func FormatScopeFunctionName(function FunctionSymbol, owner TypeSymbol?, isCtor bool) string {
-        let name = if isCtor {
-            "init"
-        } else {
-            function.Name
-        }
+        let name = if isCtor { "init" } else { function.Name }
         if owner != nil {
             return "${FormatTypeDisplay(owner)}.$name"
         }
@@ -477,13 +467,7 @@ internal shared class DiagnosticPayloads {
         }
         if calleeMethod.IsConstructor {
             let flags = BindingFlags.Public |
-            (
-                if calleeMethod.IsStatic {
-                    BindingFlags.Static
-                } else {
-                    BindingFlags.Instance
-                }
-            )
+            (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
             for ctor in ClrTypeUtilities.SafeGetConstructors(ownerClr, flags) {
                 let sig = FormatMethodBaseSignature(ctor, declaringType, default(ImmutableArray[TypeSymbol?]))
                 if seen.Add(sig) {
@@ -493,13 +477,7 @@ internal shared class DiagnosticPayloads {
             return
         }
         let flags = BindingFlags.Public |
-        (
-            if calleeMethod.IsStatic {
-                BindingFlags.Static
-            } else {
-                BindingFlags.Instance
-            }
-        )
+        (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
         for candidate in ClrTypeUtilities.SafeGetMethods(ownerClr, flags) {
             if !string.Equals(candidate.Name, calleeMethod.Name, StringComparison.Ordinal) {
                 continue
@@ -597,21 +575,9 @@ internal shared class DiagnosticPayloads {
                 } else {
                     parameter.Type
                 }
-                builder.Append(
-                    if variadicType != nil {
-                        FormatTypeDisplay(variadicType)
-                    } else {
-                        "?"
-                    }
-                )
+                builder.Append(if variadicType != nil { FormatTypeDisplay(variadicType) } else { "?" })
             } else {
-                builder.Append(
-                    if parameter.Type != nil {
-                        FormatTypeDisplay(parameter.Type)
-                    } else {
-                        "?"
-                    }
-                )
+                builder.Append(if parameter.Type != nil { FormatTypeDisplay(parameter.Type) } else { "?" })
             }
         }
         builder.Append(')')
@@ -681,13 +647,7 @@ internal shared class DiagnosticPayloads {
         if owner != nil {
             builder.Append(FormatSourceOwner(owner, substitution)).Append('.')
         }
-        builder.Append(
-            if isCtor {
-                "init"
-            } else {
-                function.Name
-            }
-        )
+        builder.Append(if isCtor { "init" } else { function.Name })
         if !isCtor && !function.TypeParameters.IsDefaultOrEmpty {
             builder.Append('[')
             for var i = 0; i < function.TypeParameters.Length; i++ {
@@ -704,11 +664,7 @@ internal shared class DiagnosticPayloads {
             builder.Append(']')
         }
         builder.Append('(')
-        let start = if function.ReceiverType != nil && function.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let start = if function.ReceiverType != nil && function.ExplicitReceiverParameter != nil { 1 } else { 0 }
         for var i = start; i < function.Parameters.Length; i++ {
             if i > start {
                 builder.Append(", ")
@@ -727,21 +683,9 @@ internal shared class DiagnosticPayloads {
                 } else {
                     rawParamType
                 }
-                builder.Append(
-                    if variadicType != nil {
-                        FormatTypeDisplay(variadicType)
-                    } else {
-                        "?"
-                    }
-                )
+                builder.Append(if variadicType != nil { FormatTypeDisplay(variadicType) } else { "?" })
             } else {
-                builder.Append(
-                    if rawParamType != nil {
-                        FormatTypeDisplay(rawParamType)
-                    } else {
-                        "?"
-                    }
-                )
+                builder.Append(if rawParamType != nil { FormatTypeDisplay(rawParamType) } else { "?" })
             }
         }
         builder.Append(')')
@@ -761,13 +705,7 @@ internal shared class DiagnosticPayloads {
         } else if method.DeclaringType is {} declaringType {
             builder.Append(SymbolDisplay.ToTypeDisplayString(declaringType)).Append('.')
         }
-        builder.Append(
-            if method.IsConstructor {
-                "init"
-            } else {
-                method.Name
-            }
-        )
+        builder.Append(if method.IsConstructor { "init" } else { method.Name })
         var matchingMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
         if method.IsGenericMethod {
             let genericArgs = method.GetGenericArguments()
@@ -856,13 +794,7 @@ internal shared class DiagnosticPayloads {
                     )
                     default: parameter.Type
                 }
-                builder.Append(
-                    if paramType != nil {
-                        FormatTypeDisplay(paramType)
-                    } else {
-                        "?"
-                    }
-                )
+                builder.Append(if paramType != nil { FormatTypeDisplay(paramType) } else { "?" })
             }
         }
         builder.Append(']')
@@ -871,11 +803,7 @@ internal shared class DiagnosticPayloads {
 
     private func StripGenericArity(name string) string {
         let backtick = name.IndexOf('`')
-        return if backtick > 0 {
-            name[.. backtick]
-        } else {
-            name
-        }
+        return if backtick > 0 { name[.. backtick] } else { name }
     }
 
     private func AppendRefKindPrefix(builder StringBuilder, refKind RefKind) {

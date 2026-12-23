@@ -892,11 +892,7 @@ partial class CSharpToGSharpTranslator {
                     .Select((p IParameterSymbol) -> this.MapParameter(p, syntax, includeDefault: includeDefault))
                     .ToList()
             }
-            return if syntax == nil {
-                List[Parameter]()
-            } else {
-                this.MapParameterList(syntax)
-            }
+            return if syntax == nil { List[Parameter]() } else { this.MapParameterList(syntax) }
         }
 
         private func MapParameterList(syntax BaseParameterListSyntax?, promoteNullability bool = true) List[Parameter] {
@@ -1732,13 +1728,7 @@ partial class CSharpToGSharpTranslator {
                         return LiteralExpression.String(s)
                     }
                     case b is bool {
-                        return IdentifierExpression(
-                            if b {
-                                "true"
-                            } else {
-                                "false"
-                            }
-                        )
+                        return IdentifierExpression(if b { "true" } else { "false" })
                     }
                     case c is char {
                         return LiteralExpression.Char(c.ToString())
@@ -2004,11 +1994,7 @@ partial class CSharpToGSharpTranslator {
                         sourceAlias,
                         isRightmost
                     )
-                    return if alias == nil {
-                        aliasedName
-                    } else {
-                        alias + "." + aliasedName
-                    }
+                    return if alias == nil { aliasedName } else { alias + "." + aliasedName }
                 }
                 case generic is GenericNameSyntax {
                     let genericName string? = this.TranslateAttributeSimpleName(
@@ -2154,13 +2140,7 @@ partial class CSharpToGSharpTranslator {
                         return LiteralExpression.String(s)
                     }
                     case b is bool {
-                        return IdentifierExpression(
-                            if b {
-                                "true"
-                            } else {
-                                "false"
-                            }
-                        )
+                        return IdentifierExpression(if b { "true" } else { "false" })
                     }
                     case c is char {
                         return LiteralExpression.Char(c.ToString())
@@ -2542,11 +2522,7 @@ partial class CSharpToGSharpTranslator {
                 let parts = entry.Parts
                 let primaryCtorParamNames = this.CollectPrimaryConstructorParameterNames(
                     partialSymbol,
-                    if parts.Count == 1 {
-                        parts[0]
-                    } else {
-                        default(TypeDeclarationSyntax?)
-                    },
+                    if parts.Count == 1 { parts[0] } else { default(TypeDeclarationSyntax?) },
                     nil
                 )
                 for part in parts {
@@ -2910,11 +2886,7 @@ partial class CSharpToGSharpTranslator {
             let allocator = LiftedLocalFunctionNameAllocator.For(this.context.Compilation)
             var suffix = allocator.GetNextLocalSuffix(owner, stem)
             while true {
-                let candidate = if suffix <= 1 {
-                    stem
-                } else {
-                    "${stem}_$suffix"
-                }
+                let candidate = if suffix <= 1 { stem } else { "${stem}_$suffix" }
                 suffix++
                 if !this.TryClaimSynthesizedLocalName(candidate, site) {
                     continue
@@ -2953,11 +2925,7 @@ partial class CSharpToGSharpTranslator {
             let allocator = LiftedLocalFunctionNameAllocator.For(this.context.Compilation)
             var suffix = allocator.GetNextLocalSuffix(owner, stem)
             while true {
-                let candidate = if suffix <= 1 {
-                    stem
-                } else {
-                    "${stem}_$suffix"
-                }
+                let candidate = if suffix <= 1 { stem } else { "${stem}_$suffix" }
                 suffix++
                 if (extraCollision != nil && extraCollision(candidate)) ||
                     !this.context.SemanticModel.LookupSymbols(site.SpanStart, name: candidate).IsEmpty ||
@@ -4631,11 +4599,7 @@ partial class CSharpToGSharpTranslator {
 
         private func SanitizeSharedCaptureCellStem(name string) string {
             let trimmed = name.TrimStart('$', '@')
-            return if trimmed.Length > 0 {
-                trimmed
-            } else {
-                "capture"
-            }
+            return if trimmed.Length > 0 { trimmed } else { "capture" }
         }
 
         private func BuildSharedCaptureCellType(
@@ -5024,11 +4988,7 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let barrierIndex = this.SiblingCaptureBarrierIndex(localFunction, enclosingSpan, statements)
-                let anchorIndex = if (barrierIndex != nil) {
-                    barrierIndex + 1
-                } else {
-                    0
-                }
+                let anchorIndex = if (barrierIndex != nil) { barrierIndex + 1 } else { 0 }
                 if anchorIndex > firstUseIndex {
                     // The captured sibling local is declared after the first use,
                     // so there is no valid position for the `let` binding — leave
@@ -5101,16 +5061,8 @@ partial class CSharpToGSharpTranslator {
                         // place instead (the pre-existing ordering-conflict
                         // fallback).
                         let dependencyBarrier = this.SiblingCaptureBarrierIndex(dependency, enclosingSpan, statements)
-                        let dependencyAnchor = if (dependencyBarrier != nil) {
-                            dependencyBarrier + 1
-                        } else {
-                            0
-                        }
-                        let dependentAnchor = if (entry.AnchorIndex != nil) {
-                            entry.AnchorIndex!!+ 1
-                        } else {
-                            0
-                        }
+                        let dependencyAnchor = if (dependencyBarrier != nil) { dependencyBarrier + 1 } else { 0 }
+                        let dependentAnchor = if (entry.AnchorIndex != nil) { entry.AnchorIndex!!+ 1 } else { 0 }
                         if dependencyAnchor > dependentAnchor {
                             toHoist.RemoveAll(
                                 (
@@ -5167,11 +5119,7 @@ partial class CSharpToGSharpTranslator {
                     remaining.Remove(next)
                     placed.Add(next)
                 }
-                let insertAt = if group.Key == nil {
-                    0
-                } else {
-                    reordered.IndexOf(group.Key!!) + 1
-                }
+                let insertAt = if group.Key == nil { 0 } else { reordered.IndexOf(group.Key!!) + 1 }
                 reordered.InsertRange(insertAt, placed.Cast[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax]())
             }
             return reordered
@@ -5281,15 +5229,7 @@ partial class CSharpToGSharpTranslator {
                         }
                         for raw in block.Split('\n') {
                             let text = raw.Trim().TrimStart('*').TrimStart()
-                            statements.Add(
-                                RawStatement(
-                                    if text.Length == 0 {
-                                        "//"
-                                    } else {
-                                        "// $text"
-                                    }
-                                )
-                            )
+                            statements.Add(RawStatement(if text.Length == 0 { "//" } else { "// $text" }))
                         }
                     }
                     default {
@@ -5318,11 +5258,7 @@ partial class CSharpToGSharpTranslator {
                     AttachTrailingComment(core.LastOrDefault(), statement)
                     return ApplyStatementSuppressions(
                         core,
-                        if DeclaresVariableVisibleAfter(statement) {
-                            default(HashSet[string]?)
-                        } else {
-                            suppressions
-                        }
+                        if DeclaresVariableVisibleAfter(statement) { default(HashSet[string]?) } else { suppressions }
                     )
                 }
                 let combined = List[GStatement](spillPrologue)
@@ -5332,11 +5268,7 @@ partial class CSharpToGSharpTranslator {
                 AttachTrailingComment(combined[^1], statement)
                 return ApplyStatementSuppressions(
                     combined,
-                    if DeclaresVariableVisibleAfter(statement) {
-                        default(HashSet[string]?)
-                    } else {
-                        suppressions
-                    }
+                    if DeclaresVariableVisibleAfter(statement) { default(HashSet[string]?) } else { suppressions }
                 )
             } finally {
                 this.state.PendingSpillPrologue = outerSpillPrologue
@@ -5697,20 +5629,10 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpReturnType(instanceGetEnumerator, RawRoslynTypeReason.SyntaxDispatch)
             } else if (
                 getEnumerator.ReducedFrom ??
-                    (
-                        if getEnumerator.IsExtensionMethod {
-                            getEnumerator
-                        } else {
-                            default(IMethodSymbol?)
-                        }
-                    )
+                    (if getEnumerator.IsExtensionMethod { getEnumerator } else { default(IMethodSymbol?) })
             ) is {} reducedFrom &&
                 reducedFrom.Parameters.Length > 0 {
-                let constructedMethod = if getEnumerator.ReducedFrom != nil {
-                    getEnumerator
-                } else {
-                    reducedFrom
-                }
+                let constructedMethod = if getEnumerator.ReducedFrom != nil { getEnumerator } else { reducedFrom }
                 var receiverParamType ITypeSymbol = TranslationContext.GetRawCSharpParameterType(
                     reducedFrom.Parameters[0],
                     RawRoslynTypeReason.SyntaxDispatch
@@ -5909,15 +5831,9 @@ partial class CSharpToGSharpTranslator {
                     }
                     switch trivia.Kind() {
                         case Microsoft.CodeAnalysis.CSharp.SyntaxKind.SingleLineCommentTrivia {
-                            (
-                                (
-                                    if lines == nil {
-                                        (lines = List[string]())
-                                    } else {
-                                        lines
-                                    }
-                                )!!
-                            ).Add(trivia.ToString().TrimEnd())
+                            ((if lines == nil { (lines = List[string]()) } else { lines })!!).Add(
+                                trivia.ToString().TrimEnd()
+                            )
                         }
                         case Microsoft.CodeAnalysis.CSharp.SyntaxKind.MultiLineCommentTrivia {
                             var block = trivia.ToString()
@@ -5933,22 +5849,8 @@ partial class CSharpToGSharpTranslator {
                             }
                             for raw in block.Split('\n') {
                                 let text = raw.Trim().TrimStart('*').TrimStart()
-                                (
-                                    (
-                                        if lines == nil {
-                                            (lines = List[string]())
-                                        } else {
-                                            lines
-                                        }
-                                    )!!
-                                )
-                                    .Add(
-                                        if text.Length == 0 {
-                                            "//"
-                                        } else {
-                                            "// $text"
-                                        }
-                                    )
+                                ((if lines == nil { (lines = List[string]()) } else { lines })!!)
+                                    .Add(if text.Length == 0 { "//" } else { "// $text" })
                             }
                         }
                         case Microsoft.CodeAnalysis.CSharp.SyntaxKind.SingleLineDocumentationCommentTrivia {
@@ -5961,15 +5863,7 @@ partial class CSharpToGSharpTranslator {
                                 trivia.ToFullString()
                             )
                             if converted != nil {
-                                (
-                                    (
-                                        if lines == nil {
-                                            (lines = List[string]())
-                                        } else {
-                                            lines
-                                        }
-                                    )!!
-                                ).AddRange(converted)
+                                ((if lines == nil { (lines = List[string]()) } else { lines })!!).AddRange(converted)
                             }
                         }
                         default {

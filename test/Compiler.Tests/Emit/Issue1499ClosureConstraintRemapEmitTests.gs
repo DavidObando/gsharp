@@ -51,16 +51,8 @@ open class Issue1499ClosureConstraintRemapEmitTests {
         expectedParameters string
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let result = if expression {
-            "Expression[Func[int32]] -> () -> value.Count"
-        } else {
-            "() -> R -> () -> value"
-        }
-        let owner = if nested {
-            "Reader[Owner]"
-        } else {
-            "Reader"
-        }
+        let result = if expression { "Expression[Func[int32]] -> () -> value.Count" } else { "() -> R -> () -> value" }
+        let owner = if nested { "Reader[Owner]" } else { "Reader" }
         let library = fixture.Compile(`package CapturedReader
 import System.Collections.Generic
 import System.Linq.Expressions
@@ -95,22 +87,14 @@ public class OWNER {
                 Assert.Equal(box, dependency.DeclaringType)
                 Assert.Null(dependency.DeclaringMethod)
                 Assert.Equal(
-                    if parameter.Name == "R" && expectedParameters.Contains("B") {
-                        "B"
-                    } else {
-                        "A"
-                    },
+                    if parameter.Name == "R" && expectedParameters.Contains("B") { "B" } else { "A" },
                     dependency.Name
                 )
             } else {
                 Assert.Empty(parameter.GetGenericParameterConstraints())
             }
         }
-        let reader = if nested {
-            "Reader<string>"
-        } else {
-            "Reader"
-        }
+        let reader = if nested { "Reader<string>" } else { "Reader" }
         let observe = if expression {
             `var read = READER.Read<ARGUMENTS>(values).Compile();
 return read() + "," + AddAndRead(values, read);`
@@ -143,16 +127,7 @@ public static class Consumer {
             "/reference:" + library
         )
         VerifyStrict(app, consumer, library)
-        Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                if expression {
-                    "2,3"
-                } else {
-                    "True,3"
-                }
-            ),
-            fixture.RunBytes(app)
-        )
+        Assert.Equal(Encoding.UTF8.GetBytes(if expression { "2,3" } else { "True,3" }), fixture.RunBytes(app))
     }
 
     @Fact

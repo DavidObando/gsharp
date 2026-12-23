@@ -120,11 +120,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param name The struct name.
     /// @param isClass True if the declaration is a `class`; false if it is a `struct`.
     func ReportEmptyDataStruct(location TextLocation, name string, isClass bool) {
-        let kind = if isClass {
-            "class"
-        } else {
-            "struct"
-        }
+        let kind = if isClass { "class" } else { "struct" }
         Report(location, DiagnosticDescriptors.EmptyDataStruct, kind, name, kind)
     }
 
@@ -342,16 +338,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param typeName The enclosing type's name (may be empty).
     /// @param enclosingKind The enclosing type-introducer keyword (`struct`, etc.).
     func ReportDeinitOnNonClass(location TextLocation, typeName string, enclosingKind SyntaxKind) {
-        let kindText = if enclosingKind == SyntaxKind.StructKeyword {
-            "struct"
-        } else {
-            enclosingKind.ToString()
-        }
-        let typeText = if string.IsNullOrEmpty(typeName) {
-            "this type"
-        } else {
-            "'" + typeName + "'"
-        }
+        let kindText = if enclosingKind == SyntaxKind.StructKeyword { "struct" } else { enclosingKind.ToString() }
+        let typeText = if string.IsNullOrEmpty(typeName) { "this type" } else { "'" + typeName + "'" }
         Report(location, DiagnosticDescriptors.DeinitOnNonClass, typeText, kindText)
     }
 
@@ -362,11 +350,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The location of the duplicate `deinit` keyword.
     /// @param className The enclosing class's name.
     func ReportDuplicateDeinit(location TextLocation, className string) {
-        let classText = if string.IsNullOrEmpty(className) {
-            "this class"
-        } else {
-            "Class '" + className + "'"
-        }
+        let classText = if string.IsNullOrEmpty(className) { "this class" } else { "Class '" + className + "'" }
         Report(location, DiagnosticDescriptors.DuplicateDeinit, classText)
     }
 
@@ -645,11 +629,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         isClass bool,
         memberName string
     ) {
-        let kind = if isClass {
-            "class"
-        } else {
-            "struct"
-        }
+        let kind = if isClass { "class" } else { "struct" }
         Report(location, DiagnosticDescriptors.DataStructSynthesizedMemberConflict, kind, typeName, memberName)
     }
 
@@ -665,11 +645,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param typeName The data type name.
     /// @param isClass `true` when the type is a data class; otherwise a data struct.
     func ReportIncompatibleDataToStringOverride(location TextLocation, typeName string, isClass bool) {
-        let kind = if isClass {
-            "class"
-        } else {
-            "struct"
-        }
+        let kind = if isClass { "class" } else { "struct" }
         Report(location, DiagnosticDescriptors.IncompatibleDataToStringOverride, kind, typeName, kind)
     }
 
@@ -1525,11 +1501,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The source location of the operator name.
     /// @param isExplicit Whether the operator is `explicit`.
     func ReportConversionOperatorRequiresSingleParameter(location TextLocation, isExplicit bool) {
-        let kind = if isExplicit {
-            "explicit"
-        } else {
-            "implicit"
-        }
+        let kind = if isExplicit { "explicit" } else { "implicit" }
         Report(location, DiagnosticDescriptors.ConversionOperatorRequiresSingleParameter, kind)
     }
 
@@ -1705,21 +1677,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         Report(
             location,
             DiagnosticDescriptors.IncompatibleDataPrintMembers,
-            if isClass {
-                "class"
-            } else {
-                "struct"
-            },
+            if isClass { "class" } else { "struct" },
             typeName,
             requiredAccessibility
         )
     }
 
     shared {
-        private func GetAggregateKindName(symbol StructSymbol) string -> if symbol.IsClass {
-            "Class"
-        } else {
-            "Struct"
-        }
+        private func GetAggregateKindName(symbol StructSymbol) string -> if symbol.IsClass { "Class" } else { "Struct" }
     }
 }

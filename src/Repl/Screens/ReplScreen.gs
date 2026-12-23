@@ -282,16 +282,8 @@ class ReplScreen : ITabScreen, IDisposable {
         let secondary = Tokens.TextSecondary.Value.ToMarkup()
         let tertiary = Tokens.TextTertiary.Value.ToMarkup()
         // Reserve a right-hand column for the state sidebar on wide enough terminals.
-        let sidebarWidth = if width >= 76 {
-            Math.Clamp(width / 4, 26, 42)
-        } else {
-            0
-        }
-        let leftWidth = if sidebarWidth > 0 {
-            width - sidebarWidth - 2
-        } else {
-            width - 1
-        }
+        let sidebarWidth = if width >= 76 { Math.Clamp(width / 4, 26, 42) } else { 0 }
+        let leftWidth = if sidebarWidth > 0 { width - sidebarWidth - 2 } else { width - 1 }
         let cellBg = Tokens.CellBackground.Value
         let transcript = List[IRenderable]()
         // The full history is handed to the Dock, which windows it into the scrollable
@@ -302,15 +294,7 @@ class ReplScreen : ITabScreen, IDisposable {
                 Markup("[$tertiary]${cell.Index}[/] [$brand]›[/] ${Highlight.Markup(cell.Input.Replace("\n", " "))}")
             }
             for d in cell.Diagnostics {
-                let c = (
-                    if d.IsError {
-                        Tokens.StatusError
-                    } else {
-                        Tokens.StatusWarning
-                    }
-                )
-                    .Value
-                    .ToMarkup()
+                let c = (if d.IsError { Tokens.StatusError } else { Tokens.StatusWarning }).Value.ToMarkup()
                 cellRows.Add(Markup("    [$c]● ${Markup.Escape(d.Id)} ${Markup.Escape(d.Message)}[/]"))
             }
             for line in SplitOutput(cell.Output) {
@@ -441,11 +425,7 @@ class ReplScreen : ITabScreen, IDisposable {
         let popup = List[IRenderable]()
         for var i = completionTop; i < Math.Min(completions.Count, completionTop + MaxPopup); i++ {
             let item = completions[i]
-            let caret = if i == completionIndex {
-                "[$brand]❯[/] "
-            } else {
-                "  "
-            }
+            let caret = if i == completionIndex { "[$brand]❯[/] " } else { "  " }
             let detail = if string.IsNullOrEmpty(item.Detail) {
                 string.Empty
             } else {
@@ -493,16 +473,8 @@ class ReplScreen : ITabScreen, IDisposable {
 
     private func RunCommand(cmd string) {
         let parts = cmd.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries)
-        let verb = if parts.Length > 0 {
-            parts[0]
-        } else {
-            string.Empty
-        }
-        let arg = if parts.Length > 1 {
-            parts[1].Trim()
-        } else {
-            string.Empty
-        }
+        let verb = if parts.Length > 0 { parts[0] } else { string.Empty }
+        let arg = if parts.Length > 1 { parts[1].Trim() } else { string.Empty }
         switch verb {
             case "reset" {
                 engine.Reset()

@@ -264,25 +264,13 @@ open class Issue5124TypeNameIndexTests {
         metadata.AddTypeDefinition(
             TypeAttributes.Public | TypeAttributes.Class,
             default(StringHandle),
-            metadata.GetOrAddString(
-                if escapedBeforeCycle {
-                    "Odd[Name"
-                } else {
-                    "BeforeCycle"
-                }
-            ),
+            metadata.GetOrAddString(if escapedBeforeCycle { "Odd[Name" } else { "BeforeCycle" }),
             objectRef,
             MetadataTokens.FieldDefinitionHandle(1),
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let nodeA = metadata.AddTypeDefinition(
-            (
-                if cyclic {
-                    TypeAttributes.NestedPublic
-                } else {
-                    TypeAttributes.Public
-                }
-            ) | TypeAttributes.Class,
+            (if cyclic { TypeAttributes.NestedPublic } else { TypeAttributes.Public }) | TypeAttributes.Class,
             default(StringHandle),
             metadata.GetOrAddString("NodeA"),
             objectRef,

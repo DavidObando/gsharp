@@ -149,25 +149,13 @@ internal shared class SharedClassNormalizer {
             }
             rebuilt?.Add(normalized)
         }
-        return if rebuilt == nil {
-            nestedTypes
-        } else {
-            rebuilt.MoveToImmutable()
-        }
+        return if rebuilt == nil { nestedTypes } else { rebuilt.MoveToImmutable() }
     }
 
     private func Concat[T](first ImmutableArray[T], second ImmutableArray[T]?) ImmutableArray[T] {
         if second is not{IsDefaultOrEmpty: false} more {
-            return if first.IsDefault {
-                ImmutableArray[T].Empty
-            } else {
-                first
-            }
+            return if first.IsDefault { ImmutableArray[T].Empty } else { first }
         }
-        return if first.IsDefaultOrEmpty {
-            more
-        } else {
-            first.AddRange(more)
-        }
+        return if first.IsDefaultOrEmpty { more } else { first.AddRange(more) }
     }
 }

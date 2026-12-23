@@ -299,11 +299,7 @@ stderr:
         private func ProgramOutput(result Issue3119ImportedConstantCorpusTests.DriverResult) string {
             let success = "Success.${Environment.NewLine}"
             let output = Normalize(result.StandardOutput)
-            return if output.EndsWith(success, StringComparison.Ordinal) {
-                output[.. ^success.Length]
-            } else {
-                output
-            }
+            return if output.EndsWith(success, StringComparison.Ordinal) { output[.. ^success.Length] } else { output }
         }
 
         private func CreateEmptyTestDirectory() string {

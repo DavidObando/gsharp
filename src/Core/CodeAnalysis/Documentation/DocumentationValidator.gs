@@ -165,11 +165,7 @@ shared class DocumentationValidator {
                 ranked.Sort(
                     (a RankedDocDiagnostic, b RankedDocDiagnostic) -> {
                         let cmp = a.StructRank.CompareTo(b.StructRank)
-                        return if cmp != 0 {
-                            cmp
-                        } else {
-                            a.SubRank.CompareTo(b.SubRank)
-                        }
+                        return if cmp != 0 { cmp } else { a.SubRank.CompareTo(b.SubRank) }
                     }
                 )
                 let ordered = ImmutableArray.CreateBuilder[Diagnostic](ranked.Count)
@@ -387,11 +383,7 @@ shared class DocumentationValidator {
                 }
                 // Extract the tag name: everything from '@' up to the first space or end of line.
                 let spaceIdx = trimmed.IndexOf(' ')
-                let tag = if spaceIdx < 0 {
-                    trimmed
-                } else {
-                    trimmed.Substring(0, spaceIdx)
-                }
+                let tag = if spaceIdx < 0 { trimmed } else { trimmed.Substring(0, spaceIdx) }
                 if !KnownTags.Contains(tag) {
                     diagnostics.ReportUnknownDocumentationTag(block.Location, tag)
                 }

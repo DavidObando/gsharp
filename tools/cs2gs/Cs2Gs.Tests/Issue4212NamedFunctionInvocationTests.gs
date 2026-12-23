@@ -123,14 +123,7 @@ int Partner(int n) { return Add(n); }`
             System.Console.WriteLine(result + ":" + order);
         }
     }
-}`), if target.StartsWith(
-            "Get",
-            StringComparison.Ordinal
-        ) {
-            "32:123"
-        } else {
-            "32:23"
-        })
+}`), if target.StartsWith("Get", StringComparison.Ordinal) { "32:123" } else { "32:23" })
     }
 
     @Theory
@@ -171,16 +164,8 @@ int Partner(int n) { return Add(n, 2); }`
     @InlineData(false)
     @InlineData(true)
     func ConditionalDelegate_ArgumentsRunOnlyForNonNullReceiver(returnsVoid bool) {
-        let resultType = if returnsVoid {
-            "void"
-        } else {
-            "int"
-        }
-        let body = if returnsVoid {
-            "{ total = a * 10 + b; }"
-        } else {
-            "{ total = a * 10 + b; return total; }"
-        }
+        let resultType = if returnsVoid { "void" } else { "int" }
+        let body = if returnsVoid { "{ total = a * 10 + b; }" } else { "{ total = a * 10 + b; return total; }" }
         Verify((`#nullable enable
 namespace Demo
 {
@@ -475,11 +460,7 @@ namespace Demo
     @InlineData(true, false)
     @InlineData(true, true)
     func Delegate_EntryPointRefSpillsStayStackLocal(topLevel bool, returnsValue bool) {
-        let returnType = if returnsValue {
-            "int"
-        } else {
-            "void"
-        }
+        let returnType = if returnsValue { "int" } else { "void" }
         let declaration = "public delegate $returnType D(int a, ref int cell, int bonus = 100);"
         let body = (`int[] order = new int[1];
 int[] cells = new int[1];
@@ -540,26 +521,8 @@ namespace Demo
             System.Console.WriteLine(value + ":" + observed + ":" + calls` + "${(if returnsValue { " + \":\" + (returned ?? -1)" } else { string.Empty })}" + `);
         }
     }
-}`), (
-            if present {
-                "7:42:1"
-            } else {
-                "7:0:0"
-            }
-        ) +
-            (
-                if returnsValue {
-                    (
-                        if present {
-                            ":42"
-                        } else {
-                            ":-1"
-                        }
-                    )
-                } else {
-                    string.Empty
-                }
-            ))
+}`), (if present { "7:42:1" } else { "7:0:0" }) +
+            (if returnsValue { (if present { ":42" } else { ":-1" }) } else { string.Empty }))
     }
 
     @Theory
@@ -582,11 +545,7 @@ namespace Demo
             System.Console.WriteLine(value + ":" + answer + ":" + calls);
         }
     }
-}`), if enabled {
-            "7:1:1"
-        } else {
-            "7:0:0"
-        })
+}`), if enabled { "7:1:1" } else { "7:0:0" })
     }
 
     @Fact
@@ -614,11 +573,7 @@ namespace Demo
     @InlineData(false)
     @InlineData(true)
     func ConditionalDelegate_OutDeclarationStaysInsideExpressionBody(localFunction bool) {
-        let declaration = if localFunction {
-            "int Read() =>"
-        } else {
-            "System.Func<int> Read = () =>"
-        }
+        let declaration = if localFunction { "int Read() =>" } else { "System.Func<int> Read = () =>" }
         Verify((`#nullable enable
 namespace Demo
 {

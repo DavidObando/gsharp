@@ -176,11 +176,7 @@ namespace Constructed5262 {
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
                 references.Select((path string) -> MetadataReference.CreateFromFile(path)),
                 CSharpCompilationOptions(
-                    if executable {
-                        OutputKind.ConsoleApplication
-                    } else {
-                        OutputKind.DynamicallyLinkedLibrary
-                    },
+                    if executable { OutputKind.ConsoleApplication } else { OutputKind.DynamicallyLinkedLibrary },
                     deterministic: true
                 )
             )
@@ -258,11 +254,7 @@ namespace Constructed5262 {
                         let metadata = List[string]()
                         for accessor in accessors {
                             Assert.Equal(
-                                if generic {
-                                    HandleKind.TypeSpecification
-                                } else {
-                                    HandleKind.TypeReference
-                                },
+                                if generic { HandleKind.TypeSpecification } else { HandleKind.TypeReference },
                                 accessor.Parent.Kind
                             )
                             if !generic {
@@ -302,11 +294,7 @@ namespace Constructed5262 {
                             }
                             Assert.Equal(uint8(0x12), signature.ReadByte())
                             Assert.Equal(
-                                if generic {
-                                    "Action`1"
-                                } else {
-                                    "Action"
-                                },
+                                if generic { "Action`1" } else { "Action" },
                                 TypeName(reader, signature.ReadCompressedInteger())
                             )
                             if generic {

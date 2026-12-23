@@ -44,11 +44,7 @@ internal class NativeProtocolOperations {
     shared {
         internal func GetProtocol(type TypeSymbol) TypeSymbol? {
             let underlying = type.UnwrapAnyNullability()
-            return if NativeProtocolSafety.IsProtocol(underlying) {
-                underlying
-            } else {
-                nil
-            }
+            return if NativeProtocolSafety.IsProtocol(underlying) { underlying } else { nil }
         }
 
         internal func PrepareInput(

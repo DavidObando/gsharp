@@ -504,11 +504,7 @@ internal class MetadataTokenCache {
 
         init(method MethodInfo, typeArgs ImmutableArray[TypeSymbol?], $scope RemapScope) {
             this.method = method
-            this.typeArgs = if typeArgs.IsDefault {
-                ImmutableArray[TypeSymbol?].Empty
-            } else {
-                typeArgs
-            }
+            this.typeArgs = if typeArgs.IsDefault { ImmutableArray[TypeSymbol?].Empty } else { typeArgs }
             this.$scope = $scope
         }
 
@@ -534,14 +530,7 @@ internal class MetadataTokenCache {
             hash = unchecked((hash * 31) + this.$scope.GetHashCode())
             for var i = 0; i < this.typeArgs.Length; i++ {
                 hash = unchecked(
-                    (hash * 31) +
-                        (
-                            if this.typeArgs[i] is {} typeArg {
-                                RuntimeHelpers.GetHashCode(typeArg)
-                            } else {
-                                0
-                            }
-                        )
+                    (hash * 31) + (if this.typeArgs[i] is {} typeArg { RuntimeHelpers.GetHashCode(typeArg) } else { 0 })
                 )
             }
             return hash
@@ -562,11 +551,7 @@ internal class MetadataTokenCache {
 
         init(ctor ConstructorInfo, typeArgs ImmutableArray[TypeSymbol], $scope RemapScope) {
             this.ctor = ctor
-            this.typeArgs = if typeArgs.IsDefault {
-                ImmutableArray[TypeSymbol].Empty
-            } else {
-                typeArgs
-            }
+            this.typeArgs = if typeArgs.IsDefault { ImmutableArray[TypeSymbol].Empty } else { typeArgs }
             this.$scope = $scope
         }
 
@@ -656,11 +641,7 @@ internal class MetadataTokenCache {
         init(parent TypeSymbol, method MetadataMethodSymbol, typeArgs ImmutableArray[TypeSymbol], $scope RemapScope) {
             this.parent = parent
             this.method = method
-            this.typeArgs = if typeArgs.IsDefault {
-                ImmutableArray[TypeSymbol].Empty
-            } else {
-                typeArgs
-            }
+            this.typeArgs = if typeArgs.IsDefault { ImmutableArray[TypeSymbol].Empty } else { typeArgs }
             this.$scope = $scope
         }
 

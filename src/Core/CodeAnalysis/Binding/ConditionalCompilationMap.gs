@@ -61,11 +61,7 @@ internal class ConditionalCompilationMap {
                         return start
                     }
                     let length = right.Span.Length.CompareTo(left.Span.Length)
-                    return if length != 0 {
-                        length
-                    } else {
-                        left.Order.CompareTo(right.Order)
-                    }
+                    return if length != 0 { length } else { left.Order.CompareTo(right.Order) }
                 }
             )
             let parents = Stack[Region]()
@@ -73,11 +69,7 @@ internal class ConditionalCompilationMap {
                 while parents.Count > 0 && parents.Peek().Span.End < region.Span.End {
                     parents.Pop()
                 }
-                region.Parent = if parents.Count > 0 {
-                    parents.Peek()
-                } else {
-                    nil
-                }
+                region.Parent = if parents.Count > 0 { parents.Peek() } else { nil }
                 parents.Push(region)
             }
         }
@@ -107,11 +99,7 @@ internal class ConditionalCompilationMap {
 
     internal func SymbolsAt(node SyntaxNode?) ImmutableHashSet[string] {
         CompilationMeasurements.Count("conditional.symbols.queried")
-        return if node == nil {
-            symbols
-        } else {
-            FindRegion(node).Symbols
-        }
+        return if node == nil { symbols } else { FindRegion(node).Symbols }
     }
 
     internal func Validate(tree SyntaxTree, diagnostics DiagnosticBag) {
@@ -142,11 +130,7 @@ internal class ConditionalCompilationMap {
             }
         }
         var result = root
-        var candidate = if index < 0 {
-            nil
-        } else {
-            treeMap.Regions[index]
-        }
+        var candidate = if index < 0 { nil } else { treeMap.Regions[index] }
         while candidate != nil {
             let region = candidate
             probes++
@@ -292,11 +276,7 @@ internal class ConditionalCompilationMap {
                     }
                     definitions[name] = defined
                     if active {
-                        effective = if defined {
-                            effective.Add(name)
-                        } else {
-                            effective.Remove(name)
-                        }
+                        effective = if defined { effective.Add(name) } else { effective.Remove(name) }
                     }
                 }
             }

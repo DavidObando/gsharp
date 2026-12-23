@@ -156,11 +156,7 @@ partial class Binder {
         useSiteAssemblyAttributes = binderCtx.Services.AttributeUseSiteAssemblyAttributes
         useSiteModuleAttributes = binderCtx.Services.AttributeUseSiteModuleAttributes
         // Declaration binding captures lexical unsafe context. Metadata ownership does not establish that context.
-        binderCtx.UnsafeDepth = if function?.IsUnsafe == true {
-            1
-        } else {
-            0
-        }
+        binderCtx.UnsafeDepth = if function?.IsUnsafe == true { 1 } else { 0 }
         memberLookup = MemberLookup(binderCtx)
         conversions = ConversionClassifier(
             binderCtx,
@@ -3604,22 +3600,10 @@ partial class Binder {
         }
         let mapClrType = $scope.References!!.MapClrTypeToReferences
         if parameter.ConstraintInterfaceType is {} interfaceBound {
-            builder.Add(
-                if subst == nil {
-                    interfaceBound
-                } else {
-                    SubstituteType(interfaceBound, subst, mapClrType)
-                }
-            )
+            builder.Add(if subst == nil { interfaceBound } else { SubstituteType(interfaceBound, subst, mapClrType) })
         }
         if parameter.EffectiveClassConstraint is {} classBound {
-            builder.Add(
-                if subst == nil {
-                    classBound
-                } else {
-                    SubstituteType(classBound, subst, mapClrType)
-                }
-            )
+            builder.Add(if subst == nil { classBound } else { SubstituteType(classBound, subst, mapClrType) })
         }
         if parameter.TypeParameterBound is {} dependentBound {
             let effectiveDependent TypeSymbol = if parameter.HasNullableClassBound {
@@ -3628,11 +3612,7 @@ partial class Binder {
                 dependentBound
             }
             builder.Add(
-                if subst == nil {
-                    effectiveDependent
-                } else {
-                    SubstituteType(effectiveDependent, subst, mapClrType)
-                }
+                if subst == nil { effectiveDependent } else { SubstituteType(effectiveDependent, subst, mapClrType) }
             )
         }
         return builder.ToImmutable()
@@ -4374,11 +4354,7 @@ partial class Binder {
                 elementNames.Add(nameToken?.ValueText)
                 anyElementName |= nameToken != nil
             }
-            let names = if anyElementName {
-                elementNames.MoveToImmutable()
-            } else {
-                ImmutableArray[string?].Empty
-            }
+            let names = if anyElementName { elementNames.MoveToImmutable() } else { ImmutableArray[string?].Empty }
             if anyElementName {
                 TupleElementNameValidation.Validate(
                     Diagnostics,
@@ -4463,11 +4439,7 @@ partial class Binder {
                 return nil
             }
             var symbolic = false
-            let erasedElement = if element is EnumSymbol {
-                typeof(int32)
-            } else {
-                typeof(object)
-            }
+            let erasedElement = if element is EnumSymbol { typeof(int32) } else { typeof(object) }
             return ApplyArraySuffix(
                 syntax,
                 ImportedTypeSymbol.GetConstructed(
@@ -4746,11 +4718,7 @@ partial class Binder {
                 }
                 // Issue #2391: this caller alone retains the established Int32
                 // ride-through for a top-level source enum.
-                let erasedArgument = if ta is EnumSymbol {
-                    typeof(int32)
-                } else {
-                    typeof(object)
-                }
+                let erasedArgument = if ta is EnumSymbol { typeof(int32) } else { typeof(object) }
                 clrArgs[i] = ProjectGenericArgument(ta, erasedArgument, &hasSymbolicArg)
             }
             // Issue #4032: MetadataLoadContext's MakeGenericType does not
@@ -5162,11 +5130,7 @@ partial class Binder {
             // must not also wrap the whole array. The *array* is made nullable only
             // by an explicit `?` right after `]` (`[]?T` → `ArrayQuestionToken`).
             if syntax.IsArray {
-                bound = if syntax.IsArrayNullable {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(bound))
-                } else {
-                    bound
-                }
+                bound = if syntax.IsArrayNullable { cast[TypeSymbol](NullableTypeSymbol.Get(bound)) } else { bound }
             } else if syntax.IsNullable {
                 bound = binderCtx.BindSourceNullable(bound, syntax.QuestionToken!!.Location)
             }
@@ -5392,11 +5356,7 @@ partial class Binder {
                     out var candidate,
                     out var declaring
                 ) {
-                let enclosingArity = if declaring.IsGenericType {
-                    declaring.GetGenericArguments().Length
-                } else {
-                    0
-                }
+                let enclosingArity = if declaring.IsGenericType { declaring.GetGenericArguments().Length } else { 0 }
                 let ownArity = candidate.GetGenericArguments().Length - enclosingArity
                 if ownArity > 0 && ownArity != excludedArity {
                     let _ = $scope.TryLookupNestedTypeAliasInHierarchy(
@@ -5455,22 +5415,11 @@ partial class Binder {
                 break
             }
             let headHasArgs = syntax.SegmentHasTypeArguments(candidateHead)
-            let headArity = if headHasArgs {
-                SegmentTypeArguments(candidateHead).Count
-            } else {
-                0
-            }
+            let headArity = if headHasArgs { SegmentTypeArguments(candidateHead).Count } else { 0 }
             var headDef TypeSymbol? = nil
             var candidateQualifiedName string? = nil
             if candidateHead == 0 {
-                headDef = LookupType(
-                    segmentTexts[0],
-                    if headHasArgs {
-                        headArity
-                    } else {
-                        -1
-                    }
-                )
+                headDef = LookupType(segmentTexts[0], if headHasArgs { headArity } else { -1 })
             } else {
                 candidateQualifiedName = $scope.ExpandQualifiedTypeName(segmentTexts, candidateHead + 1)
                 if $scope.TryLookupQualifiedSourceType(candidateQualifiedName, headArity, out var exactHead) &&
@@ -5500,11 +5449,7 @@ partial class Binder {
                 // type of the previously-resolved container, filtering by arity before hiding.
                 // Continue exact-arity lookup into an inherited imported CLR base before falling
                 // back to a different-arity source namesake (#6289).
-                let requestedArity = if syntax.SegmentHasTypeArguments(i) {
-                    SegmentTypeArguments(i).Count
-                } else {
-                    0
-                }
+                let requestedArity = if syntax.SegmentHasTypeArguments(i) { SegmentTypeArguments(i).Count } else { 0 }
                 let previousDefinition = definitions[i - 1]!!
                 var nested TypeSymbol? = nil
                 var resolvedOwner TypeSymbol? = nil
@@ -5592,11 +5537,7 @@ partial class Binder {
         // closed type; every earlier (outer) generic segment is bound and
         // validated so a malformed `Outer[bad].Inner` is diagnosed here rather
         // than falling through to a confusing CLR-path error.
-        let sourceEnd = if importedTailIndex >= 0 {
-            importedTailIndex
-        } else {
-            segmentTexts.Length
-        }
+        let sourceEnd = if importedTailIndex >= 0 { importedTailIndex } else { segmentTexts.Length }
         var deepest = ResolvedDefinition(sourceEnd - 1)
         let constructedSegments = [segmentTexts.Length]TypeSymbol
         for var i = headIndex; i < sourceEnd; i++ {
@@ -5997,11 +5938,7 @@ partial class Binder {
             // metadata name is arity-mangled (`Ns.IFoo`1`). Pass the target
             // arity so a namespace-qualified generic user/CLR type resolves
             // (issue: qualified generic type-name/constraint resolution).
-            let prefixArity = if outerLen == totalSegments {
-                targetArity
-            } else {
-                0
-            }
+            let prefixArity = if outerLen == totalSegments { targetArity } else { 0 }
             let clrType Type? = TryResolveOuterPrefix(segmentTexts, outerLen, prefixArity)
             if clrType == nil {
                 continue
@@ -6168,14 +6105,7 @@ partial class Binder {
     /// multi-segment prefixes.
     private func TryResolveOuterPrefix(segmentTexts []string, outerLen int32, lastSegmentArity int32 = 0) Type? {
         if outerLen == 1 {
-            let symbol = LookupType(
-                segmentTexts[0],
-                if lastSegmentArity > 0 {
-                    lastSegmentArity
-                } else {
-                    -1
-                }
-            )
+            let symbol = LookupType(segmentTexts[0], if lastSegmentArity > 0 { lastSegmentArity } else { -1 })
             return MemberLookupHandleQueries.GetReflectionTypeOrNull(symbol, $scope.References)
         }
         let prefix = $scope.ExpandQualifiedTypeName(segmentTexts, outerLen)
@@ -7273,11 +7203,7 @@ partial class Binder {
                     RequiredMembersMetadata.IsSyntheticObsolete(constructor, obsolete.Message, obsolete.IsError)
             ) {
             let customId = obsolete.DiagnosticId
-            let obsoleteId = if string.IsNullOrWhiteSpace(customId) {
-                "GS0204"
-            } else {
-                customId
-            }
+            let obsoleteId = if string.IsNullOrWhiteSpace(customId) { "GS0204" } else { customId }
             if !AttributeUseSiteIsSuppressed(location, obsoleteId) {
                 ReportAttributeUse(
                     location,
@@ -7285,11 +7211,7 @@ partial class Binder {
                     AttributeUseSiteSeverity(
                         location,
                         obsoleteId,
-                        if obsolete.IsError {
-                            DiagnosticSeverity.Error
-                        } else {
-                            DiagnosticSeverity.Warning
-                        }
+                        if obsolete.IsError { DiagnosticSeverity.Error } else { DiagnosticSeverity.Warning }
                     ),
                     DiagnosticDescriptors.ObsoleteUse.MessageFormat,
                     displayName,
@@ -7323,11 +7245,7 @@ partial class Binder {
 
         let options = binderCtx.Services.AttributeUseSiteOptions
         let requiresTarget = requiresUseSiteTarget ?? target
-        let requiresName = if requiresTarget is Symbol selected {
-            selected.Name
-        } else {
-            displayName
-        }
+        let requiresName = if requiresTarget is Symbol selected { selected.Name } else { displayName }
         ReportRequiresUseIfApplicable(
             location,
             requiresTarget,
@@ -7411,11 +7329,7 @@ partial class Binder {
             location,
             diagnosticId,
             AttributeUseSiteSeverity(location, diagnosticId, DiagnosticSeverity.Warning),
-            if string.IsNullOrEmpty(info.Message) {
-                messageFormat
-            } else {
-                messageFormat + " {1}"
-            },
+            if string.IsNullOrEmpty(info.Message) { messageFormat } else { messageFormat + " {1}" },
             displayName,
             info.Message,
             FormatAttributeHelpLink(info.UrlFormat, diagnosticId)
@@ -10333,11 +10247,7 @@ partial class Binder {
                 } else {
                     default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
                 },
-                if deltaRecorder != nil {
-                    managedRefNonBody
-                } else {
-                    default(List[Diagnostic]?)
-                },
+                if deltaRecorder != nil { managedRefNonBody } else { default(List[Diagnostic]?) },
                 out var hasRequiredCtorPathCheck
             )
             diagnostics.AddRange(managedReferenceDiagnostics.ToImmutableArray())
@@ -10364,11 +10274,7 @@ partial class Binder {
                 } else {
                     default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
                 },
-                if deltaRecorder != nil {
-                    refStructNonBody
-                } else {
-                    default(List[Diagnostic]?)
-                }
+                if deltaRecorder != nil { refStructNonBody } else { default(List[Diagnostic]?) }
             )
             let featureDiagnostics = DiagnosticBag()
             CompilerFeatureRequiredAnalyzer.AnalyzeDeclarationInitializers(
@@ -12045,11 +11951,7 @@ partial class Binder {
             if parameters.Length == 0 {
                 return false
             }
-            let effectiveReceiver = if matchedLifted {
-                receiverType
-            } else {
-                UnwrapReceiverNullability(receiverType)
-            }
+            let effectiveReceiver = if matchedLifted { receiverType } else { UnwrapReceiverNullability(receiverType) }
             var symTypeArgs = default(ImmutableArray[TypeSymbol?])
             if primaryAccessor.IsGenericMethodDefinition {
                 let methodTypeParams = primaryAccessor.GetGenericArguments()
@@ -12251,11 +12153,7 @@ partial class Binder {
                         elemClr == nil {
                         return false
                     }
-                    clrType = if arr.IsVector {
-                        elemClr.MakeArrayType()
-                    } else {
-                        elemClr.MakeArrayType(1)
-                    }
+                    clrType = if arr.IsVector { elemClr.MakeArrayType() } else { elemClr.MakeArrayType(1) }
                     return true
                 }
                 case rect is RectangularArrayTypeSymbol when !MemberLookupHandleQueries.HasLegacyClrType(rect) {
@@ -12295,11 +12193,7 @@ partial class Binder {
             let parameters = initializer.GSharpConstructor?.Parameters ??
                 initializer.GSharpBaseType?.PrimaryConstructorParameters ??
                 ImmutableArray[ParameterSymbol].Empty
-            return if argumentIndex < parameters.Length {
-                parameters[argumentIndex].RefKind
-            } else {
-                RefKind.None
-            }
+            return if argumentIndex < parameters.Length { parameters[argumentIndex].RefKind } else { RefKind.None }
         }
 
         private func CreateRichBindingMethod(
@@ -14808,11 +14702,7 @@ partial class Binder {
                     return TypeSymbol.Int32
                 }
             }
-            return if firstValue != nil {
-                TypeSymbol.Int32
-            } else {
-                TypeSymbol.Void
-            }
+            return if firstValue != nil { TypeSymbol.Int32 } else { TypeSymbol.Void }
         }
 
         /// Recursively walks [`node`](paramref), classifying every
@@ -14911,11 +14801,7 @@ partial class Binder {
             }
             for i in globalScope.Imports {
                 scope_.TryImport(
-                    if preserveLatestImportSyntaxTrees {
-                        i
-                    } else {
-                        ImportSymbol(i.Name, i.Target, declaration: nil)
-                    }
+                    if preserveLatestImportSyntaxTrees { i } else { ImportSymbol(i.Name, i.Target, declaration: nil) }
                 )
             }
             for alias in globalScope.TypeAliases {
@@ -15897,11 +15783,7 @@ partial class Binder {
             }
             if declared.HasReferenceTypeConstraint {
                 if !IsReferenceTypeForConstraint(argument) {
-                    failedConstraint = if declared.HasNullableReferenceTypeConstraint {
-                        "class?"
-                    } else {
-                        "class"
-                    }
+                    failedConstraint = if declared.HasNullableReferenceTypeConstraint { "class?" } else { "class" }
                     return false
                 }
                 if !declared.HasNullableReferenceTypeConstraint && !SatisfiesNotNullConstraint(argument) {
@@ -16153,11 +16035,7 @@ partial class Binder {
             if failedConstraint != nil {
                 let name = failedConstraint.FullName ?? failedConstraint.Name
                 let tick = name.IndexOf('`')
-                return if tick >= 0 {
-                    name.Substring(0, tick)
-                } else {
-                    name
-                }
+                return if tick >= 0 { name.Substring(0, tick) } else { name }
             }
             var attributes GenericParameterAttributes
             try {
@@ -16174,11 +16052,7 @@ partial class Binder {
                 return "struct"
             }
             if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
-                return if parameterNullability == ReferenceNullabilityKind.Nullable {
-                    "class?"
-                } else {
-                    "class"
-                }
+                return if parameterNullability == ReferenceNullabilityKind.Nullable { "class?" } else { "class" }
             }
             var hasNotNull = false
             try {
@@ -17005,11 +16879,7 @@ partial class Binder {
             mapClrType((Type) -> Type)?
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
-                return if substitution.TryGetValue(tp, out var concrete) {
-                    concrete
-                } else {
-                    type
-                }
+                return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
             if TypeSymbol.TrySubstituteCompositeType(
                 type,
@@ -17142,11 +17012,7 @@ partial class Binder {
                 if !object.ReferenceEquals(subElem, metaArr.ElementType) {
                     let set = metaArr.OwnerImageSet
                     if set != nil && set.IsConsumerIndependent(subElem) {
-                        return if metaArr.IsVector {
-                            set.GetArray(subElem)
-                        } else {
-                            set.GetNonVectorArray(subElem)
-                        }
+                        return if metaArr.IsVector { set.GetArray(subElem) } else { set.GetNonVectorArray(subElem) }
                     }
                     return MetadataArrayTypeSymbol(
                         subElem,
@@ -17225,11 +17091,7 @@ partial class Binder {
                             allClr = false
                             break
                         }
-                        clrArgs[i] = if mapClrType != nil {
-                            mapClrType(clr)
-                        } else {
-                            clr
-                        }
+                        clrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
                     }
                     if allClr {
                         try {
@@ -17269,11 +17131,7 @@ partial class Binder {
                             allErased = false
                             break
                         }
-                        erasedArgs[i] = if mapClrType != nil {
-                            mapClrType(erased)
-                        } else {
-                            erased
-                        }
+                        erasedArgs[i] = if mapClrType != nil { mapClrType(erased) } else { erased }
                     }
                     if allErased {
                         try {
@@ -18507,11 +18365,7 @@ partial class Binder {
                         MemberLookupHandleQueries.GetReflectionTypeOrNull(
                             FunctionTypeSymbol.Get(
                                 erased.MoveToImmutable(),
-                                if isVoid {
-                                    TypeSymbol.Void
-                                } else {
-                                    TypeSymbol.Object
-                                }
+                                if isVoid { TypeSymbol.Void } else { TypeSymbol.Object }
                             )
                         )
                     if natural is {IsGenericType: true} generic {
@@ -18525,11 +18379,7 @@ partial class Binder {
             } else if MemberLookupHandleQueries.GetReflectionTypeOrNull(bare, allowSymbolicErasure: true) is {
                 IsGenericType: true
             } clr {
-                openDefinition = if clr.IsGenericTypeDefinition {
-                    clr
-                } else {
-                    clr.GetGenericTypeDefinition()
-                }
+                openDefinition = if clr.IsGenericTypeDefinition { clr } else { clr.GetGenericTypeDefinition() }
             }
             if openDefinition == nil {
                 return false
@@ -19067,13 +18917,7 @@ partial class Binder {
                 flags.Add("comparable")
             }
             if tp.HasReferenceTypeConstraint {
-                flags.Add(
-                    if tp.HasNullableReferenceTypeConstraint {
-                        "class?"
-                    } else {
-                        "class"
-                    }
-                )
+                flags.Add(if tp.HasNullableReferenceTypeConstraint { "class?" } else { "class" })
             }
             if tp.HasNotNullConstraint {
                 flags.Add("notnull")

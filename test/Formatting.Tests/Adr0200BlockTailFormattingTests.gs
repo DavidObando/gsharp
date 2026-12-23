@@ -42,7 +42,7 @@ let w = if true { 1 } else { throw System.Exception("x") }`
         Assert.Contains("func g(c bool) -> if c {\n    log()\n}", normalized)
         Assert.Contains("    switch x {\n        case 1: log()\n        default: log()\n    }", normalized)
         Assert.Contains("let v = {\n    let a = 1\n    {\n        a + 1\n    }\n}", normalized)
-        Assert.Contains("} else {\n    throw System.Exception(\"x\")\n}", normalized)
+        Assert.Contains("let w = if true { 1 } else { throw System.Exception(\"x\") }", normalized)
         Assert.Equal(text, GSharpFormatter.Format(result.Text!!).Text!!.ToString())
     }
 

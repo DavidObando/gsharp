@@ -193,11 +193,7 @@ internal shared class MemberLookupHandleQueries {
             out clrType
         )
         if memo is {} activeMemo {
-            activeMemo[current] = if ok {
-                clrType
-            } else {
-                nil
-            }
+            activeMemo[current] = if ok { clrType } else { nil }
         }
         return ok
     }
@@ -286,11 +282,7 @@ internal shared class MemberLookupHandleQueries {
                 return false
             }
             try {
-                let arrClr = if metaArr.IsVector {
-                    elemClr.MakeArrayType()
-                } else {
-                    elemClr.MakeArrayType(1)
-                }
+                let arrClr = if metaArr.IsVector { elemClr.MakeArrayType() } else { elemClr.MakeArrayType(1) }
                 clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(arrClr, references)
                 return true
             } catch (Exception) {
@@ -844,11 +836,7 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) && legacyClr.IsGenericType {
-            let def = if legacyClr.IsGenericTypeDefinition {
-                legacyClr
-            } else {
-                legacyClr.GetGenericTypeDefinition()
-            }
+            let def = if legacyClr.IsGenericTypeDefinition { legacyClr } else { legacyClr.GetGenericTypeDefinition() }
             return def.FullName is {} name && name.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
         }
         return false
@@ -959,11 +947,7 @@ internal shared class MemberLookupHandleQueries {
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var targetClr) {
             return false
         }
-        let targetDefinition = if targetClr.IsGenericType {
-            targetClr.GetGenericTypeDefinition()
-        } else {
-            targetClr
-        }
+        let targetDefinition = if targetClr.IsGenericType { targetClr.GetGenericTypeDefinition() } else { targetClr }
         let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
         return string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) &&
             baseType != nil &&
@@ -1480,11 +1464,7 @@ internal shared class MemberLookupHandleQueries {
             return true
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsGenericType {
-            openDefinition = if clr.IsGenericTypeDefinition {
-                clr
-            } else {
-                clr.GetGenericTypeDefinition()
-            }
+            openDefinition = if clr.IsGenericTypeDefinition { clr } else { clr.GetGenericTypeDefinition() }
             return true
         }
         return false
@@ -1493,11 +1473,7 @@ internal shared class MemberLookupHandleQueries {
     private func TryGetMetadataModuleMvid(module MetadataModule) Guid {
         try {
             let mvidHandle = module.Reader.GetModuleDefinition().Mvid
-            return if mvidHandle.IsNil {
-                Guid.Empty
-            } else {
-                module.Reader.GetGuid(mvidHandle)
-            }
+            return if mvidHandle.IsNil { Guid.Empty } else { module.Reader.GetGuid(mvidHandle) }
         } catch (Exception) {
             return Guid.Empty
         }
@@ -2081,11 +2057,7 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         // Indexer parameter attributes live on the getter/setter method's Param rows.
-        let accessorHandle = if !metaProp.Getter.IsNil {
-            metaProp.Getter
-        } else {
-            metaProp.Setter
-        }
+        let accessorHandle = if !metaProp.Getter.IsNil { metaProp.Getter } else { metaProp.Setter }
         if !accessorHandle.IsNil {
             let accessor = openDef.Module.GetMethodSymbol(accessorHandle)
             let (_, parameters) = MetadataNullability.ApplyMethodSignature(accessor, declaringArgs, ctx)
@@ -2572,11 +2544,7 @@ internal shared class MemberLookupHandleQueries {
 
     private func FindMetadataMethod(owner MetadataTypeSymbol, reflected MethodBase) MetadataMethodSymbol? {
         let isCtor = reflected is ConstructorInfo
-        let candidates = if isCtor {
-            owner.Constructors
-        } else {
-            owner.MemberIndex.GetMethods(reflected.Name)
-        }
+        let candidates = if isCtor { owner.Constructors } else { owner.MemberIndex.GetMethods(reflected.Name) }
         if IsSameMetadataModule(owner.Module, reflected) {
             let token = reflected.MetadataToken
             for candidate in candidates {
@@ -4187,11 +4155,7 @@ internal shared class MemberLookupHandleQueries {
                     imageSet.GetNonVectorArray(appliedElem)
                 }
             }
-            return if metaArr.IsVector {
-                context.GetArray(appliedElem)
-            } else {
-                context.GetNonVectorArray(appliedElem)
-            }
+            return if metaArr.IsVector { context.GetArray(appliedElem) } else { context.GetNonVectorArray(appliedElem) }
         }
         if current is SliceTypeSymbol slice {
             let elemLayout = if layout is MetadataArrayTypeSymbol layoutArr {

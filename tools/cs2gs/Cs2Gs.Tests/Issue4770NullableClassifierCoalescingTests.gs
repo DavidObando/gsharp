@@ -40,11 +40,7 @@ open class Issue4770NullableClassifierCoalescingTests {
             File.Exists(testPath) || File.Exists(gsTestPath),
             "Expected Issue4612GenericStoreBridgeTests under $root."
         )
-        let testSource = if File.Exists(testPath) {
-            File.ReadAllText(testPath)
-        } else {
-            FrozenParamsElementTestSource
-        }
+        let testSource = if File.Exists(testPath) { File.ReadAllText(testPath) } else { FrozenParamsElementTestSource }
         let original = Assert.Single(
             CSharpSyntaxTree.ParseText(testSource).GetRoot().DescendantNodes().OfType[MethodDeclarationSyntax](),
             (method MethodDeclarationSyntax) -> method
@@ -65,11 +61,7 @@ namespace Issue4770;
 public class Probe
 {` + original.WithAttributeLists(default(SyntaxList[AttributeListSyntax])).ToFullString() + "\n}"
         let helper = ExtractClassifier(root)
-        let hashInput = if File.Exists(testPath) {
-            File.ReadAllBytes(testPath)
-        } else {
-            File.ReadAllBytes(gsTestPath)
-        }
+        let hashInput = if File.Exists(testPath) { File.ReadAllBytes(testPath) } else { File.ReadAllBytes(gsTestPath) }
         this.output.WriteLine("Original test source SHA256=" + Hash(hashInput))
         this.Run(
             source,

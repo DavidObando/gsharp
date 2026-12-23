@@ -988,11 +988,7 @@ stderr:
             IlVerifier.Verify(
                 assemblyPath,
                 additionalReferences: nil,
-                ignoredErrorCodes: if ignoredErrorScope == nil {
-                    default([]?string)
-                } else {
-                    FixedIlVerifyIgnored
-                },
+                ignoredErrorCodes: if ignoredErrorScope == nil { default([]?string) } else { FixedIlVerifyIgnored },
                 ignoredErrorScope: ignoredErrorScope
             )
             return Issue2900FixedPinReleaseEmitTests.CompiledProgram(directory, assemblyPath)

@@ -313,14 +313,7 @@ class Formatter {
             let compilation = Compilation(resolver, tree)
             using let peStream = MemoryStream()
             let result = compilation.Emit(peStream)
-            return (
-                result.Diagnostics,
-                if result.Success {
-                    peStream.ToArray()
-                } else {
-                    default([]?uint8)
-                }
-            )
+            return (result.Diagnostics, if result.Success { peStream.ToArray() } else { default([]?uint8) })
         }
 
         private func ReadHandlerReferences(image []uint8)(

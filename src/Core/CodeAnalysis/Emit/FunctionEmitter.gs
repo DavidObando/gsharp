@@ -482,11 +482,7 @@ internal class FunctionEmitter {
                 // parameters shift up by one. Both the synthesized `ThisParameter`
                 // (slot 0) and the user parameters are registered so emit sites
                 // can resolve either.
-                let paramSlotShift = if function.IsInstanceMethod {
-                    1
-                } else {
-                    0
-                }
+                let paramSlotShift = if function.IsInstanceMethod { 1 } else { 0 }
                 let emittedParameters = function.EmittedParameters
                 let parameters = Dictionary[ParameterSymbol, int32](emittedParameters.Length + paramSlotShift)
                 if function.IsInstanceMethod {
@@ -664,13 +660,7 @@ internal class FunctionEmitter {
         let emitsExplicitReceiver = function.IsExtension && !function.IsInstanceMethod
         let signatureParameterCount = function
             .EmittedParameters
-            .Length - (
-                if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver {
-                    1
-                } else {
-                    0
-                }
-            )
+            .Length - (if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver { 1 } else { 0 })
         let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(function)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()
@@ -1195,11 +1185,7 @@ internal class FunctionEmitter {
         if !needsRow && metadata == nil {
             return nil
         }
-        var attributes = if metadata == nil {
-            ParameterAttributes.None
-        } else {
-            ParameterAttributes.HasFieldMarshal
-        }
+        var attributes = if metadata == nil { ParameterAttributes.None } else { ParameterAttributes.HasFieldMarshal }
         attributes |= ParameterAttributes(
             KnownAttributes.GetPseudoAttributeFlags(
                 function.Attributes,
@@ -1507,11 +1493,7 @@ internal class FunctionEmitter {
         var convertRef = default(MemberReferenceHandle)
         var freeRef = default(MemberReferenceHandle)
         if stringParamIndices.Count > 0 {
-            let convertName = if isUtf16 {
-                "StringToCoTaskMemUni"
-            } else {
-                "StringToCoTaskMemUTF8"
-            }
+            let convertName = if isUtf16 { "StringToCoTaskMemUni" } else { "StringToCoTaskMemUTF8" }
             let convertMethod = marshalType.GetMethod(convertName, []Type{typeof(string)}) ??
                 throw InvalidOperationException("Cannot resolve Marshal.$convertName(string).")
             let freeMethod = marshalType.GetMethod("FreeCoTaskMem", []Type{typeof(nint)}) ??
@@ -1528,11 +1510,7 @@ internal class FunctionEmitter {
         let returnIsString = function.Type == TypeSymbol.String
         var ptrToStringRef = default(MemberReferenceHandle)
         if returnIsString {
-            let ptrToStringName = if isUtf16 {
-                "PtrToStringUni"
-            } else {
-                "PtrToStringUTF8"
-            }
+            let ptrToStringName = if isUtf16 { "PtrToStringUni" } else { "PtrToStringUTF8" }
             let ptrToStringMethod = marshalType.GetMethod(ptrToStringName, []Type{typeof(nint)}) ??
                 throw InvalidOperationException("Cannot resolve Marshal.$ptrToStringName(IntPtr).")
             ptrToStringRef = this.memberRefs.GetMethodReference(ptrToStringMethod)

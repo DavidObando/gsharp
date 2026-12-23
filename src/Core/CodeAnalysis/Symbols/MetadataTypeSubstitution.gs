@@ -25,21 +25,13 @@ internal class MetadataTypeMap {
         } else {
             typeParameters
         }
-        TypeArguments = if typeArguments.IsDefault {
-            ImmutableArray[TypeSymbol].Empty
-        } else {
-            typeArguments
-        }
+        TypeArguments = if typeArguments.IsDefault { ImmutableArray[TypeSymbol].Empty } else { typeArguments }
         MethodParameters = if methodParameters.IsDefault {
             ImmutableArray[TypeParameterSymbol].Empty
         } else {
             methodParameters
         }
-        MethodArguments = if methodArguments.IsDefault {
-            ImmutableArray[TypeSymbol].Empty
-        } else {
-            methodArguments
-        }
+        MethodArguments = if methodArguments.IsDefault { ImmutableArray[TypeSymbol].Empty } else { methodArguments }
     }
 
     internal prop TypeParameters ImmutableArray[TypeParameterSymbol]
@@ -135,11 +127,7 @@ internal shared class MetadataTypeSubstitution {
     internal func GetOwnGenericParameterCount(definition MetadataTypeSymbol) int32 {
         let total = definition.TypeParameters.Length
         let enclosingCount = definition.EnclosingType?.TypeParameters.Length ?? 0
-        return if total > enclosingCount {
-            total - enclosingCount
-        } else {
-            0
-        }
+        return if total > enclosingCount { total - enclosingCount } else { 0 }
     }
 
     /// Constructs a canonical generic instantiation over [`definition`](paramref) without throwing on arity mismatch.
@@ -182,16 +170,8 @@ internal shared class MetadataTypeSubstitution {
     ) bool {
         constructed = nil
         let enclosingCount = nestedDefinition.EnclosingType?.TypeParameters.Length ?? 0
-        let outerLen = if enclosingTypeArguments.IsDefault {
-            0
-        } else {
-            enclosingTypeArguments.Length
-        }
-        let ownLen = if ownTypeArguments.IsDefault {
-            0
-        } else {
-            ownTypeArguments.Length
-        }
+        let outerLen = if enclosingTypeArguments.IsDefault { 0 } else { enclosingTypeArguments.Length }
+        let ownLen = if ownTypeArguments.IsDefault { 0 } else { ownTypeArguments.Length }
         if outerLen != enclosingCount || outerLen + ownLen != nestedDefinition.TypeParameters.Length {
             return false
         }
@@ -365,20 +345,8 @@ internal shared class MetadataTypeSubstitution {
                 return ImmutableArray[TypeSymbol].Empty
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](
-                (
-                    if sourceIfaces.IsDefault {
-                        0
-                    } else {
-                        sourceIfaces.Length
-                    }
-                ) +
-                    (
-                        if clrIfaces.IsDefault {
-                            0
-                        } else {
-                            clrIfaces.Length
-                        }
-                    )
+                (if sourceIfaces.IsDefault { 0 } else { sourceIfaces.Length }) +
+                    (if clrIfaces.IsDefault { 0 } else { clrIfaces.Length })
             )
             if !sourceIfaces.IsDefaultOrEmpty {
                 for iface in sourceIfaces {
@@ -399,20 +367,8 @@ internal shared class MetadataTypeSubstitution {
                 return ImmutableArray[TypeSymbol].Empty
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](
-                (
-                    if baseIfaces.IsDefault {
-                        0
-                    } else {
-                        baseIfaces.Length
-                    }
-                ) +
-                    (
-                        if baseClrIfaces.IsDefault {
-                            0
-                        } else {
-                            baseClrIfaces.Length
-                        }
-                    )
+                (if baseIfaces.IsDefault { 0 } else { baseIfaces.Length }) +
+                    (if baseClrIfaces.IsDefault { 0 } else { baseClrIfaces.Length })
             )
             if !baseIfaces.IsDefaultOrEmpty {
                 for iface in baseIfaces {
@@ -620,27 +576,15 @@ internal shared class MetadataTypeSubstitution {
                 }
                 mods.Add(MetadataCustomModifier(normMod, m.IsRequired))
             }
-            return if changed {
-                InternModified(set, context, normUnmod, mods.MoveToImmutable())
-            } else {
-                type
-            }
+            return if changed { InternModified(set, context, normUnmod, mods.MoveToImmutable()) } else { type }
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let norm = NormalizeSourceLinkedTypeCore(set, nullableUnderlying, context, &visits, &memo)
-            return if object.ReferenceEquals(norm, nullableUnderlying) {
-                type
-            } else {
-                NullableTypeSymbol.Get(norm)
-            }
+            return if object.ReferenceEquals(norm, nullableUnderlying) { type } else { NullableTypeSymbol.Get(norm) }
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
             let norm = NormalizeSourceLinkedTypeCore(set, platformUnderlying, context, &visits, &memo)
-            return if object.ReferenceEquals(norm, platformUnderlying) {
-                type
-            } else {
-                PlatformTypeSymbol.Get(norm)
-            }
+            return if object.ReferenceEquals(norm, platformUnderlying) { type } else { PlatformTypeSymbol.Get(norm) }
         }
         if type is ConstructedMetadataTypeSymbol constructed {
             var changed = false
@@ -663,11 +607,7 @@ internal shared class MetadataTypeSubstitution {
             if object.ReferenceEquals(norm, arr.ElementType) {
                 return type
             }
-            return if arr.IsVector {
-                InternArray(set, context, norm)
-            } else {
-                InternNonVectorArray(set, context, norm)
-            }
+            return if arr.IsVector { InternArray(set, context, norm) } else { InternNonVectorArray(set, context, norm) }
         }
         if type is RectangularArrayTypeSymbol rect {
             let norm = NormalizeSourceLinkedTypeCore(set, rect.ElementType, context, &visits, &memo)
@@ -679,11 +619,7 @@ internal shared class MetadataTypeSubstitution {
         }
         if type is SliceTypeSymbol slice {
             let norm = NormalizeSourceLinkedTypeCore(set, slice.ElementType, context, &visits, &memo)
-            return if object.ReferenceEquals(norm, slice.ElementType) {
-                type
-            } else {
-                InternArray(set, context, norm)
-            }
+            return if object.ReferenceEquals(norm, slice.ElementType) { type } else { InternArray(set, context, norm) }
         }
         if type is ArrayTypeSymbol fixedArr {
             let norm = NormalizeSourceLinkedTypeCore(set, fixedArr.ElementType, context, &visits, &memo)
@@ -695,19 +631,11 @@ internal shared class MetadataTypeSubstitution {
         }
         if type is PointerTypeSymbol ptr {
             let norm = NormalizeSourceLinkedTypeCore(set, ptr.PointeeType, context, &visits, &memo)
-            return if object.ReferenceEquals(norm, ptr.PointeeType) {
-                type
-            } else {
-                PointerTypeSymbol.Get(norm)
-            }
+            return if object.ReferenceEquals(norm, ptr.PointeeType) { type } else { PointerTypeSymbol.Get(norm) }
         }
         if type is ByRefTypeSymbol byRef {
             let norm = NormalizeSourceLinkedTypeCore(set, byRef.PointeeType, context, &visits, &memo)
-            return if object.ReferenceEquals(norm, byRef.PointeeType) {
-                type
-            } else {
-                ByRefTypeSymbol.Get(norm)
-            }
+            return if object.ReferenceEquals(norm, byRef.PointeeType) { type } else { ByRefTypeSymbol.Get(norm) }
         }
         if type is MapTypeSymbol mapSym {
             let normK = NormalizeSourceLinkedTypeCore(set, mapSym.KeyType, context, &visits, &memo)
@@ -774,11 +702,7 @@ internal shared class MetadataTypeSubstitution {
                 }
                 paramsBuilder.Add(normParam)
             }
-            return if changed {
-                srcFp.WithSignature(paramsBuilder.MoveToImmutable(), normReturn)
-            } else {
-                type
-            }
+            return if changed { srcFp.WithSignature(paramsBuilder.MoveToImmutable(), normReturn) } else { type }
         }
         if type is TupleTypeSymbol tuple {
             var changed = false
@@ -790,11 +714,7 @@ internal shared class MetadataTypeSubstitution {
                 }
                 elems.Add(norm)
             }
-            return if changed {
-                ProjectTupleSlice(set, elems.MoveToImmutable(), 0, context) ?? type
-            } else {
-                type
-            }
+            return if changed { ProjectTupleSlice(set, elems.MoveToImmutable(), 0, context) ?? type } else { type }
         }
         return type
     }
@@ -806,11 +726,7 @@ internal shared class MetadataTypeSubstitution {
         context CompilationImportContext?
     ) TypeSymbol? {
         let resolved = set.WellKnown.TryGet("System.Collections.Generic.Dictionary`2")
-        let dictDef = if resolved != nil {
-            set.GetTypeSymbol(resolved)
-        } else {
-            default(MetadataTypeSymbol?)
-        }
+        let dictDef = if resolved != nil { set.GetTypeSymbol(resolved) } else { default(MetadataTypeSymbol?) }
         if dictDef == nil {
             return nil
         }
@@ -828,11 +744,7 @@ internal shared class MetadataTypeSubstitution {
         context CompilationImportContext?
     ) TypeSymbol? {
         let resolved = set.WellKnown.TryGet(fullName)
-        let def = if resolved != nil {
-            set.GetTypeSymbol(resolved)
-        } else {
-            default(MetadataTypeSymbol?)
-        }
+        let def = if resolved != nil { set.GetTypeSymbol(resolved) } else { default(MetadataTypeSymbol?) }
         if def == nil {
             return nil
         }
@@ -855,11 +767,7 @@ internal shared class MetadataTypeSubstitution {
             default: "System.Threading.Channels.Channel`1"
         }
         let resolved = set.TryResolveVisibleName(fullName, requireCoreLibrary: false)
-        let chanDef = if resolved != nil {
-            set.GetTypeSymbol(resolved)
-        } else {
-            default(MetadataTypeSymbol?)
-        }
+        let chanDef = if resolved != nil { set.GetTypeSymbol(resolved) } else { default(MetadataTypeSymbol?) }
         if chanDef == nil {
             return nil
         }
@@ -882,17 +790,9 @@ internal shared class MetadataTypeSubstitution {
             if paramCount > 16 {
                 return nil
             }
-            let actionName = if paramCount == 0 {
-                "System.Action"
-            } else {
-                "System.Action`${paramCount}"
-            }
+            let actionName = if paramCount == 0 { "System.Action" } else { "System.Action`${paramCount}" }
             let resolved = set.WellKnown.TryGet(actionName)
-            let actionDef = if resolved != nil {
-                set.GetTypeSymbol(resolved)
-            } else {
-                default(MetadataTypeSymbol?)
-            }
+            let actionDef = if resolved != nil { set.GetTypeSymbol(resolved) } else { default(MetadataTypeSymbol?) }
             if actionDef == nil {
                 return nil
             }
@@ -910,11 +810,7 @@ internal shared class MetadataTypeSubstitution {
             return nil
         }
         let resolved = set.WellKnown.TryGet("System.Func`${arity}")
-        let funcDef = if resolved != nil {
-            set.GetTypeSymbol(resolved)
-        } else {
-            default(MetadataTypeSymbol?)
-        }
+        let funcDef = if resolved != nil { set.GetTypeSymbol(resolved) } else { default(MetadataTypeSymbol?) }
         if funcDef == nil {
             return nil
         }
@@ -1033,19 +929,9 @@ internal shared class MetadataTypeSubstitution {
             return nil
         }
         let asmName = clrType.Assembly.GetName().Name
-        let resolved = (
-            if asmName != nil {
-                set.TryResolveNameInAssembly(asmName, fullName)
-            } else {
-                nil
-            }
-        ) ??
+        let resolved = (if asmName != nil { set.TryResolveNameInAssembly(asmName, fullName) } else { nil }) ??
             set.TryResolveName(fullName)
-        return if resolved != nil {
-            set.GetTypeSymbol(resolved)
-        } else {
-            nil
-        }
+        return if resolved != nil { set.GetTypeSymbol(resolved) } else { nil }
     }
 
     private func TryGetBuiltInByFullName(fullName string) TypeSymbol? -> switch fullName {
@@ -1644,11 +1530,7 @@ internal shared class MetadataTypeSubstitution {
         set ReferenceImageSet,
         context CompilationImportContext?,
         elementType TypeSymbol
-    ) MetadataArrayTypeSymbol -> if context != nil {
-        context.GetArray(elementType)
-    } else {
-        set.GetArray(elementType)
-    }
+    ) MetadataArrayTypeSymbol -> if context != nil { context.GetArray(elementType) } else { set.GetArray(elementType) }
 
     private func InternNonVectorArray(
         set ReferenceImageSet,

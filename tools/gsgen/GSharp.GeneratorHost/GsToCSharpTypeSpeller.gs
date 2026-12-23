@@ -39,11 +39,7 @@ class GsToCSharpTypeSpeller {
     private func SpellCore(type TypeSymbol?, eraseReferenceNullability bool, recordFallback bool) string {
         switch type {
             case nil {
-                return if recordFallback {
-                    Fallback("<null-type>")
-                } else {
-                    FallbackType
-                }
+                return if recordFallback { Fallback("<null-type>") } else { FallbackType }
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
                 return SpellCore(annotated.BaseType, eraseReferenceNullability, recordFallback)
@@ -168,20 +164,12 @@ class GsToCSharpTypeSpeller {
             type!!,
             (argument TypeSymbol) -> SpellCore(argument, eraseReferenceNullability, recordFallback),
             FallbackType,
-            (anon string) -> if recordFallback {
-                Fallback(anon)
-            } else {
-                FallbackType
-            },
+            (anon string) -> if recordFallback { Fallback(anon) } else { FallbackType },
             out var importedSpelling
         ) {
             return importedSpelling
         }
-        return if recordFallback {
-            Fallback(type!!.Name)
-        } else {
-            FallbackType
-        }
+        return if recordFallback { Fallback(type!!.Name) } else { FallbackType }
     }
 
     private func SpellFunction(

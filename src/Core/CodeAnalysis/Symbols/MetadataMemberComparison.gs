@@ -74,16 +74,8 @@ internal shared class MetadataMemberComparison {
         let actualLines = ImportedExtensionBlockMetadata.Describe(set.GetExtensionBlockMembers(symbol))
         let limit = Math.Max(expectedLines.Count, actualLines.Count)
         for var i = 0; i < limit; i++ {
-            let expected = if i < expectedLines.Count {
-                expectedLines[i]
-            } else {
-                "(none)"
-            }
-            let actual = if i < actualLines.Count {
-                actualLines[i]
-            } else {
-                "(none)"
-            }
+            let expected = if i < expectedLines.Count { expectedLines[i] } else { "(none)" }
+            let actual = if i < actualLines.Count { actualLines[i] } else { "(none)" }
             if expected != actual {
                 result.Add(
                     ModelDisagreement("Q11.extension-block", module.Identity.Name + "!" + fullName, expected, actual)
@@ -114,11 +106,7 @@ internal shared class MetadataMemberComparison {
         } else {
             shape.LastIndexOf("/n:", StringComparison.Ordinal)
         }
-        let kept = if cut < 0 {
-            shape
-        } else {
-            shape.Substring(0, cut)
-        }
+        let kept = if cut < 0 { shape } else { shape.Substring(0, cut) }
         return string.Join("|", fields[0], fields[1], fields[2], fields[3], kept, fields[5])
     }
 
@@ -136,16 +124,8 @@ internal shared class MetadataMemberComparison {
         // Both lists are in row order. A line that differs, or a line only one side has, is a disagreement.
         let limit = Math.Max(expectedLines.Count, actualLines.Count)
         for var i = 0; i < limit; i++ {
-            let expected = if i < expectedLines.Count {
-                expectedLines[i]
-            } else {
-                "(none)"
-            }
-            let actual = if i < actualLines.Count {
-                actualLines[i]
-            } else {
-                "(none)"
-            }
+            let expected = if i < expectedLines.Count { expectedLines[i] } else { "(none)" }
+            let actual = if i < actualLines.Count { actualLines[i] } else { "(none)" }
             if expected != actual && !SameWhereTheOracleCannotRead(expected, actual) {
                 result.Add(ModelDisagreement("Q6.member", module.Identity.Name + "!" + fullName, expected, actual))
             }
@@ -227,11 +207,7 @@ internal shared class MetadataMemberComparison {
         signature string
     ) string -> string.Join("|", kind, row.ToString(), name, attributes.ToString(), shape, signature)
 
-    private func Row(handle EntityHandle) int32 -> if handle.IsNil {
-        0
-    } else {
-        MetadataTokens.GetRowNumber(handle)
-    }
+    private func Row(handle EntityHandle) int32 -> if handle.IsNil { 0 } else { MetadataTokens.GetRowNumber(handle) }
 
     private func Row(token int32) int32 -> token & 0x00FFFFFF
 
@@ -383,11 +359,7 @@ internal shared class MetadataMemberComparison {
             )
         }
         let accessors = Row(property.Getter).ToString() + "/" + Row(property.Setter).ToString()
-        let nullability = if missing {
-            "n:n/a"
-        } else {
-            "n:" + SignatureMarks(property.NullableSignature)
-        }
+        let nullability = if missing { "n:n/a" } else { "n:" + SignatureMarks(property.NullableSignature) }
         return Line(
             "property",
             Row(property.Handle),
@@ -448,11 +420,7 @@ internal shared class MetadataMemberComparison {
     // ---- reflection types
 
     internal func DescribeMethod(method MethodBase) string {
-        let arguments = if method is MethodInfo {
-            method.GetGenericArguments()
-        } else {
-            Array.Empty[Type]()
-        }
+        let arguments = if method is MethodInfo { method.GetGenericArguments() } else { Array.Empty[Type]() }
         let shape = string.Join(
             "/",
             (cast[int32](method.GetMethodImplementationFlags())).ToString(),
@@ -712,11 +680,7 @@ internal shared class MetadataMemberComparison {
         }
     }
 
-    private func PeelByRef(type Type) Type -> if type.IsByRef {
-        type.GetElementType()!!
-    } else {
-        type
-    }
+    private func PeelByRef(type Type) Type -> if type.IsByRef { type.GetElementType()!! } else { type }
 
     // The kind of a position's type, as the decision function needs it. A type parameter is classified from its
     // constraints by the one classifier; any other type is a value type by `IsValueTypeSafe`.
@@ -900,16 +864,8 @@ internal shared class MetadataMemberComparison {
                     ModelDisagreement(
                         "Q19.field-decimal-constant",
                         memberSubject,
-                        if expectedHasDec {
-                            MetadataAttributes.FormatConstant(expectedDec)
-                        } else {
-                            "none"
-                        },
-                        if actualHasDec {
-                            MetadataAttributes.FormatConstant(actualDec)
-                        } else {
-                            "none"
-                        }
+                        if expectedHasDec { MetadataAttributes.FormatConstant(expectedDec) } else { "none" },
+                        if actualHasDec { MetadataAttributes.FormatConstant(actualDec) } else { "none" }
                     )
                 )
             }

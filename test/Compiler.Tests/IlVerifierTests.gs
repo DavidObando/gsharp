@@ -43,14 +43,7 @@ open class IlVerifierTests {
                 .Split('\n')
                 .Where((line string) -> line.StartsWith("[IL]: Error", StringComparison.Ordinal))
                 .ToArray()
-            Assert.Equal(
-                if product {
-                    3
-                } else {
-                    2
-                },
-                errors.Length
-            )
+            Assert.Equal(if product { 3 } else { 2 }, errors.Length)
             for var mask = 1; mask < (1 << errors.Length) - 1; mask++ {
                 let partial = System.Text.StringBuilder()
                 var count = 0
@@ -133,26 +126,12 @@ open class IlVerifierTests {
             let bytes = File.ReadAllBytes(dll)
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let md = pe.GetMetadataReader()
-            let method = md.GetMethodDefinition(
-                MetadataTokens.MethodDefinitionHandle(
-                    if productImage {
-                        2
-                    } else {
-                        1
-                    }
-                )
-            )
+            let method = md.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(if productImage { 2 } else { 1 }))
             if mutant == 0 {
                 Assert.Equal(uint8(0x10), md.GetBlobBytes(method.Signature)[2])
             } else if mutant == 1 {
                 let field = md.GetFieldDefinition(
-                    MetadataTokens.FieldDefinitionHandle(
-                        if productImage {
-                            2
-                        } else {
-                            1
-                        }
-                    )
+                    MetadataTokens.FieldDefinitionHandle(if productImage { 2 } else { 1 })
                 )
                 let rva = field.GetRelativeVirtualAddress()
                 let section = pe
@@ -182,11 +161,7 @@ open class IlVerifierTests {
             File.WriteAllBytes(dll, bytes)
             let report = StaticInterfaceReport(dll)
             Assert.Contains("[ReturnPtrToStack]", report, StringComparison.Ordinal)
-            let errors = if productImage {
-                3
-            } else {
-                1
-            }
+            let errors = if productImage { 3 } else { 1 }
             Assert.Contains(errors.ToString() + " Error(s) Verifying " + dll, report, StringComparison.Ordinal)
             if mutant == 0 {
                 // A forged permitted offset must not turn the actual byref signature into a safe by-value image.
@@ -208,13 +183,7 @@ open class IlVerifierTests {
     }
 
     private func WriteLiteralProof(directory string, byRef bool, product bool = false) string {
-        let name = if product {
-            "Utf8LiteralProduct"
-        } else if byRef {
-            "TrueByRefNegative"
-        } else {
-            "Utf8Candidate"
-        }
+        let name = if product { "Utf8LiteralProduct" } else if byRef { "TrueByRefNegative" } else { "Utf8Candidate" }
         let source = Path.Combine(
             IlVerifier.FindRepoRoot(),
             "test",
@@ -320,16 +289,8 @@ open class IlVerifierTests {
             let bytes = File.ReadAllBytes(original)
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let md = pe.GetMetadataReader()
-            let expectedType = if mutant == 1 {
-                "Gsharp.Values.ReadOnlySlice`1"
-            } else {
-                "Gsharp.Values.Slice`1"
-            }
-            let expectedName = if mutant == 2 {
-                "get_Owner"
-            } else {
-                "AsSpan"
-            }
+            let expectedType = if mutant == 1 { "Gsharp.Values.ReadOnlySlice`1" } else { "Gsharp.Values.Slice`1" }
+            let expectedName = if mutant == 2 { "get_Owner" } else { "AsSpan" }
             let target = md.MethodDefinitions.Single(
                 (handle MethodDefinitionHandle) -> {
                     let method = md.GetMethodDefinition(handle)
@@ -376,20 +337,9 @@ open class IlVerifierTests {
                 let row = pe.PEHeaders.MetadataStartOffset +
                     md.GetTableMetadataOffset(TableIndex.MethodDef) +
                     (MetadataTokens.GetRowNumber(target) - 1) * md.GetTableRowSize(TableIndex.MethodDef)
-                Assert.Equal(
-                    2,
-                    if md.GetHeapSize(HeapIndex.String) > 65535 {
-                        4
-                    } else {
-                        2
-                    }
-                )
+                Assert.Equal(2, if md.GetHeapSize(HeapIndex.String) > 65535 { 4 } else { 2 })
                 let signatureColumn = row + 8 + 2
-                let width = if md.GetHeapSize(HeapIndex.Blob) > 65535 {
-                    4
-                } else {
-                    2
-                }
+                let width = if md.GetHeapSize(HeapIndex.Blob) > 65535 { 4 } else { 2 }
                 Array.Copy(
                     BitConverter.GetBytes(MetadataTokens.GetHeapOffset(byRef.Signature)),
                     0,
@@ -433,21 +383,8 @@ open class IlVerifierTests {
         let escaped = report.Replace("'", "'\\''")
         let child = CreateChildProcess(
             "[Console]::Out.Write('${report.Replace("'", "''")}'); " +
-                (
-                    if stderr {
-                        "[Console]::Error.Write('failure'); exit $exitCode"
-                    } else {
-                        "exit $exitCode"
-                    }
-                ),
-            "printf '%s' '$escaped'; " +
-                (
-                    if stderr {
-                        "printf failure >&2; exit $exitCode"
-                    } else {
-                        "exit $exitCode"
-                    }
-                )
+                (if stderr { "[Console]::Error.Write('failure'); exit $exitCode" } else { "exit $exitCode" }),
+            "printf '%s' '$escaped'; " + (if stderr { "printf failure >&2; exit $exitCode" } else { "exit $exitCode" })
         )
         Assert.Throws[XunitException](
             () -> IlVerifier.VerifyCore(
@@ -567,11 +504,7 @@ open class IlVerifierTests {
                     (MetadataTokens.GetRowNumber(slotHandle) - 1) * md.GetTableRowSize(TableIndex.MethodDef) +
                     6
                 let flags = BitConverter.ToUInt16(bytes, row)
-                let remove = if mutant == 0 {
-                    MethodAttributes.Static
-                } else {
-                    MethodAttributes.Virtual
-                }
+                let remove = if mutant == 0 { MethodAttributes.Static } else { MethodAttributes.Virtual }
                 let changed = BitConverter.GetBytes(uint16(flags & ~uint16(remove)))
                 Array.Copy(changed, 0, bytes, row, 2)
             } else if mutant == 2 {
@@ -844,11 +777,7 @@ open class IlVerifierTests {
             )
         )
         Assert.Contains(
-            if exitCode == 0 {
-                "without confirming verification"
-            } else {
-                "(exit 1)"
-            },
+            if exitCode == 0 { "without confirming verification" } else { "(exit 1)" },
             exception.Message,
             StringComparison.Ordinal
         )
@@ -861,11 +790,7 @@ open class IlVerifierTests {
     @InlineData(int32(1), "matching")
     func CreateChildProcess_WindowsCommandIsInvokedScriptBlock(exitCode int32, output string) {
         const AssemblyPath = "C:\\verifier fixture\\test.dll"
-        let marker = if output == "matching" {
-            "All Classes and Methods in $AssemblyPath Verified."
-        } else {
-            output
-        }
+        let marker = if output == "matching" { "All Classes and Methods in $AssemblyPath Verified." } else { output }
         let command = "[Console]::Out.Write('${marker.Replace("'", "''")}'); exit $exitCode"
         let child = CreateChildProcess(command, string.Empty, windows: true)
         child.ArgumentList.Add(AssemblyPath)
@@ -1337,11 +1262,7 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
                         s.SizeOfRawData
                 )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
-            let headerSize = if (bytes[header] & uint8(3)) == uint8(2) {
-                1
-            } else {
-                int32(bytes[header + 1] >> 4) * 4
-            }
+            let headerSize = if (bytes[header] & uint8(3)) == uint8(2) { 1 } else { int32(bytes[header + 1] >> 4) * 4 }
             return (header + headerSize, prefix.Offset, call.Offset)
         }
 
@@ -1351,13 +1272,7 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
             windows bool? = nil
         ) ProcessStartInfo {
             let isWindows = windows ?? OperatingSystem.IsWindows()
-            let startInfo = ProcessStartInfo(
-                if isWindows {
-                    "powershell.exe"
-                } else {
-                    "/bin/sh"
-                }
-            ){
+            let startInfo = ProcessStartInfo(if isWindows { "powershell.exe" } else { "/bin/sh" }){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,

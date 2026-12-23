@@ -621,13 +621,7 @@ Console.WriteLine("r=" + F().ToString())`)
                 using let process = Process.Start(start)!!
                 let stdoutTask = process.StandardOutput.ReadToEndAsync()
                 let stderrTask = process.StandardError.ReadToEndAsync()
-                let exited = process.WaitForExit(
-                    if expectedOutput == nil {
-                        3_000
-                    } else {
-                        10_000
-                    }
-                )
+                let exited = process.WaitForExit(if expectedOutput == nil { 3_000 } else { 10_000 })
                 if !exited {
                     process.Kill(entireProcessTree: true)
                     Assert.True(process.WaitForExit(5_000), "$name child did not stop after kill")

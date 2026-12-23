@@ -13,10 +13,6 @@ shared class NameColonFixture {
 
     private func Describe(name string, count int32, loud bool) string {
         let text = "${count}x$name"
-        return if loud {
-            text.ToUpperInvariant()
-        } else {
-            text
-        }
+        return if loud { text.ToUpperInvariant() } else { text }
     }
 }

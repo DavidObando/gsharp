@@ -26,13 +26,7 @@ if   var v=g() ;v>3{ Console.WriteLine(v) }`
         const expected = `func g() int32 {
     return 5
 }
-let s = if var v = g(); v > 3 {
-    v
-} else if var w = v * 2; w > 1 {
-    w
-} else {
-    0
-}
+let s = if var v = g(); v > 3 { v } else if var w = v * 2; w > 1 { w } else { 0 }
 let act = () -> {
     if var v = g(); v > 3 {
         Console.WriteLine(v)

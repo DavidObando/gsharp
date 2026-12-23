@@ -743,11 +743,7 @@ public sealed class Marker
             } else {
                 fingerprint
             }
-            return if hex.Length <= 12 {
-                hex
-            } else {
-                hex.Substring(0, 12)
-            }
+            return if hex.Length <= 12 { hex } else { hex.Substring(0, 12) }
         }
 
         private func NewOutputRoot(label string) string {

@@ -383,11 +383,7 @@ internal partial class DeclarationBinder {
                         IteratorDetection.ContainsActiveYield(functionBody, $scope.ConditionalCompilation)
                 )
             function.IsAsyncVoid = isAsyncVoid
-            function.SuspendingKind = if syntax.IsSuspend {
-                SuspendingKind.Declared
-            } else {
-                SuspendingKind.None
-            }
+            function.SuspendingKind = if syntax.IsSuspend { SuspendingKind.Declared } else { SuspendingKind.None }
             function.AsyncReturnsValueTask = typeIsValueTask || syntax.IsSuspend
             function.IsUnsafe = binderCtx.InUnsafeContext
             function.ReturnRefKind = returnRefKind
@@ -437,11 +433,7 @@ internal partial class DeclarationBinder {
                     IteratorDetection.ContainsActiveYield(body, $scope.ConditionalCompilation)
             )
         function.IsAsyncVoid = isAsyncVoid
-        function.SuspendingKind = if syntax.IsSuspend {
-            SuspendingKind.Declared
-        } else {
-            SuspendingKind.None
-        }
+        function.SuspendingKind = if syntax.IsSuspend { SuspendingKind.Declared } else { SuspendingKind.None }
         function.AsyncReturnsValueTask = typeIsValueTask || syntax.IsSuspend
         function.IsUnsafe = binderCtx.InUnsafeContext
         function.ReturnRefKind = returnRefKind
@@ -679,17 +671,7 @@ internal partial class DeclarationBinder {
                     parameterName,
                     parameterType,
                     isVariadic,
-                    if syntax.IsAsync {
-                        "async"
-                    } else {
-                        (
-                            if syntax.IsSuspend {
-                                "suspend"
-                            } else {
-                                default(string?)
-                            }
-                        )
-                    }
+                    if syntax.IsAsync { "async" } else { (if syntax.IsSuspend { "suspend" } else { default(string?) }) }
                 )
                 let parameter = ParameterSymbol(
                     parameterName,
@@ -740,11 +722,7 @@ internal partial class DeclarationBinder {
             for var pIndex = 0; pIndex < syntax.Parameters.Count; pIndex++ {
                 let pSym ParameterSymbol? = parameterSymbolBySyntax[pIndex]
                 if pSym != nil && pSym.RefKind != RefKind.None {
-                    let label = if syntax.IsAsync {
-                        "async sequence"
-                    } else {
-                        "sequence"
-                    }
+                    let label = if syntax.IsAsync { "async sequence" } else { "sequence" }
                     Diagnostics.ReportRefKindOnAsyncOrIterator(syntax.Parameters[pIndex].Location, pSym.Name, label)
                 }
             }
@@ -1034,11 +1012,7 @@ internal partial class DeclarationBinder {
     ) {
         using let unsafeContext = binderCtx.PushUnsafeContext(syntax.IsUnsafe)
         let isExplicit = syntax.ConversionIsExplicit
-        let opName = if isExplicit {
-            "op_Explicit"
-        } else {
-            "op_Implicit"
-        }
+        let opName = if isExplicit { "op_Explicit" } else { "op_Implicit" }
         // Issue #6116: conversion operators require a body; report GS0325 before the early-return checks.
         if syntax.HasSemicolonBody {
             Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, opName)
@@ -1283,11 +1257,7 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportTypeParameterConstraintConflict(
                         p.ClassConstraintKeyword?.Location ?? p.Identifier.Location,
                         name,
-                        if hasNullableRefType {
-                            "class?"
-                        } else {
-                            "class"
-                        },
+                        if hasNullableRefType { "class?" } else { "class" },
                         "unmanaged"
                     )
                     hasUnmanaged = false
@@ -1296,11 +1266,7 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportTypeParameterConstraintConflict(
                         p.StructConstraintKeyword?.Location ?? p.Identifier.Location,
                         name,
-                        if hasNullableRefType {
-                            "class?"
-                        } else {
-                            "class"
-                        },
+                        if hasNullableRefType { "class?" } else { "class" },
                         "struct"
                     )
                     hasValueType = false
@@ -1309,11 +1275,7 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportTypeParameterConstraintConflict(
                         p.NotNullConstraintKeyword?.Location ?? p.Identifier.Location,
                         name,
-                        if hasNullableRefType {
-                            "class?"
-                        } else {
-                            "class"
-                        },
+                        if hasNullableRefType { "class?" } else { "class" },
                         "notnull"
                     )
                     hasNotNull = false
@@ -2044,11 +2006,7 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportRefReturnOfByRefType(location)
             return RefKind.None
         }
-        return if syntax.ReturnReadOnlyModifier != nil {
-            RefKind.RefReadOnly
-        } else {
-            RefKind.Ref
-        }
+        return if syntax.ReturnReadOnlyModifier != nil { RefKind.RefReadOnly } else { RefKind.Ref }
     }
 
     /// Issue #3879 (ADR-0060 amendment): validates the `ref` return modifier
@@ -2114,11 +2072,7 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportRefPropertyRequiresComputedGetter(location, propertyName)
             return RefKind.None
         }
-        return if syntax.ReturnReadOnlyModifier != nil {
-            RefKind.RefReadOnly
-        } else {
-            RefKind.Ref
-        }
+        return if syntax.ReturnReadOnlyModifier != nil { RefKind.RefReadOnly } else { RefKind.Ref }
     }
 
     internal func BindVariableDeclaration(identifier SyntaxToken, isReadOnly bool, type TypeSymbol) VariableSymbol {
@@ -2375,16 +2329,8 @@ internal partial class DeclarationBinder {
             overrideTypeParameters ImmutableArray[TypeParameterSymbol]
         ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
             let baseTps = candidate.TypeParameters
-            let baseArity = if baseTps.IsDefaultOrEmpty {
-                0
-            } else {
-                baseTps.Length
-            }
-            let overrideArity = if overrideTypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                overrideTypeParameters.Length
-            }
+            let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
+            let overrideArity = if overrideTypeParameters.IsDefaultOrEmpty { 0 } else { overrideTypeParameters.Length }
             if baseArity == 0 || baseArity != overrideArity {
                 return baseTypeArgSubst
             }
@@ -2619,16 +2565,8 @@ internal partial class DeclarationBinder {
         ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
             let baseTps = baseMethod.TypeParameters
             let candTps = candidate.TypeParameters
-            let baseArity = if baseTps.IsDefaultOrEmpty {
-                0
-            } else {
-                baseTps.Length
-            }
-            let candArity = if candTps.IsDefaultOrEmpty {
-                0
-            } else {
-                candTps.Length
-            }
+            let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
+            let candArity = if candTps.IsDefaultOrEmpty { 0 } else { candTps.Length }
             if baseArity != candArity {
                 return nil
             }
@@ -2729,11 +2667,7 @@ internal partial class DeclarationBinder {
 
         private func GetCallableParameters(method FunctionSymbol) ImmutableArray[
             ParameterSymbol
-        ] -> if method.ExplicitReceiverParameter == nil {
-            method.Parameters
-        } else {
-            method.Parameters.RemoveAt(0)
-        }
+        ] -> if method.ExplicitReceiverParameter == nil { method.Parameters } else { method.Parameters.RemoveAt(0) }
 
         /// ADR-0149 (extending #2010/#2362's resolution to properties/indexers):
         /// resolves and links a property declared with an explicit-interface
@@ -2964,11 +2898,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < ownParams.Length && i < iface.TypeArguments.Length; i++ {
                 map_[ownParams[i]] = iface.TypeArguments[i]
             }
-            return if map_.Count > 0 {
-                map_
-            } else {
-                default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
-            }
+            return if map_.Count > 0 { map_ } else { default(Dictionary[TypeParameterSymbol, TypeSymbol]?) }
         }
 
         private func HasAnyExplicitInterfaceClause(methods ImmutableArray[FunctionSymbol]) bool {
@@ -3499,16 +3429,8 @@ internal partial class DeclarationBinder {
                 }
             }
             if a is MetadataModifiedTypeSymbol modA || b is MetadataModifiedTypeSymbol modB {
-                let unwrappedA = if a is MetadataModifiedTypeSymbol ma {
-                    ma.Unmodified
-                } else {
-                    a
-                }
-                let unwrappedB = if b is MetadataModifiedTypeSymbol mb {
-                    mb.Unmodified
-                } else {
-                    b
-                }
+                let unwrappedA = if a is MetadataModifiedTypeSymbol ma { ma.Unmodified } else { a }
+                let unwrappedB = if b is MetadataModifiedTypeSymbol mb { mb.Unmodified } else { b }
                 return TypeSignaturesEquivalent(unwrappedA, unwrappedB, typeParamMap)
             }
             if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
@@ -3652,11 +3574,7 @@ internal partial class DeclarationBinder {
             type TypeSymbol,
             @NotNullWhen(true) out elementType TypeSymbol?
         ) bool {
-            let stripped = if type is MetadataModifiedTypeSymbol mod {
-                mod.Unmodified
-            } else {
-                type
-            }
+            let stripped = if type is MetadataModifiedTypeSymbol mod { mod.Unmodified } else { type }
             if stripped is MetadataArrayTypeSymbol metaArr && !metaArr.IsVector {
                 elementType = metaArr.ElementType
                 return true
@@ -3700,11 +3618,7 @@ internal partial class DeclarationBinder {
         }
 
         internal func TryGetSliceElementType(type TypeSymbol, @NotNullWhen(true) out elementType TypeSymbol?) bool {
-            let stripped = if type is MetadataModifiedTypeSymbol mod {
-                mod.Unmodified
-            } else {
-                type
-            }
+            let stripped = if type is MetadataModifiedTypeSymbol mod { mod.Unmodified } else { type }
             switch stripped {
                 case slice is SliceTypeSymbol {
                     elementType = slice.ElementType
@@ -3787,11 +3701,7 @@ internal partial class DeclarationBinder {
             if clrType == nil {
                 return false
             }
-            let definition = if clrType.IsGenericType {
-                clrType.GetGenericTypeDefinition()
-            } else {
-                clrType
-            }
+            let definition = if clrType.IsGenericType { clrType.GetGenericTypeDefinition() } else { clrType }
             let baseType Type? = definition.BaseType
             if baseType == nil ||
                 !string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) ||

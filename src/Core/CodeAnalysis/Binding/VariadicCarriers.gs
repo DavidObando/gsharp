@@ -102,11 +102,7 @@ internal shared class VariadicCarriers {
         if stripped is SliceTypeSymbol || stripped is ArrayTypeSymbol {
             return CarrierKind.Array
         }
-        return if TryClassifyCollectionCarrier(stripped, out var kind) {
-            kind
-        } else {
-            CarrierKind.Array
-        }
+        return if TryClassifyCollectionCarrier(stripped, out var kind) { kind } else { CarrierKind.Array }
     }
 
     /// Extracts the variadic ELEMENT type from a carrier type: the

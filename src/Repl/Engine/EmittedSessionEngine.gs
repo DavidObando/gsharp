@@ -239,20 +239,12 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
                             formattedValue = "<error>"
                         }
                     }
-                    let kind = if v.IsReadOnly {
-                        "let"
-                    } else {
-                        "var"
-                    }
+                    let kind = if v.IsReadOnly { "let" } else { "var" }
                     vars.Add(Describe(kind, v, submission, formattedValue))
                 }
                 for s in scope_.Structs {
                     if seenTypes.Add(s.Name) {
-                        let kind = if s.IsClass {
-                            "class"
-                        } else {
-                            "struct"
-                        }
+                        let kind = if s.IsClass { "class" } else { "struct" }
                         types.Add(Describe(kind, s, submission))
                     }
                 }
@@ -311,11 +303,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
 
     private func Describe(kind string, symbol Symbol, submission SubmissionState, value string = "") ReplSymbol {
         let detail = Display(symbol, submission)
-        let display = if value.Length == 0 {
-            detail
-        } else {
-            detail + " = " + value
-        }
+        let display = if value.Length == 0 { detail } else { detail + " = " + value }
         return ReplSymbol(kind, symbol.Name, detail, value, display)
     }
 
@@ -463,11 +451,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
         let packageName = "gsi" + n.ToString()
         let text = source.ToString()
         let tree = SyntaxTree.Parse(source)
-        let syntaxTree = if CaptureSyntaxTree {
-            AnalysisBridge.FormatSyntaxTree(tree.Root)
-        } else {
-            string.Empty
-        }
+        let syntaxTree = if CaptureSyntaxTree { AnalysisBridge.FormatSyntaxTree(tree.Root) } else { string.Empty }
         let chainSnapshot = CaptureChainSnapshot()
         // ADR-0174 D1: a later cell's resolver is rebuilt from the prior
         // submissions, so it must re-append the bundled driver references
@@ -517,11 +501,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
             // Flush the PE to the session directory before running: future
             // submissions' reference resolvers read it from disk.
             let peImage = peStream.ToArray()
-            let intermediateLanguage = if CaptureIntermediateLanguage {
-                IlDump.Create(peImage)
-            } else {
-                string.Empty
-            }
+            let intermediateLanguage = if CaptureIntermediateLanguage { IlDump.Create(peImage) } else { string.Empty }
             dllPath = Path.Combine(submissionsDirectory, assemblyName + ".dll")
             File.WriteAllBytes(dllPath, peImage)
             // A cell that declares its own `package X` emits its members (and the
@@ -677,11 +657,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
                 return string.Empty
             }
             let oneLine = text.Replace("\r", " ").Replace("\n", " ")
-            return if oneLine.Length <= max {
-                oneLine
-            } else {
-                oneLine[.. (max - 1)] + "…"
-            }
+            return if oneLine.Length <= max { oneLine } else { oneLine[.. (max - 1)] + "…" }
         }
 
         private func TryDeleteFile(path string) {

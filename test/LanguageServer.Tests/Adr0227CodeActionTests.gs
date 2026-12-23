@@ -566,11 +566,7 @@ open class Adr0227CodeActionTests {
                     nil,
                     CodeActionClientOptions(),
                     registry,
-                    if withAnalyzers {
-                        analyzers
-                    } else {
-                        nil
-                    },
+                    if withAnalyzers { analyzers } else { nil },
                     default(System.Threading.CancellationToken)
                 )
                 .Select((a CommandOrCodeAction) -> a.CodeAction.Title)

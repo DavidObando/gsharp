@@ -32,13 +32,7 @@ struct PrefixedInterpolatedStringHandler {
 
     func AppendFormatted[T](value T, alignment int32) {
         let text = value?.ToString() ?? string.Empty
-        this.builder.Append(
-            if alignment < 0 {
-                text.PadRight(-alignment)
-            } else {
-                text.PadLeft(alignment)
-            }
-        )
+        this.builder.Append(if alignment < 0 { text.PadRight(-alignment) } else { text.PadLeft(alignment) })
     }
 
     func AppendFormatted[T](value T, format string) -> this.AppendFormatted(value, alignment: 0, format)
@@ -49,13 +43,7 @@ struct PrefixedInterpolatedStringHandler {
         } else {
             value?.ToString() ?? string.Empty
         }
-        this.builder.Append(
-            if alignment < 0 {
-                text.PadRight(-alignment)
-            } else {
-                text.PadLeft(alignment)
-            }
-        )
+        this.builder.Append(if alignment < 0 { text.PadRight(-alignment) } else { text.PadLeft(alignment) })
     }
 
     override func ToString() string -> this.builder.ToString()

@@ -30,24 +30,10 @@ shared class EnumDeclarationFixture {
         Console.WriteLine("EnumDeclaration: cherry=" + (int32(Fruit.Cherry)).ToString())
         Console.WriteLine("EnumDeclaration: west=" + (int32(Direction.West)).ToString())
         Console.WriteLine(
-            "EnumDeclaration: picked-is-banana=" +
-                (
-                    if picked == Fruit.Banana {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+            "EnumDeclaration: picked-is-banana=" + (if picked == Fruit.Banana { "true" } else { "false" })
         )
         Console.WriteLine(
-            "EnumDeclaration: banana-not-cherry=" +
-                (
-                    if picked != Fruit.Cherry {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+            "EnumDeclaration: banana-not-cherry=" + (if picked != Fruit.Cherry { "true" } else { "false" })
         )
     }
 }

@@ -174,11 +174,7 @@ shared class GSharpPrinter {
         // sits right after `]`), distinct from an array of nullable elements
         // `[]T?` (where the element rendering carries its own trailing `?`).
         if type is ArrayTypeReference array {
-            let arrayMarker = if array.IsNullable {
-                "?"
-            } else {
-                string.Empty
-            }
+            let arrayMarker = if array.IsNullable { "?" } else { string.Empty }
             return "[${String(',', array.Rank - 1)}]$arrayMarker${RenderArrayElementType(array.ElementType)}"
         }
         // Issue #1745: `type` can't be null here — RenderTypeCore already
@@ -193,11 +189,7 @@ shared class GSharpPrinter {
         // A nullable function type must be parenthesized: `((T) -> R)?` (ADR-0137 /
         // issue #1399). A bare `(T) -> R?` binds `?` to the return type, not the
         // function type. Every other type spells nullable with a trailing `?`.
-        return if type is ArrowTypeReference {
-            "($rendered)?"
-        } else {
-            rendered + "?"
-        }
+        return if type is ArrowTypeReference { "($rendered)?" } else { rendered + "?" }
     }
 
     private func RenderTypeCore(type GTypeReference?) string {
@@ -241,11 +233,7 @@ shared class GSharpPrinter {
                     ")"
             }
             case arrow is ArrowTypeReference {
-                let prefix = if arrow.IsAsync {
-                    "async "
-                } else {
-                    string.Empty
-                }
+                let prefix = if arrow.IsAsync { "async " } else { string.Empty }
                 let parameters = string.Join(", ", arrow.ParameterTypes.Select(RenderType))
                 let returns = RenderArrowReturn(arrow.ReturnTypes)
                 return "$prefix($parameters) -> $returns"
@@ -281,11 +269,7 @@ shared class GSharpPrinter {
         }
         // ADR-0095 §2: the unmanaged raw form always spells the return type
         // explicitly, using `void` for a void-returning pointer.
-        let returnText = if functionPointer.ReturnType == nil {
-            "void"
-        } else {
-            RenderType(functionPointer.ReturnType)
-        }
+        let returnText = if functionPointer.ReturnType == nil { "void" } else { RenderType(functionPointer.ReturnType) }
         // ADR-0095 v2 / issue #3611: the open model renders the source
         // spelling — bare `unmanaged (…)` for the platform default,
         // `unmanaged[A, B] (…)` for a convention list.
@@ -363,13 +347,7 @@ shared class GSharpPrinter {
         }
         sb.Append(parameter.Name)
         sb.Append(' ')
-        sb.Append(
-            if parameter.IsVariadic {
-                "...${RenderType(parameter.Type)}"
-            } else {
-                RenderType(parameter.Type)
-            }
-        )
+        sb.Append(if parameter.IsVariadic { "...${RenderType(parameter.Type)}" } else { RenderType(parameter.Type) })
         if parameter.DefaultValue != nil {
             sb.Append(" = ")
             sb.Append(RenderExpression(parameter.DefaultValue, 0))
@@ -539,24 +517,12 @@ shared class GSharpPrinter {
             // left-associative: the left operand may sit at the same level,
             // but the right operand must strictly out-bind it.
             let isRightAssociative = outerBinary.Operator == "??"
-            let leftMin = if isRightAssociative {
-                precedence + 1
-            } else {
-                precedence
-            }
-            let rightMin = if isRightAssociative {
-                precedence
-            } else {
-                precedence + 1
-            }
+            let leftMin = if isRightAssociative { precedence + 1 } else { precedence }
+            let rightMin = if isRightAssociative { precedence } else { precedence + 1 }
             let leftText = RenderBinaryOperand(outerBinary.Left, indent, leftMin)
             let rightText = RenderBinaryOperand(outerBinary.Right, indent, rightMin)
             let rendered = "$leftText ${outerBinary.Operator} $rightText"
-            return if precedence < minPrecedence {
-                "($rendered)"
-            } else {
-                rendered
-            }
+            return if precedence < minPrecedence { "($rendered)" } else { rendered }
         }
         return RenderExpressionCore(expression, indent)
     }
@@ -654,11 +620,7 @@ shared class GSharpPrinter {
         // expression whose one-line head is over budget even when a
         // block-bodied lambda argument already made the render multi-line.
         let firstLineEnd = single.IndexOf('\n')
-        let firstLineLength = if firstLineEnd < 0 {
-            single.Length
-        } else {
-            firstLineEnd
-        }
+        let firstLineLength = if firstLineEnd < 0 { single.Length } else { firstLineEnd }
         if prefixWidth + firstLineLength <= MaxLineWidth {
             return single
         }
@@ -780,16 +742,8 @@ shared class GSharpPrinter {
                 return "^${RenderExpression(fromEnd.Operand, indent, UnaryPrecedence)}"
             }
             case range_ is RangeIndexExpression {
-                let rangeStart = if range_.Start != nil {
-                    RenderExpression(range_.Start, indent)
-                } else {
-                    string.Empty
-                }
-                let rangeEnd = if range_.End != nil {
-                    RenderExpression(range_.End, indent)
-                } else {
-                    string.Empty
-                }
+                let rangeStart = if range_.Start != nil { RenderExpression(range_.Start, indent) } else { string.Empty }
+                let rangeEnd = if range_.End != nil { RenderExpression(range_.End, indent) } else { string.Empty }
                 return "$rangeStart..$rangeEnd"
             }
             case spread is SpreadElementExpression {
@@ -960,11 +914,7 @@ shared class GSharpPrinter {
                 let patternText = RenderExpression(patternTest.Value, indent, GetBinaryPrecedence("is")) +
                     " is " +
                     RenderPattern(patternTest.Pattern, indent, includeTypeDesignator: false)
-                return if patternTest.Pattern is BinaryPattern {
-                    "($patternText)"
-                } else {
-                    patternText
-                }
+                return if patternTest.Pattern is BinaryPattern { "($patternText)" } else { patternText }
             }
             case checkedExpr is CheckedExpression {
                 return "${(if checkedExpr.IsChecked { "checked" } else { "unchecked" })}(${RenderExpression(checkedExpr.Inner, indent)})"
@@ -1001,11 +951,7 @@ shared class GSharpPrinter {
                 return "typeof(${RenderType(typeOf.Type)})"
             }
             case defaultValue is DefaultValueExpression {
-                return if defaultValue.Type == nil {
-                    "default"
-                } else {
-                    "default(${RenderType(defaultValue.Type)})"
-                }
+                return if defaultValue.Type == nil { "default" } else { "default(${RenderType(defaultValue.Type)})" }
             }
             case typeExpression is TypeExpression {
                 return RenderType(typeExpression.Type)
@@ -1049,11 +995,7 @@ shared class GSharpPrinter {
                 }
             )
         )
-        let guard_ = if ifLet.Guard == nil {
-            string.Empty
-        } else {
-            " && ${RenderExpression(ifLet.Guard, indent)}"
-        }
+        let guard_ = if ifLet.Guard == nil { string.Empty } else { " && ${RenderExpression(ifLet.Guard, indent)}" }
         return "if $bindings$guard_ " +
             "{ ${RenderBranchValue(ifLet.ThenExpression, indent)} } " +
             "else { ${RenderBranchValue(ifLet.ElseExpression, indent)} }"
@@ -1085,11 +1027,7 @@ shared class GSharpPrinter {
 
     private func RenderBranch(statements IReadOnlyList[GStatement], value GExpression?, indent int32) string {
         if statements.Count == 0 {
-            return if value == nil {
-                "{ }"
-            } else {
-                "{ ${RenderBranchValue(value, indent)} }"
-            }
+            return if value == nil { "{ }" } else { "{ ${RenderBranchValue(value, indent)} }" }
         }
         let sb = StringBuilder()
         sb.Append('{')
@@ -1235,13 +1173,7 @@ shared class GSharpPrinter {
                 end++
             }
             let run = value.Substring(index, end - index)
-            parts.Add(
-                if isBacktickRun {
-                    "\"${RenderStringLiteralBody(run)}\""
-                } else {
-                    "`$run`"
-                }
-            )
+            parts.Add(if isBacktickRun { "\"${RenderStringLiteralBody(run)}\"" } else { "`$run`" })
             index = end
         }
         let spliced = "(${string.Join(" + ", parts)})"
@@ -1264,11 +1196,7 @@ shared class GSharpPrinter {
         var start = 0
         while start <= text.Length {
             let newline = text.IndexOf('\n', start)
-            let end = if newline < 0 {
-                text.Length
-            } else {
-                newline
-            }
+            let end = if newline < 0 { text.Length } else { newline }
             longest = Math.Max(longest, end - start)
             if newline < 0 {
                 break
@@ -1292,11 +1220,7 @@ shared class GSharpPrinter {
     }
 
     private func RenderLambda(lambda LambdaExpression, indent int32) string {
-        let asyncPrefix = if lambda.IsAsync {
-            "async "
-        } else {
-            string.Empty
-        }
+        let asyncPrefix = if lambda.IsAsync { "async " } else { string.Empty }
         let parameters = RenderParameterList(lambda.Parameters)
         if lambda.BlockBody != nil {
             // ADR-0128 / issue #1172: a block-bodied arrow lambda renders as the
@@ -1314,13 +1238,7 @@ shared class GSharpPrinter {
                     (
                         if lambda.ReturnType != nil {
                             " " +
-                                (
-                                    if lambda.IsRefReturn {
-                                        "ref "
-                                    } else {
-                                        string.Empty
-                                    }
-                                ) +
+                                (if lambda.IsRefReturn { "ref " } else { string.Empty }) +
                                 RenderTypeReference(lambda.ReturnType)
                         } else {
                             string.Empty
@@ -1369,11 +1287,7 @@ shared class GSharpPrinter {
                 // dropped the guard (a silent behavior change) AND collided
                 // with the synthesized total arm (GS0169, the GeneratorHost
                 // wall in #3501).
-                let guardedPattern = if arm.Pattern == nil {
-                    "_"
-                } else {
-                    RenderPattern(arm.Pattern, indent + 1)
-                }
+                let guardedPattern = if arm.Pattern == nil { "_" } else { RenderPattern(arm.Pattern, indent + 1) }
                 marker = "case $guardedPattern when ${RenderExpression(arm.Guard, indent + 1)}:"
             } else {
                 marker = "case ${RenderPattern(arm.Pattern, indent + 1)}:"
@@ -1413,11 +1327,7 @@ shared class GSharpPrinter {
                             "$typeText ${type.Designator}"
                         }
                     }
-                    return if includeTypeDesignator {
-                        "${type.Designator} is $typeText"
-                    } else {
-                        typeText
-                    }
+                    return if includeTypeDesignator { "${type.Designator} is $typeText" } else { typeText }
                 }
             }
             case property is PropertyPattern {
@@ -1430,11 +1340,7 @@ shared class GSharpPrinter {
                             ) -> "${f.Name}: ${RenderPattern(f.Pattern, indent, includeTypeDesignator)}"
                         )
                     )
-                    let text = if property.Fields.Count == 0 {
-                        "{ }"
-                    } else {
-                        "{ $fields }"
-                    }
+                    let text = if property.Fields.Count == 0 { "{ }" } else { "{ $fields }" }
                     return if string.IsNullOrEmpty(property.Designator) || property.Designator == "_" {
                         text
                     } else {
@@ -1473,11 +1379,7 @@ shared class GSharpPrinter {
                 if slice.Pattern != nil {
                     return "..${RenderPattern(slice.Pattern, indent, includeTypeDesignator)}"
                 }
-                return if slice.Designator != nil {
-                    "..${slice.Designator}"
-                } else {
-                    ".."
-                }
+                return if slice.Designator != nil { "..${slice.Designator}" } else { ".." }
             }
             default {
                 throw ArgumentException("Unsupported pattern: ${pattern?.GetType().Name}")
@@ -1519,11 +1421,7 @@ shared class GSharpPrinter {
                 // Do not print a literal backtick inside a quoted segment:
                 // raw-line tooling cannot distinguish it from a delimiter.
                 segments.Add(
-                    if rawSafe {
-                        "`$run`"
-                    } else {
-                        "\"${RenderStringLiteralBody(run).Replace("`", "\\u0060")}\""
-                    }
+                    if rawSafe { "`$run`" } else { "\"${RenderStringLiteralBody(run).Replace("`", "\\u0060")}\"" }
                 )
                 start = end
             }
@@ -1642,32 +1540,16 @@ shared class GSharpPrinter {
         let pad = Indent(indent)
         switch statement {
             case local is LocalDeclarationStatement {
-                let typeClause = if local.Type == nil {
-                    string.Empty
-                } else {
-                    " ${RenderType(local.Type)}"
-                }
+                let typeClause = if local.Type == nil { string.Empty } else { " ${RenderType(local.Type)}" }
                 let usingPrefix = if local.IsUsing {
-                    (
-                        if local.IsAwait {
-                            "await using "
-                        } else {
-                            "using "
-                        }
-                    )
+                    (if local.IsAwait { "await using " } else { "using " })
                 } else {
                     string.Empty
                 }
                 let refPrefix = if local.IsReadOnlyRefAlias {
                     "ref readonly "
                 } else {
-                    (
-                        if local.IsRefAlias {
-                            "ref "
-                        } else {
-                            string.Empty
-                        }
-                    )
+                    (if local.IsRefAlias { "ref " } else { string.Empty })
                 }
                 let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $refPrefix${local.Name}$typeClause"
                 let initClause = if local.Initializer == nil {
@@ -1760,11 +1642,7 @@ shared class GSharpPrinter {
                 } else {
                     "${forIn.VariableName}, ${forIn.ValueName}"
                 }
-                let forKeyword = if forIn.IsAwait {
-                    "await for"
-                } else {
-                    "for"
-                }
+                let forKeyword = if forIn.IsAwait { "await for" } else { "for" }
                 return "$pad$forKeyword $loopVars in ${RenderExpression(forIn.Iterable, indent)} ${RenderBlock(forIn.Body, indent)}"
             }
             case forTupleIn is ForTupleInStatement {
@@ -1845,11 +1723,7 @@ shared class GSharpPrinter {
                 // Same guarded-discard rule as RenderSwitchExpression: the
                 // guard must survive as `case _ when g`, never fold to
                 // `default`.
-                let guardedPattern = if arm.Pattern == nil {
-                    "_"
-                } else {
-                    RenderPattern(arm.Pattern, indent + 1)
-                }
+                let guardedPattern = if arm.Pattern == nil { "_" } else { RenderPattern(arm.Pattern, indent + 1) }
                 head = "case $guardedPattern when ${RenderExpression(arm.Guard, indent + 1)}"
             } else {
                 // Issue #3501 A3: a merged multi-label arm renders as the
@@ -1900,11 +1774,7 @@ shared class GSharpPrinter {
     private func RenderIfLet(ifLet IfLetStatement, indent int32) string {
         let pad = Indent(indent)
         let bindings = RenderLetBindings(ifLet.Bindings, indent)
-        let guard_ = if ifLet.Guard == nil {
-            string.Empty
-        } else {
-            " && ${RenderExpression(ifLet.Guard, indent)}"
-        }
+        let guard_ = if ifLet.Guard == nil { string.Empty } else { " && ${RenderExpression(ifLet.Guard, indent)}" }
         let sb = StringBuilder()
         sb.Append("${pad}if $bindings$guard_ ${RenderBlock(ifLet.Then, indent)}")
         if ifLet.Else is IfStatement elseIf {
@@ -2003,13 +1873,7 @@ shared class GSharpPrinter {
                 if block!!.IsChecked {
                     "checked "
                 } else {
-                    (
-                        if block!!.IsUnchecked {
-                            "unchecked "
-                        } else {
-                            string.Empty
-                        }
-                    )
+                    (if block!!.IsUnchecked { "unchecked " } else { string.Empty })
                 }
             )
         }
@@ -2301,11 +2165,7 @@ shared class GSharpPrinter {
                 // `Unknown = -1`, a resolved `[Flags]`/alias value) so translated
                 // G# keeps the C# runtime int32 value instead of a re-numbered
                 // sequential ordinal.
-                return if c.ExplicitValue is int32 explicitValue {
-                    "$text = $explicitValue"
-                } else {
-                    text
-                }
+                return if c.ExplicitValue is int32 explicitValue { "$text = $explicitValue" } else { text }
             }
         )
         let sb = StringBuilder()
@@ -2327,21 +2187,9 @@ shared class GSharpPrinter {
             string.Empty
         }
         let modifiers = if declaration.IsOpen {
-            (
-                if declaration.IsOverride {
-                    "open override "
-                } else {
-                    "open "
-                }
-            )
+            (if declaration.IsOverride { "open override " } else { "open " })
         } else {
-            (
-                if declaration.IsOverride {
-                    "override "
-                } else {
-                    string.Empty
-                }
-            )
+            (if declaration.IsOverride { "override " } else { string.Empty })
         }
         let header = "${RenderAttributeBlock(declaration.Attributes, indent)}$pad${RenderVisibility(declaration.Visibility)}${modifiers}event $explicitClause${declaration.Name} ${RenderType(declaration.Type)}"
         if !declaration.HasExplicitAccessors {
@@ -2495,13 +2343,7 @@ shared class GSharpPrinter {
     private func RenderPropertyReturnPrefix(property PropertyDeclaration) string -> if property.IsReadOnlyRefReturn {
         "ref readonly "
     } else {
-        (
-            if property.IsRefReturn {
-                "ref "
-            } else {
-                string.Empty
-            }
-        )
+        (if property.IsRefReturn { "ref " } else { string.Empty })
     }
 
     private func RenderAccessor(accessor PropertyAccessor, indent int32) string {
@@ -2598,13 +2440,7 @@ shared class GSharpPrinter {
             if method.IsRefReturn || method.IsReadOnlyRefReturn {
                 // Issue #1900: G#'s native ref-return modifier (`func F(...) ref T`,
                 // ADR-0060 §follow-up, issue #490) — mapped from a C# ref-returning method.
-                sb.Append(
-                    if method.IsReadOnlyRefReturn {
-                        "ref readonly "
-                    } else {
-                        "ref "
-                    }
-                )
+                sb.Append(if method.IsReadOnlyRefReturn { "ref readonly " } else { "ref " })
             }
             sb.Append(RenderType(method.ReturnType))
         }

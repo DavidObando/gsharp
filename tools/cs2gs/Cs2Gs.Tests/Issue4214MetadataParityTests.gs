@@ -89,11 +89,7 @@ Kind:First`)
     @InlineData(false)
     @InlineData(true)
     func AttributeObjectArgument_PreservesSymbolicEnumArrayType(empty bool) {
-        let argument = if empty {
-            "new Kind[] { }"
-        } else {
-            "new Kind[] { Kind.First }"
-        }
+        let argument = if empty { "new Kind[] { }" } else { "new Kind[] { Kind.First }" }
         Verify((`using System;
 namespace Demo
 {
@@ -114,11 +110,7 @@ namespace Demo
             if (values.Length > 0) Console.WriteLine(values.GetValue(0));
         }
     }
-}`), if empty {
-            "Kind[]:0"
-        } else {
-            "Kind[]:1\nFirst"
-        })
+}`), if empty { "Kind[]:0" } else { "Kind[]:1\nFirst" })
     }
 
     @Theory
@@ -127,11 +119,7 @@ namespace Demo
     @InlineData(true, false)
     @InlineData(true, true)
     func AttributeObjectArray_PreservesNestedEnumArrayType(empty bool, additionalObjectArray bool) {
-        var argument = if empty {
-            "new Kind[] { }"
-        } else {
-            "new Kind[] { Kind.First }"
-        }
+        var argument = if empty { "new Kind[] { }" } else { "new Kind[] { Kind.First }" }
         argument = "new object[] { " + argument + " }"
         if additionalObjectArray {
             argument = "new object[] { " + argument + " }"
@@ -157,11 +145,7 @@ namespace Demo
             if (values.Length > 0) Console.WriteLine(values.GetValue(0));
         }
     }
-}`), if empty {
-            "Kind[]:0"
-        } else {
-            "Kind[]:1\nFirst"
-        })
+}`), if empty { "Kind[]:0" } else { "Kind[]:1\nFirst" })
     }
 
     @Fact

@@ -120,11 +120,7 @@ internal partial class StatementBinder {
 
     private func SnapshotAliasCollection(aliases IReadOnlyCollection[VariableSymbol]) IReadOnlyCollection[
         VariableSymbol
-    ] -> if aliases.Count == 0 {
-        Array.Empty[VariableSymbol]()
-    } else {
-        aliases.ToArray()
-    }
+    ] -> if aliases.Count == 0 { Array.Empty[VariableSymbol]() } else { aliases.ToArray() }
 
     private func IsPureLeafExpression(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
         expression is BoundVariableExpression ||
@@ -746,15 +742,7 @@ internal partial class StatementBinder {
                         !IsNullableWidening(key, frame[key]) ||
                             StatementDischargesNullableWidening(boundStatement, key, frame[key])
                     ) {
-                    (
-                        (
-                            if toRemove == nil {
-                                (toRemove = List[AccessPath]())
-                            } else {
-                                toRemove
-                            }
-                        )!!
-                    ).Add(key)
+                    ((if toRemove == nil { (toRemove = List[AccessPath]()) } else { toRemove })!!).Add(key)
                 }
             }
             if toRemove != nil {
@@ -1253,11 +1241,7 @@ internal partial class StatementBinder {
                 )
             }
             case uic is BoundUserInstanceCallExpression {
-                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 {
-                    1
-                } else {
-                    0
-                }
+                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 { 1 } else { 0 }
                 return UserCallPreservesNonNullByRefVariable(
                     uic.Method.Parameters,
                     uic.Arguments,
@@ -1310,11 +1294,7 @@ internal partial class StatementBinder {
                 CollectUserOutCallVariables(call.Function.Parameters, call.Arguments, 0, sink)
             }
             case uic is BoundUserInstanceCallExpression {
-                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 {
-                    1
-                } else {
-                    0
-                }
+                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 { 1 } else { 0 }
                 CollectUserOutCallVariables(uic.Method.Parameters, uic.Arguments, offset, sink)
             }
             case ctorCall is BoundConstructorCallExpression {
@@ -1857,11 +1837,7 @@ internal partial class StatementBinder {
                 )
             }
             case uic is BoundUserInstanceCallExpression {
-                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 {
-                    1
-                } else {
-                    0
-                }
+                let offset = if uic.Method.Parameters.Length == uic.Arguments.Length + 1 { 1 } else { 0 }
                 return UserCallDischargesNullableWidening(
                     uic.Method.Parameters,
                     uic.Arguments,
@@ -2675,11 +2651,7 @@ internal partial class StatementBinder {
             exitAliases,
             includeNullableNullCoalescing: true
         )
-        return if state.Count > 0 {
-            state
-        } else {
-            default(Dictionary[AccessPath, TypeSymbol]?)
-        }
+        return if state.Count > 0 { state } else { default(Dictionary[AccessPath, TypeSymbol]?) }
     }
 
     private func TryClassifyNullCoalescingExpressionNonNullAssignments(
@@ -2716,11 +2688,7 @@ internal partial class StatementBinder {
             exitAliases,
             includeNullableNullCoalescing: true
         )
-        return if state.Count > 0 {
-            state
-        } else {
-            default(Dictionary[AccessPath, TypeSymbol]?)
-        }
+        return if state.Count > 0 { state } else { default(Dictionary[AccessPath, TypeSymbol]?) }
     }
 
     private func TryClassifyNullCoalescingBlockStatementNonNullAssignments(
@@ -2745,11 +2713,7 @@ internal partial class StatementBinder {
                 ClearAssignedRootsAndUpdateAliases(stmt, state, aliases)
             }
         }
-        return if state.Count > 0 {
-            state
-        } else {
-            default(Dictionary[AccessPath, TypeSymbol]?)
-        }
+        return if state.Count > 0 { state } else { default(Dictionary[AccessPath, TypeSymbol]?) }
     }
 
     private func ContainsNullCoalescingAssignmentSyntax(node SyntaxNode) bool {
@@ -5089,24 +5053,12 @@ internal partial class StatementBinder {
             keepBoolCallInLogicalOps: false,
             header: leftSyntax
         )
-        let rightAliases = if isAnd {
-            whenTrueAliases
-        } else {
-            whenFalseAliases
-        }
-        let skippedAliases = if isAnd {
-            whenFalseAliases
-        } else {
-            whenTrueAliases
-        }
+        let rightAliases = if isAnd { whenTrueAliases } else { whenFalseAliases }
+        let skippedAliases = if isAnd { whenFalseAliases } else { whenTrueAliases }
         RestoreExternalCallableAliases(rightAliases)
         var completed = false
         try {
-            let rightFrame = if isAnd {
-                thenNarrow
-            } else {
-                elseNarrow
-            }
+            let rightFrame = if isAnd { thenNarrow } else { elseNarrow }
             let boundRight = bindRight(boundLeft, rightFrame)
             RestoreExternalCallableAliases(rightAliases)
             RestoreNonNullByRefVariables(nonNullByRefAfterLeft)
@@ -5147,11 +5099,7 @@ internal partial class StatementBinder {
         lastConditionWhenFalseAliases = nil
         let nonNullByRefEntry = CaptureNonNullByRefVariables()
         let joinEntry = binderCtx.Narrowing
-        let outerConditionKills = if !hasElse {
-            conditionKillJournal
-        } else {
-            BeginThenBranchConditionKills()
-        }
+        let outerConditionKills = if !hasElse { conditionKillJournal } else { BeginThenBranchConditionKills() }
         RestoreExternalCallableAliases(callableWhenTrue)
         let whenTrue = bindWhenTrue()
         let nonNullByRefThenExit = CaptureNonNullByRefVariables()
@@ -5167,16 +5115,8 @@ internal partial class StatementBinder {
         if restoredConditionKills != nil {
             EndThenBranchConditionKills(restoredConditionKills)
         }
-        let callableElseExit = if !hasElse {
-            callableWhenFalse
-        } else {
-            CaptureExternalCallableAliases()
-        }
-        let nonNullByRefElseExit = if !hasElse {
-            nonNullByRefEntry
-        } else {
-            CaptureNonNullByRefVariables()
-        }
+        let callableElseExit = if !hasElse { callableWhenFalse } else { CaptureExternalCallableAliases() }
+        let nonNullByRefElseExit = if !hasElse { nonNullByRefEntry } else { CaptureNonNullByRefVariables() }
         RestoreJoinedExternalCallableAliases(callableThenExit, callableElseExit)
         RestoreJoinedNonNullByRefVariables(
             nonNullByRefThenExit,
@@ -7325,11 +7265,7 @@ internal partial class StatementBinder {
                     branchStart,
                     frame.CanMiss
                 )
-                let armCount = if updated.IsStatement {
-                    updated.SwitchArms!!.Length
-                } else {
-                    updated.ExprArms!!.Length
-                }
+                let armCount = if updated.IsStatement { updated.SwitchArms!!.Length } else { updated.ExprArms!!.Length }
                 if armCount == 0 {
                     if updated.CanMiss && (updated.IsStatement || updated.IsVoidExpression) {
                         updated.Joined = JoinCallableStates(updated.Joined, updated.DispatchState)
@@ -7341,11 +7277,7 @@ internal partial class StatementBinder {
                 RestoreCallableState(updated.DispatchState)
                 PushStep(WalkStepKind.SwitchStep, state: updated)
                 PushPattern(
-                    if updated.IsStatement {
-                        updated.SwitchArms!![0].Pattern
-                    } else {
-                        updated.ExprArms!![0].Pattern
-                    }
+                    if updated.IsStatement { updated.SwitchArms!![0].Pattern } else { updated.ExprArms!![0].Pattern }
                 )
                 return
             }
@@ -7475,16 +7407,8 @@ internal partial class StatementBinder {
             if frame.Phase == 4 {
                 frame.FinallyEntries = CallableAliasState.Join(frame.TryState.AllEntry, frame.ExceptionalState.AllEntry)
                 let tryExits = StatementBinder.EndsInUnconditionalExit(node.TryBlock, gotoExits: false)
-                frame.JoinedNormal = if tryExits {
-                    nil
-                } else {
-                    frame.TryState.Normal
-                }
-                frame.JoinedAllEntry = if tryExits {
-                    nil
-                } else {
-                    frame.TryState.AllEntry
-                }
+                frame.JoinedNormal = if tryExits { nil } else { frame.TryState.Normal }
+                frame.JoinedAllEntry = if tryExits { nil } else { frame.TryState.AllEntry }
                 frame.ClauseIndex = 0
                 frame.Phase = 5
             }
@@ -8607,11 +8531,7 @@ internal partial class StatementBinder {
         }
 
         private func CountOf(counts Dictionary[VariableSymbol, int32], variable VariableSymbol) int32 {
-            return if counts.TryGetValue(variable, out var seen) {
-                seen
-            } else {
-                0
-            }
+            return if counts.TryGetValue(variable, out var seen) { seen } else { 0 }
         }
 
         // Every occurrence of a variable in one operand of the call (the receiver or an argument) is collected
@@ -10930,17 +10850,9 @@ internal partial class StatementBinder {
             accessibility
         )
         if variable is LocalVariableSymbol localVar {
-            localVar.RefKind = if isReadOnly {
-                RefKind.RefReadOnly
-            } else {
-                RefKind.Ref
-            }
+            localVar.RefKind = if isReadOnly { RefKind.RefReadOnly } else { RefKind.Ref }
             localVar.IsScoped = syntax.ScopedModifier != nil || HasFunctionLocalRefScope(initializer)
-            localVar.ManagedReferenceOrigin = if rhsValid {
-                initializer
-            } else {
-                default(BoundExpression?)
-            }
+            localVar.ManagedReferenceOrigin = if rhsValid { initializer } else { default(BoundExpression?) }
         }
         // Annotations attach to the symbol unchanged (e.g. @Obsolete on a top-level
         // alias would still be observed if it ever became legal at top level).
@@ -11478,11 +11390,7 @@ internal partial class StatementBinder {
         let selected = instanceMatches[0]
         let method = selected.Method
         let substitution = OverloadResolver.TryBuildReceiverSubstitution(bareReceiverType)
-        let parameterOffset = if method.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if method.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](identifiers.Count)
         let declarations = ImmutableArray.CreateBuilder[BoundStatement](identifiers.Count)
         let receiverScoped = HasFunctionLocalEscapeScope(receiver) ||
@@ -11777,11 +11685,7 @@ internal partial class StatementBinder {
             ) {
             return false
         }
-        let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
         if candidate.Parameters.Length != outCount + parameterOffset {
             return false
         }
@@ -11909,11 +11813,7 @@ internal partial class StatementBinder {
         }
         let probes = MemberLookup(binderCtx).CollectImportedMethodProbes(
             staticClassType: nil,
-            if includeInstance {
-                receiverClrType
-            } else {
-                default(Type?)
-            },
+            if includeInstance { receiverClrType } else { default(Type?) },
             "Deconstruct",
             includeExtensions: includeExtensions
         )
@@ -12109,11 +12009,7 @@ internal partial class StatementBinder {
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[i + receiverOffset])
                 }
-                let elementType = if parameterType is ByRefTypeSymbol byRef {
-                    byRef.PointeeType
-                } else {
-                    parameterType
-                }
+                let elementType = if parameterType is ByRefTypeSymbol byRef { byRef.PointeeType } else { parameterType }
                 let outputScoped = TypeSymbol.IsByRefLike(elementType) &&
                     (receiverScoped || RefCapabilities.IsScoped(parameters[i + receiverOffset]))
                 let temp = LocalVariableSymbol(
@@ -12705,15 +12601,7 @@ internal partial class StatementBinder {
             var toRemove List[AccessPath]? = nil
             for key in state.Keys {
                 if object.ReferenceEquals(key.Root, root) {
-                    (
-                        (
-                            if toRemove == nil {
-                                (toRemove = List[AccessPath]())
-                            } else {
-                                toRemove
-                            }
-                        )!!
-                    ).Add(key)
+                    ((if toRemove == nil { (toRemove = List[AccessPath]()) } else { toRemove })!!).Add(key)
                 }
             }
             if toRemove != nil {
@@ -13772,11 +13660,7 @@ internal partial class StatementBinder {
             }
             // A `Span<T>` indexer has no setter: a write goes through the ref-returning getter, so the accessor
             // that runs is the getter.
-            let accessor = if isSetter && property.SetMethod != nil {
-                property.SetMethod
-            } else {
-                property.GetMethod
-            }
+            let accessor = if isSetter && property.SetMethod != nil { property.SetMethod } else { property.GetMethod }
             if accessor == nil || (accessor.IsVirtual && !accessor.IsFinal && !declaring.IsSealed) {
                 return false
             }

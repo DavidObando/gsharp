@@ -88,11 +88,7 @@ internal shared class BindingAuxHandleQueries {
 
     /// Resolves a reflection (cref:Type) for member lookup, returning `nil` when unavailable.
     internal func GetReflectionTypeOrNull(type TypeSymbol?, references ReferenceResolver?) Type? ->
-    if TryGetReflectionTypeForMemberLookup(type, references, out var clrType) {
-        clrType
-    } else {
-        nil
-    }
+    if TryGetReflectionTypeForMemberLookup(type, references, out var clrType) { clrType } else { nil }
 
     /// Resolves a required reflection (cref:Type) for a verified imported member receiver or slice type.
     internal func GetRequiredReflectionTypeForMemberLookup(
@@ -497,11 +493,7 @@ internal shared class BindingAuxHandleQueries {
         if type == nil {
             return false
         }
-        let withoutNullable = if type.TryGetStatedNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            type
-        }
+        let withoutNullable = if type.TryGetStatedNullableUnderlying(out var underlying) { underlying } else { type }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(withoutNullable)
         if bare == nil {
             return false
@@ -855,11 +847,7 @@ internal shared class BindingAuxHandleQueries {
     /// Classifies the generic task body shape (`"valuetask"`, `"task"`, or `"value"`) for `ChannelRuntimeBinder`.
     internal func GetTaskBodyShape(type TypeSymbol?) string {
         if TryGetGoOperandTaskShape(type, out var isValueTask, out var isGeneric, out _) && isGeneric {
-            return if isValueTask {
-                "valuetask"
-            } else {
-                "task"
-            }
+            return if isValueTask { "valuetask" } else { "task" }
         }
         return "value"
     }
@@ -1578,11 +1566,7 @@ internal shared class BindingAuxHandleQueries {
                     return WalkDepthExceeded
                 }
             } else {
-                return if depth + cached > MaxTypeWalkDepth {
-                    WalkDepthExceeded
-                } else {
-                    cached
-                }
+                return if depth + cached > MaxTypeWalkDepth { WalkDepthExceeded } else { cached }
             }
         }
         if bare is TypeParameterSymbol {
@@ -1753,11 +1737,7 @@ internal shared class BindingAuxHandleQueries {
                     return WalkDepthExceeded
                 }
             } else {
-                return if depth + cached > MaxTypeWalkDepth {
-                    WalkDepthExceeded
-                } else {
-                    cached
-                }
+                return if depth + cached > MaxTypeWalkDepth { WalkDepthExceeded } else { cached }
             }
         }
         if bare is ArrayTypeSymbol ||
@@ -2233,16 +2213,8 @@ internal shared class BindingAuxHandleQueries {
         parameterRefKind RefKind
     ) bool {
         let paramType = parameter.ParameterType
-        let bareParamType = if paramType.IsByRef {
-            paramType.GetElementType() ?? paramType
-        } else {
-            paramType
-        }
-        let bareArgSymbol = if argSymbol is ByRefTypeSymbol byRefArg {
-            byRefArg.PointeeType
-        } else {
-            argSymbol
-        }
+        let bareParamType = if paramType.IsByRef { paramType.GetElementType() ?? paramType } else { paramType }
+        let bareArgSymbol = if argSymbol is ByRefTypeSymbol byRefArg { byRefArg.PointeeType } else { argSymbol }
         if parameterRefKind is RefKind.Ref or RefKind.Out {
             if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareArgSymbol, bareParamType) {
                 return true
@@ -2271,11 +2243,7 @@ internal shared class BindingAuxHandleQueries {
     private func FormatMetadataClosedDefinitionName(definition MetadataTypeSymbol) string {
         let raw = definition.Name
         let tick = raw.IndexOf('`')
-        return if tick > 0 {
-            raw.Substring(0, tick)
-        } else {
-            raw
-        }
+        return if tick > 0 { raw.Substring(0, tick) } else { raw }
     }
 
     /// Checks a handle-backed by-ref-like type's declared parameterless `ToString()` for unsupported
@@ -2515,11 +2483,7 @@ internal shared class BindingAuxHandleQueries {
                     return WalkDepthExceeded
                 }
             } else {
-                return if depth + cached > MaxTypeWalkDepth {
-                    WalkDepthExceeded
-                } else {
-                    cached
-                }
+                return if depth + cached > MaxTypeWalkDepth { WalkDepthExceeded } else { cached }
             }
         }
         visits++
@@ -2593,11 +2557,7 @@ internal shared class BindingAuxHandleQueries {
         } else {
             "System.Func`" + (sourceFunction.Arity + 1).ToString(CultureInfo.InvariantCulture)
         }
-        let expectedArgCount = if isVoid {
-            sourceFunction.Arity
-        } else {
-            sourceFunction.Arity + 1
-        }
+        let expectedArgCount = if isVoid { sourceFunction.Arity } else { sourceFunction.Arity + 1 }
         if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
             target,
             out var metaDef,
@@ -2622,11 +2582,7 @@ internal shared class BindingAuxHandleQueries {
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var targetClr) {
             return false
         }
-        let targetDefinition = if targetClr.IsGenericType {
-            targetClr.GetGenericTypeDefinition()
-        } else {
-            targetClr
-        }
+        let targetDefinition = if targetClr.IsGenericType { targetClr.GetGenericTypeDefinition() } else { targetClr }
         let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
         if !string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) ||
             baseType == nil ||

@@ -66,16 +66,8 @@ class Issue3956NamedTupleGenericArgumentIdentityTests {
             )
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
-        let selected = if referenceAssembly {
-            contractReference
-        } else {
-            contract
-        }
-        let method = if platform {
-            "Create"
-        } else {
-            "Ordinary"
-        }
+        let selected = if referenceAssembly { contractReference } else { contract }
+        let method = if platform { "Create" } else { "Ordinary" }
         let source = `package TupleAssessmentUser5413
 import System
 import TupleAssessment5413
@@ -111,16 +103,9 @@ Console.WriteLine(Api.Calls)
         Assert.Empty(executed.Error)
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                (
-                    (
-                        if platform {
-                            "<nil>"
-                        } else {
-                            "ordinary"
-                        }
-                    ) +
-                        "\nTrue\n99\n42\n1\n"
-                ).ReplaceLineEndings(Environment.NewLine)
+                ((if platform { "<nil>" } else { "ordinary" }) + "\nTrue\n99\n42\n1\n").ReplaceLineEndings(
+                    Environment.NewLine
+                )
             ),
             executed.Output
         )
@@ -310,11 +295,7 @@ return view
                 producer.Emit(stream, options: EmitOptions(metadataOnly: true, includePrivateMembers: false)).Success
             )
         }
-        let selected = if referenceAssembly {
-            contractReference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { contractReference } else { contract }
         let source = `package NestedSourceIdentity
 import System
 import TupleAssessment5413
@@ -551,11 +532,7 @@ return pair
                 producer.Emit(stream, options: EmitOptions(metadataOnly: true, includePrivateMembers: false)).Success
             )
         }
-        let selected = if referenceAssembly {
-            contractReference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { contractReference } else { contract }
         let source = `package PhysicalTupleRest
 import System
 import TupleRestAssessment
@@ -868,11 +845,7 @@ public static class ArgumentMaker<U> {
             let arguments = List[string]{
                 typeof(Program).Assembly.Location,
                 source,
-                if library {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if library { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0",
                 "--nullability=platform-types",
                 "/deterministic+",

@@ -123,10 +123,6 @@ partial class BlockStatementSyntax : StatementSyntax {
     /// Attaches parser-collected annotations to this block.
     /// @param annotations The annotations preceding the open brace.
     internal func WithAnnotations(annotations ImmutableArray[AnnotationSyntax]) {
-        Annotations = if annotations.IsDefault {
-            ImmutableArray[AnnotationSyntax].Empty
-        } else {
-            annotations
-        }
+        Annotations = if annotations.IsDefault { ImmutableArray[AnnotationSyntax].Empty } else { annotations }
     }
 }

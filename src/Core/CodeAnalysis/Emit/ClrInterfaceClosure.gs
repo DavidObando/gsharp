@@ -241,16 +241,8 @@ internal class ClrInterfaceClosure {
         right System.Collections.Immutable.ImmutableArray[TypeSymbol],
         context CompilationImportContext
     ) bool {
-        let leftLen = if left.IsDefault {
-            0
-        } else {
-            left.Length
-        }
-        let rightLen = if right.IsDefault {
-            0
-        } else {
-            right.Length
-        }
+        let leftLen = if left.IsDefault { 0 } else { left.Length }
+        let rightLen = if right.IsDefault { 0 } else { right.Length }
         if leftLen != rightLen {
             return false
         }
@@ -397,11 +389,7 @@ internal class ClrInterfaceClosure {
         }
         if current is MetadataArrayTypeSymbol mdArr {
             let normElem = NormalizeForEmittedMetadataIdentity(set, mdArr.ElementType, context)
-            return if mdArr.IsVector {
-                context.GetArray(normElem)
-            } else {
-                context.GetNonVectorArray(normElem)
-            }
+            return if mdArr.IsVector { context.GetArray(normElem) } else { context.GetNonVectorArray(normElem) }
         }
         if current is RectangularArrayTypeSymbol rect {
             return RectangularArrayTypeSymbol.Get(

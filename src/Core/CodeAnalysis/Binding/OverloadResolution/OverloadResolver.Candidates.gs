@@ -54,11 +54,7 @@ internal partial class OverloadResolver {
             if overloads.Length == 1 && !overloads[0].IsGeneric {
                 PrefixBindingContext.AddFixedSignatureCall(ce)
             }
-            return if overloads.Length == 1 {
-                overloads[0]
-            } else {
-                default(FunctionSymbol?)
-            }
+            return if overloads.Length == 1 { overloads[0] } else { default(FunctionSymbol?) }
         }
         // Issue #1124: a call may carry an explicit method type-argument list
         // (e.g. `Factory.Make[Box](...)`). Thread its arity into overload
@@ -96,11 +92,7 @@ internal partial class OverloadResolver {
             return selected
         }
         if nullSafetyFailure != nil {
-            let syntaxIndex = if receiverPrepended {
-                nullSafetyFailure.Index - 1
-            } else {
-                nullSafetyFailure.Index
-            }
+            let syntaxIndex = if receiverPrepended { nullSafetyFailure.Index - 1 } else { nullSafetyFailure.Index }
             let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
                 ce.Arguments[syntaxIndex].Location
             } else {
@@ -223,18 +215,10 @@ internal partial class OverloadResolver {
             var commonTarget TypeSymbol? = nil
             var targetsDisagree = false
             for candidate in arityMatching {
-                let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                    0
-                } else {
-                    1
-                }
+                let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
                 let paramLen = candidate.Parameters.Length - parameterOffset
                 let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
-                let fixedParamCount = if isVariadic {
-                    paramLen - 1
-                } else {
-                    paramLen
-                }
+                let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
                 var slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
                 let isVariadicTail = isVariadic && slot >= fixedParamCount
                 if isVariadicTail {
@@ -272,11 +256,7 @@ internal partial class OverloadResolver {
                     break
                 }
             }
-            let targetForRebind TypeSymbol? = if !targetsDisagree {
-                commonTarget
-            } else {
-                nil
-            }
+            let targetForRebind TypeSymbol? = if !targetsDisagree { commonTarget } else { nil }
             if !isDeferred && targetForRebind == nil {
                 continue
             }
@@ -318,11 +298,7 @@ internal partial class OverloadResolver {
         ]? =
         nil
         for var idx = 0; idx < ce.Arguments.Count; idx++ {
-            let argIndex = if receiverPrepended {
-                idx + 1
-            } else {
-                idx
-            }
+            let argIndex = if receiverPrepended { idx + 1 } else { idx }
             if argIndex >= arguments.Length {
                 continue
             }
@@ -491,18 +467,10 @@ internal partial class OverloadResolver {
         if !hasUnbound {
             return true
         }
-        let parameterOffset = if cand.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = cand.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && cand.Parameters[cand.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            paramLen - 1
-        } else {
-            paramLen
-        }
+        let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         let deferredReturnTypes = List[TypeSymbol]()
         let suppliedNonLambdaParamTypes = List[TypeSymbol]()
         for var argIdx = 0; argIdx < argumentCount; argIdx++ {
@@ -607,13 +575,7 @@ internal partial class OverloadResolver {
         let unified = if instanceGroup.IsDefaultOrEmpty {
             staticGroup
         } else {
-            (
-                if staticGroup.IsDefaultOrEmpty {
-                    instanceGroup
-                } else {
-                    instanceGroup.AddRange(staticGroup)
-                }
-            )
+            (if staticGroup.IsDefaultOrEmpty { instanceGroup } else { instanceGroup.AddRange(staticGroup) })
         }
         hasCandidates = !unified.IsDefaultOrEmpty
         if !hasCandidates {
@@ -995,11 +957,7 @@ internal partial class OverloadResolver {
         if mismatch == nil {
             return false
         }
-        let syntaxIndex = if receiverPrepended {
-            mismatch.Index - 1
-        } else {
-            mismatch.Index
-        }
+        let syntaxIndex = if receiverPrepended { mismatch.Index - 1 } else { mismatch.Index }
         let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
             ce.Arguments[syntaxIndex].Location
         } else {
@@ -1067,11 +1025,7 @@ internal partial class OverloadResolver {
             arity = functionType.Arity
             isVariadic = functionType.HasVariadic
         }
-        let fixedCount = if isVariadic {
-            arity - 1
-        } else {
-            arity
-        }
+        let fixedCount = if isVariadic { arity - 1 } else { arity }
         // Count all non-optional fixed parameters (including optional-before-required layouts, #5815/#6283).
         var requiredCount = 0
         if parameters.IsDefaultOrEmpty {
@@ -1094,11 +1048,7 @@ internal partial class OverloadResolver {
         let supplied = [fixedCount]bool
         let mappedSlots = [arguments.Length]int32
         for var i = 0; i < arguments.Length; i++ {
-            let name string? = if !hasNamed || i >= argumentNames.Length {
-                default(string?)
-            } else {
-                argumentNames[i]
-            }
+            let name string? = if !hasNamed || i >= argumentNames.Length { default(string?) } else { argumentNames[i] }
             var slot = -1
             if name == nil {
                 slot = i
@@ -1191,11 +1141,7 @@ internal partial class OverloadResolver {
                 }
                 continue
             }
-            let paramRefKind = if !parameters.IsDefaultOrEmpty {
-                parameters[slot].RefKind
-            } else {
-                RefKind.None
-            }
+            let paramRefKind = if !parameters.IsDefaultOrEmpty { parameters[slot].RefKind } else { RefKind.None }
             let paramType = if !parameters.IsDefaultOrEmpty {
                 parameters[slot].Type
             } else {
@@ -1237,11 +1183,7 @@ internal partial class OverloadResolver {
                 paramType,
                 ce,
                 i,
-                if !parameters.IsDefaultOrEmpty {
-                    parameters[slot]
-                } else {
-                    default(ParameterSymbol?)
-                }
+                if !parameters.IsDefaultOrEmpty { parameters[slot] } else { default(ParameterSymbol?) }
             ) {
                 return false
             }
@@ -1325,11 +1267,7 @@ internal partial class OverloadResolver {
             default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
         }
         let currentFunction = getCurrentFunction()
-        let effectiveArgIndex = if receiverPrepended {
-            deferredArgumentIndex + 1
-        } else {
-            deferredArgumentIndex
-        }
+        let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
         var disagreed = false
         for cand in candidates {
             if filterInaccessible &&
@@ -1460,11 +1398,7 @@ internal partial class OverloadResolver {
                 continue
             }
             hasApplicableCandidate = true
-            let parameterOffset = if cand.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
+            let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = cand.Parameters.Length - parameterOffset
             let slot = MapArgumentIndexToParameterSlot(
                 cand,
@@ -1477,11 +1411,7 @@ internal partial class OverloadResolver {
                 continue
             }
             let isVariadic = paramLen > 0 && cand.Parameters[cand.Parameters.Length - 1].IsVariadic
-            let fixedParamCount = if isVariadic {
-                paramLen - 1
-            } else {
-                paramLen
-            }
+            let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
             var rawParamType = cand.Parameters[slot + parameterOffset].Type
             if isVariadic && slot >= fixedParamCount {
                 if VariadicCarriers.GetElementType(rawParamType) is {} elem && elem != TypeSymbol.Error {
@@ -1714,11 +1644,7 @@ internal partial class OverloadResolver {
         }
         let argumentNames = default(ImmutableArray[string])
         let argumentCount = boundArguments.Length
-        let explicitTypeArgCount = if explicitTypeArguments.IsDefault {
-            0
-        } else {
-            explicitTypeArguments.Length
-        }
+        let explicitTypeArgCount = if explicitTypeArguments.IsDefault { 0 } else { explicitTypeArguments.Length }
         let substitutionCache = Dictionary[
             FunctionSymbol,
             (Ok bool, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])
@@ -1822,18 +1748,10 @@ internal partial class OverloadResolver {
             return false
         }
         let finalSubstitution = GetCandidateSubstitution(selected)
-        let parameterOffset = if selected.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if selected.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = selected.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && selected.Parameters[selected.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            paramLen - 1
-        } else {
-            paramLen
-        }
+        let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         var variadicCarrierType TypeSymbol? = if isVariadic {
             selected.Parameters[selected.Parameters.Length - 1].Type
         } else {
@@ -2153,18 +2071,10 @@ internal partial class OverloadResolver {
         // run, matching the CLR path's phase ordering.
         let data = List[UserCandidateRankData](applicable.Count)
         for cand in applicable {
-            let parameterOffset = if cand.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
+            let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = cand.Parameters.Length - parameterOffset
             let isVariadic = paramLen > 0 && cand.Parameters[cand.Parameters.Length - 1].IsVariadic
-            let paramCountForScore = if isVariadic {
-                paramLen - 1
-            } else {
-                paramLen
-            }
+            let paramCountForScore = if isVariadic { paramLen - 1 } else { paramLen }
             var defaultsUsed = paramCountForScore - argumentCount
             if HasNamedArguments(argumentNames) {
                 defaultsUsed = paramCountForScore
@@ -2456,16 +2366,8 @@ internal partial class OverloadResolver {
     ) bool {
         let candidate = candidateRank.Candidate
         let other = otherRank.Candidate
-        let candidateOffset = if candidate.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
-        let otherOffset = if other.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let candidateOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
+        let otherOffset = if other.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let candidateParamLen = candidate.Parameters.Length - candidateOffset
         let otherParamLen = other.Parameters.Length - otherOffset
         let candidateFixed = if candidateParamLen > 0 &&
@@ -2619,18 +2521,10 @@ internal partial class OverloadResolver {
         if candidate.IsGeneric && substitution == nil {
             return true
         }
-        let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = candidate.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            paramLen - 1
-        } else {
-            paramLen
-        }
+        let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         let count = Math.Min(argumentCount, paramLen)
         for var i = 0; i < count && i < boundArguments.Count; i++ {
             let parameterSlot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
@@ -3223,18 +3117,10 @@ internal partial class OverloadResolver {
             (candidate.ContainingType as InterfaceSymbol) ?? candidate.StaticOwnerType ?? candidate.ReceiverType,
             substitution
         )
-        let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = candidate.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            paramLen - 1
-        } else {
-            paramLen
-        }
+        let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         let fixedArguments = [fixedParamCount]BoundExpression?
         let trailingArguments = ImmutableArray.CreateBuilder[BoundExpression]()
         for var i = 0; i < argumentCount && i < boundArguments.Count; i++ {
@@ -3331,18 +3217,10 @@ internal partial class OverloadResolver {
         callSyntax CallExpressionSyntax?,
         receiverPrepended bool = false
     ) bool {
-        let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = candidate.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            paramLen - 1
-        } else {
-            paramLen
-        }
+        let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         let count = Math.Min(argumentCount, boundArguments.Count)
         for var i = 0; i < count; i++ {
             let parameterSlot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
@@ -3512,46 +3390,22 @@ internal partial class OverloadResolver {
             let oHasDef = o.DefaultsUsed > 0
             if wHasDef != oHasDef {
                 if w.IsExpanded != o.IsExpanded {
-                    return if !w.IsExpanded {
-                        1
-                    } else {
-                        -1
-                    }
+                    return if !w.IsExpanded { 1 } else { -1 }
                 }
-                return if !wHasDef {
-                    1
-                } else {
-                    -1
-                }
+                return if !wHasDef { 1 } else { -1 }
             }
             if w.Candidate.IsGeneric != o.Candidate.IsGeneric {
-                return if !w.Candidate.IsGeneric {
-                    1
-                } else {
-                    -1
-                }
+                return if !w.Candidate.IsGeneric { 1 } else { -1 }
             }
             if w.IsExpanded != o.IsExpanded {
-                return if !w.IsExpanded {
-                    1
-                } else {
-                    -1
-                }
+                return if !w.IsExpanded { 1 } else { -1 }
             }
             if !w.IsExpanded {
                 if w.DefaultsUsed != o.DefaultsUsed {
-                    return if w.DefaultsUsed < o.DefaultsUsed {
-                        1
-                    } else {
-                        -1
-                    }
+                    return if w.DefaultsUsed < o.DefaultsUsed { 1 } else { -1 }
                 }
                 if w.IsVariadic != o.IsVariadic {
-                    return if !w.IsVariadic {
-                        1
-                    } else {
-                        -1
-                    }
+                    return if !w.IsVariadic { 1 } else { -1 }
                 }
                 return 0
             }
@@ -3559,29 +3413,13 @@ internal partial class OverloadResolver {
                 let wParams = w
                     .Candidate
                     .Parameters
-                    .Length - (
-                        if w.Candidate.ExplicitReceiverParameter == nil {
-                            0
-                        } else {
-                            1
-                        }
-                    )
+                    .Length - (if w.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
                 let oParams = o
                     .Candidate
                     .Parameters
-                    .Length - (
-                        if o.Candidate.ExplicitReceiverParameter == nil {
-                            0
-                        } else {
-                            1
-                        }
-                    )
+                    .Length - (if o.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
                 if wParams != oParams {
-                    return if wParams > oParams {
-                        1
-                    } else {
-                        -1
-                    }
+                    return if wParams > oParams { 1 } else { -1 }
                 }
             }
             return 0
@@ -3990,13 +3828,7 @@ internal partial class OverloadResolver {
                     continue
                 }
                 let childLoopDepth = nestedLoopDepth +
-                    (
-                        if IsLoopSyntax(node) && !object.ReferenceEquals(node, body) {
-                            1
-                        } else {
-                            0
-                        }
-                    )
+                    (if IsLoopSyntax(node) && !object.ReferenceEquals(node, body) { 1 } else { 0 })
                 for child in node.GetChildren() {
                     stack.Push((child, childLoopDepth))
                 }
@@ -4162,11 +3994,7 @@ internal partial class OverloadResolver {
                     if candidate.IsGeneric {
                         continue
                     }
-                    let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                        0
-                    } else {
-                        1
-                    }
+                    let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
                     let paramIndex = i + parameterOffset
                     if paramIndex < 0 || paramIndex >= candidate.Parameters.Length {
                         continue
@@ -4228,11 +4056,7 @@ internal partial class OverloadResolver {
                     if candidate.IsGeneric {
                         continue
                     }
-                    let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                        0
-                    } else {
-                        1
-                    }
+                    let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
                     let paramIndex = i + parameterOffset
                     if paramIndex < 0 || paramIndex >= candidate.Parameters.Length {
                         continue
@@ -4290,11 +4114,7 @@ internal partial class OverloadResolver {
             argumentNames ImmutableArray[string],
             argumentCount int32
         ) int32 {
-            let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
+            let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = candidate.Parameters.Length - parameterOffset
             var result = -1
             for var i = 0; i < argumentCount; i++ {
@@ -4455,11 +4275,7 @@ internal partial class OverloadResolver {
             if callSyntax == nil {
                 return nil
             }
-            let syntaxIndex = if receiverPrepended {
-                argumentIndex - 1
-            } else {
-                argumentIndex
-            }
+            let syntaxIndex = if receiverPrepended { argumentIndex - 1 } else { argumentIndex }
             if syntaxIndex < 0 || syntaxIndex >= callSyntax.Arguments.Count {
                 return nil
             }
@@ -4471,18 +4287,10 @@ internal partial class OverloadResolver {
             argumentCount int32,
             argumentNames ImmutableArray[string]
         ) bool {
-            let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
+            let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = candidate.Parameters.Length - parameterOffset
             let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
-            let fixedParamCount = if isVariadic {
-                paramLen - 1
-            } else {
-                paramLen
-            }
+            let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
             // Compute required (non-optional) leading-parameter count.
             var requiredParamCount = fixedParamCount
             for var i = fixedParamCount - 1; i >= 0; i-- {

@@ -347,11 +347,7 @@ internal shared class StatementBinderHandleQueries {
     private func TryReadModuleMvid(module MetadataModule) Guid {
         let reader = module.Reader
         let mvidHandle = reader.GetModuleDefinition().Mvid
-        return if mvidHandle.IsNil {
-            Guid.Empty
-        } else {
-            reader.GetGuid(mvidHandle)
-        }
+        return if mvidHandle.IsNil { Guid.Empty } else { reader.GetGuid(mvidHandle) }
     }
 
     private func TryReadAssemblyMvid(assembly Assembly) Guid {
@@ -985,11 +981,7 @@ internal shared class StatementBinderHandleQueries {
         if IsAuthenticatedDisposableInterfaceDefinition(definition, isAsync, references) {
             return false
         }
-        let ifaceName = if isAsync {
-            IAsyncDisposableFullName
-        } else {
-            IDisposableFullName
-        }
+        let ifaceName = if isAsync { IAsyncDisposableFullName } else { IDisposableFullName }
         return string.Equals(definition.FullName, ifaceName, StringComparison.Ordinal)
     }
 
@@ -1063,11 +1055,7 @@ internal shared class StatementBinderHandleQueries {
         if bare == nil {
             return false
         }
-        let ifaceName = if isAsync {
-            IAsyncDisposableFullName
-        } else {
-            IDisposableFullName
-        }
+        let ifaceName = if isAsync { IAsyncDisposableFullName } else { IDisposableFullName }
         if bare is StructSymbol sourceStruct {
             for level in sourceStruct.GetHierarchy() {
                 for clrIface in level.ImplementedClrInterfaces {
@@ -1169,16 +1157,8 @@ internal shared class StatementBinderHandleQueries {
             let expectedClr = ResolveAuthenticatedInterfaceReflectionType(
                 authenticatedDef: nil,
                 ifaceName,
-                allowedBackportAssemblyName: if isAsync {
-                    AsyncInterfacesAssemblyName
-                } else {
-                    nil
-                },
-                fallback: if isAsync {
-                    typeof(IAsyncDisposable)
-                } else {
-                    typeof(IDisposable)
-                },
+                allowedBackportAssemblyName: if isAsync { AsyncInterfacesAssemblyName } else { nil },
+                fallback: if isAsync { typeof(IAsyncDisposable) } else { typeof(IDisposable) },
                 references: references
             )
             return ClrLoadContext.Satisfies(clr, expectedClr)
@@ -1213,11 +1193,7 @@ internal shared class StatementBinderHandleQueries {
         out observableReturnType TypeSymbol?,
         out needsDeferredReturnType bool
     ) bool {
-        let methodName = if isAsync {
-            "DisposeAsync"
-        } else {
-            "Dispose"
-        }
+        let methodName = if isAsync { "DisposeAsync" } else { "Dispose" }
         observableReturnType = nil
         needsDeferredReturnType = false
         for current in userType.GetHierarchy() {
@@ -1374,16 +1350,8 @@ internal shared class StatementBinderHandleQueries {
             expression: "resourceType"
         )
         let context = CreateImportContext(imageSet, nonNullResource)
-        let ifaceName = if isAsync {
-            IAsyncDisposableFullName
-        } else {
-            IDisposableFullName
-        }
-        let methodName = if isAsync {
-            "DisposeAsync"
-        } else {
-            "Dispose"
-        }
+        let ifaceName = if isAsync { IAsyncDisposableFullName } else { IDisposableFullName }
+        let methodName = if isAsync { "DisposeAsync" } else { "Dispose" }
         // 1. Authenticated IDisposable (core library) / IAsyncDisposable (core library or
         // Microsoft.Bcl.AsyncInterfaces) interface check, rejecting non-authenticated spoofs.
         var matchedCoreIface TypeSymbol? = nil
@@ -1854,11 +1822,7 @@ internal shared class StatementBinderHandleQueries {
             interfaceMethod,
             returnType,
             ImmutableArray[BoundExpression].Empty,
-            constrainedInterfaceType: if isValueType {
-                ifaceSymbol
-            } else {
-                nil
-            }
+            constrainedInterfaceType: if isValueType { ifaceSymbol } else { nil }
         )
     }
 
@@ -2135,11 +2099,7 @@ internal shared class StatementBinderHandleQueries {
         }
         // 1. Handle-backed CLR 1-D array (`T[]` vector vs `T[*]` non-vector).
         if bare is MetadataArrayTypeSymbol mdArray {
-            iterationKind = if mdArray.IsVector {
-                ForRangeKind.Indexed
-            } else {
-                ForRangeKind.PatternEnumerator
-            }
+            iterationKind = if mdArray.IsVector { ForRangeKind.Indexed } else { ForRangeKind.PatternEnumerator }
             keyType = TypeSymbol.Int32
             valueType = MetadataModifiers.Strip(mdArray.ElementType)
             return true
@@ -2592,11 +2552,7 @@ internal shared class StatementBinderHandleQueries {
         if bare == nil {
             return false
         }
-        let openDecl = if method.IsGenericMethodDefinition {
-            method
-        } else {
-            method.GetGenericMethodDefinition()
-        }
+        let openDecl = if method.IsGenericMethodDefinition { method } else { method.GetGenericMethodDefinition() }
         let openParams = openDecl.GetParameters()
         if openParams.Length != outArity + 1 {
             return false
@@ -2691,41 +2647,25 @@ internal shared class StatementBinderHandleQueries {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         switch bare {
             case arr is ArrayTypeSymbol {
-                elementType = if hasAnnotatedElem {
-                    annotElems[0]
-                } else {
-                    arr.ElementType
-                }
+                elementType = if hasAnnotatedElem { annotElems[0] } else { arr.ElementType }
                 isVector = true
                 rank = 1
                 return true
             }
             case slice is SliceTypeSymbol {
-                elementType = if hasAnnotatedElem {
-                    annotElems[0]
-                } else {
-                    slice.ElementType
-                }
+                elementType = if hasAnnotatedElem { annotElems[0] } else { slice.ElementType }
                 isVector = true
                 rank = 1
                 return true
             }
             case mdArr is MetadataArrayTypeSymbol {
-                elementType = if hasAnnotatedElem {
-                    annotElems[0]
-                } else {
-                    MetadataModifiers.Strip(mdArr.ElementType)
-                }
+                elementType = if hasAnnotatedElem { annotElems[0] } else { MetadataModifiers.Strip(mdArr.ElementType) }
                 isVector = mdArr.IsVector
                 rank = 1
                 return true
             }
             case rect is RectangularArrayTypeSymbol {
-                elementType = if hasAnnotatedElem {
-                    annotElems[0]
-                } else {
-                    rect.ElementType
-                }
+                elementType = if hasAnnotatedElem { annotElems[0] } else { rect.ElementType }
                 isVector = false
                 rank = rect.Rank
                 return true
@@ -2924,11 +2864,7 @@ internal shared class StatementBinderHandleQueries {
             return HaveCompatibleConstructedContracts(
                 receiverType,
                 targetType,
-                fallbackImageSet: if hasOwnerSet {
-                    imageSet
-                } else {
-                    default(ReferenceImageSet?)
-                }
+                fallbackImageSet: if hasOwnerSet { imageSet } else { default(ReferenceImageSet?) }
             )
         }
         if hasOwnerSet && imageSet != nil {
@@ -3305,11 +3241,7 @@ internal shared class StatementBinderHandleQueries {
             if paramCount > 16 {
                 return false
             }
-            let actionName = if paramCount == 0 {
-                "System.Action"
-            } else {
-                "System.Action`${paramCount}"
-            }
+            let actionName = if paramCount == 0 { "System.Action" } else { "System.Action`${paramCount}" }
             let resolved = set.WellKnown.TryGet(actionName)
             let actionDef = if resolved != nil && resolved.IsResolved {
                 set.GetTypeSymbol(resolved)
@@ -4352,11 +4284,7 @@ internal shared class StatementBinderHandleQueries {
                 elemSym == nil {
                 return false
             }
-            projected = if clrType.IsSZArray {
-                imageSet.GetArray(elemSym)
-            } else {
-                imageSet.GetNonVectorArray(elemSym)
-            }
+            projected = if clrType.IsSZArray { imageSet.GetArray(elemSym) } else { imageSet.GetNonVectorArray(elemSym) }
             return true
         }
         if clrType.IsGenericType {
@@ -4549,11 +4477,7 @@ internal shared class StatementBinderHandleQueries {
                 let isValueElem = patternElem.IsValueType ||
                     (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, actualElem)) ||
                     (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(actualElem))
-                let elemVariance = if isValueElem {
-                    GenericParameterAttributes.None
-                } else {
-                    variance
-                }
+                let elemVariance = if isValueElem { GenericParameterAttributes.None } else { variance }
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     patternElem,
                     actualElem,
@@ -5059,11 +4983,7 @@ internal shared class StatementBinderHandleQueries {
         allowLiftTargetNullability bool
     ) bool {
         if object.Equals(from, to) || AreSameImportedRuntimeType(from, to) {
-            let effectiveTo = if allowLiftTargetNullability {
-                JoinVariantBoundNullability(to, from)
-            } else {
-                to
-            }
+            let effectiveTo = if allowLiftTargetNullability { JoinVariantBoundNullability(to, from) } else { to }
             return IsCovariantNullabilityCompatible(
                 from,
                 effectiveTo,
@@ -5109,11 +5029,7 @@ internal shared class StatementBinderHandleQueries {
             !MetadataAssignability.IsAssignableTo(imageSet, fromBare, toBare, context, allowNullableLift: false) {
             return false
         }
-        let effectiveTo = if allowLiftTargetNullability {
-            JoinVariantBoundNullability(to, from)
-        } else {
-            to
-        }
+        let effectiveTo = if allowLiftTargetNullability { JoinVariantBoundNullability(to, from) } else { to }
         return IsCovariantNullabilityCompatible(
             from,
             effectiveTo,
@@ -6379,11 +6295,7 @@ internal shared class StatementBinderHandleQueries {
                     continue
                 }
                 let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
-                memberType = if pType is ByRefTypeSymbol byRef {
-                    byRef.PointeeType
-                } else {
-                    pType
-                }
+                memberType = if pType is ByRefTypeSymbol byRef { byRef.PointeeType } else { pType }
                 return true
             }
         }
@@ -6518,11 +6430,7 @@ internal shared class StatementBinderHandleQueries {
                     continue
                 }
                 let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
-                elementType = if pType is ByRefTypeSymbol byRef {
-                    byRef.PointeeType
-                } else {
-                    pType
-                }
+                elementType = if pType is ByRefTypeSymbol byRef { byRef.PointeeType } else { pType }
                 return true
             }
         }

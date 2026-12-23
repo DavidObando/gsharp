@@ -40,16 +40,8 @@ open class Issue4247ZeroLengthAttributeArrayTests {
     @InlineData(false)
     @InlineData(true)
     func NoInitializerZeroLengthArray_CompilesAndReifiesAsEmptyArray(imported bool) {
-        let elementType = if imported {
-            "DayOfWeek"
-        } else {
-            "Kind"
-        }
-        let enumDeclaration = if imported {
-            string.Empty
-        } else {
-            "enum Kind { First = 7 }\n"
-        }
+        let elementType = if imported { "DayOfWeek" } else { "Kind" }
+        let enumDeclaration = if imported { string.Empty } else { "enum Kind { First = 7 }\n" }
         let tempDir = Directory.CreateTempSubdirectory("gs_4247_zero_len_").FullName
         try {
             let source = (`package P
@@ -76,14 +68,7 @@ Log:
 ` + "$log"))
             IlVerifier.Verify(appPath)
             let (argumentType, values) = ReadArrayArgument(appPath, "Target")
-            Assert.Equal(
-                if imported {
-                    "System.DayOfWeek[]"
-                } else {
-                    "P.Kind[]"
-                },
-                argumentType
-            )
+            Assert.Equal(if imported { "System.DayOfWeek[]" } else { "P.Kind[]" }, argumentType)
             Assert.Empty(values)
             let (exit, output) = RunDotnet(appPath)
             Assert.True(exit == 0, (`the emitted program must run to completion. Exit ` + "$exit" + `:

@@ -1017,11 +1017,7 @@ func Keep() int32 {
                     var timedOutWorkers = 0
                     for var i = 0; i < startedCount; i++ {
                         let remaining = effectiveJoinTimeout - stopwatch.Elapsed
-                        let waitSlice = if remaining > TimeSpan.Zero {
-                            remaining
-                        } else {
-                            TimeSpan.Zero
-                        }
+                        let waitSlice = if remaining > TimeSpan.Zero { remaining } else { TimeSpan.Zero }
                         if !threads[i].Join(waitSlice) {
                             timedOutWorkers++
                         }
@@ -1037,11 +1033,7 @@ func Keep() int32 {
                         var stillRunning = 0
                         for var i = 0; i < startedCount; i++ {
                             let remaining = graceTimeout - graceStopwatch.Elapsed
-                            let waitSlice = if remaining > TimeSpan.Zero {
-                                remaining
-                            } else {
-                                TimeSpan.Zero
-                            }
+                            let waitSlice = if remaining > TimeSpan.Zero { remaining } else { TimeSpan.Zero }
                             if !threads[i].Join(waitSlice) {
                                 stillRunning++
                             }

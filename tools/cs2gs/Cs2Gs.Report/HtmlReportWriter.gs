@@ -131,14 +131,7 @@ shared class HtmlReportWriter {
             throw ArgumentException("Output directory is required.", "outputDir")
         }
         Directory.CreateDirectory(outputDir)
-        let path = Path.Combine(
-            outputDir,
-            if string.IsNullOrEmpty(fileName) {
-                FileName
-            } else {
-                fileName
-            }
-        )
+        let path = Path.Combine(outputDir, if string.IsNullOrEmpty(fileName) { FileName } else { fileName })
         File.WriteAllText(path, Render(model, outputDir))
         return path
     }
@@ -151,11 +144,7 @@ shared class HtmlReportWriter {
     /// @param value The raw value.
     /// @returns The HTML-encoded text.
     func Encode(value string?) string? {
-        return if value == nil {
-            string.Empty
-        } else {
-            WebUtility.HtmlEncode(value)
-        }
+        return if value == nil { string.Empty } else { WebUtility.HtmlEncode(value) }
     }
 
     private func AppendHead(sb StringBuilder, model ReportModel) {
@@ -191,13 +180,7 @@ shared class HtmlReportWriter {
         let verdictClass = if !model.Succeeded {
             "bad"
         } else {
-            (
-                if model.Partial || model.Unverified {
-                    "skip"
-                } else {
-                    "ok"
-                }
-            )
+            (if model.Partial || model.Unverified { "skip" } else { "ok" })
         }
         sb.Append("<header class=\"run-header\">").Append(Newline)
         sb.Append("<h1>cs2gs migration report</h1>").Append(Newline)
@@ -336,11 +319,7 @@ shared class HtmlReportWriter {
     private func AppendGap(sb StringBuilder, gap GapReport, index int32) {
         let bodyId = "gap-body-" + index.ToString(CultureInfo.InvariantCulture)
         let title string? = gap.SuggestedIssue?.Title
-        let headline string? = if string.IsNullOrEmpty(title) {
-            (gap.Diagnostic?.Id ?? gap.Fingerprint)
-        } else {
-            title
-        }
+        let headline string? = if string.IsNullOrEmpty(title) { (gap.Diagnostic?.Id ?? gap.Fingerprint) } else { title }
         sb.Append("<article class=\"gap\">").Append(Newline)
         sb.Append("<h3>").Append(Encode(headline)).Append("</h3>").Append(Newline)
         sb.Append("<ul class=\"gap-meta\">").Append(Newline)
@@ -475,27 +454,11 @@ shared class HtmlReportWriter {
             // are "bad"/red; an unverified-but-not-failed app is "skip"/gray
             // (reusing the per-stage skip color from issue #1749), never
             // green.
-            let stateClass = if !app.Succeeded {
-                "bad"
-            } else {
-                (
-                    if app.Unverified {
-                        "skip"
-                    } else {
-                        "ok"
-                    }
-                )
-            }
+            let stateClass = if !app.Succeeded { "bad" } else { (if app.Unverified { "skip" } else { "ok" }) }
             let stateLabel = if !app.Succeeded {
                 "failing"
             } else {
-                (
-                    if app.Unverified {
-                        "unverified"
-                    } else {
-                        "green"
-                    }
-                )
+                (if app.Unverified { "unverified" } else { "green" })
             }
             sb.Append("<article id=\"app-").Append(slugs[app.AppId]).Append("\" class=\"app-detail\">").Append(Newline)
             sb
@@ -575,11 +538,7 @@ shared class HtmlReportWriter {
         if id.Length == 0 {
             return message
         }
-        return if message.Length == 0 {
-            id
-        } else {
-            id + ": " + message
-        }
+        return if message.Length == 0 { id } else { id + ": " + message }
     }
 
     private func FormatLocation(location TriageSourceLocation?) string? {
@@ -592,16 +551,8 @@ shared class HtmlReportWriter {
         if string.IsNullOrEmpty(file) {
             return nil
         }
-        let line = if location.CsFile != nil {
-            location.CsLine
-        } else {
-            location.GsLine
-        }
-        let column = if location.CsFile != nil {
-            location.CsColumn
-        } else {
-            location.GsColumn
-        }
+        let line = if location.CsFile != nil { location.CsLine } else { location.GsLine }
+        let column = if location.CsFile != nil { location.CsColumn } else { location.GsColumn }
         let sb = StringBuilder(file)
         if (line != nil) {
             sb.Append(':').Append(line.ToString(CultureInfo.InvariantCulture))

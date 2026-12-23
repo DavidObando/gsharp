@@ -122,11 +122,7 @@ internal shared class MetadataConstraintChecker {
         failClosedOnMissingConstraint bool = true
     ) MetadataConstraintCheckResult {
         let ownerParamCount = method.Owner.TypeParameters.Length
-        let providedOwnerCount = if declaringTypeArguments.IsDefault {
-            0
-        } else {
-            declaringTypeArguments.Length
-        }
+        let providedOwnerCount = if declaringTypeArguments.IsDefault { 0 } else { declaringTypeArguments.Length }
         let paramSet = method.GenericParameters
         let methodParamCount = paramSet.Parameters.Length
         if providedOwnerCount != ownerParamCount ||

@@ -1371,11 +1371,7 @@ internal class TypeDefEmitter {
         // so the abstract slot is a proper CLR generic method definition — its
         // parameter / return types reference the method type parameters as
         // MVAR(idx) through the shared type encoder.
-        let methodGenericArity = if method.TypeParameters.IsDefaultOrEmpty {
-            0
-        } else {
-            method.TypeParameters.Length
-        }
+        let methodGenericArity = if method.TypeParameters.IsDefaultOrEmpty { 0 } else { method.TypeParameters.Length }
         BlobEncoder(sigBlob)
             .MethodSignature(isInstanceMethod: true, genericParameterCount: methodGenericArity)
             .Parameters(
@@ -1551,11 +1547,7 @@ internal class TypeDefEmitter {
     /// @param bodyOffset Pre-emitted IL body offset; ignored when [`hasBody`](paramref) is false.
     func EmitStaticVirtualMethod(method FunctionSymbol, hasBody bool, bodyOffset int32) {
         let sigBlob = BlobBuilder()
-        let methodGenericArity = if method.TypeParameters.IsDefaultOrEmpty {
-            0
-        } else {
-            method.TypeParameters.Length
-        }
+        let methodGenericArity = if method.TypeParameters.IsDefaultOrEmpty { 0 } else { method.TypeParameters.Length }
         BlobEncoder(sigBlob)
             .MethodSignature(isInstanceMethod: false, genericParameterCount: methodGenericArity)
             .Parameters(
@@ -1603,11 +1595,7 @@ internal class TypeDefEmitter {
                 implAttributes: implAttrs,
                 name: this.emitCtx.Metadata.GetOrAddString(method.Name),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-                bodyOffset: if hasBody {
-                    bodyOffset
-                } else {
-                    -1
-                },
+                bodyOffset: if hasBody { bodyOffset } else { -1 },
                 parameterList: firstParamHandle
             )
         if methodGenericArity > 0 {
@@ -1827,11 +1815,7 @@ internal class TypeDefEmitter {
             .Metadata
             .AddMethodDefinition(
                 attributes: (
-                    if markerCount == 0 {
-                        MethodAttributes.Public
-                    } else {
-                        MethodAttributes.Assembly
-                    }
+                    if markerCount == 0 { MethodAttributes.Public } else { MethodAttributes.Assembly }
                 ) | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
@@ -2587,11 +2571,7 @@ internal class TypeDefEmitter {
         if structSym.ContainingType is StructSymbol enclosing {
             return FormatEmittedTypeMetadataName(enclosing) + "+" + ownName
         }
-        return if string.IsNullOrEmpty(structSym.PackageName) {
-            ownName
-        } else {
-            structSym.PackageName + "." + ownName
-        }
+        return if string.IsNullOrEmpty(structSym.PackageName) { ownName } else { structSym.PackageName + "." + ownName }
     }
 
     private func EmitIsByRefLikeAttribute(typeHandle TypeDefinitionHandle) {
@@ -2958,11 +2938,7 @@ internal class TypeDefEmitter {
             // ECMA-335 II.24.2.6: TypeOrMethodDef coded index uses tag bit 0.
             // TypeDef tag = 0, MethodDef tag = 1.
             let rowId = MetadataTokens.GetRowNumber(owner)
-            let tag = if owner.Kind == HandleKind.TypeDefinition {
-                0
-            } else {
-                1
-            }
+            let tag = if owner.Kind == HandleKind.TypeDefinition { 0 } else { 1 }
             return (rowId << 1) | tag
         }
 

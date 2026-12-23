@@ -86,11 +86,7 @@ public sealed class ReportBox
                 context.Diagnostics,
                 (site TranslationDiagnostic) -> site.Severity == TranslationSeverity.Unsupported
             )
-            var operand = if expression == "value!" {
-                "value!!"
-            } else {
-                "Read(value)!!"
-            }
+            var operand = if expression == "value!" { "value!!" } else { "Read(value)!!" }
             if expression.StartsWith("checked", StringComparison.Ordinal) ||
                 expression.StartsWith("unchecked", StringComparison.Ordinal) {
                 operand = expression.Substring(0, expression.IndexOf('(')) + "(" + operand + ")!!"
@@ -119,11 +115,7 @@ public sealed class ReportBox
             )
             Assert.Contains("slot-type=ReportBox (NotAnnotated)", result.Message)
             Assert.Equal(
-                if expression.EndsWith(')') {
-                    "Read(value)!"
-                } else {
-                    expression
-                },
+                if expression.EndsWith(')') { "Read(value)!" } else { expression },
                 input.Location!!.SourceTree!!.GetText().ToString(input.Location!!.SourceSpan)
             )
             Assert.Equal(expression, result.Location!!.SourceTree!!.GetText().ToString(result.Location!!.SourceSpan))
