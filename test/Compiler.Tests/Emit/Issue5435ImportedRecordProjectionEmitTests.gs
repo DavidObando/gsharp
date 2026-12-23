@@ -31,11 +31,11 @@ System.Console.WriteLine(value.Value)
 System.Console.WriteLine(value.Extra)
 System.Console.WriteLine(ScalarBox(11).Extra)
 `.Replace(
-                "EXPRESSION",
-                expression,
-                StringComparison.Ordinal
-            ), "OptionalProjection", true, "/r:" +
-                if referenceAssembly {
+            "EXPRESSION",
+            expression,
+            StringComparison.Ordinal
+        ), "OptionalProjection", true, "/r:" +
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -119,7 +119,7 @@ Print(Input())
 Print(Read.Accept(cast[Box[string]](Input())))
 Print(Box[string]{...Input(), Tail: Tail(), Value: Override()})
 `, "ProjectionRoutes", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -151,7 +151,7 @@ Print(Box[string]{...Input(), Tail: Tail(), Value: Override()})
 struct Source { public var Other int32 }
 let value = ScalarBox{...Source{Other: 7}}
 `, "Rejected", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract

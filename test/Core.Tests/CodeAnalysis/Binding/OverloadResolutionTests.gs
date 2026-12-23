@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.Tests
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Linq
 import System.Reflection
 import System.Threading
@@ -21,6 +22,46 @@ import Xunit
 /// fixture method sets via reflection so we can drive the resolver directly
 /// without going through the binder.
 open class OverloadResolutionTests {
+    @Fact
+    func Constraints_UseClosedDeclaringTypeArguments() {
+        let owner = typeof(ImmutableArray[uint8]).GetNestedType("Builder")!!.MakeGenericType(typeof(uint8))
+        let method = owner
+            .GetMethods()
+            .First(
+                (candidate MethodInfo) -> candidate.Name == "AddRange" &&
+                    candidate.IsGenericMethodDefinition &&
+                    candidate.GetParameters()[0].ParameterType.IsArray
+            )
+        Assert.True(ClrOverloadResolution.SatisfiesGenericConstraints(method, []Type{typeof(uint8)}))
+        Assert.False(ClrOverloadResolution.SatisfiesGenericConstraints(method, []Type{typeof(ImmutableArray[uint8])}))
+    }
+
+    @Fact
+    func Resolve_DiagnosticCandidateRetainsSupplementaryConversionRank() {
+        let sequenceType = typeof(IEnumerable[string])
+        let normal = typeof(string).GetMethod("Join", []Type{typeof(string), sequenceType})!!
+        let expanded = typeof(string).GetMethod("Join", []Type{typeof(string), typeof([]object)})!!
+        let result = ClrOverloadResolution.Resolve(
+            []MethodInfo{normal, expanded},
+            []Type{typeof(string), typeof(object)},
+            supplementaryInterfaceCheck: (source Type, target Type) -> target == sequenceType,
+            symbolicArgumentConversionClassifier: (
+                index int32,
+                target Type,
+                parameter ParameterInfo,
+                typeArgs ImmutableArray[TypeSymbol?]
+            ) -> if index == 1 &&
+                target == sequenceType {
+                ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+            } else {
+                nil
+            }
+        )
+        Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
+        Assert.Equal(expanded, result.Best)
+        Assert.True(result.IsExpanded)
+    }
+
     @Fact
     func Resolve_PrefersIdentityOverWidening() {
         let resolved MethodInfo? = Resolve("F_Int_Long", "F_Long_Long", []Type{typeof(int32), typeof(int64)})

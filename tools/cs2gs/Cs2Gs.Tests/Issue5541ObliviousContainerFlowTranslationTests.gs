@@ -64,9 +64,9 @@ public static class Use
     public static int Where(string p) { string[] lines; lines = Node.Holes(p); return lines.Where(l => l != null).Count(); }
     public static int SelectThrows(string p) { string[] lines; lines = Node.Holes(p); try { return lines.Select(l => l.Length).Sum(); } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "return lines.First()!!.Length + lines.Select((l string?) -> l!!.Length).Sum()",
-                "return lines.Where((l string?) -> l != nil).Count()"
-            }, []string{"First", "6", "Where", "1", "SelectThrows", "-1"})
+            "return lines.First()!!.Length + lines.Select((l string?) -> l!!.Length).Sum()",
+            "return lines.Where((l string?) -> l != nil).Count()"
+        }, []string{"First", "6", "Where", "1", "SelectThrows", "-1"})
     }
 
     /// Item 2: a construction that converts the storage to another container type
@@ -112,14 +112,14 @@ public static class Use
     static async Task<string[]> LoadAsync(string p) { await Task.Yield(); return Node.Holes(p); }
     public static int Async(string p) { return LoadAsync(p).Result[1] == null ? 1 : 0; }
 }`, []string{
-                "func Get(p string) []string?;",
-                "func Get(p string) []string? {",
-                "open func Make(p string) []string?;",
-                "open override func Make(p string) []string? {",
-                "prop this[p string] []string? {",
-                "private async func LoadAsync(p string) []string? {",
-                "return g.Get(p)[0]!!.Length"
-            }, []string{"Interface", "12", "InterfaceThrows", "-1", "Override", "2", "Indexer", "1", "Async", "1"})
+            "func Get(p string) []string?;",
+            "func Get(p string) []string? {",
+            "open func Make(p string) []string?;",
+            "open override func Make(p string) []string? {",
+            "prop this[p string] []string? {",
+            "private async func LoadAsync(p string) []string? {",
+            "return g.Get(p)[0]!!.Length"
+        }, []string{"Interface", "12", "InterfaceThrows", "-1", "Override", "2", "Indexer", "1", "Async", "1"})
     }
 
     /// Item 4: enabled storage that is stored as a whole into oblivious container
@@ -156,11 +156,11 @@ public static class Use
     public static int Jagged(string p) { string[][] j; j = Node.Jagged(p); return j[0][0].Length + (j[0][1] == null ? 10 : 0); }
     public static int JaggedThrows(string p) { string[][] j; j = Node.Jagged(p); try { return j[0][1].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "var nested List[List[string?]?]",
-                "return nested[0]!![0]!!.Length + (if nested[0]!![1] == nil { 10 } else { 0 })",
-                "var j [][]?string?",
-                "return j[0]!![1]!!.Length"
-            }, []string{"Chained", "12", "Jagged", "12", "JaggedThrows", "-1"})
+            "var nested List[List[string?]?]",
+            "return nested[0]!![0]!!.Length + (if nested[0]!![1] == nil { 10 } else { 0 })",
+            "var j [][]?string?",
+            "return j[0]!![1]!!.Length"
+        }, []string{"Chained", "12", "Jagged", "12", "JaggedThrows", "-1"})
     }
 
     /// Item 6: a local that infers the platform container from its initializer is a
@@ -189,10 +189,10 @@ public static class Use
     public static int Switch(string p) { string[] lines; lines = p.Length switch { 1 => Node.Lines(p), _ => Node.Holes(p) }; return lines[0].Length; }
     public static int MixedArms(string p) { string[] other = new string[] { "x" }; string[] lines = other ?? Node.Lines(p); return lines[0].Length; }
 }`, []string{
-                "lines = if p.Length > 1 { Node.Lines(p)!! } else { Node.Holes(p)!! }",
-                "lines = (Node.Holes(p) ?? Node.Lines(p))!!\n",
-                "let lines []string? = (other ?? Node.Lines(p))!!"
-            }, []string{"Conditional", "2", "Coalesce", "1", "Switch", "2", "MixedArms", "1"})
+            "lines = if p.Length > 1 { Node.Lines(p)!! } else { Node.Holes(p)!! }",
+            "lines = (Node.Holes(p) ?? Node.Lines(p))!!\n",
+            "let lines []string? = (other ?? Node.Lines(p))!!"
+        }, []string{"Conditional", "2", "Coalesce", "1", "Switch", "2", "MixedArms", "1"})
     }
 
     /// Item 8: a `Dictionary` entry, key collection and value collection read the
@@ -215,10 +215,10 @@ public static class Use
         return n;
     }
 }`, []string{
-                "n += kv.Value!!.Length + kv.Key!!.Length",
-                "n += k!!.Length",
-                "n += v!!.Length"
-            }, []string{"Entries", "6"})
+            "n += kv.Value!!.Length + kv.Key!!.Length",
+            "n += k!!.Length",
+            "n += v!!.Length"
+        }, []string{"Entries", "6"})
     }
 
     /// Item 9: a `foreach` variable that a nil test narrows needs no `!!`, so the
@@ -248,10 +248,10 @@ public static class Use
     public static int Stored(string p) { string[] lines; lines = Node.Holes(p); var copy = Id(lines); return copy[0].Length; }
     public static int Throws(string p) { string[] lines; lines = Node.Holes(p); try { return Id(lines)[1].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "return Id(lines)[0]!!.Length + (if Id(lines)[1] == nil { 10 } else { 0 })",
-                "return Node.OId(lines)[0]!!.Length",
-                "return copy[0]!!.Length"
-            }, []string{"Source", "12", "Imported", "2", "Stored", "2", "Throws", "-1"})
+            "return Id(lines)[0]!!.Length + (if Id(lines)[1] == nil { 10 } else { 0 })",
+            "return Node.OId(lines)[0]!!.Length",
+            "return copy[0]!!.Length"
+        }, []string{"Source", "12", "Imported", "2", "Stored", "2", "Throws", "-1"})
     }
 
     /// Item 11: an explicit type argument and a declared return of a generic call
@@ -267,9 +267,9 @@ public static class Use
     static string[] Pass(string p) { string[] lines; lines = Node.Holes(p); return Id(lines); }
     public static int Returned(string p) { return Pass(p)[1] == null ? 1 : 0; }
 }`, []string{
-                "return Id[[]string?](lines)[0]!!.Length",
-                "private func Pass(p string) []string? {"
-            }, []string{"Explicit", "2", "Returned", "1"})
+            "return Id[[]string?](lines)[0]!!.Length",
+            "private func Pass(p string) []string? {"
+        }, []string{"Explicit", "2", "Returned", "1"})
     }
 
     /// PR #6265 (PRRT_kwDOCzQNb86-Md0X, PRRT_kwDOCzQNb86-Md1B): every spelling of
@@ -296,29 +296,29 @@ public static class Use
     public static int Collision(string p) { Item?[] xs = Collide(new[] { new Item() }); xs[0] = null; return xs.Length + (xs[0] == null ? 40 : 0); }
     public static int CollisionNonNull(string p) { Item[] xs = Collide(new[] { new Item() }); return xs.Length; }
 }`, []string{
-                "let xs = p.Trim().Pack[string?]()",
-                "let xs = p.ToUpperInvariant().Pack[string?]()",
-                "let xs = p.Pack[string?]()",
-                "let xs = p.Pack[string]()",
-                "let xs = p.Pack()",
-                "let xs = Collide[Item?]([]Item?{Item()})",
-                "let xs = Collide[Item]([]Item{Item()})"
-            }, []string{
-                "StaticForm",
-                "11",
-                "BareForm",
-                "21",
-                "InstanceForm",
-                "31",
-                "Authored",
-                "2",
-                "NonNullSink",
-                "2",
-                "Collision",
-                "41",
-                "CollisionNonNull",
-                "1"
-            })
+            "let xs = p.Trim().Pack[string?]()",
+            "let xs = p.ToUpperInvariant().Pack[string?]()",
+            "let xs = p.Pack[string?]()",
+            "let xs = p.Pack[string]()",
+            "let xs = p.Pack()",
+            "let xs = Collide[Item?]([]Item?{Item()})",
+            "let xs = Collide[Item]([]Item{Item()})"
+        }, []string{
+            "StaticForm",
+            "11",
+            "BareForm",
+            "21",
+            "InstanceForm",
+            "31",
+            "Authored",
+            "2",
+            "NonNullSink",
+            "2",
+            "Collision",
+            "41",
+            "CollisionNonNull",
+            "1"
+        })
     }
 
     /// PR #6265 (b353 review): generic local functions take the same type-argument
@@ -401,32 +401,32 @@ public static class Use
         return xs[0].Length;
     }
 }`, []string{
-                "let xs = Pack[string?](p)",
-                "let xs = Repeat[string?](p, 3)",
-                "let xs = Walk[string?](p, 4)",
-                "Even[string?](p, 3)",
-                "let xs = Climb[string?](p, 3, step)",
-                "let xs = Drop[string?](p, 3)",
-                "let xs = Pack(p)",
-                "let xs = Pack[string](p)"
-            }, []string{
-                "LocalStatic",
-                "11",
-                "LocalStaticRecursive",
-                "21",
-                "LocalCapturingRecursive",
-                "31",
-                "LocalMutualRecursive",
-                "41",
-                "LocalLiftedCapturingRecursive",
-                "51",
-                "LocalLiftedStaticRecursive",
-                "61",
-                "LocalNonNullSink",
-                "2",
-                "LocalAuthored",
-                "2"
-            })
+            "let xs = Pack[string?](p)",
+            "let xs = Repeat[string?](p, 3)",
+            "let xs = Walk[string?](p, 4)",
+            "Even[string?](p, 3)",
+            "let xs = Climb[string?](p, 3, step)",
+            "let xs = Drop[string?](p, 3)",
+            "let xs = Pack(p)",
+            "let xs = Pack[string](p)"
+        }, []string{
+            "LocalStatic",
+            "11",
+            "LocalStaticRecursive",
+            "21",
+            "LocalCapturingRecursive",
+            "31",
+            "LocalMutualRecursive",
+            "41",
+            "LocalLiftedCapturingRecursive",
+            "51",
+            "LocalLiftedStaticRecursive",
+            "61",
+            "LocalNonNullSink",
+            "2",
+            "LocalAuthored",
+            "2"
+        })
     }
 
     /// PR #6265 (PRRT_kwDOCzQNb86-Ubbd): every arm of a conditional and each concrete
@@ -452,21 +452,21 @@ public static class Use
     public static int DirectConstruction(string p) { IEnumerable<string?[]> xs = new List<string[]> { new[] { p } }; return Count(xs); }
     public static int DirectEmpty(string p) { IEnumerable<string?[]> xs = Enumerable.Empty<string[]>(); return Count(xs); }
 }`, []string{
-                "let xs = if p.Length > 0 { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) } else { Enumerable.Empty[[]string?]() }",
-                "let xs = if p.Length == 0 { Enumerable.Empty[[]string?]() } else { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) }",
-                "let xs IEnumerable[[]string?] = List[[]string?]{ []string?{p} }"
-            }, []string{
-                "ConstructionFirst",
-                "11",
-                "ConstructionFirstEmpty",
-                "100",
-                "InterfaceFirst",
-                "11",
-                "DirectConstruction",
-                "11",
-                "DirectEmpty",
-                "0"
-            })
+            "let xs = if p.Length > 0 { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) } else { Enumerable.Empty[[]string?]() }",
+            "let xs = if p.Length == 0 { Enumerable.Empty[[]string?]() } else { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) }",
+            "let xs IEnumerable[[]string?] = List[[]string?]{ []string?{p} }"
+        }, []string{
+            "ConstructionFirst",
+            "11",
+            "ConstructionFirstEmpty",
+            "100",
+            "InterfaceFirst",
+            "11",
+            "DirectConstruction",
+            "11",
+            "DirectEmpty",
+            "0"
+        })
     }
 
     /// PR #6265 (b353 review): the arms of a switch expression share the same
@@ -494,24 +494,24 @@ public static class Use
     public static int NullArmSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 0 => new List<string[]>(), 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
     public static int NullArmListSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
 }`, []string{
-                "case 0: Enumerable.Empty[[]string?]()",
-                "default: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
-                "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
-                "default: default(IEnumerable[[]string?]?)"
-            }, []string{
-                "EmptyFirstPicksList",
-                "11",
-                "EmptyFirstPicksEmpty",
-                "100",
-                "ListFirstPicksList",
-                "11",
-                "ListFirstPicksEmpty",
-                "100",
-                "NullArmSelected",
-                "-1",
-                "NullArmListSelected",
-                "11"
-            })
+            "case 0: Enumerable.Empty[[]string?]()",
+            "default: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+            "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+            "default: default(IEnumerable[[]string?]?)"
+        }, []string{
+            "EmptyFirstPicksList",
+            "11",
+            "EmptyFirstPicksEmpty",
+            "100",
+            "ListFirstPicksList",
+            "11",
+            "ListFirstPicksEmpty",
+            "100",
+            "NullArmSelected",
+            "-1",
+            "NullArmListSelected",
+            "11"
+        })
     }
 
     /// PR #6265 (b353 review): a stored `List<string[]>` arm keeps its authored element
@@ -685,9 +685,9 @@ public static class Use
     public static int Interface(string p) { IGet g = new Derived(); return g.Get(p)[1] == null ? 1 : 0; }
     public static int Direct(string p) { Base b = new Base(); return b.Get(p)[0].Length; }
 }`, []string{
-                "func Get(p string) []string?;",
-                "func Get(p string) []string? {"
-            }, []string{"Interface", "1", "Direct", "2"})
+            "func Get(p string) []string?;",
+            "func Get(p string) []string? {"
+        }, []string{"Interface", "1", "Direct", "2"})
     }
 
     /// Review of #5571: a target-typed construction states the same nullable type
@@ -728,9 +728,9 @@ public static class Use
     public static int Constructed(string p) { string[] lines; lines = Node.Lines(p); return new Box<string>(lines[0]).Value.Length; }
     public static int Throws(string p) { string[] lines; lines = Node.Holes(p); try { return Keep<string>(lines[1]).Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "Keep[string](lines[0]!!)",
-                "Box[string](lines[0]!!)"
-            }, []string{"Explicit", "2", "Constructed", "2", "Throws", "-1"})
+            "Keep[string](lines[0]!!)",
+            "Box[string](lines[0]!!)"
+        }, []string{"Explicit", "2", "Constructed", "2", "Throws", "-1"})
     }
 
     /// Review of #5571: an expanded `params` argument passes a nil element through, so
@@ -769,22 +769,11 @@ public static class Use
     public static int InferredNil(string p) { string[] lines; lines = Node.Holes(p); return Id(lines[1]) == null ? 1 : 0; }
     public static int InferredThrows(string p) { string[] lines; lines = Node.Holes(p); try { return Id(lines[1]).Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "return if Id[string?](lines[1]) == nil { 1 } else { 0 }",
-                "return if Box[string?](lines[1]).Value == nil { 1 } else { 0 }",
-                "return Id(lines[0])!!.Length",
-                "return if Id(lines[1]) == nil { 1 } else { 0 }"
-            }, []string{
-                "Explicit",
-                "1",
-                "Constructed",
-                "1",
-                "Inferred",
-                "2",
-                "InferredNil",
-                "1",
-                "InferredThrows",
-                "-1"
-            })
+            "return if Id[string?](lines[1]) == nil { 1 } else { 0 }",
+            "return if Box[string?](lines[1]).Value == nil { 1 } else { 0 }",
+            "return Id(lines[0])!!.Length",
+            "return if Id(lines[1]) == nil { 1 } else { 0 }"
+        }, []string{"Explicit", "1", "Constructed", "1", "Inferred", "2", "InferredNil", "1", "InferredThrows", "-1"})
     }
 
     /// Review of #5571: a block-bodied lambda returns a nullable element as it is when
@@ -850,9 +839,9 @@ public static class Use
 
     public static int Async(string p) { return Load(p, false).Result[0].Length + (Load(p, true).Result[1] == null ? 10 : 0); }
 }`, []string{
-                "private async func Load(p string, flag bool) []string? {",
-                "let other []string? = [1]string?"
-            }, []string{"Async", "11"})
+            "private async func Load(p string, flag bool) []string? {",
+            "let other []string? = [1]string?"
+        }, []string{"Async", "11"})
     }
 
     /// Review of #5571: an awaited generic result reads the nullable position that the
@@ -872,9 +861,9 @@ public static class Use
     public static int AwaitNil(string p) { return NilAsync(p).Result; }
     public static int AwaitThrows(string p) { return ThrowsAsync(p).Result; }
 }`, []string{
-                "return (await AsTask(lines[0]))!!.Length",
-                "return if (await AsTask(lines[1])) == nil { 1 } else { 0 }"
-            }, []string{"Await", "2", "AwaitNil", "1", "AwaitThrows", "-1"})
+            "return (await AsTask(lines[0]))!!.Length",
+            "return if (await AsTask(lines[1])) == nil { 1 } else { 0 }"
+        }, []string{"Await", "2", "AwaitNil", "1", "AwaitThrows", "-1"})
     }
 
     /// Review of #5571: a configured awaitable (`ConfigureAwait(false)`) and a value task
@@ -893,8 +882,8 @@ public static class Use
     public static int Configured(string p) { return CopyAsync(p).Result; }
     public static int Value(string p) { return ValueAsync(p).Result; }
 }`, []string{
-                "return copy[0]!!.Length + (if copy[1] == nil { 10 } else { 0 })"
-            }, []string{"Configured", "12", "Value", "2"})
+            "return copy[0]!!.Length + (if copy[1] == nil { 10 } else { 0 })"
+        }, []string{"Configured", "12", "Value", "2"})
     }
 
     /// Review of #5571: an expanded `params T[]` argument for a type argument that the
@@ -909,9 +898,9 @@ public static class Use
     public static int Stated(string p) { string[] lines; lines = Node.Holes(p); return Pack<string>(lines[1])[0] == null ? 1 : 0; }
     public static int Inferred(string p) { string[] lines; lines = Node.Holes(p); return Pack(lines[1])[0] == null ? 1 : 0; }
 }`, []string{
-                "return if Pack[string?](lines[1])[0] == nil { 1 } else { 0 }",
-                "return if Pack(lines[1])[0] == nil { 1 } else { 0 }"
-            }, []string{"Stated", "1", "Inferred", "1"})
+            "return if Pack[string?](lines[1])[0] == nil { 1 } else { 0 }",
+            "return if Pack(lines[1])[0] == nil { 1 } else { 0 }"
+        }, []string{"Stated", "1", "Inferred", "1"})
     }
 
     /// Review of #5571: a construction that an `async` method returns states the task
@@ -944,11 +933,11 @@ public static class Use
     public static int AsyncArray(string p) { return LoadArrayAsync(p, 1).Result[0] == null ? 1 : 0; }
     public static int AsyncThrows(string p) { try { return LoadAsync(p, 2).Result[0].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "return List[string?](Node.Holes(p)!!)",
-                "return List[string?]()",
-                "return List[string?]{ lines[1] }",
-                "return []string?{lines[1]}"
-            }, []string{"AsyncList", "1", "AsyncEmpty", "0", "AsyncArray", "1", "AsyncThrows", "-1"})
+            "return List[string?](Node.Holes(p)!!)",
+            "return List[string?]()",
+            "return List[string?]{ lines[1] }",
+            "return []string?{lines[1]}"
+        }, []string{"AsyncList", "1", "AsyncEmpty", "0", "AsyncArray", "1", "AsyncThrows", "-1"})
     }
 
     /// Review of #5571: a construction assigned to a local that an earlier construction
@@ -1017,9 +1006,9 @@ public static class Use
     public static int Iterator(string p) { return Iterate(p).First().Length; }
     public static int Bound(string p) { string[] lines; lines = Node.Holes(p); return lines.Select(l => new List<string> { l }).ToList()[1][0] == null ? 1 : 0; }
 }`, []string{
-                "yield lines[0]!!",
-                "lines.Select((l string?) -> List[string?]{ l })"
-            }, []string{"Iterator", "2", "Bound", "1"})
+            "yield lines[0]!!",
+            "lines.Select((l string?) -> List[string?]{ l })"
+        }, []string{"Iterator", "2", "Bound", "1"})
     }
 
     /// Review of #5571: an indexer's key and value slots are bound by the receiver's
@@ -1036,10 +1025,10 @@ public static class Use
     public static int Set(string p) { string[] lines; lines = Node.Lines(p); Dictionary<string, int> table = new Dictionary<string, int>(); table[lines[0]] = 4; return table["ab"]; }
     public static int Promoted(string p) { string[] lines; lines = Node.Holes(p); List<string> list = new List<string>(lines); list[0] = lines[1]; return list[0] == null ? 1 : 0; }
 }`, []string{
-                "return table[lines[0]!!]",
-                "table[lines[0]!!] = 4",
-                "list[0] = lines[1]\n"
-            }, []string{"Get", "3", "Set", "4", "Promoted", "1"})
+            "return table[lines[0]!!]",
+            "table[lines[0]!!] = 4",
+            "list[0] = lines[1]\n"
+        }, []string{"Get", "3", "Set", "4", "Promoted", "1"})
     }
 
     /// Review of #5571: a value returned from a property or indexer getter is stored
@@ -1064,9 +1053,9 @@ public static class Use
     public static int Indexer(string p) { var h = new Holder { P = p }; return (h[1].Value == null ? 1 : 0) + (h[0].Value == null ? 10 : 0); }
     public static int Throws(string p) { var h = new Holder { P = p }; try { return h[0].Value.Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "prop Prop Box[string?] {",
-                "return Box[string?](s)\n"
-            }, []string{"Getter", "1", "GetterFlag", "2", "Indexer", "11", "Throws", "-1"})
+            "prop Prop Box[string?] {",
+            "return Box[string?](s)\n"
+        }, []string{"Getter", "1", "GetterFlag", "2", "Indexer", "11", "Throws", "-1"})
     }
 
     /// Review of #5571: an array literal or collection expression states the whole
@@ -1084,11 +1073,11 @@ public static class Use
     public static int Listed(string p) { string[] lines; lines = Node.Holes(p); List<string[]> wrapped = [lines]; return wrapped[0][0].Length + (wrapped[0][1] == null ? 10 : 0); }
     public static int Throws(string p) { string[] lines; lines = Node.Holes(p); var wrapped = new[] { lines }; try { return wrapped[0][1].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "let wrapped = [][]string?{lines}",
-                "let wrapped [][]string? = [][]string?{lines}",
-                "let wrapped List[[]string?] = List[[]string?]{ lines }",
-                "return wrapped[0][0]!!.Length"
-            }, []string{"Implicit", "12", "Explicit", "12", "Collection", "12", "Listed", "12", "Throws", "-1"})
+            "let wrapped = [][]string?{lines}",
+            "let wrapped [][]string? = [][]string?{lines}",
+            "let wrapped List[[]string?] = List[[]string?]{ lines }",
+            "return wrapped[0][0]!!.Length"
+        }, []string{"Implicit", "12", "Explicit", "12", "Collection", "12", "Listed", "12", "Throws", "-1"})
     }
 
     /// Review of #5571: an object initializer's `[key] = value` and a conditional
@@ -1107,10 +1096,10 @@ public static class Use
     public static int Cond(string p) { string[] lines; lines = Node.Lines(p); Dictionary<string, int>? table = new Dictionary<string, int> { ["ab"] = 5 }; return table?[lines[0]] ?? -1; }
     public static int PromotedInit(string p) { string[] lines; lines = Node.Holes(p); var bag = new Bag<string> { [0] = lines[1] }; return bag[0] == null ? 1 : 0; }
 }`, []string{
-                "Dictionary[string, int32]{ [lines[0]!!] = 1 }",
-                "return table?[lines[0]!!] ?? -1",
-                "Bag[string?]{ [0] = lines[1] }"
-            }, []string{"Init", "1", "Cond", "5", "PromotedInit", "1"})
+            "Dictionary[string, int32]{ [lines[0]!!] = 1 }",
+            "return table?[lines[0]!!] ?? -1",
+            "Bag[string?]{ [0] = lines[1] }"
+        }, []string{"Init", "1", "Cond", "5", "PromotedInit", "1"})
     }
 
     /// Final review of #5571: a tuple element goes into the slot of its target. A
@@ -1141,29 +1130,29 @@ public static class Use
 #nullable restore
     }
 }`, []string{
-                "let (a, b) = (lines[0]!!, lines[1]!!)",
-                "let t (a string?, b string?) = (lines[0], lines[1])",
-                "return t.b!!.Length",
-                "let (a, b) = (lines[0], lines[1])",
-                "return a!!.Length + Id(a)!!.Length + (if Id(b) == nil { 10 } else { 0 })",
-                "return b!!.Length",
-                "let t = (lines[0], lines[1])",
-                "return t.Item1!!.Length + (if t.Item2 == nil { 10 } else { 0 })",
-                "return a!!.Length + (if b == nil { 10 } else { 0 })"
-            }, []string{
-                "Declared",
-                "4",
-                "Local",
-                "2",
-                "Inferred",
-                "14",
-                "InferredThrows",
-                "-1",
-                "Natural",
-                "12",
-                "Disabled",
-                "12"
-            })
+            "let (a, b) = (lines[0]!!, lines[1]!!)",
+            "let t (a string?, b string?) = (lines[0], lines[1])",
+            "return t.b!!.Length",
+            "let (a, b) = (lines[0], lines[1])",
+            "return a!!.Length + Id(a)!!.Length + (if Id(b) == nil { 10 } else { 0 })",
+            "return b!!.Length",
+            "let t = (lines[0], lines[1])",
+            "return t.Item1!!.Length + (if t.Item2 == nil { 10 } else { 0 })",
+            "return a!!.Length + (if b == nil { 10 } else { 0 })"
+        }, []string{
+            "Declared",
+            "4",
+            "Local",
+            "2",
+            "Inferred",
+            "14",
+            "InferredThrows",
+            "-1",
+            "Natural",
+            "12",
+            "Disabled",
+            "12"
+        })
     }
 
     /// Final review of #5571: a conditional access, a slice and a tuple literal carry
@@ -1185,11 +1174,11 @@ public static class Use
     public static int Tuple(string p) { string[] lines; lines = Node.Lines(p); var t = (lines[0], lines[1]); var n = (a: lines[0], b: lines[1]); return t.Item1.Length + n.b.Length; }
     public static int TupleThrows(string p) { string[] lines; lines = Node.Holes(p); var t = (lines[0], lines[1]); try { return t.Item2.Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "?.GetRange(0, 1))!![0]!!.Length",
-                "return Id(lines)[..].Length + s[0]!!.Length",
-                "return t.Item1!!.Length + n.Item2!!.Length",
-                "return t.Item2!!.Length"
-            }, []string{"Conditional", "2", "ConditionalNil", "1", "Slice", "14", "Tuple", "4", "TupleThrows", "-1"})
+            "?.GetRange(0, 1))!![0]!!.Length",
+            "return Id(lines)[..].Length + s[0]!!.Length",
+            "return t.Item1!!.Length + n.Item2!!.Length",
+            "return t.Item2!!.Length"
+        }, []string{"Conditional", "2", "ConditionalNil", "1", "Slice", "14", "Tuple", "4", "TupleThrows", "-1"})
     }
 
     /// Final review of #5571: a `foreach` variable stored as a whole in promoted
@@ -1208,11 +1197,11 @@ public static class Use
     public static int Inline(string p) { string[] lines; lines = Node.Holes(p); int n = 0; foreach (var row in new[] { new[] { "x" } }) { lines = row; n += row[0].Length; } return n + lines[0].Length; }
     public static int Throws(string p) { string[] lines; lines = Node.Holes(p); var rows = new[] { new[] { "x" } }; foreach (var row in rows) { if (p.Length == 0) { lines = row; } } try { return lines[1].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "let rows [][]string? = [][]string?{[]string?{\"x\"}}",
-                "let rows List[[]string?] = List[[]string?]{ []string?{\"x\"} }",
-                "for row in [][]string?{[]string?{\"x\"}}",
-                "n += row[0]!!.Length"
-            }, []string{"Array", "2", "Listed", "2", "Inline", "2", "Throws", "-1"})
+            "let rows [][]string? = [][]string?{[]string?{\"x\"}}",
+            "let rows List[[]string?] = List[[]string?]{ []string?{\"x\"} }",
+            "for row in [][]string?{[]string?{\"x\"}}",
+            "n += row[0]!!.Length"
+        }, []string{"Array", "2", "Listed", "2", "Inline", "2", "Throws", "-1"})
     }
 
     /// Review of 286a895b5 (#5571): a lambda parameter of a constructor call takes
@@ -1259,11 +1248,11 @@ public static class Use
         return n + b.Eval(sample);
     }
 }`, []string{
-                "b = Box[[]?string?]((a []?string?) -> if a == nil { 0 } else { 10 })",
-                "b = Box[[]?string?]((a []?string?) -> a!![0]!!.Length)",
-                "b = Box[string?]((s string?) -> if s == nil { 10 } else { 0 })",
-                "b = Box[string?]((s string?) -> s!!.Length)"
-            }, []string{"Jagged", "12", "Scalar", "12"})
+            "b = Box[[]?string?]((a []?string?) -> if a == nil { 0 } else { 10 })",
+            "b = Box[[]?string?]((a []?string?) -> a!![0]!!.Length)",
+            "b = Box[string?]((s string?) -> if s == nil { 10 } else { 0 })",
+            "b = Box[string?]((s string?) -> s!!.Length)"
+        }, []string{"Jagged", "12", "Scalar", "12"})
     }
 
     /// Review of 286a895b5 and e2069117b (#5571): the implicit `value` parameter of a
@@ -1294,13 +1283,13 @@ public static class Use
     public static int PromotedKey(string p) { var h = new Holder(); h[Node.Holes(p), 5] = Node.Lines(p); return h.N; }
     public static int Throws(string p) { var h = new Holder(); try { h.Check = Node.Holes(p); return h.N; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "N = value[0]!!.Length",
-                "N += value[0]!!.Length",
-                "N = value[0]!!.Length + (if value[1] == nil { 10 } else { 0 })",
-                "N = key[0].Length + value[0]!!.Length",
-                "N = key[0]!!.Length + value[0]!!.Length + tag",
-                "N = value[1]!!.Length"
-            }, []string{"Prop", "6", "Indexer", "12", "Keyed", "8", "PromotedKey", "9", "Throws", "-1"})
+            "N = value[0]!!.Length",
+            "N += value[0]!!.Length",
+            "N = value[0]!!.Length + (if value[1] == nil { 10 } else { 0 })",
+            "N = key[0].Length + value[0]!!.Length",
+            "N = key[0]!!.Length + value[0]!!.Length + tag",
+            "N = value[1]!!.Length"
+        }, []string{"Prop", "6", "Indexer", "12", "Keyed", "8", "PromotedKey", "9", "Throws", "-1"})
     }
 
     /// Review of 286a895b5 and e2069117b (#5571): nested deconstruction designations
@@ -1330,33 +1319,33 @@ public static class Use
     public static int LongDeconstructed(string p) { string[] lines; lines = Node.Holes(p); var (x1, x2, x3, x4, x5, x6, x7, x8) = (1, 2, 3, 4, 5, 6, lines[1], lines[0]); return x8.Length + (x7 == null ? 10 : 0) + x1; }
     public static int LongThrows(string p) { string[] lines; lines = Node.Holes(p); var t = (1, 2, 3, 4, 5, 6, 7, lines[1]); try { return t.Item8.Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "return a!!.Length + c!!.Length",
-                "((lines[0]!!, lines[1]!!), 3)",
-                "return a.Length + b.Length + c.Length + d.Length + n + m",
-                "return a!!.Length + (if b == nil { 10 } else { 0 }) + n",
-                "let t (a string?, b int32, c int32, d int32, e int32, f int32, g int32, h string?) = (lines[0], 1, 2, 3, 4, 5, 6, lines[1])",
-                "return t.a!!.Length + (if t.h == nil { 10 } else { 0 }) + t.g",
-                "return t.Item8!!.Length + n.Item8!!.Length + (if t.Item7 == nil { 10 } else { 0 })",
-                "return x8!!.Length + (if x7 == nil { 10 } else { 0 }) + x1",
-                "return t.Item8!!.Length"
-            }, []string{
-                "Nested",
-                "121",
-                "NestedTyped",
-                "15",
-                "NestedTypedThrows",
-                "-1",
-                "NestedDisabled",
-                "17",
-                "LongDeclared",
-                "18",
-                "LongInferred",
-                "14",
-                "LongDeconstructed",
-                "13",
-                "LongThrows",
-                "-1"
-            })
+            "return a!!.Length + c!!.Length",
+            "((lines[0]!!, lines[1]!!), 3)",
+            "return a.Length + b.Length + c.Length + d.Length + n + m",
+            "return a!!.Length + (if b == nil { 10 } else { 0 }) + n",
+            "let t (a string?, b int32, c int32, d int32, e int32, f int32, g int32, h string?) = (lines[0], 1, 2, 3, 4, 5, 6, lines[1])",
+            "return t.a!!.Length + (if t.h == nil { 10 } else { 0 }) + t.g",
+            "return t.Item8!!.Length + n.Item8!!.Length + (if t.Item7 == nil { 10 } else { 0 })",
+            "return x8!!.Length + (if x7 == nil { 10 } else { 0 }) + x1",
+            "return t.Item8!!.Length"
+        }, []string{
+            "Nested",
+            "121",
+            "NestedTyped",
+            "15",
+            "NestedTypedThrows",
+            "-1",
+            "NestedDisabled",
+            "17",
+            "LongDeclared",
+            "18",
+            "LongInferred",
+            "14",
+            "LongDeconstructed",
+            "13",
+            "LongThrows",
+            "-1"
+        })
     }
 
     /// Review of e2069117b (#5571): a `foreach` binding with a non-identity conversion
@@ -1377,25 +1366,25 @@ public static class Use
     public static int GridThrows(string p) { string[] lines; lines = Node.Holes(p); var grid = new string[,] { { lines[0], lines[1] } }; try { return grid[0, 1].Length; } catch (System.NullReferenceException) { return -1; } }
     public static int CollectionCoercion(string p) { string[] lines; lines = Node.Holes(p); string? s = null; List<string> copy = [lines[0], s]; return copy[0].Length + (copy[1] == null ? 10 : 0); }
 }`, []string{
-                "for row IEnumerable[string?] in [][]string?{lines}",
-                "row.First()!!.Length",
-                "let grid = [1, 2]string?{lines[0], lines[1]}",
-                "return grid[0, 0]!!.Length + imp[0, 0]!!.Length + (if grid[0, 1] == nil { 10 } else { 0 })",
-                "var grid [,]string?",
-                "grid = [1, 2]string?{lines[0], lines[1]}",
-                "let copy List[string?] = List[string?]{ lines[0], s }"
-            }, []string{
-                "ForEachRange",
-                "12",
-                "GridInferred",
-                "14",
-                "GridDeclared",
-                "12",
-                "GridThrows",
-                "-1",
-                "CollectionCoercion",
-                "12"
-            })
+            "for row IEnumerable[string?] in [][]string?{lines}",
+            "row.First()!!.Length",
+            "let grid = [1, 2]string?{lines[0], lines[1]}",
+            "return grid[0, 0]!!.Length + imp[0, 0]!!.Length + (if grid[0, 1] == nil { 10 } else { 0 })",
+            "var grid [,]string?",
+            "grid = [1, 2]string?{lines[0], lines[1]}",
+            "let copy List[string?] = List[string?]{ lines[0], s }"
+        }, []string{
+            "ForEachRange",
+            "12",
+            "GridInferred",
+            "14",
+            "GridDeclared",
+            "12",
+            "GridThrows",
+            "-1",
+            "CollectionCoercion",
+            "12"
+        })
     }
 
     /// Review of 98fce67c7 (#5571): nested nullable positions on a local or `foreach`
@@ -1418,28 +1407,28 @@ public static class Use
     public static int ForEachWidenedArray(string p) { string[] lines; lines = Node.Holes(p); var rows = new string[2][]; rows[0] = lines; rows[1] = null!; foreach (var row in rows) { if (p.Length == 0) { lines = row; } return row[0].Length; } return 0; }
     public static int ForEachJagged(string p) { string[][] j; j = Node.Jagged(p); int n = 0; foreach (var row in j) { n += row[0].Length; } return n; }
 }`, []string{
-                "return lines!!.Length",
-                "return lines!![0]!!.Length",
-                "n += row!![0]!!.Length",
-                "n += row!!.Length",
-                "n += seq!!.First()!!.Length",
-                "return row!![0]!!.Length"
-            }, []string{
-                "Local",
-                "2",
-                "LocalElement",
-                "2",
-                "LocalThrows",
-                "-1",
-                "ForEachAnnotated",
-                "6",
-                "ForEachAnnotatedThrows",
-                "-1",
-                "ForEachWidenedArray",
-                "2",
-                "ForEachJagged",
-                "2"
-            })
+            "return lines!!.Length",
+            "return lines!![0]!!.Length",
+            "n += row!![0]!!.Length",
+            "n += row!!.Length",
+            "n += seq!!.First()!!.Length",
+            "return row!![0]!!.Length"
+        }, []string{
+            "Local",
+            "2",
+            "LocalElement",
+            "2",
+            "LocalThrows",
+            "-1",
+            "ForEachAnnotated",
+            "6",
+            "ForEachAnnotatedThrows",
+            "-1",
+            "ForEachWidenedArray",
+            "2",
+            "ForEachJagged",
+            "2"
+        })
     }
 
     /// Review of 125d853ab (#5571): an element that flows through a user-defined
@@ -1466,24 +1455,24 @@ public static class Use
     public static int ParenthesizedTuple(string p) { string[] lines; lines = Node.Lines(p); (string a, string b) = ((lines[0], lines[1])); ((string c, string d), int n) = (((lines[0], lines[1])), 3); return a.Length + b.Length + c.Length + d.Length + n; }
     public static int ParenthesizedTupleThrows(string p) { string[] lines; lines = Node.Holes(p); try { (string a, string b) = ((lines[0], lines[1])); return a.Length + b.Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "let list = List[Box]{ lines[0]!! }",
-                "let list = List[Box?]{ lines[0]!!, nil }",
-                "list.Add(lines[0]!!)",
-                "let b Box? = lines[0]!!",
-                "let (a, b) = ((lines[0]!!, lines[1]!!))",
-                "return a.Length + b.Length + c.Length + d.Length + n"
-            }, []string{
-                "ConvertedInit",
-                "4",
-                "ConvertedNullableSink",
-                "16",
-                "ConvertedThrows",
-                "-1",
-                "ParenthesizedTuple",
-                "11",
-                "ParenthesizedTupleThrows",
-                "-1"
-            })
+            "let list = List[Box]{ lines[0]!! }",
+            "let list = List[Box?]{ lines[0]!!, nil }",
+            "list.Add(lines[0]!!)",
+            "let b Box? = lines[0]!!",
+            "let (a, b) = ((lines[0]!!, lines[1]!!))",
+            "return a.Length + b.Length + c.Length + d.Length + n"
+        }, []string{
+            "ConvertedInit",
+            "4",
+            "ConvertedNullableSink",
+            "16",
+            "ConvertedThrows",
+            "-1",
+            "ParenthesizedTuple",
+            "11",
+            "ParenthesizedTupleThrows",
+            "-1"
+        })
     }
 
     /// Issue #5566: a source override or interface implementation of a metadata
@@ -1503,10 +1492,10 @@ public static class Use
     public static int ThroughBase(string p) { Source s = new Impl(); ISource f = new Fetcher(); EnabledSource e = new EnabledImpl(); return s.Get(p)[0].Length + f.Fetch(p)[0].Length + e.Get(p)[0].Length + (s.Get(p)[1] == null ? 10 : 0); }
     public static int Throws(string p) { var impl = new Impl(); try { return impl.Get(p)[1].Length; } catch (System.NullReferenceException) { return -1; } }
 }`, []string{
-                "open override func Get(p string) []string? {\n        return Node.Holes(p)!!\n    }",
-                "func Fetch(p string) []string? {\n        return Node.Lines(p)!!\n    }",
-                "open class EnabledImpl : EnabledSource {\n    open override func Get(p string) []string {"
-            }, []string{"Direct", "16", "ThroughBase", "16", "Throws", "-1"})
+            "open override func Get(p string) []string? {\n        return Node.Holes(p)!!\n    }",
+            "func Fetch(p string) []string? {\n        return Node.Lines(p)!!\n    }",
+            "open class EnabledImpl : EnabledSource {\n    open override func Get(p string) []string {"
+        }, []string{"Direct", "16", "ThroughBase", "16", "Throws", "-1"})
         let libraryPath = Path.Combine(this.directory, "Lib5541Issue5566.dll")
         let reference = MetadataReference.CreateFromFile(libraryPath)
         let enabledOverrideTree = CSharpSyntaxTree.ParseText(
@@ -1671,42 +1660,42 @@ public static class Use
         try { l.Add(lines[1]); return l[0].Length; } catch (System.NullReferenceException) { return -1; }
     }
 }`, []string{
-                "Outer[string?].Inner(lines[0]).Value!!.Length",
-                "Outer[string?].Inner(lines[1]).Value == nil",
-                "let other []string? = []string?{\"a\", \"b\"}",
-                "let kept []string? = []string?{\"c\"}",
-                "let fixedElem = []string{\"d\"}",
-                "private func Pair(p string) ([]string?, int32)",
-                "let (x, n) = Pair(p)",
-                "return (if x[1] == nil { n } else { 0 }) + x[0]!!.Length",
-                "arr[0], i = lines[0]!!, 1",
-                "a, i = lines[0]!!, 2",
-                "h.Name, i = lines[0]!!, 3",
-                "list[0], i = lines[0]!!, 4",
-                "promoted[0], i = lines[1], 5",
-                "l.Add(lines[0]!!)",
-                "l[0] = lines[0]!!",
-                "return l[0].Length"
-            }, []string{
-                "Nested",
-                "12",
-                "NestedThrows",
-                "-1",
-                "Indirect",
-                "14",
-                "TupleCall",
-                "4",
-                "TupleCallThrows",
-                "-1",
-                "MultiAssign",
-                "23",
-                "MultiAssignThrows",
-                "-1",
-                "DerivedList",
-                "2",
-                "DerivedListThrows",
-                "-1"
-            })
+            "Outer[string?].Inner(lines[0]).Value!!.Length",
+            "Outer[string?].Inner(lines[1]).Value == nil",
+            "let other []string? = []string?{\"a\", \"b\"}",
+            "let kept []string? = []string?{\"c\"}",
+            "let fixedElem = []string{\"d\"}",
+            "private func Pair(p string) ([]string?, int32)",
+            "let (x, n) = Pair(p)",
+            "return (if x[1] == nil { n } else { 0 }) + x[0]!!.Length",
+            "arr[0], i = lines[0]!!, 1",
+            "a, i = lines[0]!!, 2",
+            "h.Name, i = lines[0]!!, 3",
+            "list[0], i = lines[0]!!, 4",
+            "promoted[0], i = lines[1], 5",
+            "l.Add(lines[0]!!)",
+            "l[0] = lines[0]!!",
+            "return l[0].Length"
+        }, []string{
+            "Nested",
+            "12",
+            "NestedThrows",
+            "-1",
+            "Indirect",
+            "14",
+            "TupleCall",
+            "4",
+            "TupleCallThrows",
+            "-1",
+            "MultiAssign",
+            "23",
+            "MultiAssignThrows",
+            "-1",
+            "DerivedList",
+            "2",
+            "DerivedListThrows",
+            "-1"
+        })
     }
 
     /// Issue #6264: a private compilation-local generic helper (`KeepElement<T> where T : class`)
@@ -1740,12 +1729,12 @@ public static class Use
         return PickConstrained("", false)[0].Length + (PickConstrained(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false)[0].Length + sameAlias;
     }
 }`, []string{
-                "private func Keep[T class](x T) T",
-                "private func KeepElement[T class?](x []T) []T",
-                "let kept []string? = []string?{\"c\"}",
-                "let fixedElem []string? = []string?{\"d\"}",
-                "return KeepElement[string?](fixedElem)"
-            }, []string{"Run", "13"})
+            "private func Keep[T class](x T) T",
+            "private func KeepElement[T class?](x []T) []T",
+            "let kept []string? = []string?{\"c\"}",
+            "let fixedElem []string? = []string?{\"d\"}",
+            "return KeepElement[string?](fixedElem)"
+        }, []string{"Run", "13"})
 
         // Exported `public` generic helper and dereferencing private helper keep `where T : class`
         // and report explicit `GS0155`.
@@ -1956,21 +1945,21 @@ public static class Use
     public static int MethodResultEmpty(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? Rows(p) : Enumerable.Empty<string[]>(); return Count(xs) + 100; }
     public static int SwitchResult(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => Rows(p) }; return Count(xs); }
 }`, []string{
-                "private func Rows(p string) List[[]string?]",
-                "List[[]string?]{ []string?{p} }",
-                "let xs IEnumerable[[]string?] = Rows(p)"
-            }, []string{
-                "DirectMethod",
-                "11",
-                "DirectArg",
-                "11",
-                "MethodResult",
-                "11",
-                "MethodResultEmpty",
-                "100",
-                "SwitchResult",
-                "11"
-            })
+            "private func Rows(p string) List[[]string?]",
+            "List[[]string?]{ []string?{p} }",
+            "let xs IEnumerable[[]string?] = Rows(p)"
+        }, []string{
+            "DirectMethod",
+            "11",
+            "DirectArg",
+            "11",
+            "MethodResult",
+            "11",
+            "MethodResultEmpty",
+            "100",
+            "SwitchResult",
+            "11"
+        })
 
         // Public helper and private helper with a strict exported caller remain unwidened
         // and report explicit `GS0155`.
@@ -2423,10 +2412,10 @@ public static class Use
         return lines[0].Length + same[0].Length + pending.Result;
     }
 }`, []string{
-                "Make[string?, int32](\"a\", &pending)",
-                "MakeRenamed[string?, int32](\"b\", &pending)",
-                "let same = ReadRef(&nonNullSlot)"
-            }, []string{"Run", "3"})
+            "Make[string?, int32](\"a\", &pending)",
+            "MakeRenamed[string?, int32](\"b\", &pending)",
+            "let same = ReadRef(&nonNullSlot)"
+        }, []string{"Run", "3"})
     }
 
     /// PR #6265 round-3 review (Copilot 2 & 3): explicit generic call return-sink
@@ -2462,10 +2451,10 @@ public static class Use
         return maybeLines == null ? 1 : (maybeLines[0] ?? "").Length;
     }
 }`, []string{
-                "Keep[[]string?]([]string?{\"a\"})",
-                "MakeView[string](\"b\")",
-                "let maybeLines []?string? ="
-            }, []string{"Run", "2", "RunNull", "1"})
+            "Keep[[]string?]([]string?{\"a\"})",
+            "MakeView[string](\"b\")",
+            "let maybeLines []?string? ="
+        }, []string{"Run", "2", "RunNull", "1"})
     }
 
     /// PR #6265 round-4 review (01f30c4c & Copilot TxJ_): generic method return-sink
@@ -2741,9 +2730,9 @@ new List<(string, int)> { (null, 1), (p, 2) }
         return (bag.Items[0][0].Item1 == null ? 10 : 0) + (bag.Items[0][1].Item1 ?? "").Length + bag.Items[0][1].Item2;
     }
 }`, []string{
-                "Outer[int32].Inner[List[(string?, int32)]]",
-                "List[(string?, int32)]{ (nil, 1), (p, 2) }"
-            }, []string{"Run", "14"})
+            "Outer[int32].Inner[List[(string?, int32)]]",
+            "List[(string?, int32)]{ (nil, 1), (p, 2) }"
+        }, []string{"Run", "14"})
     }
 
     /// PR #6265 round-7 review (duck 168743df4): constructed generic constraints
@@ -3922,10 +3911,10 @@ public static class Use
     public static int CoalJagged(string p) { string s; s = Node.Jagged(p)[0][1] ?? Node.Jagged(p)[0][0]; return s.Length; }
     public static int CoalNested(string p) { string s; s = Node.Nested(p)[0][1] ?? Node.Nested(p)[0][0]; return s.Length; }
 }`, []string{
-                "s = Node.Holes(p)!![1] ?? Node.Lines(p)!![0]\n",
-                "s = Node.Jagged(p)!![0]!![1] ?? Node.Jagged(p)!![0]!![0]\n",
-                "s = Node.Nested(p)!![0]!![1] ?? Node.Nested(p)!![0]!![0]\n"
-            }, []string{"CoalStr", "2", "CoalJagged", "2", "CoalNested", "2"})
+            "s = Node.Holes(p)!![1] ?? Node.Lines(p)!![0]\n",
+            "s = Node.Jagged(p)!![0]!![1] ?? Node.Jagged(p)!![0]!![0]\n",
+            "s = Node.Nested(p)!![0]!![1] ?? Node.Nested(p)!![0]!![0]\n"
+        }, []string{"CoalStr", "2", "CoalJagged", "2", "CoalNested", "2"})
     }
 
     // Translates the C#, checks the printed form, compiles and verifies the G#, and

@@ -115,10 +115,10 @@ namespace Demo
         }
     }
 }`), if empty {
-                "Kind[]:0"
-            } else {
-                "Kind[]:1\nFirst"
-            })
+            "Kind[]:0"
+        } else {
+            "Kind[]:1\nFirst"
+        })
     }
 
     @Theory
@@ -158,10 +158,10 @@ namespace Demo
         }
     }
 }`), if empty {
-                "Kind[]:0"
-            } else {
-                "Kind[]:1\nFirst"
-            })
+            "Kind[]:0"
+        } else {
+            "Kind[]:1\nFirst"
+        })
     }
 
     @Fact

@@ -411,8 +411,8 @@ namespace MetaFeature6331 {
         public bool Equals(SelfEquatable? other) => false;
     }
 }`, additionalReferences: []Roslyn.MetadataReference{
-                    Roslyn.MetadataReference.CreateFromFile(shim.AssemblyPath)
-                }, assemblyName: "MetaFeature6331", allowUnsafe: true)
+                Roslyn.MetadataReference.CreateFromFile(shim.AssemblyPath)
+            }, assemblyName: "MetaFeature6331", allowUnsafe: true)
             PromoteShim(fixture.AssemblyPath)
             return fixture
         }

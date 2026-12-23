@@ -536,14 +536,14 @@ let m = map[string, Pair]{}
 m["p"] = Pair{a: 1, b: 2}
 Console.WriteLine(Probes.TakeDictionary(m))
 Console.WriteLine(mapOpen[string, Pair](m))`, []string{
-                    "array:1",
-                    "enum:1",
-                    "coll:1",
-                    "ilist:1",
-                    "array:1",
-                    "idict:1",
-                    "idict:1"
-                }}
+                "array:1",
+                "enum:1",
+                "coll:1",
+                "ilist:1",
+                "array:1",
+                "idict:1",
+                "idict:1"
+            }}
             // A `params object[]` slot expands to an `object` ELEMENT, which is a
             // genuine `object` and not an erased one — the expanded-form loop takes
             // the same second opinion and must reach the same conclusion.

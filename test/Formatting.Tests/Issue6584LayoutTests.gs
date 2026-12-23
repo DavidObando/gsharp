@@ -221,6 +221,122 @@ func Literal() []int32 -> []int32{1, 2}
 `)
     }
 
+    @Fact
+    func Format_KeepsTheArgumentsOfAnUnbrokenCalleeUnderTheDeclarationWhoseParametersWrap() {
+        AssertFormats(`class Runs {
+    private func AssertRuns(source string, expected string) string -> Issue5626ConstantPatternNarrowingTests.AssertRunsLikeCSharp(source, expected, rejectRedundantAssertions: true)
+}
+`, `class Runs {
+    private func AssertRuns(
+        source string,
+        expected string
+    ) string -> Issue5626ConstantPatternNarrowingTests.AssertRunsLikeCSharp(
+        source,
+        expected,
+        rejectRedundantAssertions: true
+    )
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfAQualifiedCallUnderTheOperandThatWraps() {
+        AssertFormats(`func Matches(receiver ITypeSymbol, binder ILocalSymbol) bool {
+    return receiver.OriginalDefinition.SpecialType == SpecialType.NullableValue && SymbolEqualityComparer.Default.Equals(receiver.TypeArguments[0], TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch))
+}
+`, `func Matches(receiver ITypeSymbol, binder ILocalSymbol) bool {
+    return receiver.OriginalDefinition.SpecialType == SpecialType.NullableValue &&
+        SymbolEqualityComparer.Default.Equals(
+            receiver.TypeArguments[0],
+            TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
+        )
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsTheArgumentsOfAnElseIfConditionUnderItWhenTheFirstConditionWraps() {
+        AssertFormats(`func Report(call CallExpression, location TextLocation) {
+    if theCallHasAnUnsupportedFeatureInItsDeclaringAssembly && theCallHasAnUnsupportedFeatureInItsReceiverType && isEnabled {
+        Report(location)
+    } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(call.MethodOfTheReceiver, out var unsupportedFeature) {
+        Report(location)
+    }
+}
+`, `func Report(call CallExpression, location TextLocation) {
+    if theCallHasAnUnsupportedFeatureInItsDeclaringAssembly &&
+        theCallHasAnUnsupportedFeatureInItsReceiverType &&
+        isEnabled {
+        Report(location)
+    } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+        call.MethodOfTheReceiver,
+        out var unsupportedFeature
+    ) {
+        Report(location)
+    }
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsTheArgumentsOfACallAfterACommentUnderTheCall() {
+        AssertFormats(`func Matches(ready bool) bool {
+    return ready ||
+        // Issue #5536: whether a function value keeps its delegate is decidable on an open target type as well as on a closed one.
+        ConversionClassifier.KeepsConvertedDelegate("a fairly long literal argument number one", "a fairly long literal argument")
+}
+`, `func Matches(ready bool) bool {
+    return ready ||
+        // Issue #5536: whether a function value keeps its delegate is decidable on an open target type as well as on a closed one.
+    ConversionClassifier.KeepsConvertedDelegate(
+        "a fairly long literal argument number one",
+        "a fairly long literal argument"
+    )
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsAnOperandOnlyWhenTheBreakBeforeItIsUsed() {
+        AssertFormats(
+            "func Text(name string) string {\n    return `first\n` + strings.Of(name).Select((item string) -> item.Trim()).Where((item string) -> item.Length > 0).Aggregate(name, (left string, right string) -> left + right)\n}\n",
+            "func Text(name string) string {\n    return `first\n` + strings\n        .Of(name)\n        .Select((item string) -> item.Trim())\n        .Where((item string) -> item.Length > 0)\n        .Aggregate(name, (left string, right string) -> left + right)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfACallAfterAQualifiedPatternTypeUnderItsLine() {
+        AssertFormats(
+            "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when stringConcatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression): true\n        default: false\n    }\n}\n",
+            "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft\n            .CodeAnalysis\n            .CSharp\n            .Syntax\n            .BinaryExpressionSyntax when stringConcatenation.IsKind(\n                Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression\n            ): true\n        default: false\n    }\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfAnAssignedCallUnderTheLineOfItsTarget() {
+        AssertFormats(
+            "func Bind(binder Binder) {\n    binder.binderCtx.Services.AttributeUseSiteContexts = CreateUseSiteContexts(boundStructures, boundInterfaces, boundFunctions, boundEnums, boundVariables)\n}\n",
+            "func Bind(binder Binder) {\n    binder\n        .binderCtx\n        .Services\n        .AttributeUseSiteContexts = CreateUseSiteContexts(\n            boundStructures,\n            boundInterfaces,\n            boundFunctions,\n            boundEnums,\n            boundVariables\n        )\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsAfterAMultiLineStringUnderTheStatement() {
+        AssertFormats(
+            "func Run(fixture Fixture) {\n    let dll = fixture.Compile(`first\nsecond`.Replace(\"CURRENT_MEMBER\", theReplacementOfTheCurrentMember, StringComparison.Ordinal, theReplacementOfTheFieldUpdate), true)\n}\n",
+            "func Run(fixture Fixture) {\n    let dll = fixture.Compile(`first\nsecond`.Replace(\n        \"CURRENT_MEMBER\",\n        theReplacementOfTheCurrentMember,\n        StringComparison.Ordinal,\n        theReplacementOfTheFieldUpdate\n    ), true)\n}\n"
+        )
+    }
+
+    // Issue #6731: the list stays on the line of its `(`, so the lines after the string do not nest under a break.
+    @Fact
+    func Format_IndentsTheLinesAfterAMultiLineStringInAnUnbrokenListFromTheStatement() {
+        AssertFormats(
+            "class InterfaceAdaptationLanguageTests {\n    @Fact\n    func ReferenceAssemblyExposesOnlyTheRequestedInterfaceContract() {\n        using let fixture = NativeSliceLanguageTests.Fixture()\n        let reference = Path.Combine(fixture.Directory, \"AdapterApi.ref.dll\")\n        let implementation = fixture.Compile(`package AdapterApi\npublic interface Reader { func Read() int32; }\npublic class Source(Value int32) { public func Read() int32 -> Value }\npublic func Make() Reader { return adapt[Reader](Source(42)) }`, \"AdapterApi\", executable: false, \"/refout:\" +\n                reference)\n    }\n}\n",
+            "class InterfaceAdaptationLanguageTests {\n    @Fact\n    func ReferenceAssemblyExposesOnlyTheRequestedInterfaceContract() {\n        using let fixture = NativeSliceLanguageTests.Fixture()\n        let reference = Path.Combine(fixture.Directory, \"AdapterApi.ref.dll\")\n        let implementation = fixture.Compile(`package AdapterApi\npublic interface Reader { func Read() int32; }\npublic class Source(Value int32) { public func Read() int32 -> Value }\npublic func Make() Reader { return adapt[Reader](Source(42)) }`, \"AdapterApi\", executable: false, \"/refout:\" +\n            reference)\n    }\n}\n"
+        )
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

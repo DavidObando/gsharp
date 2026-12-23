@@ -146,12 +146,12 @@ public sealed class FixedArrayContract { }
 using System.Reflection;
 [assembly: Opaque]
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]"
-                    } else {
-                        ""
-                    }
-                ) + "\npublic class Contract { }\n", "OpaqueContract", dependency)
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]"
+            } else {
+                ""
+            }
+        ) + "\npublic class Contract { }\n", "OpaqueContract", dependency)
         File.Delete(dependency)
         let (code, diagnostics) = fixture.TryCompile(
             "package OpaqueConsumer\nfunc Main() { }\n",
@@ -383,19 +383,19 @@ using System.Collections.Generic;
 using Gsharp.Values.FixedArrays.V1;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public static class FalseFixedShape` + (
-                    if actual.StartsWith("Branch<T", StringComparison.Ordinal) {
-                        "<T>"
-                    } else {
-                        ""
-                    }
-                ) + ` {
+            if actual.StartsWith("Branch<T", StringComparison.Ordinal) {
+                "<T>"
+            } else {
+                ""
+            }
+        ) + ` {
 ` + (
-                    if actual.StartsWith("ref ", StringComparison.Ordinal) {
-                        "public static void Consume(" + actual + " value) { }"
-                    } else {
-                        "public static " + actual + " Value;"
-                    }
-                ) + `
+            if actual.StartsWith("ref ", StringComparison.Ordinal) {
+                "public static void Consume(" + actual + " value) { }"
+            } else {
+                "public static " + actual + " Value;"
+            }
+        ) + `
 }`, "FalseFixedShape")
         let (code, diagnostics) = fixture.TryCompile(
             "package ShapeRejected\nfunc Main() { }\n",
@@ -538,12 +538,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public class Claim { }
 `, "Claim")
         let first = if conflictingFirst {
@@ -593,12 +593,12 @@ public class Claim { }
         let contract = CompileClient(fixture, `
 using System.Reflection;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public class MissingOwnerClaim { }
 `, "MissingOwnerClaim")
         let loaded = EmittedFixture.Load(contract)
@@ -684,12 +684,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public class RuntimeClaim { }
 `, "RuntimeClaim")
         let first = if conflictingFirst {
@@ -1159,12 +1159,12 @@ public static class InMemTargetApi {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 [assembly: TypeForwardedTo(typeof(InMemTargetApi))]
 `, "InMemFacade", targetPath)
         let targetBytes = File.ReadAllBytes(targetPath)
@@ -1296,12 +1296,12 @@ public static class VersionedApi {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                        if marked {
-                            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                        } else {
-                            ""
-                        }
-                    ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 [assembly: TypeForwardedTo(typeof(VersionedApi))]
 `, "VersionedFacade", v2Path), facadePath)
         let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
@@ -1351,12 +1351,12 @@ namespace BesideNs {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                        if marked {
-                            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                        } else {
-                            ""
-                        }
-                    ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 [assembly: TypeForwardedTo(typeof(BesideApi))]
 [assembly: TypeForwardedTo(typeof(BesideNs.BesideNamespacedApi))]
 `, "BesideFacade", targetPath), facadePath)
@@ -7214,10 +7214,10 @@ public static class ValidExternalApi {
     public static int Answer() => 42;
 }
 `, if loadFromBytes {
-                "ValidExternalBytesLib"
-            } else {
-                "ValidExternalDeletedLib"
-            })
+            "ValidExternalBytesLib"
+        } else {
+            "ValidExternalDeletedLib"
+        })
         let bytes = File.ReadAllBytes(libPath)
         let tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList()
         if !loadFromBytes {
@@ -8541,12 +8541,12 @@ public class BoxedAndNamedAttr : Attribute {
     public Holder<int>.E[]? NamedArr { get; set; }
 }
 ` + switch scenario {
-                case "direct-genericinst": "[DirectNestedEnumAttr(Holder<int>.E.Second)]"
-                case "generic-attr-var": "[GenericNestedEnumAttr<int>(Holder<int>.E.Second)]"
-                case "array-genericinst": "[NestedEnumArrayAttr(new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
-                case "boxed-and-named-same-asm": "[BoxedAndNamedAttr(Holder<int>.E.Second, Extra = Holder<int>.E.First, Named = Holder<int>.E.Second, NamedArr = new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
-                default: ""
-            } + `
+            case "direct-genericinst": "[DirectNestedEnumAttr(Holder<int>.E.Second)]"
+            case "generic-attr-var": "[GenericNestedEnumAttr<int>(Holder<int>.E.Second)]"
+            case "array-genericinst": "[NestedEnumArrayAttr(new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
+            case "boxed-and-named-same-asm": "[BoxedAndNamedAttr(Holder<int>.E.Second, Extra = Holder<int>.E.First, Named = Holder<int>.E.Second, NamedArr = new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
+            default: ""
+        } + `
 public static class ProducerApi {
     public static int Ping() => 42;
 }
@@ -10836,12 +10836,12 @@ func Main() { Needs(Exports.Text().Left.Item) }
         let foreign = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 namespace Gsharp.Values.FixedArrays.V1 {
     public struct Leaf<T> { public T Item; }
     public static class Lookalike { public static Leaf<int> Value; }
@@ -10943,12 +10943,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public interface Parent<T> { }
 public interface Child: Parent<` + shape + `> { }
 `, "InterfaceShape", reference)
@@ -11005,20 +11005,20 @@ public interface Child: Parent<` + shape + `> { }
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public interface Parent<T> { }
 ` + (
-                    if method {
-                        "public class Api { public static void Consume<T>() where T: Parent<" + shape + "> { } }"
-                    } else {
-                        "public class Api<T> where T: Parent<" + shape + "> { }"
-                    }
-                ), "ConstraintShape", reference)
+            if method {
+                "public class Api { public static void Consume<T>() where T: Parent<" + shape + "> { } }"
+            } else {
+                "public class Api<T> where T: Parent<" + shape + "> { }"
+            }
+        ), "ConstraintShape", reference)
         let (code, diagnostics) = fixture.TryCompile(
             "package ConstraintConsumer\nfunc Main() { }\n",
             "constraint-shape",
@@ -11065,13 +11065,13 @@ import InterfaceNullable
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
 `, "interface-null-rejected", true, "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ))
+            (
+                if referenceAssembly {
+                    reference
+                } else {
+                    foreign
+                }
+            ))
         Assert.NotEqual(0, code)
         Assert.Contains("interface-null-rejected.gs(5,21,5,46): error GS0154:", diagnostics, StringComparison.Ordinal)
     }
@@ -11102,12 +11102,12 @@ public class Api<T> {
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public class ClosedApi: Api<` + (
-                    if valid {
-                        "string?"
-                    } else {
-                        "string"
-                    }
-                ) + `> { }
+            if valid {
+                "string?"
+            } else {
+                "string"
+            }
+        ) + `> { }
 `, "InheritedConstraint", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package ConstraintConsumer\nfunc Main() { }\n",
@@ -11169,12 +11169,12 @@ public ` + kind + ` Middle<T>: Parent<Branch<T,Leaf<T?>,Leaf<T?>>> { }
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public ` + kind + ` Child: Middle<` + (
-                    if valid {
-                        "string?"
-                    } else {
-                        "string"
-                    }
-                ) + `> { }
+            if valid {
+                "string?"
+            } else {
+                "string"
+            }
+        ) + `> { }
 `, "TransitiveRelationship", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package TransitiveConsumer\nfunc Main() { }\n",
@@ -11224,12 +11224,12 @@ public class Parent<T> {
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public class Child: Parent<` + (
-                    if valid {
-                        "string?"
-                    } else {
-                        "string"
-                    }
-                ) + `> {
+            if valid {
+                "string?"
+            } else {
+                "string"
+            }
+        ) + `> {
     public Child(): base(default) { }
 }
 `, "ConstructorNullable", reference, baseImport)
@@ -11276,26 +11276,26 @@ public class Child: Parent<` + (
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + (
-                    if memberCarrier {
-                        `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + (
+            if memberCarrier {
+                `
 public interface Parent<T> { Leaf<T> Item { get; } }
 public interface Left: Parent<string> { }
 public interface Right: Parent<string?> { }
 `
-                    } else {
-                        `
+            } else {
+                `
 public interface Parent<T> { }
 public interface Left: Parent<Leaf<string>> { }
 public interface Right: Parent<Leaf<string?>> { }
 `
-                    }
-                ) + `
+            }
+        ) + `
 public interface Child: Left,Right { }
 `, "AmbiguousInterface", reference)
         let (code, diagnostics) = fixture.TryCompile(
@@ -11332,12 +11332,12 @@ public interface Child: Left,Right { }
 namespace MultipleInterfaces {
     public interface Parent<T> { T Echo(T value); }
     public interface Child: ` + (
-                    if reverse {
-                        "Parent<string>,Parent<int>"
-                    } else {
-                        "Parent<int>,Parent<string>"
-                    }
-                ) + ` { }
+            if reverse {
+                "Parent<string>,Parent<int>"
+            } else {
+                "Parent<int>,Parent<string>"
+            }
+        ) + ` { }
     public sealed class Implementation: Child {
         public int Echo(int value) => value + 1;
         public string Echo(string value) => "typed:" + value;
@@ -11352,13 +11352,13 @@ func Main() {
     Console.WriteLine(Api.Make().Echo(3))
 }
 `, "interface-overloads", true, "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ))
+            (
+                if referenceAssembly {
+                    reference
+                } else {
+                    foreign
+                }
+            ))
         IlVerifier.Verify(foreign)
         IlVerifier.Verify(reference)
         IlVerifier.Verify(consumer, []string{foreign})
@@ -11415,12 +11415,12 @@ namespace RightIdentity { public interface Side: IdentityContracts.Parent<Contra
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 namespace IdentityBridge { public interface Child: ` + (
-                    if reverse {
-                        "RightIdentity.Side,LeftIdentity.Side"
-                    } else {
-                        "LeftIdentity.Side,RightIdentity.Side"
-                    }
-                ) + ` { } }
+            if reverse {
+                "RightIdentity.Side,LeftIdentity.Side"
+            } else {
+                "LeftIdentity.Side,RightIdentity.Side"
+            }
+        ) + ` { } }
 `, "IdentityBridge", reference, common, left, right)
         let selectedLeft = if referenceAssembly {
             leftReference
@@ -11496,12 +11496,12 @@ namespace IdentityBridge { public interface Child: ` + (
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?>> Value; }
 `, "UnreadableAnnotations", reference)
         let targetPath = if referenceAssembly {
@@ -11586,13 +11586,13 @@ import MemberDiamond
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Item) }
 `, "member-diamond-rejected", true, "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ))
+            (
+                if referenceAssembly {
+                    reference
+                } else {
+                    foreign
+                }
+            ))
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0154:", diagnostics, StringComparison.Ordinal)
         Assert.DoesNotContain("error GS0630:", diagnostics, StringComparison.Ordinal)
@@ -11630,13 +11630,13 @@ import System
 import SharedDiamonds
 func Main() { Console.WriteLine(Api.Make().Echo("bounded")) }
 `, "shared-diamonds", true, "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ))
+            (
+                if referenceAssembly {
+                    reference
+                } else {
+                    foreign
+                }
+            ))
         IlVerifier.Verify(consumer, []string{foreign})
         Assert.Equal("bounded\n", fixture.Run(consumer))
         using let resolver = ReferenceResolver.WithReferences(
@@ -11768,12 +11768,12 @@ public interface Child: System.Collections.Generic.IEnumerable<` + shape + `> { 
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+            if marked {
+                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+            } else {
+                ""
+            }
+        ) + `
 public static unsafe class Api { public static ` + signature + ` Value; }
 `
         let paths = ReferenceResolver
@@ -11845,13 +11845,13 @@ import InheritedNullable
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
 `, "inherited-null-rejected", true, "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ))
+            (
+                if referenceAssembly {
+                    reference
+                } else {
+                    foreign
+                }
+            ))
         Assert.NotEqual(0, code)
         Assert.Contains("GS0154", diagnostics, StringComparison.Ordinal)
         Assert.Contains("inherited-null-rejected.gs(5,21,5,46)", diagnostics, StringComparison.Ordinal)

@@ -2515,10 +2515,10 @@ internal partial class ExpressionBinder {
             binOp
                 .Op
                 .Kind is not(
-                BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) {
+                    BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) {
             recordAppliedBinaryLeft?(binOp, rightEntryAliases)
         }
         return operation
@@ -4210,6 +4210,12 @@ internal partial class ExpressionBinder {
             let rightToLeft = Conversion.Classify(right, left)
             let leftImplicit = leftToRight.IsImplicit || HasImportedUserDefinedImplicitConversion(left, right)
             let rightImplicit = rightToLeft.IsImplicit || HasImportedUserDefinedImplicitConversion(right, left)
+            // Issue #6663: when either implicit direction rebuilds an arm's value, no pairwise type is chosen;
+            // the best common type decides, which prefers a type that keeps every arm's value.
+            if (leftImplicit && RebuildsValueForCommonType(left, right)) ||
+                (rightImplicit && RebuildsValueForCommonType(right, left)) {
+                return nil
+            }
             // Identity already handled; treat IsIdentity here as implicit too.
             if leftImplicit && !rightImplicit {
                 return right
@@ -5081,10 +5087,10 @@ internal partial class ExpressionBinder {
                 if clrParameterType.IsByRef && nativeTarget is ByRefTypeSymbol byRefTarget {
                     nativeTarget = byRefTarget.PointeeType
                 }
-                let isExpandedParams = parameter.ParameterType.IsArray &&
+                let isExpandedParams = ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
                     !ClrTypeUtilities.AreSame(parameter.ParameterType, clrParameterType)
                 if isExpandedParams {
-                    nativeTarget = nativeTarget.GetElementPositions()[0]
+                    nativeTarget = VariadicCarriers.GetElementType(nativeTarget)
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
@@ -5202,6 +5208,18 @@ internal partial class ExpressionBinder {
                         }
                     }
                     let bareNativeTarget = nativeTarget.StripToBareShape()
+                    if isExpandedParams &&
+                        bareNativeTarget is StructSymbol &&
+                        !symbolicConversion.IsImplicit &&
+                        !(
+                            nativeConversions
+                                ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                                .IsImplicit ??
+                                false
+                        ) &&
+                        !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.SymbolicConversionMismatch
+                    }
                     if Conversion.RequiresSymbolicTypeArgumentIdentity(sourceType) &&
                         (
                             !bareNativeTarget.ConstructedTypeArguments.IsDefaultOrEmpty ||
@@ -5961,6 +5979,12 @@ internal partial class ExpressionBinder {
                 }
                 if !ClrTypeUtilities.IsDelegateType(delegateType) {
                     return nil
+                }
+                if argument is not BoundFunctionLiteralExpression &&
+                    argument.Type.StripToBareShape() is not FunctionTypeSymbol &&
+                    MemberLookup.TryProjectErasedClrType(argument.Type, out var sourceDelegate) &&
+                    ClrOverloadResolution.IsDelegateReturnNumericWidening(delegateType, sourceDelegate) {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 // Issue #5536: a function value keeps its delegate, so a parameter that needs a new body is not
                 // applicable. A function literal binds its body to the parameter and keeps return adaptation.

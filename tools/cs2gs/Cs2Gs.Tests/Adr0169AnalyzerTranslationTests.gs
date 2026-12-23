@@ -1527,8 +1527,8 @@ public sealed class OtherArgumentListReceiversAnalyzer : DiagnosticAnalyzer
             .CodeAnalysis
             .Syntax
             .SyntaxTree{
-            GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(printed, "otherargumentlist.gs"))
-        }
+                GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(printed, "otherargumentlist.gs"))
+            }
         using let resolver = ReferenceResolver.WithRuntimeReferences(
             []string{typeof(GSharp.Core.CodeAnalysis.Diagnostic).Assembly.Location}
         )

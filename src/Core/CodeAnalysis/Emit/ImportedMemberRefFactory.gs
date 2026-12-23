@@ -826,8 +826,8 @@ internal class ImportedMemberRefFactory {
             this
                 .cache
                 .MethodSpecsWithSymbolArgs[
-                MetadataTokenCache.MethodSpecSymbolKey(method, typeArgSymbols, this.remaps.CurrentScope)
-            ] = spec
+                    MetadataTokenCache.MethodSpecSymbolKey(method, typeArgSymbols, this.remaps.CurrentScope)
+                ] = spec
         }
         return spec
     }

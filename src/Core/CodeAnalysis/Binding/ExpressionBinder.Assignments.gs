@@ -6314,16 +6314,16 @@ internal partial class ExpressionBinder {
                 case source is BoundPropertyAccessExpression when source
                     .Property
                     .HasSetter: cast[BoundExpression](
-                    BoundPropertyAssignmentExpression(
-                        syntax,
-                        source.Receiver,
-                        source.StructType,
-                        source.Property,
-                        stableTarget,
-                        source.SubstitutedType,
-                        source.InterfaceType
+                        BoundPropertyAssignmentExpression(
+                            syntax,
+                            source.Receiver,
+                            source.StructType,
+                            source.Property,
+                            stableTarget,
+                            source.SubstitutedType,
+                            source.InterfaceType
+                        )
                     )
-                )
                 case BoundClrPropertyAccessExpression{
                     Member: PropertyInfo property
                 } imported when property.SetMethod != nil: cast[BoundExpression](

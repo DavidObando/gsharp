@@ -94,12 +94,12 @@ public static Row Create(bool property, T value) =>
     public bool IsDeclarationInitializer { get; init; }
     public object Inherited() => inherited;
 }` + record
-                        .Replace("public record Row", "public record Row : Parent", StringComparison.Ordinal)
-                        .Replace(
-                            "public bool IsDeclarationInitializer { get; init; }",
-                            string.Empty,
-                            StringComparison.Ordinal
-                        )
+                    .Replace("public record Row", "public record Row : Parent", StringComparison.Ordinal)
+                    .Replace(
+                        "public bool IsDeclarationInitializer { get; init; }",
+                        string.Empty,
+                        StringComparison.Ordinal
+                    )
             }
             let arguments = if property {
                 "true, 7"

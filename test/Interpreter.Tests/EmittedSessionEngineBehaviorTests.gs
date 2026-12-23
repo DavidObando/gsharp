@@ -132,10 +132,10 @@ var p = P{X: 41}`
         return X + Y
     }
 }`, "var p = Point{X: 3, Y: 4}\np.Sum()", "p.Sum() * 2"}, []ExpectedCell{
-                    ExpectedCell.Ok(),
-                    ExpectedCell.Ok("7"),
-                    ExpectedCell.Ok("14")
-                })
+                ExpectedCell.Ok(),
+                ExpectedCell.Ok("7"),
+                ExpectedCell.Ok("14")
+            })
             values.Add("console-output", []string{"Console.WriteLine(\"line-1\")", `for i in range 3 {
     Console.WriteLine(i.ToString())
 }`}, []ExpectedCell{ExpectedCell.Ok(output: "line-1\n"), ExpectedCell.Error()})
@@ -164,11 +164,11 @@ var p = P{X: 41}`
 }`, "let g = addOne\ng(41)", `func apply(f func(int) int, v int) int {
     return f(v)
 }`, "apply(addOne, 1) + g(0)"}, []ExpectedCell{
-                    ExpectedCell.Ok(),
-                    ExpectedCell.Ok("42"),
-                    ExpectedCell.Ok(),
-                    ExpectedCell.Ok("3")
-                })
+                ExpectedCell.Ok(),
+                ExpectedCell.Ok("42"),
+                ExpectedCell.Ok(),
+                ExpectedCell.Ok("3")
+            })
             values.Add("cross-cell-interface-conversion", []string{`interface Shape {
     func Area() int;
 }
@@ -178,11 +178,11 @@ struct Sq : Shape {
         return S * S
     }
 }`, "var sh Shape = Sq{S: 3}\nsh.Area()", "sh.Area() * 2", "sh = Sq{S: 5}\nsh.Area()"}, []ExpectedCell{
-                    ExpectedCell.Ok(),
-                    ExpectedCell.Ok("9"),
-                    ExpectedCell.Ok("18"),
-                    ExpectedCell.Ok("25")
-                })
+                ExpectedCell.Ok(),
+                ExpectedCell.Ok("9"),
+                ExpectedCell.Ok("18"),
+                ExpectedCell.Ok("25")
+            })
             values.Add("cross-cell-interface-nominal-required", []string{`interface Shape {
     func Area() int;
 }
@@ -208,26 +208,26 @@ a.B.C`, "a.B.C = 7\na.B.C", `class Counter {
 }
 var c = Counter{N: 1}
 c.N`, "c.N = 41\nc.N", "c.N += 1\nc.N"}, []ExpectedCell{
-                    ExpectedCell.Ok("1"),
-                    ExpectedCell.Ok("5"),
-                    ExpectedCell.Ok("5"),
-                    ExpectedCell.Ok("7"),
-                    ExpectedCell.Ok("1"),
-                    ExpectedCell.Ok("7"),
-                    ExpectedCell.Ok("1"),
-                    ExpectedCell.Ok("41"),
-                    ExpectedCell.Ok("42")
-                })
+                ExpectedCell.Ok("1"),
+                ExpectedCell.Ok("5"),
+                ExpectedCell.Ok("5"),
+                ExpectedCell.Ok("7"),
+                ExpectedCell.Ok("1"),
+                ExpectedCell.Ok("7"),
+                ExpectedCell.Ok("1"),
+                ExpectedCell.Ok("41"),
+                ExpectedCell.Ok("42")
+            })
             values.Add("let-global-member-writes-rejected", []string{`struct P {
     var X int
 }
 let p = P{X: 1}
 p.X`, "p.X = 5", "p.X += 1", "p.X"}, []ExpectedCell{
-                    ExpectedCell.Ok("1"),
-                    ExpectedCell.Error(),
-                    ExpectedCell.Error(),
-                    ExpectedCell.Ok("1")
-                })
+                ExpectedCell.Ok("1"),
+                ExpectedCell.Error(),
+                ExpectedCell.Error(),
+                ExpectedCell.Ok("1")
+            })
             values
         }
     }

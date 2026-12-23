@@ -562,53 +562,53 @@ class Generated {
   <ItemGroup Condition="'__SOURCE_ROOT__' == 'true'"><SourceRoot Include="$(MSBuildProjectDirectory)" /></ItemGroup>
   <ItemGroup Condition="'__INTERMEDIATE_SOURCE__' == 'true'"><Compile Include="$(IntermediateOutputPath)Generated.gs" /></ItemGroup>
 </Project>`.Replace(
-                    "__TFM__",
-                    targetFramework
-                ).Replace(
-                    "__TARGETS__",
-                    targets
-                ).Replace(
-                    "__TOOL__",
-                    tool
-                ).Replace(
-                    "__COMPILER__",
-                    compiler
-                ).Replace(
-                    "__SHARED__",
-                    if useSharedCompilation {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                ).Replace(
-                    "__SCM__",
-                    if enableSourceControl {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                ).Replace(
-                    "__PUBURL__",
-                    if publishRepositoryUrl {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                ).Replace(
-                    "__SOURCE_ROOT__",
-                    if includeSourceRoot {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                ).Replace(
-                    "__INTERMEDIATE_SOURCE__",
-                    if includeIntermediateSource {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                ))
+                "__TFM__",
+                targetFramework
+            ).Replace(
+                "__TARGETS__",
+                targets
+            ).Replace(
+                "__TOOL__",
+                tool
+            ).Replace(
+                "__COMPILER__",
+                compiler
+            ).Replace(
+                "__SHARED__",
+                if useSharedCompilation {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__SCM__",
+                if enableSourceControl {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__PUBURL__",
+                if publishRepositoryUrl {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__SOURCE_ROOT__",
+                if includeSourceRoot {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__INTERMEDIATE_SOURCE__",
+                if includeIntermediateSource {
+                    "true"
+                } else {
+                    "false"
+                }
+            ))
         File.WriteAllText(Path.Combine(directory, "Lib.gs"), `package ReproLib
 import System
 import System.Runtime.CompilerServices
