@@ -1741,7 +1741,10 @@ shared class SpillSequenceSpiller {
             // A value-type receiver that denotes storage (a local, a field or an
             // element) keeps that storage, so a mutating call does not act on a
             // copy; only its reference owner and index operands are captured.
-            let preserveStorage = !preserveReceiver && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver)
+            // Read-only storage already gives the call a defensive copy.
+            let preserveStorage = !preserveReceiver &&
+                SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
+                !RefCapabilities.IsReadOnlyReference(receiver)
             if preserveStorage {
                 receiver = PreserveStorageReceiver(receiver)
             }
