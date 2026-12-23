@@ -1762,6 +1762,38 @@ internal partial class ExpressionBinder {
                 }
             }
         }
+        // A literal with no value return binds as void and so converts only to void delegates. Rank it against
+        // each survivor first: §12.6.4.5 prefers a value-returning delegate to a void one.
+        for idx in deferredIndices {
+            let lambdaSyntax = OverloadResolver.GetLambdaArgumentSyntax(
+                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+            )!!
+            if survivors.Count < 2 {
+                break
+            }
+            let inferred = conversions.InferLambdaFunctionType(
+                lambdaSyntax,
+                survivors[0][idx].FunctionType.ParameterTypes
+            )
+            if inferred == nil || inferred.ReturnType != TypeSymbol.Void {
+                continue
+            }
+            for var s = survivors.Count - 1; s >= 0; s-- {
+                let candidate = survivors[s][idx].FunctionType
+                if survivors.Any(
+                    (other Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]) ->
+                    CallBindingHandleQueries.CompareFunctionArgumentShapes(
+                        inferred,
+                        other[idx].FunctionType,
+                        candidate
+                    ) ==
+                    -1
+                ) {
+                    survivors.RemoveAt(s)
+                    survivorMethods.RemoveAt(s)
+                }
+            }
+        }
         for idx in deferredIndices {
             let lambdaSyntax = OverloadResolver.GetLambdaArgumentSyntax(
                 OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])

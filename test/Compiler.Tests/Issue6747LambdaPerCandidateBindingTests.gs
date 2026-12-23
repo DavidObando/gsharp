@@ -29,13 +29,15 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string V(Func<Task<ulong>> f) => "V Task<ulong> " + f().Result;
         public static string A(Func<uint, Task<long?>> f) => "A long? " + f(4).Result;
         public static string A(Func<uint, Task<ulong?>> f) => "A ulong? " + f(4).Result;
+        public static string T(Action<uint> a) => "T void";
+        public static string T(Func<uint, long> f) => "T long";
         public static string C(Func<Task<int>> f) => "C Task";
         public static string C(Func<ValueTask<int>> f) => "C ValueTask";
     }
 }`
 
     // Each line is Roslyn's output for the same calls.
-    const Expected = "M long? 5\nS string 2\nN long 5\nK long 7\nV ValueTask<long> 7\nA long? 4\nA long? 4\n"
+    const Expected = "M long? 5\nS string 2\nN long 5\nK long 7\nV ValueTask<long> 7\nA long? 4\nA long? 4\nT long\nT void\n"
 
     @Theory
     @InlineData(MetadataModelMode.Mlc)
@@ -52,7 +54,9 @@ Console.WriteLine(Api.N(x -> x))
 Console.WriteLine(Api.K(async () -> { return 7u }))
 Console.WriteLine(Api.V(async () -> { return 7u }))
 Console.WriteLine(Api.A(async (x uint32) -> { return x }))
-Console.WriteLine(Api.A(async (x) -> { return x }))`, "percandidate6747consumer", true, "/r:" + producer)
+Console.WriteLine(Api.A(async (x) -> { return x }))
+Console.WriteLine(Api.T(x -> { throw Exception() }))
+Console.WriteLine(Api.T(x -> { for { break } }))`, "percandidate6747consumer", true, "/r:" + producer)
         Assert.Equal(Expected, fixture.Run(consumer))
     }
 
@@ -73,13 +77,17 @@ func V(f ()->ValueTask[int64]) string -> "V ValueTask<long> ${f().Result}"
 func V(f ()->Task[uint64]) string -> "V Task<ulong> ${f().Result}"
 func A(f Func[uint32, Task[int64?]]) string -> "A long? ${f(4u).Result}"
 func A(f Func[uint32, Task[uint64?]]) string -> "A ulong? ${f(4u).Result}"
+func T(a Action[uint32]) string -> "T void"
+func T(f Func[uint32, int64]) string -> "T long"
 Console.WriteLine(M(x -> x))
 Console.WriteLine(S(s -> s.Length))
 Console.WriteLine(N(x -> x))
 Console.WriteLine(K(async () -> { return 7u }))
 Console.WriteLine(V(async () -> { return 7u }))
 Console.WriteLine(A(async (x uint32) -> { return x }))
-Console.WriteLine(A(async (x) -> { return x }))`, "percandidate6747source", true)
+Console.WriteLine(A(async (x) -> { return x }))
+Console.WriteLine(T(x -> { throw Exception() }))
+Console.WriteLine(T(x -> { for { break } }))`, "percandidate6747source", true)
         Assert.Equal(Expected, fixture.Run(consumer))
     }
 
