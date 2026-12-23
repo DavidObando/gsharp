@@ -9119,11 +9119,13 @@ internal class ConversionClassifier {
                 sourceReturn = unwrappedSource
                 targetReturn = unwrappedTarget
             }
-            return sourceReturn != targetReturn &&
-                (
-                    allowStandard && Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit ||
-                        HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
-                )
+            if sourceReturn == targetReturn {
+                return false
+            }
+            if allowStandard && Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit {
+                return true
+            }
+            return HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(

@@ -70,10 +70,7 @@ Console.WriteLine(Api.H((x uint32) -> x))
 Console.WriteLine(Api.X((x uint32) -> x))
 Console.WriteLine(Api.B((x uint32) -> x))
 Console.WriteLine(Api.W((x int32) -> x))`, "betterness6705consumer", true, "/r:" + producer)
-        Assert.Equal(
-            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\n",
-            fixture.Run(consumer)
-        )
+        Assert.Equal("long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\n", fixture.Run(consumer))
     }
 
     @Theory
@@ -153,24 +150,30 @@ let r = X((x uint32) -> x)`, "betterness6705sourceexpr", true)
     }
 
     @Theory
-    @InlineData("func F(f Func[uint32, float32?]) string -> \"float?\"\nfunc F(f Func[uint32, decimal?]) string -> \"decimal?\"\nlet r = F((x uint32) -> x)")
-    @InlineData("func F(f Func[uint32, decimal?]) string -> \"decimal?\"\nfunc F(f Func[uint32, float32]) string -> \"float\"\nlet r = F((x uint32) -> x)")
-    @InlineData("func F(f Func[int32, int64]) string -> \"long\"\nfunc F(f Func[int32, IComparable[int32]]) string -> \"IComparable\"\nlet r = F((x int32) -> x)")
+    @InlineData(
+        "func F(f Func[uint32, float32?]) string -> \"float?\"\nfunc F(f Func[uint32, decimal?]) string -> \"decimal?\"\nlet r = F((x uint32) -> x)"
+    )
+    @InlineData(
+        "func F(f Func[uint32, decimal?]) string -> \"decimal?\"\nfunc F(f Func[uint32, float32]) string -> \"float\"\nlet r = F((x uint32) -> x)"
+    )
+    @InlineData(
+        "func F(f Func[int32, int64]) string -> \"long\"\nfunc F(f Func[int32, IComparable[int32]]) string -> \"IComparable\"\nlet r = F((x int32) -> x)"
+    )
     func SourceOverloads_IncomparableReturns_AreAmbiguous(declarations string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(
-            "import System\n" + declarations,
-            "betterness6705sourceambiguous",
-            true
-        )
+        let (code, output) = fixture.TryCompile("import System\n" + declarations, "betterness6705sourceambiguous", true)
         Assert.NotEqual(0, code)
         AssertDiagnosticAt(output, "(4,9,", "GS0266")
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {
         Assert.True(
-            output.Split('\n').Any((line string) -> line.Contains(location, StringComparison.Ordinal) &&
-                line.Contains("error " + id, StringComparison.Ordinal)),
+            output
+                .Split('\n')
+                .Any(
+                    (line string) -> line.Contains(location, StringComparison.Ordinal) &&
+                        line.Contains("error " + id, StringComparison.Ordinal)
+                ),
             output
         )
     }
