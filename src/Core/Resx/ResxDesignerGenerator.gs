@@ -39,11 +39,7 @@ shared class ResxDesignerGenerator {
             sb.AppendLine()
         }
         sb.AppendLine("/// A strongly-typed resource class, for looking up localized strings, etc.")
-        let classAccessibility = if options.IsPublic {
-            "public"
-        } else {
-            "internal"
-        }
+        let classAccessibility = if options.IsPublic { "public" } else { "internal" }
         sb.Append(classAccessibility).Append(" class ").AppendLine(options.ClassName + " {")
         // Matches the real tool's `internal Resources() { }`: the class only
         // ever surfaces static members, so the constructor stays `internal`
@@ -120,24 +116,12 @@ shared class ResxDesignerGenerator {
         let value = entry.Value ?? string.Empty
         let newline = value.IndexOfAny([]char{'\r', '\n'})
         var truncated = newline >= 0
-        var firstLine = if truncated {
-            value.Substring(0, newline)
-        } else {
-            value
-        }
+        var firstLine = if truncated { value.Substring(0, newline) } else { value }
         const maxLength = 80
         if firstLine.Length > maxLength {
             firstLine = firstLine.Substring(0, maxLength)
             truncated = true
         }
-        return "Looks up a localized string similar to " +
-            firstLine +
-            (
-                if truncated {
-                    " [...]."
-                } else {
-                    "."
-                }
-            )
+        return "Looks up a localized string similar to " + firstLine + (if truncated { " [...]." } else { "." })
     }
 }

@@ -20,11 +20,7 @@ class BoundIndirectAssignmentExpression : BoundExpression {
     init(syntax SyntaxNode?, pointer BoundExpression, value BoundExpression) : base(syntax) {
         Pointer = pointer
         Value = value
-        _type = if TypeSymbol.TryGetPointeeType(pointer.Type, out var pointee) {
-            pointee
-        } else {
-            TypeSymbol.Error
-        }
+        _type = if TypeSymbol.TryGetPointeeType(pointer.Type, out var pointee) { pointee } else { TypeSymbol.Error }
     }
 
     /// ```xmldoc

@@ -117,16 +117,8 @@ func Main() {
         }
 
         override func VisitExpression(node BoundExpression) {
-            this.PersistentAddresses += if node is BoundManagedReferenceExpression {
-                1
-            } else {
-                0
-            }
-            this.FieldKeys += if node is BoundManagedFieldKeyExpression {
-                1
-            } else {
-                0
-            }
+            this.PersistentAddresses += if node is BoundManagedReferenceExpression { 1 } else { 0 }
+            this.FieldKeys += if node is BoundManagedFieldKeyExpression { 1 } else { 0 }
             if node is BoundFunctionLiteralExpression literal {
                 this.Visit(literal.Body)
             }

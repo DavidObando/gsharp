@@ -61,11 +61,7 @@ internal sealed class NarrowingFrameSnapshot {
         var dict = curr.lazyMap!!
         for var i = chain.Count - 1; i >= 0; i-- {
             let step = chain[i]
-            dict = if step.HasCurrent {
-                dict.SetItem(step.Path, step.CurrentType!!)
-            } else {
-                dict.Remove(step.Path)
-            }
+            dict = if step.HasCurrent { dict.SetItem(step.Path, step.CurrentType!!) } else { dict.Remove(step.Path) }
             step.lazyMap = dict
         }
         return dict

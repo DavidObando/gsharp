@@ -139,11 +139,7 @@ internal class PatternBinder {
         return BindPattern(
             syntax,
             discriminantType,
-            if allowBindings {
-                PatternBindingContext.Allowed
-            } else {
-                PatternBindingContext.IsExpression
-            },
+            if allowBindings { PatternBindingContext.Allowed } else { PatternBindingContext.IsExpression },
             preferTypeNames
         )
     }
@@ -292,11 +288,7 @@ internal class PatternBinder {
         preferTypeNames bool
     ) BoundPattern {
         let isConjunction = syntax.OperatorToken.Text == "and"
-        let childBindingContext = if !isConjunction {
-            PatternBindingContext.OrOrNot
-        } else {
-            bindingContext
-        }
+        let childBindingContext = if !isConjunction { PatternBindingContext.OrOrNot } else { bindingContext }
         let left = BindPattern(syntax.Left, discriminantType, childBindingContext, preferTypeNames)
         applyPatternEffects?(syntax.Left, discriminantType, left)
         var rightInputType = discriminantType
@@ -468,19 +460,11 @@ internal class PatternBinder {
             discriminantType
         )
         if op == nil && discriminantType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            let comparisonType = if isNilLiteral(expression) {
-                TypeSymbol.Null
-            } else {
-                nullableUnderlying
-            }
+            let comparisonType = if isNilLiteral(expression) { TypeSymbol.Null } else { nullableUnderlying }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
                 BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullableUnderlying, nullableUnderlying)
         } else if op == nil && discriminantType.TryGetPlatformUnderlying(out var platformUnderlying) {
-            let comparisonType = if isNilLiteral(expression) {
-                TypeSymbol.Null
-            } else {
-                platformUnderlying
-            }
+            let comparisonType = if isNilLiteral(expression) { TypeSymbol.Null } else { platformUnderlying }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
                 BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, platformUnderlying, platformUnderlying)
         }
@@ -1618,11 +1602,7 @@ internal class PatternBinder {
                         p.GetIndexParameters().Length == 0 &&
                         p.PropertyType.IsSameAs(typeof(int32))
                 )
-            return if property?.GetGetMethod(nonPublic: false) != nil {
-                property
-            } else {
-                default(PropertyInfo?)
-            }
+            return if property?.GetGetMethod(nonPublic: false) != nil { property } else { default(PropertyInfo?) }
         }
     }
 }

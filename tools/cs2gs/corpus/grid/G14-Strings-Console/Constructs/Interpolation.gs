@@ -10,11 +10,7 @@ shared class InterpolationFixture {
         let b = 7
         let inner = "in"
         let nested = "outer[${"inner($inner)"}]"
-        let cond = if a < b {
-            "less"
-        } else {
-            "more"
-        }
+        let cond = if a < b { "less" } else { "more" }
         Console.WriteLine("Interpolation: sum=${a + b} product=${a * b}")
         Console.WriteLine("Interpolation: call=${inner.ToUpperInvariant()} cond=$cond")
         Console.WriteLine("Interpolation: nested=$nested")

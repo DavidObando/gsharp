@@ -1096,14 +1096,7 @@ public class Probe {
         let element = NamedTypeReference("string"){IsNullable = true}
         let type = ManagedReferenceTypeReference(element, readOnly){IsNullable = true}
         Assert.Equal(
-            (
-                if readOnly {
-                    "readonly "
-                } else {
-                    string.Empty
-                }
-            ) +
-                "managed[string?]?",
+            (if readOnly { "readonly " } else { string.Empty }) + "managed[string?]?",
             GSharpPrinter.RenderTypeReference(type)
         )
         let unit = CompilationUnit(
@@ -1135,17 +1128,7 @@ public class Probe {
             }
         )
         let text = GSharpPrinter.Print(unit)
-        Assert.Contains(
-            (
-                if readOnly {
-                    "readonly "
-                } else {
-                    string.Empty
-                }
-            ) +
-                "managed(value)",
-            text
-        )
+        Assert.Contains((if readOnly { "readonly " } else { string.Empty }) + "managed(value)", text)
         let result = EmittedOracle.Evaluate(
             text + "\nRun()",
             []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}

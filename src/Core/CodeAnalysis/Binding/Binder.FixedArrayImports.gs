@@ -860,11 +860,7 @@ partial class Binder {
             if code == 0x1F || code == 0x20 {
                 let mod = ValidateEntityHandle(blob.ReadTypeHandle(), depth + 1)
                 let inner = ValidateType(ref blob, depth + 1)
-                let maxHeight = if mod.Height > inner.Height {
-                    mod.Height
-                } else {
-                    inner.Height
-                }
+                let maxHeight = if mod.Height > inner.Height { mod.Height } else { inner.Height }
                 let totalNodes = mod.Nodes + inner.Nodes + 1
                 if totalNodes > MaxFixedArraySignatureNodes {
                     throw BadImageFormatException("modified signature exceeds complexity limit")
@@ -1141,11 +1137,7 @@ partial class Binder {
             if rootName.IsArray || rootName.IsPointer || rootName.IsByRef {
                 return false
             }
-            let defName = if rootName.IsConstructedGenericType {
-                rootName.GetGenericTypeDefinition()
-            } else {
-                rootName
-            }
+            let defName = if rootName.IsConstructedGenericType { rootName.GetGenericTypeDefinition() } else { rootName }
             if defName.IsArray || defName.IsPointer || defName.IsByRef || defName.IsConstructedGenericType {
                 return false
             }
@@ -1870,13 +1862,7 @@ partial class Binder {
                 }
                 frozenMatch ??= existingEntry
             }
-            let resolved = if frozenMatch != nil {
-                frozenMatch
-            } else if foundTarget {
-                found
-            } else {
-                nil
-            }
+            let resolved = if frozenMatch != nil { frozenMatch } else if foundTarget { found } else { nil }
             resolvedCache.TryAdd(cacheKey, resolved)
             return resolved
         }
@@ -2067,11 +2053,7 @@ partial class Binder {
                         interner.FormatQualifiedTag("K:", assemblyKey, fullName),
                         rootEnv,
                         1 + arity,
-                        if arity > 0 {
-                            2
-                        } else {
-                            1
-                        }
+                        if arity > 0 { 2 } else { 1 }
                     )
                     distinctSeen.Add(rootId)
                     queue.Enqueue((assemblyKey, fullName, rootEnv))
@@ -3183,11 +3165,7 @@ partial class Binder {
                 return fixedBearing
             }
             let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(receiver)!!
-            let definition = if type.IsGenericType {
-                type.GetGenericTypeDefinition()
-            } else {
-                type
-            }
+            let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
             var fixedBearing = ValidateFixedArrayConstraints(receiver, definition.GetGenericArguments(), abi)
             const Flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             for field in type.GetFields(Flags) {

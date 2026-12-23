@@ -170,11 +170,7 @@ internal shared class PlatformCoercion {
         // Only the file NAME, never the full path: the message is baked into
         // the emitted assembly as a user string, and a build-machine absolute
         // path there would break deterministic/reproducible builds.
-        let file = if present.FileName is {Length: > 0} fileName {
-            Path.GetFileName(fileName)
-        } else {
-            "<unknown>"
-        }
+        let file = if present.FileName is {Length: > 0} fileName { Path.GetFileName(fileName) } else { "<unknown>" }
         return " in $file:${present.StartLine + 1}"
     }
 }

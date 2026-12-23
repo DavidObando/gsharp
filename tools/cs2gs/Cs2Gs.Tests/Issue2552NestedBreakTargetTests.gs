@@ -241,11 +241,7 @@ namespace Demo
             let gsPath = Path.Combine(workDir, "Snippet.gs")
             dllPath = Path.Combine(workDir, "Snippet.dll")
             File.WriteAllText(gsPath, printed)
-            let target = if library {
-                "library"
-            } else {
-                "exe"
-            }
+            let target = if library { "library" } else { "exe" }
             let (exit, output) = RunDotnet("\"$compiler\" /target:$target /out:\"$dllPath\" \"$gsPath\"")
             Assert.True(exit == 0, output + Environment.NewLine + printed)
             return output

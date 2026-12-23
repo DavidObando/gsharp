@@ -411,11 +411,7 @@ public static class App
                 File.WriteAllText(gsPath, src)
                 let args = List[string]{
                     compiler,
-                    if exe {
-                        "/target:exe"
-                    } else {
-                        "/target:library"
-                    },
+                    if exe { "/target:exe" } else { "/target:library" },
                     "/targetframework:net10.0",
                     "/assemblyname:" + name,
                     "/out:" + dllPath
@@ -477,11 +473,7 @@ public static class B
         )
         let bRef = MetadataReference.CreateFromImage(EmitBytes(b))
 
-        let aArg = if passNull {
-            "Empty()"
-        } else {
-            "Task.FromResult(2)"
-        }
+        let aArg = if passNull { "Empty()" } else { "Task.FromResult(2)" }
         let aTree = CSharpSyntaxTree.ParseText(`
 #nullable disable
 using System.Diagnostics.CodeAnalysis;

@@ -130,11 +130,7 @@ shared class RepositorySolutionGenerator {
             .Replace('\\', Path.DirectorySeparatorChar)
             .Replace('/', Path.DirectorySeparatorChar)
         return Path.GetFullPath(
-            if Path.IsPathRooted(normalized) {
-                normalized
-            } else {
-                Path.Combine(relativeTo!!, normalized)
-            }
+            if Path.IsPathRooted(normalized) { normalized } else { Path.Combine(relativeTo!!, normalized) }
         )
     }
 

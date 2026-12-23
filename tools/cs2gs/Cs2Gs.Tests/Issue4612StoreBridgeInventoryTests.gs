@@ -93,11 +93,7 @@ open class Issue4612StoreBridgeInventoryTests {
                         funneled++
                         continue
                     }
-                    actual[member] = if actual.TryGetValue(member, out var count) {
-                        count + 1
-                    } else {
-                        1
-                    }
+                    actual[member] = if actual.TryGetValue(member, out var count) { count + 1 } else { 1 }
                 }
             }
         } else {
@@ -135,11 +131,7 @@ open class Issue4612StoreBridgeInventoryTests {
                         funneled++
                         continue
                     }
-                    actual[member] = if actual.TryGetValue(member, out var count) {
-                        count + 1
-                    } else {
-                        1
-                    }
+                    actual[member] = if actual.TryGetValue(member, out var count) { count + 1 } else { 1 }
                 }
             }
         }

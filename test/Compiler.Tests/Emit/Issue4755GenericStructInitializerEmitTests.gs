@@ -236,32 +236,12 @@ public func ReadHidden() int32 -> Hidden
                 let nativeDeclaration = if shape == 1 {
                     "public class Outer<T> { public struct User { " + nativeMembers + " } }"
                 } else {
-                    "public struct User" +
-                        (
-                            if shape == 2 {
-                                ""
-                            } else {
-                                "<T>"
-                            }
-                        ) +
-                        " { " +
-                        nativeMembers +
-                        " }"
+                    "public struct User" + (if shape == 2 { "" } else { "<T>" }) + " { " + nativeMembers + " }"
                 }
                 let sourceDeclaration = if shape == 1 {
                     "class Outer[T] { public struct User { " + sourceMembers + " } }"
                 } else {
-                    "struct User" +
-                        (
-                            if shape == 2 {
-                                ""
-                            } else {
-                                "[T]"
-                            }
-                        ) +
-                        " { " +
-                        sourceMembers +
-                        " }"
+                    "struct User" + (if shape == 2 { "" } else { "[T]" }) + " { " + sourceMembers + " }"
                 }
                 let native = EmitCSharp(directory, "NativeMarkerTree4755", (`using System;
 using System.Linq;
@@ -304,17 +284,9 @@ public static class Oracle
         return Effects.Describe(first.Value, second.Value, first.ReadHidden(), second.ReadHidden());
     }
 }`))
-                let expected = if overrideValue {
-                    "9/11/3/3/HIOHIO/4/2/0"
-                } else {
-                    "7/7/3/3/HIHI/4/0/0"
-                }
+                let expected = if overrideValue { "9/11/3/3/HIOHIO/4/2/0" } else { "7/7/3/3/HIHI/4/0/0" }
                 Assert.Equal(expected, Invoke(EmittedFixture.Load(native), "NativeMarkerTree4755.Oracle"))
-                let members = if overrideValue {
-                    "Value: Effects.Override(value)"
-                } else {
-                    ""
-                }
+                let members = if overrideValue { "Value: Effects.Override(value)" } else { "" }
                 let authoredControl = if markers == 0 || shape == 1 {
                     ""
                 } else {
@@ -477,29 +449,17 @@ public static class Oracle
             Provider<int>.Arguments + "/" + Provider<int>.Overrides + "/" + Provider<int>.Trace;
     }
 }`)
-                let expected = if primary {
-                    "1/override/2/2/1/AIAIO"
-                } else {
-                    "1/override/2/2/1/IAIAO"
-                }
+                let expected = if primary { "1/override/2/2/1/AIAIO" } else { "1/override/2/2/1/IAIAO" }
                 Assert.Equal(
                     expected,
                     Invoke(
                         EmittedFixture.Load(native),
                         "NativeInterpolation4755.Oracle",
-                        if primary {
-                            "RunPrimary"
-                        } else {
-                            "RunPlain"
-                        }
+                        if primary { "RunPrimary" } else { "RunPlain" }
                     )
                 )
                 IlVerifier.Verify(native)
-                let parameter = if shape == "definition" {
-                    "int32"
-                } else {
-                    "T"
-                }
+                let parameter = if shape == "definition" { "int32" } else { "T" }
                 var declaration = (
                     `struct Item` +
                         "${(if shape == "generic" { "[T]" } else { string.Empty })}" +

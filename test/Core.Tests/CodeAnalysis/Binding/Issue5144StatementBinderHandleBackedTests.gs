@@ -11088,11 +11088,7 @@ func Probe(
             } else {
                 default(BlobHandle)
             }
-            let asmFlags = if signedWithContractsKey {
-                AssemblyFlags.PublicKey
-            } else {
-                default(AssemblyFlags)
-            }
+            let asmFlags = if signedWithContractsKey { AssemblyFlags.PublicKey } else { default(AssemblyFlags) }
             mb.AddAssembly(
                 mb.GetOrAddString(assemblyName),
                 Version(10, 0, 0, 0),

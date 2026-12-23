@@ -180,17 +180,7 @@ namespace Native {
             return current <= 42;
         }
     }
-}`.Replace(
-                "CURRENT_MEMBER",
-                member
-            ).Replace(
-                "FIELD_UPDATE",
-                if kind == "field" {
-                    "Current = current;"
-                } else {
-                    ""
-                }
-            ))
+}`.Replace("CURRENT_MEMBER", member).Replace("FIELD_UPDATE", if kind == "field" { "Current = current;" } else { "" }))
         AssertOutput(`package ReferenceCurrent
 import System
 import Native
@@ -227,21 +217,9 @@ namespace Native {
         }
     }
 }`.Replace(
-            "CURRENT_MEMBER",
-            if field {
-                "public B? Current;"
-            } else {
-                "public B? Current => index == 1 ? null : value;"
-            }
-        )
-            .Replace(
-                "FIELD_UPDATE",
-                if field {
-                    "Current = index == 1 ? null : value;"
-                } else {
-                    ""
-                }
-            ))
+                "CURRENT_MEMBER",
+                if field { "public B? Current;" } else { "public B? Current => index == 1 ? null : value;" }
+            ).Replace("FIELD_UPDATE", if field { "Current = index == 1 ? null : value;" } else { "" }))
         AssertOutput(`package NullableCurrent
 import System
 import Native
@@ -448,11 +426,7 @@ func Main() {
                 Assert.True(exitCode == 0, "gsc failed:\n$stdout\n$stderr")
                 IlVerifier.Verify(
                     outputPath,
-                    additionalReferences: if reference == nil {
-                        Array.Empty[string]()
-                    } else {
-                        []string{reference}
-                    }
+                    additionalReferences: if reference == nil { Array.Empty[string]() } else { []string{reference} }
                 )
                 let result = CaptureProcess(
                     ProcessStartInfo("dotnet"){

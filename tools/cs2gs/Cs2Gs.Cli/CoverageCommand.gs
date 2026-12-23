@@ -77,11 +77,7 @@ internal shared class CoverageCommand {
             entries.Add(
                 ConstructEntry{
                     Kind: kind,
-                    NodeType: if nodeClasses.Contains(kind + "Syntax") {
-                        kind + "Syntax"
-                    } else {
-                        "TBD"
-                    },
+                    NodeType: if nodeClasses.Contains(kind + "Syntax") { kind + "Syntax" } else { "TBD" },
                     Status: ConstructStatus.Unclassified
                 }
             )

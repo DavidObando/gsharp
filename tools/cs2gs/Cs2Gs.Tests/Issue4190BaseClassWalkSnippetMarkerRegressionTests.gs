@@ -241,11 +241,7 @@ class Walker
         let result = SnippetTranslator.Translate(markedSnippet)
         Assert.NotNull(result.GsWithMarkers)
         Assert.Contains(
-            if requiresAssertion {
-                "current!!.BaseClass"
-            } else {
-                "current.BaseClass"
-            },
+            if requiresAssertion { "current!!.BaseClass" } else { "current.BaseClass" },
             result.GsWithMarkers,
             StringComparison.Ordinal
         )

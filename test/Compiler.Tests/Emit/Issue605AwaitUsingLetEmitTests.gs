@@ -64,31 +64,14 @@ ASYNCfunc Observe() Func[int32] {
 }
 let read = AWAITObserve()
 Console.Write(read().ToString())`
-        let expected = if asyncDispose {
-            "disposed-async;1"
-        } else {
-            "disposed;1"
-        }
+        let expected = if asyncDispose { "disposed-async;1" } else { "disposed;1" }
         Assert.Equal(
             Encoding.UTF8.GetBytes(expected),
             Encoding.UTF8.GetBytes(
                 CompileAndRunWithSiblingCs(
-                    source.Replace(
-                        "ASYNC",
-                        if asyncDispose {
-                            "async "
-                        } else {
-                            ""
-                        }
-                    )
-                        .Replace(
-                            "AWAIT",
-                            if asyncDispose {
-                                "await "
-                            } else {
-                                ""
-                            }
-                        ),
+                    source
+                        .Replace("ASYNC", if asyncDispose { "async " } else { "" })
+                        .Replace("AWAIT", if asyncDispose { "await " } else { "" }),
                     helper
                 )
             )
@@ -135,11 +118,7 @@ for enabled in []bool{true, false} {
     }
     Console.Write("after;")
 }`
-        let caught = if fail {
-            "caught:body;"
-        } else {
-            ""
-        }
+        let caught = if fail { "caught:body;" } else { "" }
         let expected = "body:True;disposed;" + caught + "after;body:False;" + caught + "after;"
         Assert.Equal(
             Encoding.UTF8.GetBytes(expected),
@@ -318,26 +297,13 @@ try {
 } catch (ex InvalidOperationException) {
     Console.Write("caught:" + ex.Message + ";")
 }`
-        let tail = if fail {
-            "caught:body;"
-        } else {
-            "result:7;"
-        }
+        let tail = if fail { "caught:body;" } else { "result:7;" }
         let expected = "acquire:outer;acquire:inner;body;begin:inner;pending:False;" +
             "end:inner;defer;begin:outer;outer-pending:False;end:outer;" +
             tail
         Assert.Equal(
             Encoding.UTF8.GetBytes(expected),
-            CompileAndRunBytes(
-                source.Replace(
-                    "FAIL",
-                    if fail {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
-            )
+            CompileAndRunBytes(source.Replace("FAIL", if fail { "true" } else { "false" }))
         )
     }
 
@@ -674,11 +640,7 @@ stderr:
                     failure = ObserveCaptures(captures, captureCancellation, failure)
                 }
             }
-            let exit = if proc.HasExited {
-                proc.ExitCode.ToString()
-            } else {
-                "<still-running>"
-            }
+            let exit = if proc.HasExited { proc.ExitCode.ToString() } else { "<still-running>" }
             let output = if outputCopy.IsCompleted {
                 Encoding.UTF8.GetString(stdout.ToArray())
             } else {

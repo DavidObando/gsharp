@@ -115,11 +115,7 @@ internal shared class SdkPin {
             let existingSdk string? = root!!.Attribute(XName?("Sdk")!!)?.Value
             root!!.SetAttributeValue(
                 XName?("Sdk")!!,
-                if string.IsNullOrWhiteSpace(existingSdk) {
-                    sdkMoniker
-                } else {
-                    sdkMoniker + ";" + existingSdk
-                }
+                if string.IsNullOrWhiteSpace(existingSdk) { sdkMoniker } else { sdkMoniker + ";" + existingSdk }
             )
         }
         return declarations.Count > 0
@@ -297,11 +293,7 @@ internal shared class SdkPin {
                     "."
             )
         }
-        return if versions.Count == 1 {
-            versions.Min
-        } else {
-            default(string?)
-        }
+        return if versions.Count == 1 { versions.Min } else { default(string?) }
     }
 
     /// Reads the `Gsharp.NET.Sdk` version pinned under
@@ -430,11 +422,7 @@ internal shared class SdkPin {
             throw ArgumentException("'" + version + "' is not a valid SDK version.", "version")
         }
         let created = !File.Exists(path)
-        let document = if created {
-            JsonObject()
-        } else {
-            ParseGlobalJson(path)
-        }
+        let document = if created { JsonObject() } else { ParseGlobalJson(path) }
         let hasExisting = document.TryGetPropertyValue(MsbuildSdksProperty, out var existing)
         var sdks JsonObject? = existing as JsonObject
         if hasExisting && sdks == nil {

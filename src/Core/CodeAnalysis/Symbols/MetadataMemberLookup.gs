@@ -317,11 +317,7 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
     }
 
     func GetUnderlyingEnumType(type TypeSymbol?) PrimitiveTypeCode {
-        let definition = if type is ConstructedMetadataTypeSymbol constructed {
-            constructed.Definition
-        } else {
-            type
-        }
+        let definition = if type is ConstructedMetadataTypeSymbol constructed { constructed.Definition } else { type }
         if definition is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
             throw BadImageFormatException("Custom attribute enum type is not an enum.")
         }
@@ -820,11 +816,7 @@ internal shared class MetadataAccessibility {
             return nil
         }
         let method = module.GetMethodSymbol(handle)
-        return if IsMethodAccessVisible(method.Flags, includeInternal, isDerivedAccess) {
-            method
-        } else {
-            nil
-        }
+        return if IsMethodAccessVisible(method.Flags, includeInternal, isDerivedAccess) { method } else { nil }
     }
 
     private func IsMethodAccessVisible(flags MethodAttributes, includeInternal bool, isDerivedAccess bool) bool {
@@ -915,13 +907,7 @@ internal shared class MetadataMemberLookup {
         let builder = ImmutableArray.CreateBuilder[TypeSymbol](signature.Parameters.Length)
         for parameter in signature.Parameters {
             let unwrapped = StripModifiers(parameter.Type)
-            builder.Add(
-                if unwrapped is ByRefTypeSymbol byRef {
-                    StripModifiers(byRef.PointeeType)
-                } else {
-                    unwrapped
-                }
-            )
+            builder.Add(if unwrapped is ByRefTypeSymbol byRef { StripModifiers(byRef.PointeeType) } else { unwrapped })
         }
         parameterTypes = builder.MoveToImmutable()
         returnType = StripModifiers(signature.ReturnType)

@@ -65,22 +65,14 @@ open class Issue2290CrossAssemblyTypeIdentityTests {
     @InlineData(true)
     func TwoSeparateResolvers_SameDll_ResolveDataClass_SemanticAggregates_AsIdentityConvertible(generic bool) {
         let libraryPath = EmitLibrary(
-            if generic {
-                "package A.B\npublic data class Chapter[T](Title T)"
-            } else {
-                DataClassLibrarySource
-            },
+            if generic { "package A.B\npublic data class Chapter[T](Title T)" } else { DataClassLibrarySource },
             "SemanticAggregateIdentity" + generic.ToString()
         )
         using let resolverA = ReferenceResolver.WithReferences([]string{libraryPath})
         resolverA.CurrentAssemblyName = "Consumer"
         using let resolverB = ReferenceResolver.WithReferences([]string{libraryPath})
         resolverB.CurrentAssemblyName = "Consumer"
-        let name = if generic {
-            "A.B.Chapter`1"
-        } else {
-            "A.B.Chapter"
-        }
+        let name = if generic { "A.B.Chapter`1" } else { "A.B.Chapter" }
         Assert.True(resolverA.TryResolveType(name, out var typeA))
         Assert.True(resolverB.TryResolveType(name, out var typeB))
         if generic {
@@ -120,20 +112,12 @@ open class Issue2290CrossAssemblyTypeIdentityTests {
     @InlineData(false)
     @InlineData(true)
     func SameFullName_DifferentAssemblies_AggregatesRemainDistinct(generic bool) {
-        let source = if generic {
-            "package A.B\npublic data class Chapter[T](Title T)"
-        } else {
-            DataClassLibrarySource
-        }
+        let source = if generic { "package A.B\npublic data class Chapter[T](Title T)" } else { DataClassLibrarySource }
         let left = EmitLibrary(source, "DistinctLeft" + generic.ToString(), "Left2290")
         let right = EmitLibrary(source, "DistinctRight" + generic.ToString(), "Right2290")
         using let resolverA = ReferenceResolver.WithReferences([]string{left})
         using let resolverB = ReferenceResolver.WithReferences([]string{right})
-        let name = if generic {
-            "A.B.Chapter`1"
-        } else {
-            "A.B.Chapter"
-        }
+        let name = if generic { "A.B.Chapter`1" } else { "A.B.Chapter" }
         Assert.True(resolverA.TryResolveType(name, out var typeA))
         Assert.True(resolverB.TryResolveType(name, out var typeB))
         if generic {

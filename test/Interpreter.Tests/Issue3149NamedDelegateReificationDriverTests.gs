@@ -54,11 +54,7 @@ class Issue3149NamedDelegateReificationDriverTests {
     @InlineData(false)
     @InlineData(true)
     async func MixedOpenAndClosedCandidates_ReifySelectedDelegateAcrossDrivers(selectOpen bool) {
-        let suffix = if selectOpen {
-            "Open"
-        } else {
-            "Closed"
-        }
+        let suffix = if selectOpen { "Open" } else { "Closed" }
         let consumerPackage = "Issue3149Mixed" + suffix
         let directory = CreateEmptyTestDirectory("Mixed" + suffix)
         try {
@@ -194,11 +190,7 @@ Console.WriteLine(value!! + 1)`)
     @InlineData(false)
     @InlineData(true)
     async func SingleCandidateNamedDelegateThroughErasedListSlot_AllDriversReifyAndInvoke(generic bool) {
-        let suffix = if generic {
-            "Generic"
-        } else {
-            "NonGeneric"
-        }
+        let suffix = if generic { "Generic" } else { "NonGeneric" }
         let consumerPackage = "Issue3149Consumer" + suffix
         let directory = CreateEmptyTestDirectory(suffix)
         try {
@@ -413,21 +405,10 @@ Probe.Run()`)
             } else {
                 typeof(Issue3149Greeter).FullName
             }
-            let expectedArgument string? = if generic {
-                typeof(Issue3149Item).FullName
-            } else {
-                default(string?)
-            }
+            let expectedArgument string? = if generic { typeof(Issue3149Item).FullName } else { default(string?) }
             if !string.Equals(inspection.ActualDefinition, expectedDefinition, StringComparison.Ordinal) ||
                 !string.Equals(inspection.ActualArgument, expectedArgument, StringComparison.Ordinal) ||
-                !object.Equals(
-                    inspection.InvocationResult,
-                    if generic {
-                        24
-                    } else {
-                        13
-                    }
-                ) ||
+                !object.Equals(inspection.InvocationResult, if generic { 24 } else { 13 }) ||
                 inspection.Error != nil {
                 failures.Add("delegate inspection failed:" + (`
   expected type: ` + "$expectedDefinition") + (`

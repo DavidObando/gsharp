@@ -92,11 +92,7 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
         }
         for signature in expected {
             let parts = signature.Split('|')
-            let name = if attribute == "LibraryImport" {
-                "<" + parts[0] + ">g__PInvoke|0_0"
-            } else {
-                parts[0]
-            }
+            let name = if attribute == "LibraryImport" { "<" + parts[0] + ">g__PInvoke|0_0" } else { parts[0] }
             let pointer = Assert.Single(native, (method MethodInfo) -> method.Name == "Pointer")
             Assert.Equal("Fixture.GuidParts*", Assert.Single(pointer.GetParameters()).ParameterType.FullName)
             Assert.Equal("Fixture.GuidParts*", pointer.ReturnType.FullName)
@@ -181,13 +177,7 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
                     "func Rejected" +
                         index.ToString() +
                         "(" +
-                        (
-                            if position == "value" {
-                                ""
-                            } else {
-                                position + " "
-                            }
-                        ) +
+                        (if position == "value" { "" } else { position + " " }) +
                         "value " +
                         type +
                         ");"

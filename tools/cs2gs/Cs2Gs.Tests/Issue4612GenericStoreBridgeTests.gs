@@ -272,31 +272,11 @@ static class P {
     @InlineData(false)
     @InlineData(true)
     func OuterMethodTypeParameters_AreNotCalleeInferenceSlots(genericLocal bool) {
-        let outerArguments = if genericLocal {
-            "A, T"
-        } else {
-            "T"
-        }
-        let localArguments = if genericLocal {
-            "<U>"
-        } else {
-            ""
-        }
-        let markerParameter = if genericLocal {
-            ", U marker"
-        } else {
-            ""
-        }
-        let markerArgument = if genericLocal {
-            ", 0"
-        } else {
-            ""
-        }
-        let typeArguments = if genericLocal {
-            "int, string"
-        } else {
-            "string"
-        }
+        let outerArguments = if genericLocal { "A, T" } else { "T" }
+        let localArguments = if genericLocal { "<U>" } else { "" }
+        let markerParameter = if genericLocal { ", U marker" } else { "" }
+        let markerArgument = if genericLocal { ", 0" } else { "" }
+        let typeArguments = if genericLocal { "int, string" } else { "string" }
         let source = `#nullable enable
 static class P {
     static void Run<OUTER>(T? value) where T : class? {
@@ -337,11 +317,7 @@ static class P {
     @InlineData(false)
     @InlineData(true)
     func NestedAssignments_KeepTheirOwnFixedStorageContract(recursive bool) {
-        let callee = if recursive {
-            "Run"
-        } else {
-            "Consume"
-        }
+        let callee = if recursive { "Run" } else { "Consume" }
         let source = `#nullable enable
 static class P {
     static void Consume<U>(U value) { }
@@ -1436,21 +1412,9 @@ public static class C
     @InlineData(false)
     @InlineData(true)
     func BlockLambdaTupleLeaf_UsesTheDeclaredDelegateContract(isAsync bool) {
-        let returnType = if isAsync {
-            "System.Threading.Tasks.Task<((T, int), string)>"
-        } else {
-            "((T, int), string)"
-        }
-        let asyncModifier = if isAsync {
-            "async "
-        } else {
-            string.Empty
-        }
-        let awaited = if isAsync {
-            "await System.Threading.Tasks.Task.Yield();"
-        } else {
-            string.Empty
-        }
+        let returnType = if isAsync { "System.Threading.Tasks.Task<((T, int), string)>" } else { "((T, int), string)" }
+        let asyncModifier = if isAsync { "async " } else { string.Empty }
+        let awaited = if isAsync { "await System.Threading.Tasks.Task.Yield();" } else { string.Empty }
         let source = (`#nullable enable
 public delegate ` + "$returnType" + ` Factory<T>();
 public static class C
@@ -2413,22 +2377,10 @@ public static class C
     @InlineData("??=")
     func OrdinaryAssignmentResults_ResolveOuterGenericStoresAndPreserveConcreteControls(assignment string) {
         // Coalescing locals widen to nullable; a fixed CLR property keeps the inner bridge real.
-        let target = if assignment == "=" {
-            "tmp"
-        } else {
-            "holder.Path"
-        }
-        let declaration = if assignment == "=" {
-            "string tmp = \"\";"
-        } else {
-            "var holder = new System.UriBuilder();"
-        }
+        let target = if assignment == "=" { "tmp" } else { "holder.Path" }
+        let declaration = if assignment == "=" { "string tmp = \"\";" } else { "var holder = new System.UriBuilder();" }
         let Store = func(target string, value string) string {
-            return if assignment == "=" {
-                "$target = $value"
-            } else {
-                "$target ??= ($target = $value)"
-            }
+            return if assignment == "=" { "$target = $value" } else { "$target ??= ($target = $value)" }
         }
         let source = (`#nullable enable
 public static class C
@@ -2763,17 +2715,9 @@ public static class C
     @InlineData(true)
     func NullableTupleDestinations_ProjectEachDeclaredAndConstructedLeaf(nested bool) {
         let Tuple = func(name string) string {
-            return if nested {
-                "(($name!, 1), \"\")"
-            } else {
-                "($name!, \"\")"
-            }
+            return if nested { "(($name!, 1), \"\")" } else { "($name!, \"\")" }
         }
-        let declaredTuple = if nested {
-            "((T, int)?, string)?"
-        } else {
-            "(T, string)?"
-        }
+        let declaredTuple = if nested { "((T, int)?, string)?" } else { "(T, string)?" }
         let closedTuple = declaredTuple.Replace("T", "string", StringComparison.Ordinal)
         let source = (`#nullable enable
 using System.Collections.Generic;
@@ -3017,11 +2961,7 @@ public static class C
     @InlineData(true)
     func TruncatedTupleIndexKeys_RetainEachAssertedLeaf(multiline bool) {
         let keyName = String('k', 180)
-        let keyExpression = if multiline {
-            "C.\n" + keyName
-        } else {
-            "C." + keyName
-        }
+        let keyExpression = if multiline { "C.\n" + keyName } else { "C." + keyName }
         let source = (`using System.Collections.Generic;
 public static class C
 {
@@ -3040,11 +2980,7 @@ public static class C
             sites,
             (site TranslationDiagnostic) -> Assert.Equal(Expected(source, keyExpression + "];"), Position(site))
         )
-        let prefix = if multiline {
-            "C...."
-        } else {
-            "C." + String('k', 149) + "..."
-        }
+        let prefix = if multiline { "C...." } else { "C." + String('k', 149) + "..." }
         Assert.Equal(
             []string{prefix + ".Item1", prefix + ".Item2"},
             sites.Select(

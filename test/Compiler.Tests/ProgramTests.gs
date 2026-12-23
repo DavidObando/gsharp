@@ -46,11 +46,7 @@ open class ProgramTests {
         let source = Path.Combine(fixture.Directory, "Forwarder.gs")
         File.WriteAllText(
             source,
-            if useForwardedType {
-                "let value = Forwarded5420()\n"
-            } else {
-                "Console.Write(\"ran5420\")\n"
-            }
+            if useForwardedType { "let value = Forwarded5420()\n" } else { "Console.Write(\"ran5420\")\n" }
         )
         let output = Path.Combine(fixture.Directory, "Forwarder.dll")
         let reference = Path.Combine(fixture.Directory, "Forwarder.ref.dll")

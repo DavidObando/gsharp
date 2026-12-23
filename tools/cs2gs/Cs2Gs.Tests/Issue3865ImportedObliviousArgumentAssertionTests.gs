@@ -552,11 +552,7 @@ namespace Consumer
             libraryImage ImmutableArray[uint8] = default(ImmutableArray[uint8]),
             nullableContext NullableContextOptions = NullableContextOptions.Enable
         )(Printed string, LibraryImage ImmutableArray[uint8]) {
-            let image = if libraryImage.IsDefault {
-                EmitLibraryImage(librarySource)
-            } else {
-                libraryImage
-            }
+            let image = if libraryImage.IsDefault { EmitLibraryImage(librarySource) } else { libraryImage }
             // A METADATA reference (not a compilation reference): the imported
             // symbols have no `DeclaringSyntaxReference` at all, which is what a
             // framework/NuGet reference looks like and what the fix keys off.

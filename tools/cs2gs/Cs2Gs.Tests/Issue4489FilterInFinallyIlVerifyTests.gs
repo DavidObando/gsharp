@@ -475,14 +475,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
             let tiny = (int32(bytes[header]) & 0x3) == 0x2
-            let code = header +
-                (
-                    if tiny {
-                        1
-                    } else {
-                        (int32(bytes[header + 1]) >> 4) * 4
-                    }
-                )
+            let code = header + (if tiny { 1 } else { (int32(bytes[header + 1]) >> 4) * 4 })
             replacement.CopyTo(bytes, code + ilOffset)
             return bytes
         }

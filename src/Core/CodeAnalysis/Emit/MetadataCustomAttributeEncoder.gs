@@ -387,13 +387,7 @@ internal class MetadataCustomAttributeEncoder {
                     effectiveLegacyHostCoreLib = false
                 }
                 suffixes ??= List[string]()
-                suffixes.Add(
-                    if mdArray.IsVector {
-                        "[]"
-                    } else {
-                        "[*]"
-                    }
-                )
+                suffixes.Add(if mdArray.IsVector { "[]" } else { "[*]" })
                 current = mdArray.ElementType
                 continue
             }
@@ -634,11 +628,7 @@ internal class MetadataCustomAttributeEncoder {
         start int32,
         out parts(Name string, Assembly string)
     ) bool {
-        let count = if elements.IsDefault {
-            0
-        } else {
-            elements.Length - start
-        }
+        let count = if elements.IsDefault { 0 } else { elements.Length - start }
         if count <= 0 {
             parts = default((Name string, Assembly string))
             return false
@@ -681,14 +671,7 @@ internal class MetadataCustomAttributeEncoder {
                 out parts
             )
         }
-        let argCount = paramCount +
-            (
-                if isVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+        let argCount = paramCount + (if isVoid { 0 } else { 1 })
         let argParts = [argCount](Name string, Assembly string)
         for var i = 0; i < paramCount; i++ {
             argParts[i] = this.GetSerializedTypeParts(fn.ParameterTypes[i])
@@ -859,13 +842,7 @@ internal class MetadataCustomAttributeEncoder {
         let special = MetadataTypeSubstitution.TryGetSpecialType(this.imageSet, unwrappedParam)
         switch special {
             case SpecialType.Boolean {
-                bb.WriteByte(
-                    if object.Equals(effectiveValue, true) {
-                        uint8(1)
-                    } else {
-                        uint8(0)
-                    }
-                )
+                bb.WriteByte(if object.Equals(effectiveValue, true) { uint8(1) } else { uint8(0) })
                 return
             }
             case SpecialType.Char {
@@ -1265,13 +1242,7 @@ internal class MetadataCustomAttributeEncoder {
         memberType TypeSymbol,
         value object?
     ) {
-        bb.WriteByte(
-            if isProperty {
-                uint8(0x54)
-            } else {
-                uint8(0x53)
-            }
-        )
+        bb.WriteByte(if isProperty { uint8(0x54) } else { uint8(0x53) })
         this.WriteFieldOrPropertyType(bb, memberType)
         bb.WriteSerializedString(memberName)
         this.WriteFixedArg(bb, memberType, value)
@@ -1349,11 +1320,7 @@ internal class MetadataCustomAttributeEncoder {
         for var i = 0; i < parameterTypes.Length; i++ {
             this.WriteFixedArg(valueBlob, parameterTypes[i], fixedArguments[i])
         }
-        let namedCount = if namedArguments.IsDefault {
-            0
-        } else {
-            namedArguments.Length
-        }
+        let namedCount = if namedArguments.IsDefault { 0 } else { namedArguments.Length }
         valueBlob.WriteUInt16(uint16(namedCount))
         for var i = 0; i < namedCount; i++ {
             let named = namedArguments[i]
@@ -1554,15 +1521,7 @@ internal class MetadataCustomAttributeEncoder {
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001)
         valueBlob.WriteByte(uint8(((bits[3] >> 16) & 0x7F)))
-        valueBlob.WriteByte(
-            uint8(
-                if bits[3] < 0 {
-                    1
-                } else {
-                    0
-                }
-            )
-        )
+        valueBlob.WriteByte(uint8(if bits[3] < 0 { 1 } else { 0 }))
         valueBlob.WriteUInt32(unchecked(uint32(bits[2])))
         valueBlob.WriteUInt32(unchecked(uint32(bits[1])))
         valueBlob.WriteUInt32(unchecked(uint32(bits[0])))
@@ -1572,11 +1531,7 @@ internal class MetadataCustomAttributeEncoder {
 
     private func TryGetSystemTypeSymbol() MetadataTypeSymbol? {
         let resolved = this.imageSet.WellKnown.TryGet("System.Type") ?? this.imageSet.TryResolveName("System.Type")
-        return if resolved != nil {
-            this.imageSet.GetTypeSymbol(resolved)
-        } else {
-            nil
-        }
+        return if resolved != nil { this.imageSet.GetTypeSymbol(resolved) } else { nil }
     }
 
     private func IsSystemType(type TypeSymbol) bool {
@@ -1778,16 +1733,8 @@ internal class MetadataCustomAttributeEncoder {
         private func Flatten(enclosing ImmutableArray[TypeSymbol], own ImmutableArray[TypeSymbol]) ImmutableArray[
             TypeSymbol
         ] {
-            let head = if enclosing.IsDefault {
-                ImmutableArray[TypeSymbol].Empty
-            } else {
-                enclosing
-            }
-            return if own.IsDefaultOrEmpty {
-                head
-            } else {
-                head.AddRange(own)
-            }
+            let head = if enclosing.IsDefault { ImmutableArray[TypeSymbol].Empty } else { enclosing }
+            return if own.IsDefaultOrEmpty { head } else { head.AddRange(own) }
         }
     }
 }

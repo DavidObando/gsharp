@@ -60,11 +60,7 @@ async func Read(pending Task[bool]) int32 {
 }`
         let tree = Parse("GuardDiagnostic.gs", source)
         let compilation = Compilation(tree){IsLibrary = true}
-        let diagnostics = if bodyOnly {
-            compilation.GetBodyDiagnostics()
-        } else {
-            compilation.GetDiagnostics()
-        }
+        let diagnostics = if bodyOnly { compilation.GetBodyDiagnostics() } else { compilation.GetDiagnostics() }
         let diagnostic = Assert.Single(diagnostics.Where((d Diagnostic) -> d.IsError))
         Assert.Equal("GS0219", diagnostic.Id)
         Assert.Same(tree.Text, diagnostic.Location.Text)

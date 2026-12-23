@@ -58,15 +58,7 @@ open class SharpTuiReplTests {
 
         Assert.Contains("gsharp", frame, StringComparison.Ordinal)
         Assert.Contains("1 REPL", frame, StringComparison.Ordinal)
-        Assert.Contains(
-            if width < 60 {
-                "6S"
-            } else {
-                "6 "
-            },
-            frame,
-            StringComparison.Ordinal
-        )
+        Assert.Contains(if width < 60 { "6S" } else { "6 " }, frame, StringComparison.Ordinal)
         Assert.Contains("session transcript", frame, StringComparison.Ordinal)
         Assert.Contains("editor [focus]", frame, StringComparison.Ordinal)
         Assert.Contains("focus: editor", frame, StringComparison.Ordinal)

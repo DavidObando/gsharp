@@ -142,11 +142,7 @@ open class Issue1624SymbolCacheKeyingTests {
     @InlineData(true)
     func StructuralCaches_DistinguishNestedFixedAndVariadicFunctions(variadicFirst bool) {
         let element = TypeParameterSymbol(
-            if variadicFirst {
-                "TVariadicFirst"
-            } else {
-                "TFixedFirst"
-            },
+            if variadicFirst { "TVariadicFirst" } else { "TFixedFirst" },
             0,
             TypeParameterConstraint.Any,
             TypeParameterVariance.None
@@ -162,16 +158,8 @@ open class Issue1624SymbolCacheKeyingTests {
             ImmutableArray.Create(true),
             TypeSymbol.Void
         )
-        let first TypeSymbol = if variadicFirst {
-            variadicFunction
-        } else {
-            fixedFunction
-        }
-        let second TypeSymbol = if variadicFirst {
-            fixedFunction
-        } else {
-            variadicFunction
-        }
+        let first TypeSymbol = if variadicFirst { variadicFunction } else { fixedFunction }
+        let second TypeSymbol = if variadicFirst { fixedFunction } else { variadicFunction }
         let firstPointer = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create(first), TypeSymbol.Void)
         let secondPointer = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create(second), TypeSymbol.Void)
         let firstTuple = TupleTypeSymbol.Get(ImmutableArray.Create(first, TypeSymbol.String))

@@ -205,26 +205,12 @@ partial class Foo {
                 let assembly = runtime.LoadFromStream(image)
                 let type = assembly.GetType("App.Foo") ?? throw InvalidOperationException("Generated Foo is missing.")
                 let instance = Activator.CreateInstance(type)
-                Assert.Equal(
-                    if body == "18" {
-                        18
-                    } else {
-                        17
-                    },
-                    type.GetMethod("Number")?.Invoke(instance, nil)
-                )
+                Assert.Equal(if body == "18" { 18 } else { 17 }, type.GetMethod("Number")?.Invoke(instance, nil))
                 Assert.Equal("projection|||on", type.GetMethod("Read")?.Invoke(instance, nil))
             } finally {
                 runtime.Unload()
             }
-            Assert.Equal(
-                if body == "17" || body == "18" {
-                    0L
-                } else {
-                    1L
-                },
-                scanned
-            )
+            Assert.Equal(if body == "17" || body == "18" { 0L } else { 1L }, scanned)
             Assert.True(skipped > 0)
         }
     }
@@ -451,16 +437,8 @@ func Test(app IEndpointRouteBuilder) {
     @InlineData(false)
     @InlineData(true)
     func AnalyzersInOneDirectory_ShareTheirDependencyClosure(varyDirectoryCasing bool) {
-        let firstDirectory = if varyDirectoryCasing {
-            Path.Combine(directory, "package")
-        } else {
-            directory
-        }
-        let secondDirectory = if varyDirectoryCasing {
-            Path.Combine(directory, "PACKAGE")
-        } else {
-            directory
-        }
+        let firstDirectory = if varyDirectoryCasing { Path.Combine(directory, "package") } else { directory }
+        let secondDirectory = if varyDirectoryCasing { Path.Combine(directory, "PACKAGE") } else { directory }
         Directory.CreateDirectory(firstDirectory)
         Directory.CreateDirectory(secondDirectory)
         let dependency = Path.Combine(firstDirectory, "Dependency.dll")
@@ -496,11 +474,7 @@ func Test(app IEndpointRouteBuilder) {
         let generated = GeneratedFiles().Select(File.ReadAllText).ToArray()
         Assert.Equal(2, generated.Length)
         Assert.Contains(generated, (text string) -> text.Contains("1|||on", StringComparison.Ordinal))
-        let secondValue = if distinctDirectories {
-            "1|||on"
-        } else {
-            "2|||on"
-        }
+        let secondValue = if distinctDirectories { "1|||on" } else { "2|||on" }
         Assert.Contains(
             generated,
             (text string) -> text.Contains("prop Second ", StringComparison.Ordinal) &&
@@ -1039,11 +1013,7 @@ func Test(app IEndpointRouteBuilder) {
 
     private func GeneratedFiles() []string {
         let output = Path.Combine(directory, "output")
-        return if Directory.Exists(output) {
-            Directory.GetFiles(output, "*.g.gs")
-        } else {
-            Array.Empty[string]()
-        }
+        return if Directory.Exists(output) { Directory.GetFiles(output, "*.g.gs") } else { Array.Empty[string]() }
     }
 
     private func Run(args List[string], cache MetadataReferenceCache) string {

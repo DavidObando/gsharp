@@ -51,11 +51,7 @@ class KnightRiderAnimation {
         this.style = style
         this.holdStart = Math.Max(0, holdStart)
         this.holdEnd = Math.Max(0, holdEnd)
-        trail = if colors != nil && colors.Length > 0 {
-            colors
-        } else {
-            DefaultTrail
-        }
+        trail = if colors != nil && colors.Length > 0 { colors } else { DefaultTrail }
         inactive = defaultColor ?? DefaultInactive
         this.enableFading = enableFading
         this.minAlpha = Math.Clamp(minAlpha, 0.0, 1.0)
@@ -93,11 +89,7 @@ class KnightRiderAnimation {
                 }
             } else {
                 color = Blend(inactive.Color, background, inactive.Alpha * fade)
-                glyph = if style == KnightRiderStyle.Diamonds {
-                    '·'
-                } else {
-                    '⬝'
-                }
+                glyph = if style == KnightRiderStyle.Diamonds { '·' } else { '⬝' }
             }
             sb.Append('[').Append(color.ToMarkup()).Append(']').Append(glyph).Append("[/]")
         }

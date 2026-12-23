@@ -222,11 +222,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     .Concat(context.SiblingCompilations ?? Array.Empty[CSharpCompilation]()),
                 context.RepositoryCompilations,
                 context.SiblingCompilations,
-                if context.HasNonstandardSemanticModel {
-                    identity
-                } else {
-                    nil
-                },
+                if context.HasNonstandardSemanticModel { identity } else { nil },
                 context.SuppliedNonstandardModel
             )
         )
@@ -253,11 +249,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         } else {
             DirectAnalysisScopes.GetOrCreateValue(compilation)
         }
-        let identity = if catalog == nil {
-            DefaultAnalysisIdentity
-        } else {
-            cast[object](catalog)
-        }
+        let identity = if catalog == nil { DefaultAnalysisIdentity } else { cast[object](catalog) }
         var publication = scopes.GetOrCreateValue(identity)
         if prior?.Special is {} special {
             publication = publication.Models.GetOrCreateValue(special)
@@ -385,11 +377,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             string.Equals(x.Path, y.Path, StringComparison.Ordinal)
 
         func GetHashCode(obj TupleElementKey) int32 {
-            let symbolHash = if obj.Symbol == nil {
-                0
-            } else {
-                SymbolEqualityComparer.Default.GetHashCode(obj.Symbol)
-            }
+            let symbolHash = if obj.Symbol == nil { 0 } else { SymbolEqualityComparer.Default.GetHashCode(obj.Symbol) }
             return HashCode.Combine(symbolHash, obj.Path)
         }
 
@@ -414,11 +402,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         func GetHashCode(obj TupleElementKey) int32 {
             let owner ISymbol? = Owner(obj)
             return HashCode.Combine(
-                if owner == nil {
-                    0
-                } else {
-                    SymbolEqualityComparer.IncludeNullability.GetHashCode(owner)
-                },
+                if owner == nil { 0 } else { SymbolEqualityComparer.IncludeNullability.GetHashCode(owner) },
                 obj.ContractPath
             )
         }
@@ -447,11 +431,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             SymbolEqualityComparer.Default.Equals(x.Symbol, y.Symbol)
 
         func GetHashCode(obj ScalarQuery) int32 {
-            let symbolHash = if obj.Symbol == nil {
-                0
-            } else {
-                SymbolEqualityComparer.Default.GetHashCode(obj.Symbol)
-            }
+            let symbolHash = if obj.Symbol == nil { 0 } else { SymbolEqualityComparer.Default.GetHashCode(obj.Symbol) }
             return HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Compilation), symbolHash)
         }
 
@@ -1020,11 +1000,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         try {
             full = System.IO.Path.GetFullPath(path)
         } catch (Exception) { }
-        return if OperatingSystem.IsWindows() {
-            full.ToUpperInvariant()
-        } else {
-            full
-        }
+        return if OperatingSystem.IsWindows() { full.ToUpperInvariant() } else { full }
     }
 
     private func InterfaceDefinitionKey(interfaceDefinition INamedTypeSymbol) string? {
@@ -1458,11 +1434,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         if type is IArrayTypeSymbol array {
-            let nextPrefix = if prefix == "" {
-                "0"
-            } else {
-                prefix + ".0"
-            }
+            let nextPrefix = if prefix == "" { "0" } else { prefix + ".0" }
             CollectTypeParameterPositionPaths(array.ElementType, promotedTypeParams, nextPrefix, result)
             return
         }
@@ -1471,24 +1443,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                 var elemPath = ""
                 var idx = i
                 while idx >= 7 {
-                    elemPath = if elemPath == "" {
-                        "7"
-                    } else {
-                        elemPath + ".7"
-                    }
+                    elemPath = if elemPath == "" { "7" } else { elemPath + ".7" }
                     idx -= 7
                 }
                 let leaf = idx.ToString(CultureInfo.InvariantCulture)
-                elemPath = if elemPath == "" {
-                    leaf
-                } else {
-                    elemPath + "." + leaf
-                }
-                let nextPrefix = if prefix == "" {
-                    elemPath
-                } else {
-                    prefix + "." + elemPath
-                }
+                elemPath = if elemPath == "" { leaf } else { elemPath + "." + leaf }
+                let nextPrefix = if prefix == "" { elemPath } else { prefix + "." + elemPath }
                 CollectTypeParameterPositionPaths(
                     TranslationContext.GetRawCSharpFieldType(
                         tuple.TupleElements[i],
@@ -1512,11 +1472,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             for var i = 0; i < flatArgs.Count; i++ {
                 let idx = i.ToString(CultureInfo.InvariantCulture)
-                let nextPrefix = if prefix == "" {
-                    idx
-                } else {
-                    prefix + "." + idx
-                }
+                let nextPrefix = if prefix == "" { idx } else { prefix + "." + idx }
                 CollectTypeParameterPositionPaths(flatArgs[i], promotedTypeParams, nextPrefix, result)
             }
         }
@@ -1958,13 +1914,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             NullArgumentKeys(original)
         }
         return keys.Count > 0 &&
-            (
-                if pinned {
-                    run.Pinned
-                } else {
-                    run.Widened
-                }
-            ).Contains(CanonicalNullArgumentKey(keys[0], run))
+            (if pinned { run.Pinned } else { run.Widened }).Contains(CanonicalNullArgumentKey(keys[0], run))
     }
 
     // Other parameter-forwarding decisions must honor the same component pin.
@@ -2015,11 +1965,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return nil
         }
         let graphs = NullArgumentGraphsFor(compilation, siblingCompilations)
-        return if graphs == nil {
-            nil
-        } else {
-            NullArgumentRunFor(graphs)
-        }
+        return if graphs == nil { nil } else { NullArgumentRunFor(graphs) }
     }
 
     private func NullArgumentGraphsFor(
@@ -3167,14 +3113,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if (nullableChanged || promotedChanged) &&
                 projectedDependentsOfNode.TryGetValue(node, out var waitingStates) {
                 for (waitingState, requiresPromotion) in waitingStates {
-                    if !waitingState.Satisfied &&
-                        (
-                            if requiresPromotion {
-                                node.Promoted
-                            } else {
-                                node.Nullable
-                            }
-                        ) {
+                    if !waitingState.Satisfied && (if requiresPromotion { node.Promoted } else { node.Nullable }) {
                         waitingState.Satisfied = true
                         stateQueue.Enqueue(waitingState)
                     }
@@ -3456,19 +3395,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         if path.Length != 0 && graph.TupleNodes.TryGetValue(tupleKey, out var existingTuple) {
             return existingTuple
         }
-        let type = if path.Length == 0 {
-            SymbolDeclaredType(source)
-        } else {
-            TuplePositionType(source, path)
-        }
+        let type = if path.Length == 0 { SymbolDeclaredType(source) } else { TuplePositionType(source, path) }
         if type == nil {
             return nil
         }
-        let method = if path.Length == 0 {
-            source as IMethodSymbol
-        } else {
-            default(IMethodSymbol?)
-        }
+        let method = if path.Length == 0 { source as IMethodSymbol } else { default(IMethodSymbol?) }
         let annotated = method != nil && HasMaybeNullReturnContract(sourceOwner, method)
         let nullable = IsDeclaredNullablePosition(type)
         let acceptsNull = path.Length == 0 && HasRunAllowNullWriteContract(source, graph.Owners)
@@ -3538,11 +3469,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 IsDeclaredNullablePosition(SymbolDeclaredType(item.Symbol))
                         ),
                     item.AwaitDepth - (
-                        if node.TuplePath.Length == 0 && node.Symbol is IMethodSymbol{IsAsync: true} {
-                            1
-                        } else {
-                            0
-                        }
+                        if node.TuplePath.Length == 0 && node.Symbol is IMethodSymbol{IsAsync: true} { 1 } else { 0 }
                     ),
                     guarded || item.RootGuarded
                 )
@@ -3708,13 +3635,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             if tuplePath.Length != 0 {
                 return emittedGraph.TupleNodes.TryGetValue(sourceKey, out var tupleNode) &&
-                    (
-                        if requirePromotion {
-                            tupleNode.Promoted
-                        } else {
-                            tupleNode.Nullable
-                        }
-                    )
+                    (if requirePromotion { tupleNode.Promoted } else { tupleNode.Nullable })
             }
             if requirePromotion {
                 return emittedGraph.PromotedFlow.Contains(source!!)
@@ -4283,18 +4204,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             TryProjectTupleSlot(
                 array.ElementType,
                 envelope.TypeArguments[0],
-                if storagePath.Length == 1 {
-                    ""
-                } else {
-                    storagePath.Substring(2)
-                },
+                if storagePath.Length == 1 { "" } else { storagePath.Substring(2) },
                 out var elementPath
             ) {
-            valuePath = if elementPath.Length == 0 {
-                "0"
-            } else {
-                "0." + elementPath
-            }
+            valuePath = if elementPath.Length == 0 { "0" } else { "0." + elementPath }
             return true
         }
         if valueType is not INamedTypeSymbol named || storageType is not INamedTypeSymbol storage {
@@ -4396,11 +4309,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             for leaf in leaves {
                 let relative = leaf.ContractPath.Substring(valueSlots[i].Path.Length)
                 let storagePath = storageSlot.Path + relative
-                let path = if prefix.Length == 0 {
-                    storagePath
-                } else {
-                    prefix + "." + storagePath
-                }
+                let path = if prefix.Length == 0 { storagePath } else { prefix + "." + storagePath }
                 if IsDeclaredNullablePosition(TuplePositionType(sink, path)) ||
                     IsTupleElementTainted(
                         compilation,
@@ -4457,11 +4366,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Aggregate tuple conversions bind at the envelope, not each leaf.
         let conversion = model.Compilation.ClassifyConversion(operandType, resultType)
-        return if conversion.IsUserDefined {
-            conversion.MethodSymbol
-        } else {
-            default(IMethodSymbol?)
-        }
+        return if conversion.IsUserDefined { conversion.MethodSymbol } else { default(IMethodSymbol?) }
     }
 
     internal func IsDirectlyNullable(value IOperation?, model SemanticModel, respectNullGuards bool) bool {
@@ -4987,11 +4892,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     named
                 )
             }
-            return if remapped != nil {
-                NullabilityImportAdapter.WithAnnotationFrom(remapped, type)
-            } else {
-                nil
-            }
+            return if remapped != nil { NullabilityImportAdapter.WithAnnotationFrom(remapped, type) } else { nil }
         }
         if symbol is IParameterSymbol parameter {
             let sourceDeclaration ISymbol? = RemapSourceDeclaration(targetCompilation, symbol)
@@ -6243,11 +6144,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return nil
         }
         // An unreduced extension `Deconstruct(this T value, out …)` starts its outputs at ordinal 1.
-        let ordinal = if deconstruct.IsExtensionMethod && deconstruct.ReducedFrom == nil {
-            index + 1
-        } else {
-            index
-        }
+        let ordinal = if deconstruct.IsExtensionMethod && deconstruct.ReducedFrom == nil { index + 1 } else { index }
         if ordinal >= deconstruct.Parameters.Length {
             return nil
         }
@@ -6627,18 +6524,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             // A pattern tests the value, but a `var` pattern also captures it, null
             // included, into a local.
             case pattern is IsPatternExpressionSyntax when pattern.Expression == value {
-                return if CapturesTheInput(pattern.Pattern) {
-                    unsafe
-                } else {
-                    (true, default(string?))
-                }
+                return if CapturesTheInput(pattern.Pattern) { unsafe } else { (true, default(string?)) }
             }
             case subpattern is NameColonSyntax when subpattern.Parent is SubpatternSyntax property {
-                return if CapturesTheInput(property.Pattern) {
-                    unsafe
-                } else {
-                    (true, default(string?))
-                }
+                return if CapturesTheInput(property.Pattern) { unsafe } else { (true, default(string?)) }
             }
             case switchStatement is SwitchStatementSyntax when switchStatement.Expression == value {
                 return if switchStatement.Sections.Any(
@@ -7294,11 +7183,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             case indexer is IPropertySymbol: indexer.Parameters
             default: ImmutableArray[IParameterSymbol].Empty
         }
-        return if ordinal >= 0 && ordinal < parameters.Length {
-            parameters[ordinal]
-        } else {
-            default(ISymbol?)
-        }
+        return if ordinal >= 0 && ordinal < parameters.Length { parameters[ordinal] } else { default(ISymbol?) }
     }
 
     /// Issue #5577: (cref:HasAllowNullWriteContract) for a slot as a
@@ -7996,11 +7881,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol == nil || NullArgumentId(symbol) is not{} id {
             return keys
         }
-        let owner ISymbol = if symbol is IParameterSymbol{ContainingSymbol: {} container} {
-            container
-        } else {
-            symbol
-        }
+        let owner ISymbol = if symbol is IParameterSymbol{ContainingSymbol: {} container} { container } else { symbol }
         keys.Add((symbol.ContainingAssembly?.Identity.GetDisplayName() ?? "") + "|" + id)
         let path string? = owner.OriginalDefinition.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree.FilePath
         if !string.IsNullOrEmpty(path) {
@@ -8036,11 +7917,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 default(string?)
             }
         }
-        let owner ISymbol? = if symbol is IParameterSymbol{ContainingSymbol: {} container} {
-            container
-        } else {
-            symbol
-        }
+        let owner ISymbol? = if symbol is IParameterSymbol{ContainingSymbol: {} container} { container } else { symbol }
         let ownerId = if owner?.OriginalDefinition is IMethodSymbol{MethodKind: MethodKind.LocalFunction} function {
             LocalFunctionNullArgumentIds.GetValue(
                 function,
@@ -8115,11 +7992,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func SourceDeclarationKeys(metadataSymbol ISymbol, graphs List[NullArgumentGraph]) List[string] {
         let identity = metadataSymbol.ContainingAssembly?.Identity.GetDisplayName()
         let id = NullArgumentId(metadataSymbol)
-        return if identity == nil || id == nil {
-            List[string]()
-        } else {
-            SourceDeclarationKeys(identity, id, graphs)
-        }
+        return if identity == nil || id == nil { List[string]() } else { SourceDeclarationKeys(identity, id, graphs) }
     }
 
     private func SourceDeclarationKeys(identity string, id string, graphs List[NullArgumentGraph]) List[string] {
@@ -8308,11 +8181,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // binds to no call, and enumerating a default array throws.
     private func CallArgumentOperations(node SyntaxNode, model SemanticModel) ImmutableArray[IArgumentOperation] {
         let arguments = GetCallArguments(node, model)
-        return if arguments.IsDefault {
-            ImmutableArray[IArgumentOperation].Empty
-        } else {
-            arguments
-        }
+        return if arguments.IsDefault { ImmutableArray[IArgumentOperation].Empty } else { arguments }
     }
 
     private func IsNullableHierarchyInput(original ISymbol) bool {
@@ -9405,11 +9274,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // A metadata base declaration is already emitted as plain `T`, so an
         // `[AllowNull]` there must not repaint a source override that has to
         // keep matching it.
-        let declaring ISymbol? = if symbol is IParameterSymbol parameter {
-            parameter.ContainingSymbol
-        } else {
-            symbol
-        }
+        let declaring ISymbol? = if symbol is IParameterSymbol parameter { parameter.ContainingSymbol } else { symbol }
         if declaring == nil || declaring.DeclaringSyntaxReferences.Length == 0 {
             return false
         }
@@ -9426,11 +9291,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // member's own to restate. Covers the member itself and — since a parameter
     // list is matched as a whole — every parameter of such a member.
     private func IsSignatureFixedByAnotherDeclaration(symbol ISymbol?) bool {
-        let member ISymbol? = if symbol is IParameterSymbol parameter {
-            parameter.ContainingSymbol
-        } else {
-            symbol
-        }
+        let member ISymbol? = if symbol is IParameterSymbol parameter { parameter.ContainingSymbol } else { symbol }
         return switch member {
             case method is IMethodSymbol: method.IsOverride ||
                 method.ExplicitInterfaceImplementations.Length > 0 ||
@@ -9797,16 +9658,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             let left = RefArraySourceSlotFor(slots, owner, position).Root()
             let right = RefArraySourceSlotFor(slots, source, depth + position).Root()
             if !object.ReferenceEquals(left, right) {
-                let larger = if left.Size >= right.Size {
-                    left
-                } else {
-                    right
-                }
-                let smaller = if object.ReferenceEquals(larger, left) {
-                    right
-                } else {
-                    left
-                }
+                let larger = if left.Size >= right.Size { left } else { right }
+                let smaller = if object.ReferenceEquals(larger, left) { right } else { left }
                 smaller.Parent = larger
                 larger.Size += smaller.Size
                 larger.Sources.AddRange(smaller.Sources)
@@ -9871,14 +9724,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             preserveSubstitution
         ) ??
             symbol
-        return (
-            if preserveSubstitution {
-                owner
-            } else {
-                Canonical(owner)
-            },
-            depth
-        )
+        return (if preserveSubstitution { owner } else { Canonical(owner) }, depth)
     }
 
     internal func GetDeconstructionAliasValue(designation SingleVariableDesignationSyntax) ExpressionSyntax? {
@@ -9960,11 +9806,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol == nil {
             return nil
         }
-        let cacheKey = if preserveSubstitution {
-            symbol
-        } else {
-            symbol.OriginalDefinition
-        }
+        let cacheKey = if preserveSubstitution { symbol } else { symbol.OriginalDefinition }
         if resolvedCache != nil && resolvedCache.TryGetValue(cacheKey, out var cached) {
             return cached
         }
@@ -11121,11 +10963,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let nonOutputIndex = entries.FindIndex(
                 (entry(Symbol ISymbol, Type ITypeSymbol, Path string, IsOutput bool)) -> !entry.IsOutput
             )
-            let representativeIndex = if nonOutputIndex >= 0 {
-                nonOutputIndex
-            } else {
-                0
-            }
+            let representativeIndex = if nonOutputIndex >= 0 { nonOutputIndex } else { 0 }
             let representative = entries[representativeIndex]
             for var i = 0; i < entries.Count; i++ {
                 if i == representativeIndex {
@@ -11133,11 +10971,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 let current = entries[i]
                 let isOutputPair = representative.IsOutput || current.IsOutput
-                let contractOrValueEdges = if isOutputPair {
-                    tupleEdges
-                } else {
-                    tupleContractEdges
-                }
+                let contractOrValueEdges = if isOutputPair { tupleEdges } else { tupleContractEdges }
                 if representative.Type is INamedTypeSymbol{IsTupleType: true} ||
                     HasNestedTupleSlots(representative.Type) {
                     AddTupleContractPair(
@@ -11270,11 +11104,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             return
         }
-        let target ISymbol? = if receiver != nil {
-            model.GetSymbolInfo(receiver).Symbol
-        } else {
-            default(ISymbol?)
-        }
+        let target ISymbol? = if receiver != nil { model.GetSymbolInfo(receiver).Symbol } else { default(ISymbol?) }
         // Issue #3641: a LOCAL collection is just as much a declaration sink as
         // a field/property — `var prepared = new List<(string, byte[])>();
         // prepared.Add((path, original))` is where the null-bearing element
@@ -11386,11 +11216,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return path
         }
         let separator = path.LastIndexOf(':')
-        return if separator < 0 {
-            path
-        } else {
-            path.Substring(separator + 1)
-        }
+        return if separator < 0 { path } else { path.Substring(separator + 1) }
     }
 
     internal func ResolveCreationTupleSink(creation BaseObjectCreationExpressionSyntax, model SemanticModel) ISymbol? {
@@ -11652,29 +11478,17 @@ internal shared class ObliviousNullabilityAnalyzer {
             let scalarEdges = List[(Target TupleElementKey, Source ISymbol)]()
             CollectDeclarationTupleFlow(valueType, valueType, value, model, direct, edges, scalarEdges)
             for slot in targetSlots {
-                let relativePath = if prefix.Length == 0 {
-                    slot.Path
-                } else {
-                    slot.Path.Substring(prefix.Length + 1)
-                }
+                let relativePath = if prefix.Length == 0 { slot.Path } else { slot.Path.Substring(prefix.Length + 1) }
                 if !TryProjectTupleSlot(valueType, targetType, relativePath, out var projected) {
                     continue
                 }
-                let sourcePrefix = if projected.Length == 0 {
-                    ""
-                } else {
-                    projected + "."
-                }
+                let sourcePrefix = if projected.Length == 0 { "" } else { projected + "." }
                 let MapKey = func(key TupleElementKey) TupleElementKey? {
                     if !key.ContractPath.StartsWith(sourcePrefix, StringComparison.Ordinal) {
                         return nil
                     }
                     let leaf = key.ContractPath.Substring(sourcePrefix.Length)
-                    let mappedPath = if slot.Path.Length == 0 {
-                        leaf
-                    } else {
-                        slot.Path + "." + leaf
-                    }
+                    let mappedPath = if slot.Path.Length == 0 { leaf } else { slot.Path + "." + leaf }
                     if isCallBoundary &&
                         target is IParameterSymbol &&
                         IsSubstitutableMethodPosition(target, mappedPath) {
@@ -11828,11 +11642,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let sourceSlots = NestedTupleSlots(sourceType, sourcePrefix)
         for slot in targetSlots {
-            let relativePath = if prefix.Length == 0 {
-                slot.Path
-            } else {
-                slot.Path.Substring(prefix.Length + 1)
-            }
+            let relativePath = if prefix.Length == 0 { slot.Path } else { slot.Path.Substring(prefix.Length + 1) }
             if !TryProjectTupleSlot(sourceType, targetType, relativePath, out var projected) {
                 continue
             }
@@ -12832,11 +12642,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     sourceSymbol,
                     sourceType,
                     tupleTainted,
-                    if isOutput {
-                        tupleEdges
-                    } else {
-                        tupleContractEdges
-                    },
+                    if isOutput { tupleEdges } else { tupleContractEdges },
                     secondPrefix: sourcePath,
                     bidirectional: !isOutput,
                     isContractBoundary: true,
@@ -13923,11 +13729,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if declaredReturn && TryGetSourceMember(compilation, symbol, out _, out var source) {
             symbol = source
         }
-        let type = if declaredReturn {
-            SymbolDeclaredType(symbol)
-        } else {
-            TuplePositionType(symbol, path)
-        }
+        let type = if declaredReturn { SymbolDeclaredType(symbol) } else { TuplePositionType(symbol, path) }
         let definitionType = if declaredReturn {
             SymbolDeclaredType(symbol?.OriginalDefinition)
         } else {
@@ -13945,11 +13747,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let strippedPath = StripCreationTupleScope(path)
         var type ITypeSymbol? = SymbolValueType(symbol) ?? symbol as ITypeSymbol
         if strippedPath.Length == 0 {
-            return if requireTuple {
-                default(ITypeSymbol?)
-            } else {
-                type
-            }
+            return if requireTuple { default(ITypeSymbol?) } else { type }
         }
         var crossesTuple = false
         for component in strippedPath.Split('.') {
@@ -13976,11 +13774,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return nil
             }
         }
-        return if !requireTuple || crossesTuple {
-            type
-        } else {
-            default(ITypeSymbol?)
-        }
+        return if !requireTuple || crossesTuple { type } else { default(ITypeSymbol?) }
     }
 
     private func TupleContractDeclarations(compilation Compilation?, symbol ISymbol?) sequence[ISymbol?] {
@@ -14816,11 +14610,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         for var i = 0; i < firstSlots.Count; i++ {
             let secondPath = secondSlots[i].Path
             let isContainerSlot = SlotCrossesSharedContainer(firstType, firstPrefix, firstSlots[i].Path)
-            let slotEdges = if isContainerSlot && tupleContractEdges != nil {
-                tupleContractEdges
-            } else {
-                tupleEdges
-            }
+            let slotEdges = if isContainerSlot && tupleContractEdges != nil { tupleContractEdges } else { tupleEdges }
             if bidirectional || isContainerSlot {
                 AddTupleShapeEdges(
                     first,
@@ -15181,35 +14971,19 @@ internal shared class ObliviousNullabilityAnalyzer {
         if outer == VarianceKind.None || inner == VarianceKind.None {
             return VarianceKind.None
         }
-        return if outer == inner {
-            VarianceKind.Out
-        } else {
-            VarianceKind.In
-        }
+        return if outer == inner { VarianceKind.Out } else { VarianceKind.In }
     }
 
     private func TrySplitTuplePath(path string, out index int32, out remainder string) bool {
         let dot = path.IndexOf('.')
-        let head = if dot < 0 {
-            path
-        } else {
-            path.Substring(0, dot)
-        }
-        remainder = if dot < 0 {
-            string.Empty
-        } else {
-            path.Substring(dot + 1)
-        }
+        let head = if dot < 0 { path } else { path.Substring(0, dot) }
+        remainder = if dot < 0 { string.Empty } else { path.Substring(dot + 1) }
         return int32.TryParse(head, out index) && index >= 0
     }
 
     private func PrependTuplePath(index int32, suffix string) string {
         let prefix = index.ToString(CultureInfo.InvariantCulture)
-        return if suffix.Length == 0 {
-            prefix
-        } else {
-            prefix + "." + suffix
-        }
+        return if suffix.Length == 0 { prefix } else { prefix + "." + suffix }
     }
 
     private func MatchesConstructedContractView(
@@ -15556,11 +15330,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if target is IMethodSymbol{AssociatedSymbol: IPropertySymbol property} {
             target = property
         }
-        return if IsRefStorageSymbol(target) {
-            Canonical(target)
-        } else {
-            default(ISymbol?)
-        }
+        return if IsRefStorageSymbol(target) { Canonical(target) } else { default(ISymbol?) }
     }
 
     private func EnumerateReturnValues(arrow ExpressionSyntax?, body BlockSyntax?) sequence[ExpressionSyntax] {
@@ -15649,14 +15419,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (
                     model.Compilation,
                     source.Symbol,
-                    source.AwaitDepth +
-                        (
-                            if position == ScalarFlowPosition.AwaitedResult {
-                                1
-                            } else {
-                                0
-                            }
-                        )
+                    source.AwaitDepth + (if position == ScalarFlowPosition.AwaitedResult { 1 } else { 0 })
                 )
             )
         }
@@ -15664,11 +15427,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     private func ProjectedSourceType(source ISymbol, awaitDepth int32, tuplePath string = "") ITypeSymbol? {
-        var type = if tuplePath.Length == 0 {
-            SymbolDeclaredType(source)
-        } else {
-            TuplePositionType(source, tuplePath)
-        }
+        var type = if tuplePath.Length == 0 { SymbolDeclaredType(source) } else { TuplePositionType(source, tuplePath) }
         if awaitDepth < 0 {
             return nil
         }
@@ -16782,11 +16541,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return NullTestOf(unary.Operand, symbol, model, !whenTrueIsNull, includeConditionalValueTests)
             }
             case conjunction is BinaryExpressionSyntax when conjunction.IsKind(
-                if whenTrueIsNull {
-                    SyntaxKind.LogicalOrExpression
-                } else {
-                    SyntaxKind.LogicalAndExpression
-                }
+                if whenTrueIsNull { SyntaxKind.LogicalOrExpression } else { SyntaxKind.LogicalAndExpression }
             ) &&
                 IsBuiltInBooleanOperation(conjunction, model) {
                 return NullTestOf(conjunction.Right, symbol, model, whenTrueIsNull, includeConditionalValueTests) ??
@@ -16797,11 +16552,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return invocation
             }
             case binary is BinaryExpressionSyntax when binary.IsKind(
-                if whenTrueIsNull {
-                    SyntaxKind.EqualsExpression
-                } else {
-                    SyntaxKind.NotEqualsExpression
-                }
+                if whenTrueIsNull { SyntaxKind.EqualsExpression } else { SyntaxKind.NotEqualsExpression }
             ) {
                 if !IsBuiltInBooleanOperation(binary, model) {
                     return nil
@@ -16820,11 +16571,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return nil
             }
             case binary is BinaryExpressionSyntax when binary.IsKind(
-                if whenTrueIsNull {
-                    SyntaxKind.NotEqualsExpression
-                } else {
-                    SyntaxKind.EqualsExpression
-                }
+                if whenTrueIsNull { SyntaxKind.NotEqualsExpression } else { SyntaxKind.EqualsExpression }
             ) {
                 if includeConditionalValueTests &&
                     !(symbol is IParameterSymbol parameter && parameter.RefKind != RefKind.None) &&
@@ -17242,14 +16989,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ) {
                         let suffix = string.Join(".", indexes.Skip(offset))
                         let prefix = receiverIndex.ToString(CultureInfo.InvariantCulture)
-                        return (
-                            receiver,
-                            if suffix.Length == 0 {
-                                prefix
-                            } else {
-                                prefix + "." + suffix
-                            }
-                        )
+                        return (receiver, if suffix.Length == 0 { prefix } else { prefix + "." + suffix })
                     }
                 } else {
                     var owner INamedTypeSymbol? = symbol!!.ContainingType
@@ -17269,14 +17009,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         ) {
                         let suffix = string.Join(".", indexes.Skip(offset))
                         let prefix = ownerIndex.ToString(CultureInfo.InvariantCulture)
-                        return (
-                            owner,
-                            if suffix.Length == 0 {
-                                prefix
-                            } else {
-                                prefix + "." + suffix
-                            }
-                        )
+                        return (owner, if suffix.Length == 0 { prefix } else { prefix + "." + suffix })
                     }
                 }
             }

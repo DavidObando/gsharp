@@ -166,11 +166,7 @@ stderr:
                 File.WriteAllText(srcPath, source)
                 let args = List[string]{
                     "/out:" + outPath,
-                    if run {
-                        "/target:exe"
-                    } else {
-                        "/target:library"
-                    },
+                    if run { "/target:exe" } else { "/target:library" },
                     "/targetframework:net10.0",
                     "/reference:" + contractPath,
                     "/nowarn:GS9100"

@@ -91,18 +91,10 @@ func Use(d RECEIVER, s sequence[ELEMENT], value ELEMENT) {
     EXPRESSION
 }`.Replace(
                 "INHERITED",
-                if inherited {
-                    "class Items : Dictionary[string, Item] { }"
-                } else {
-                    ""
-                }
+                if inherited { "class Items : Dictionary[string, Item] { }" } else { "" }
             ).Replace(
                 "RECEIVER",
-                if inherited {
-                    "Items"
-                } else {
-                    "Dictionary[string, ELEMENT]"
-                }
+                if inherited { "Items" } else { "Dictionary[string, ELEMENT]" }
             ).Replace("ELEMENT", element).Replace("EXPRESSION", expression)
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = ServerCompilation.Create(content.SyntaxTree)
@@ -116,11 +108,7 @@ func Use(d RECEIVER, s sequence[ELEMENT], value ELEMENT) {
         let symbol = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(token).Symbol)
         let accessor = Assert.IsType[AccessorExpressionSyntax](token.Parent?.Parent)
         let call = Assert.IsType[BoundImportedInstanceCallExpression](model.GetBoundNode(accessor))
-        let boundType = if member == "Add" {
-            call.Arguments[^1].Type
-        } else {
-            call.Type
-        }
+        let boundType = if member == "Add" { call.Arguments[^1].Type } else { call.Type }
         let label = HoverComputer.FormatSymbol(symbol)
         let hover = Assert.IsType[Hover](HoverComputer.ComputeHover(content, position)).Contents.ToString()
         let help = Assert.IsType[SignatureHelp](

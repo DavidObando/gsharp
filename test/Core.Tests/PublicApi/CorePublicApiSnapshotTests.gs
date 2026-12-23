@@ -249,11 +249,7 @@ public class SnapshotFixture
                     name
             }
             let ns = reader.GetString(reference.Namespace)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(
@@ -289,13 +285,7 @@ public class SnapshotFixture
             ">"
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
-            (
-                if isRequired {
-                    " modreq("
-                } else {
-                    " modopt("
-                }
-            ) +
+            (if isRequired { " modreq(" } else { " modopt(" }) +
             modifier +
             ")"
 
@@ -310,11 +300,7 @@ public class SnapshotFixture
                     return FullName(reader, declaring) + "+" + name
                 }
                 let ns = reader.GetString(definition.Namespace)
-                return if ns.Length == 0 {
-                    name
-                } else {
-                    ns + "." + name
-                }
+                return if ns.Length == 0 { name } else { ns + "." + name }
             }
         }
     }
@@ -375,11 +361,7 @@ public class SnapshotFixture
             type TypeDefinition,
             provider SignatureNames
         ) string {
-            let baseType string? = if type.BaseType.IsNil {
-                default(string?)
-            } else {
-                provider.Describe(type.BaseType)
-            }
+            let baseType string? = if type.BaseType.IsNil { default(string?) } else { provider.Describe(type.BaseType) }
             var kind string
             if (type.Attributes & TypeAttributes.Interface) != 0 {
                 kind = "interface"
@@ -395,19 +377,7 @@ public class SnapshotFixture
                 kind = if isAbstract && isSealed {
                     "static class"
                 } else {
-                    (
-                        if isAbstract {
-                            "abstract class"
-                        } else {
-                            (
-                                if isSealed {
-                                    "sealed class"
-                                } else {
-                                    "class"
-                                }
-                            )
-                        }
-                    )
+                    (if isAbstract { "abstract class" } else { (if isSealed { "sealed class" } else { "class" }) })
                 }
             }
             // A nested type's own accessibility is part of who can see it; a
@@ -508,22 +478,10 @@ public class SnapshotFixture
                 let variance = if (flags & GenericParameterAttributes.Covariant) != 0 {
                     "out "
                 } else {
-                    (
-                        if (flags & GenericParameterAttributes.Contravariant) != 0 {
-                            "in "
-                        } else {
-                            string.Empty
-                        }
-                    )
+                    (if (flags & GenericParameterAttributes.Contravariant) != 0 { "in " } else { string.Empty })
                 }
                 let name = variance + reader.GetString(parameter.Name)
-                rendered.Add(
-                    if constraints.Count == 0 {
-                        name
-                    } else {
-                        name + " : " + string.Join(" & ", constraints)
-                    }
-                )
+                rendered.Add(if constraints.Count == 0 { name } else { name + " : " + string.Join(" & ", constraints) })
             }
             return "<" + string.Join(", ", rendered) + ">"
         }
@@ -544,19 +502,10 @@ public class SnapshotFixture
                 if (field.Attributes & FieldAttributes.Literal) != 0 {
                     line.Append(" const")
                 } else {
-                    line.Append(
-                        if (field.Attributes & FieldAttributes.Static) != 0 {
-                            " static"
-                        } else {
-                            string.Empty
-                        }
-                    )
+                    line
+                        .Append(if (field.Attributes & FieldAttributes.Static) != 0 { " static" } else { string.Empty })
                         .Append(
-                            if (field.Attributes & FieldAttributes.InitOnly) != 0 {
-                                " readonly"
-                            } else {
-                                string.Empty
-                            }
+                            if (field.Attributes & FieldAttributes.InitOnly) != 0 { " readonly" } else { string.Empty }
                         )
                 }
                 line
@@ -642,13 +591,7 @@ public class SnapshotFixture
                     }
                     rendered += " " +
                         parameter.Name +
-                        (
-                            if parameter.Default == nil {
-                                string.Empty
-                            } else {
-                                " = " + parameter.Default
-                            }
-                        )
+                        (if parameter.Default == nil { string.Empty } else { " = " + parameter.Default })
                     parameters.Add(rendered)
                 }
                 line.Append('(').Append(string.Join(", ", parameters)).Append(')')
@@ -683,13 +626,7 @@ public class SnapshotFixture
                 }
                 line.Append(" {")
                 if getter != nil {
-                    line.Append(
-                        if getter == widest {
-                            " get;"
-                        } else {
-                            " " + getter + " get;"
-                        }
-                    )
+                    line.Append(if getter == widest { " get;" } else { " " + getter + " get;" })
                 }
                 if setter != nil {
                     // An init-only setter carries modreq(IsExternalInit) on its
@@ -703,13 +640,7 @@ public class SnapshotFixture
                     } else {
                         "set;"
                     }
-                    line.Append(
-                        if setter == widest {
-                            " " + keyword
-                        } else {
-                            " " + setter + " " + keyword
-                        }
-                    )
+                    line.Append(if setter == widest { " " + keyword } else { " " + setter + " " + keyword })
                 }
                 members.Add(line.Append(" }").ToString())
             }
@@ -752,13 +683,7 @@ public class SnapshotFixture
                 if access.Contains("protected internal") {
                     "protected internal"
                 } else {
-                    (
-                        if access.Contains("protected") {
-                            "protected"
-                        } else {
-                            default(string?)
-                        }
-                    )
+                    (if access.Contains("protected") { "protected" } else { default(string?) })
                 }
             )
         }
@@ -796,13 +721,7 @@ public class SnapshotFixture
             if (attributes & MethodAttributes.Abstract) != 0 {
                 modifiers.Append(" abstract")
             } else if (attributes & MethodAttributes.Virtual) != 0 {
-                modifiers.Append(
-                    if (attributes & MethodAttributes.Final) != 0 {
-                        " sealed"
-                    } else {
-                        " virtual"
-                    }
-                )
+                modifiers.Append(if (attributes & MethodAttributes.Final) != 0 { " sealed" } else { " virtual" })
             }
             // A virtual without newslot reuses an inherited slot (an override);
             // with newslot it starts one. The difference changes dispatch for
@@ -860,22 +779,14 @@ public class SnapshotFixture
         private func QualifiedName(reader MetadataReader, reference TypeReference) string {
             let ns = reader.GetString(reference.Namespace)
             let name = reader.GetString(reference.Name)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         private func ConstantValue(reader MetadataReader, handle ConstantHandle) string {
             let constant = reader.GetConstant(handle)
             var blob = reader.GetBlobReader(constant.Value)
             return switch constant.TypeCode {
-                case ConstantTypeCode.Boolean: if blob.ReadBoolean() {
-                    "true"
-                } else {
-                    "false"
-                }
+                case ConstantTypeCode.Boolean: if blob.ReadBoolean() { "true" } else { "false" }
                 case ConstantTypeCode.Char: (int32(blob.ReadChar())).ToString(CultureInfo.InvariantCulture)
                 case ConstantTypeCode.SByte: blob.ReadSByte().ToString(CultureInfo.InvariantCulture)
                 case ConstantTypeCode.Byte: blob.ReadByte().ToString(CultureInfo.InvariantCulture)

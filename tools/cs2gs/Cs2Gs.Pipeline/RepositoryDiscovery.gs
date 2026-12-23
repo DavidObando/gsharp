@@ -34,11 +34,7 @@ shared class RepositoryDiscovery {
                         path.Replace('\\', '/'),
                         projectPath,
                         CorpusDiscovery.ReadTargetKind(projectPath),
-                        stdoutGolden: if File.Exists(stdoutGoldenPath) {
-                            stdoutGoldenPath
-                        } else {
-                            default(string?)
-                        },
+                        stdoutGolden: if File.Exists(stdoutGoldenPath) { stdoutGoldenPath } else { default(string?) },
                         allowUnsafeIl: File.Exists(unsafeMarker),
                         allowUnsafeIlTypes: allowUnsafeIlTypes,
                         relativeProjectPath: path

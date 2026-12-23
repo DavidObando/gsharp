@@ -373,11 +373,7 @@ interface IRefSlot[T any] {
             ImmutableArray.Create(
                 ParameterSymbol(
                     "value",
-                    if parameterIsByRefLike {
-                        TypeSymbol.FromClrType(typeof(Span[int32]))
-                    } else {
-                        TypeSymbol.Int32
-                    },
+                    if parameterIsByRefLike { TypeSymbol.FromClrType(typeof(Span[int32])) } else { TypeSymbol.Int32 },
                     refKind: refKind
                 )
             )

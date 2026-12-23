@@ -137,15 +137,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](type.PrimaryConstructorParameters.Length)
         for argument in primaryArguments {
             // Omitted primary fields retain the composite literal's CLR zero.
-            arguments.Add(
-                (
-                    if supplied.TryGetValue(argument.Field, out var value) {
-                        value
-                    } else {
-                        argument.Value
-                    }
-                )
-            )
+            arguments.Add((if supplied.TryGetValue(argument.Field, out var value) { value } else { argument.Value }))
         }
         let construction = BoundConstructorCallExpression(node.Syntax, type, arguments.MoveToImmutable())
         let receiver = cast[BoundVariableExpression](this.MaybeSpill(construction, true, "constructed", statements))
@@ -1109,11 +1101,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             local LocalVariableSymbol
         ) BoundExpression {
             let isReadOnly = RefCapabilities.IsReadOnlyReference(storage)
-            local.RefKind = if isReadOnly {
-                RefKind.RefReadOnly
-            } else {
-                RefKind.Ref
-            }
+            local.RefKind = if isReadOnly { RefKind.RefReadOnly } else { RefKind.Ref }
             local.ManagedReferenceOrigin = storage
             statements.Add(
                 BoundVariableDeclaration(

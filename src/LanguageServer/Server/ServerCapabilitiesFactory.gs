@@ -37,11 +37,7 @@ shared class ServerCapabilitiesFactory {
             SelectionRangeProvider: true,
             LinkedEditingRangeProvider: true,
             CompletionProvider: CompletionOptions{
-                TriggerCharacters: if options.CompletionTriggerOnDot {
-                    []string{"."}
-                } else {
-                    Array.Empty[string]()
-                },
+                TriggerCharacters: if options.CompletionTriggerOnDot { []string{"."} } else { Array.Empty[string]() },
                 ResolveProvider: false
             },
             SignatureHelpProvider: SignatureHelpOptions{

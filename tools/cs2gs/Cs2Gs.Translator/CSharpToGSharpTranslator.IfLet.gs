@@ -358,11 +358,7 @@ partial class CSharpToGSharpTranslator {
                 inner = BlockStatement(
                     []GStatement{
                         LocalDeclarationStatement(
-                            if this.IsLocalReassigned(binder) {
-                                BindingKind.Var
-                            } else {
-                                BindingKind.Let
-                            },
+                            if this.IsLocalReassigned(binder) { BindingKind.Var } else { BindingKind.Let },
                             name,
                             initializer: initializer
                         ),

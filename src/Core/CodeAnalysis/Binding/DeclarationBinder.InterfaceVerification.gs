@@ -32,14 +32,7 @@ internal partial class DeclarationBinder {
                             syntax.Identifier.Location,
                             structSymbol.Name,
                             requirement.Owner.Name,
-                            (
-                                if requirement.IsGetter {
-                                    "get_"
-                                } else {
-                                    "set_"
-                                }
-                            ) +
-                                requirement.Property.Name
+                            (if requirement.IsGetter { "get_" } else { "set_" }) + requirement.Property.Name
                         )
                     }
                 }
@@ -1035,11 +1028,7 @@ internal partial class DeclarationBinder {
             structSymbol,
             interfaceName,
             propertyName,
-            if isPositionalMember {
-                "positional member"
-            } else {
-                "property"
-            },
+            if isPositionalMember { "positional member" } else { "property" },
             implementation.Name,
             interfaceIsInitOnly,
             implementation.IsInitOnly
@@ -1056,21 +1045,9 @@ internal partial class DeclarationBinder {
         interfaceIsInitOnly bool,
         implementationIsInitOnly bool
     ) {
-        let implementationAccessor = if implementationIsInitOnly {
-            "init"
-        } else {
-            "set"
-        }
-        let requiredAccessor = if interfaceIsInitOnly {
-            "init"
-        } else {
-            "set"
-        }
-        let requiredArticle = if interfaceIsInitOnly {
-            "an"
-        } else {
-            "a"
-        }
+        let implementationAccessor = if implementationIsInitOnly { "init" } else { "set" }
+        let requiredAccessor = if interfaceIsInitOnly { "init" } else { "set" }
+        let requiredArticle = if interfaceIsInitOnly { "an" } else { "a" }
         let fix = if memberKind == "positional member" {
             "declare property '$memberName' explicitly with $requiredArticle '$requiredAccessor' accessor."
         } else {
@@ -3418,16 +3395,8 @@ internal partial class DeclarationBinder {
             ValidateUnscopedRefMetadataPropertyContract(
                 property,
                 slot,
-                if hasPublicGetter {
-                    getter
-                } else {
-                    nil
-                },
-                if hasPublicSetter {
-                    setter
-                } else {
-                    nil
-                },
+                if hasPublicGetter { getter } else { nil },
+                if hasPublicSetter { setter } else { nil },
                 "implemented property '$interfaceName.${slot.Name}'",
                 enforceInterfaceContract: true
             )
@@ -3631,16 +3600,8 @@ internal partial class DeclarationBinder {
             ValidateUnscopedRefMetadataPropertyContract(
                 property,
                 slot,
-                if getterVirtual {
-                    getter
-                } else {
-                    nil
-                },
-                if setterVirtual {
-                    setter
-                } else {
-                    nil
-                },
+                if getterVirtual { getter } else { nil },
+                if setterVirtual { setter } else { nil },
                 "implemented property '$interfaceName.${slot.Name}'",
                 enforceInterfaceContract: true
             )
@@ -3864,16 +3825,8 @@ internal partial class DeclarationBinder {
             if !hasPublicGetter && !hasPublicSetter {
                 continue
             }
-            let pubGetter = if hasPublicGetter {
-                getter
-            } else {
-                nil
-            }
-            let pubSetter = if hasPublicSetter {
-                setter
-            } else {
-                nil
-            }
+            let pubGetter = if hasPublicGetter { getter } else { nil }
+            let pubSetter = if hasPublicSetter { setter } else { nil }
             let requiresGetter = hasPublicGetter && (getter!!.Flags & MethodAttributes.Abstract) != 0
             let requiresSetter = hasPublicSetter && (setter!!.Flags & MethodAttributes.Abstract) != 0
             let isRequired = (requiresGetter || requiresSetter) &&
@@ -4092,16 +4045,8 @@ internal partial class DeclarationBinder {
                 if !getterVirtual && !setterVirtual {
                     continue
                 }
-                let virtGetter = if getterVirtual {
-                    getter
-                } else {
-                    nil
-                }
-                let virtSetter = if setterVirtual {
-                    setter
-                } else {
-                    nil
-                }
+                let virtGetter = if getterVirtual { getter } else { nil }
+                let virtSetter = if setterVirtual { setter } else { nil }
                 let requiresGetter = getterVirtual &&
                     IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, virtGetter, imageSet)
                 let requiresSetter = setterVirtual &&
@@ -4294,11 +4239,7 @@ internal partial class DeclarationBinder {
         let slotMethodParams = slot.GenericParameters.Parameters
         let methodParams = method.TypeParameters
         let slotArity = slotMethodParams.Length
-        let methodArity = if methodParams.IsDefault {
-            0
-        } else {
-            methodParams.Length
-        }
+        let methodArity = if methodParams.IsDefault { 0 } else { methodParams.Length }
         if slotArity != methodArity {
             return false
         }
@@ -5677,15 +5618,7 @@ internal partial class DeclarationBinder {
                     } else {
                         nil
                     }
-                    yield (
-                        if isSymbolic {
-                            declared
-                        } else {
-                            default(TypeSymbol?)
-                        },
-                        declaredClr,
-                        declared
-                    )
+                    yield (if isSymbolic { declared } else { default(TypeSymbol?) }, declaredClr, declared)
                 }
             }
             while pending.Count > 0 {
@@ -5700,15 +5633,7 @@ internal partial class DeclarationBinder {
                             } else {
                                 nil
                             }
-                            yield (
-                                if isSymbolic {
-                                    rel
-                                } else {
-                                    default(TypeSymbol?)
-                                },
-                                relClr,
-                                rel
-                            )
+                            yield (if isSymbolic { rel } else { default(TypeSymbol?) }, relClr, rel)
                         }
                     }
                 }
@@ -6157,11 +6082,7 @@ internal partial class DeclarationBinder {
         }
 
         private func NormalizeGenericTypeDefinition(type Type) Type ->
-        if type.IsGenericType && !type.IsGenericTypeDefinition {
-            type.GetGenericTypeDefinition()
-        } else {
-            type
-        }
+        if type.IsGenericType && !type.IsGenericTypeDefinition { type.GetGenericTypeDefinition() } else { type }
 
         internal func IsOverrideIntroducedBelowOrigin(
             candidate FunctionSymbol,
@@ -6536,16 +6457,8 @@ internal partial class DeclarationBinder {
             firstMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
             secondMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
-            let firstCount = if first.IsDefault {
-                0
-            } else {
-                first.Length
-            }
-            let secondCount = if second.IsDefault {
-                0
-            } else {
-                second.Length
-            }
+            let firstCount = if first.IsDefault { 0 } else { first.Length }
+            let secondCount = if second.IsDefault { 0 } else { second.Length }
             if firstCount != secondCount {
                 return false
             }
@@ -7160,21 +7073,9 @@ internal partial class DeclarationBinder {
             sourceMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
             targetMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
-            let count = if typeParameters.IsDefault {
-                0
-            } else {
-                typeParameters.Length
-            }
-            let sourceCount = if sourceArgs.IsDefault {
-                0
-            } else {
-                sourceArgs.Length
-            }
-            let targetCount = if targetArgs.IsDefault {
-                0
-            } else {
-                targetArgs.Length
-            }
+            let count = if typeParameters.IsDefault { 0 } else { typeParameters.Length }
+            let sourceCount = if sourceArgs.IsDefault { 0 } else { sourceArgs.Length }
+            let targetCount = if targetArgs.IsDefault { 0 } else { targetArgs.Length }
             if sourceCount != targetCount || sourceCount != count {
                 return false
             }
@@ -9089,11 +8990,7 @@ internal partial class DeclarationBinder {
                 case pattern is PatternSyntax {
                     let captures = List[string]()
                     CollectPatternCaptureNames(pattern, captures)
-                    return if captures.Count > 0 {
-                        captures
-                    } else {
-                        default(List[string]?)
-                    }
+                    return if captures.Count > 0 { captures } else { default(List[string]?) }
                 }
                 default {
                     return nil

@@ -77,11 +77,7 @@ open class Issue6034PreprocessorStateIndexTests {
             }
         }
         Assert.All(builds, (count int64) -> Assert.Equal(1, count))
-        let expectedDirectives int64 = if withDirectives {
-            3
-        } else {
-            0
-        }
+        let expectedDirectives int64 = if withDirectives { 3 } else { 0 }
         Assert.All(directiveVisits, (count int64) -> Assert.Equal(expectedDirectives, count))
         Assert.True(
             queries[0] > 0 && queries[1] <= queries[0] * 3 && queries[2] <= queries[1] * 3,

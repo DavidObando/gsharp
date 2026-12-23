@@ -312,14 +312,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
 
     private func AddWork(total Dictionary[string, int64], work IReadOnlyDictionary[string, int64]) {
         for entry in work {
-            total[entry.Key] = (
-                if total.TryGetValue(entry.Key, out var value) {
-                    value
-                } else {
-                    0
-                }
-            ) +
-                entry.Value
+            total[entry.Key] = (if total.TryGetValue(entry.Key, out var value) { value } else { 0 }) + entry.Value
         }
     }
 

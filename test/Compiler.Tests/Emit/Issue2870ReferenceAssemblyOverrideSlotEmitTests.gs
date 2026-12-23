@@ -67,19 +67,11 @@ open class Issue2870ReferenceAssemblyOverrideSlotEmitTests {
         )
         Assert.True(producerResult.Code == 0, producerResult.Diagnostics)
         let caseDistinctPaths = referenceFileName == "ref.dll" && !File.Exists(Path.Combine(contracts, "REF.dll"))
-        let bridgeContracts = if caseDistinctPaths {
-            contracts
-        } else {
-            Path.Combine(contracts, "bridge")
-        }
+        let bridgeContracts = if caseDistinctPaths { contracts } else { Path.Combine(contracts, "bridge") }
         Directory.CreateDirectory(bridgeContracts)
         let bridgeReference = Path.Combine(
             bridgeContracts,
-            if referenceFileName == "ref.dll" {
-                "REF.dll"
-            } else {
-                "bridge.contract.dll"
-            }
+            if referenceFileName == "ref.dll" { "REF.dll" } else { "bridge.contract.dll" }
         )
         let bridgeResult = CompileStandalone(fixture.Directory, "LiteralBridge5419", `package LiteralBridge5419
 import nullablecopy5296
@@ -111,16 +103,8 @@ System.Console.WriteLine(value.Value == nil)`
             }
             let extra = []string{
                 "/target:exe",
-                "/r:" + if useReferences {
-                    bridgeReference
-                } else {
-                    bridge
-                },
-                "/r:" + if useReferences {
-                    producerReference
-                } else {
-                    producer
-                },
+                "/r:" + if useReferences { bridgeReference } else { bridge },
+                "/r:" + if useReferences { producerReference } else { producer },
                 "/refout:" + Path.Combine(fixture.Directory, "Consumer.ref.dll")
             }
             let result = CompileStandalone(fixture.Directory, "Consumer", consumer, consumerReferences, extra)

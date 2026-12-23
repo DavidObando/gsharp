@@ -92,21 +92,13 @@ class Example {
                 version++
                 Assert.Empty(await PullDiagnosticsAsync(server, uri))
                 let method = text.Contains("ToString()[0]", StringComparison.Ordinal)
-                let name = if method {
-                    "ToString"
-                } else {
-                    "Host"
-                }
+                let name = if method { "ToString" } else { "Host" }
                 let position = LanguageServerTestHelpers.PositionOf(text, name)
                 let hover = Assert.IsType[Hover](
                     await server.HoverAsync(HoverParams{TextDocument: id, Position: position})
                 )
                 Assert.Equal(
-                    if method {
-                        "func (System.Uri) ToString() string"
-                    } else {
-                        "System.Uri.Host string { get; }"
-                    },
+                    if method { "func (System.Uri) ToString() string" } else { "System.Uri.Host string { get; }" },
                     hover.Contents.ToString().Split('\n')[1]
                 )
                 Assert.Equal(position.Line, hover.Range.Start.Line)
@@ -233,11 +225,7 @@ class Example {
             let hover = Assert.IsType[Hover](
                 await server.HoverAsync(HoverParams{TextDocument: TextDocumentIdentifier{Uri: uri}, Position: position})
             )
-            let expectedType = if editDuringDiscovery {
-                "string"
-            } else {
-                "int32"
-            }
+            let expectedType = if editDuringDiscovery { "string" } else { "int32" }
             Assert.Contains(
                 "(local variable) answer ${expectedType}",
                 hover.Contents.ToString(),

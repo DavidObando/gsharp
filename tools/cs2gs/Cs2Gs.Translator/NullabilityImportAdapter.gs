@@ -361,11 +361,7 @@ internal shared class NullabilityImportAdapter {
                 TypeArgumentKind.Unknown
             }
         }
-        return if type.IsReferenceType {
-            TypeArgumentKind.Reference
-        } else {
-            TypeArgumentKind.Value
-        }
+        return if type.IsReferenceType { TypeArgumentKind.Reference } else { TypeArgumentKind.Value }
     }
 
     private func ApplyDecision(

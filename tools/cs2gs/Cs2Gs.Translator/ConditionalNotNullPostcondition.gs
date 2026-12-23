@@ -88,15 +88,7 @@ internal shared class ConditionalNotNullPostcondition {
                 continue
             }
             if attribute.ConstructorArguments[0].Value is string name {
-                (
-                    (
-                        if names == nil {
-                            (names = List[string]())
-                        } else {
-                            names
-                        }
-                    )!!
-                ).Add(name)
+                ((if names == nil { (names = List[string]()) } else { names })!!).Add(name)
             }
         }
         if names == nil {

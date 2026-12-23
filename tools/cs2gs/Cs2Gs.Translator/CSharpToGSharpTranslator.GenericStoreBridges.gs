@@ -455,11 +455,7 @@ partial class CSharpToGSharpTranslator {
             let lineEnd = text.IndexOfAny(LineBreakCharacters)
             if lineEnd >= 0 || text.Length > maxSourceTextLength {
                 let cut = Math.Min(
-                    if lineEnd >= 0 {
-                        lineEnd
-                    } else {
-                        text.Length
-                    },
+                    if lineEnd >= 0 { lineEnd } else { text.Length },
                     maxSourceTextLength - Ellipsis.Length
                 )
                 text = text.Substring(0, cut).TrimEnd() + Ellipsis
@@ -922,11 +918,7 @@ partial class CSharpToGSharpTranslator {
             resultDependsOnSlot = parameterArgument &&
                 targetSymbol is IParameterSymbol{ContainingSymbol: IMethodSymbol method} &&
                 CallResultMentionsTypeParameter(method, typeParameter)
-            return if slotType == nil {
-                default(string?)
-            } else {
-                "type-parameter-tuple-element"
-            }
+            return if slotType == nil { default(string?) } else { "type-parameter-tuple-element" }
         }
 
         /// The array an initializer element is stored into. A rectangular
@@ -1033,11 +1025,7 @@ partial class CSharpToGSharpTranslator {
                     // An expanded element of a concrete params array
                     // (`Path.Combine(params string[])`) is stored into that array:
                     // an array element like any other.
-                    return if paramsElement {
-                        "params-element"
-                    } else {
-                        default(string?)
-                    }
+                    return if paramsElement { "params-element" } else { default(string?) }
                 }
                 // Whether the call's result type mentions the slot's type
                 // parameter, for every owner (a method's, a delegate's or a
@@ -1054,11 +1042,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         "inferred-method-type-parameter"
                     }
-                    return if paramsElement {
-                        methodKind + ",params-element"
-                    } else {
-                        methodKind
-                    }
+                    return if paramsElement { methodKind + ",params-element" } else { methodKind }
                 }
                 return if paramsElement {
                     "constructed-generic-member,params-element"

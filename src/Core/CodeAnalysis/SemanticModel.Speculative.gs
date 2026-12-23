@@ -95,11 +95,7 @@ partial class SemanticModel {
         ArgumentNullException.ThrowIfNull(statement, paramName: "statement")
         let text = syntaxTree.Text
         let prefix = syntaxTree.Prefix
-        let limit = if prefix != nil {
-            prefix.Cut
-        } else {
-            text.Length
-        }
+        let limit = if prefix != nil { prefix.Cut } else { text.Length }
         if position < 0 || position > limit {
             throw ArgumentOutOfRangeException(
                 "position",

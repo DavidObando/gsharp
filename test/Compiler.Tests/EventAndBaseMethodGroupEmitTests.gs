@@ -116,20 +116,8 @@ public class Parent<T> {
         } else {
             string.Empty
         }
-        let parentType = if imported {
-            "Parent[string]"
-        } else {
-            "Parent"
-        }
-        let source = "import System\n" +
-            (
-                if imported {
-                    "import Contracts\n"
-                } else {
-                    sourceBase
-                }
-            ) +
-            `
+        let parentType = if imported { "Parent[string]" } else { "Parent" }
+        let source = "import System\n" + (if imported { "import Contracts\n" } else { sourceBase }) + `
 class Child : PARENT {
     override event Changed Action[string]? {
         add {
@@ -166,11 +154,7 @@ func Main() {
     c.Direct(nil)
 }`
         let program = source.Replace("PARENT", parentType, StringComparison.Ordinal)
-        let references = if imported {
-            []string{library}
-        } else {
-            Array.Empty[string]()
-        }
+        let references = if imported { []string{library} } else { Array.Empty[string]() }
         let options = []string{"/deterministic+", "/debug:none"}
             .Concat(references.Select((path string) -> "/reference:" + path))
             .ToArray()
@@ -218,13 +202,7 @@ public class Parent<T> {
             string.Empty
         }
         let source = "import System\nimport System.Threading.Tasks\n" +
-            (
-                if imported {
-                    "import LiftedContracts\n"
-                } else {
-                    sourceBase
-                }
-            ) +
+            (if imported { "import LiftedContracts\n" } else { sourceBase }) +
             `
 class Item {}
 class Child : PARENT {
@@ -280,18 +258,10 @@ func Main() {
 }`
         let program = source.Replace(
             "PARENT",
-            if imported {
-                "Parent[Item]"
-            } else {
-                "Parent"
-            },
+            if imported { "Parent[Item]" } else { "Parent" },
             StringComparison.Ordinal
         )
-        let references = if imported {
-            []string{library}
-        } else {
-            Array.Empty[string]()
-        }
+        let references = if imported { []string{library} } else { Array.Empty[string]() }
         let options = []string{"/deterministic+", "/debug:none"}
             .Concat(references.Select((path string) -> "/reference:" + path))
             .ToArray()

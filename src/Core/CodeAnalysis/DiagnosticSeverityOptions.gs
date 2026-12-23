@@ -374,16 +374,8 @@ class DiagnosticSeverityOptions {
                     body = body.Substring(1)
                 }
                 let separator = IndexOfSwitchValueSeparator(body)
-                let name = if separator < 0 {
-                    body
-                } else {
-                    body.Substring(0, separator)
-                }
-                let value = if separator < 0 {
-                    string.Empty
-                } else {
-                    body.Substring(separator + 1)
-                }
+                let name = if separator < 0 { body } else { body.Substring(0, separator) }
+                let value = if separator < 0 { string.Empty } else { body.Substring(separator + 1) }
                 switch name.ToLowerInvariant() {
                     case "gsdiag" {
                         for pair in value.Split(
@@ -675,13 +667,7 @@ class DiagnosticSeverityOptions {
 
         private func StripEditorConfigComment(line string) string {
             let comment = line.IndexOfAny([]char{'#', ';'})
-            return (
-                if comment >= 0 {
-                    line.Substring(0, comment)
-                } else {
-                    line
-                }
-            ).Trim()
+            return (if comment >= 0 { line.Substring(0, comment) } else { line }).Trim()
         }
 
         private func SplitKeyValue(line string)(Key string?, Value string?) {

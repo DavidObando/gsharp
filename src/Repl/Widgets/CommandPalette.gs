@@ -97,21 +97,9 @@ class CommandPalette : IModal {
         }
         for var i = 0; i < matches.Count; i++ {
             let selected = i == cursor
-            let caret = if selected {
-                "[$brand]❯[/] "
-            } else {
-                "  "
-            }
-            let name = if selected {
-                "[$primary on $selectedBg]"
-            } else {
-                "[$primary]"
-            }
-            let help = if selected {
-                "[$secondary on $selectedBg]"
-            } else {
-                "[$tertiary]"
-            }
+            let caret = if selected { "[$brand]❯[/] " } else { "  " }
+            let name = if selected { "[$primary on $selectedBg]" } else { "[$primary]" }
+            let help = if selected { "[$secondary on $selectedBg]" } else { "[$tertiary]" }
             rows.Add(
                 Markup("$caret$name${Markup.Escape(matches[i].Verb)}[/]  $help${Markup.Escape(matches[i].Help)}[/]")
             )

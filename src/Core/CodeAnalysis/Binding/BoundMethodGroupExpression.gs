@@ -59,11 +59,7 @@ class BoundMethodGroupExpression : BoundMethodReferenceOperationExpression {
         staticOwnerType StructSymbol?
     ) : base(syntax) {
         Receiver = receiver
-        Function = if candidates.IsDefaultOrEmpty {
-            default(FunctionSymbol?)
-        } else {
-            candidates[0]
-        }
+        Function = if candidates.IsDefaultOrEmpty { default(FunctionSymbol?) } else { candidates[0] }
         FunctionType = nil
         Candidates = candidates
         StaticOwnerType = staticOwnerType
@@ -123,13 +119,7 @@ class BoundMethodGroupExpression : BoundMethodReferenceOperationExpression {
     /// <inheritdoc />
     /// ```
     override prop Method Symbol? -> Function ??
-        (
-            if Candidates.IsDefaultOrEmpty {
-                default(FunctionSymbol?)
-            } else {
-                Candidates[0]
-            }
-        )
+        (if Candidates.IsDefaultOrEmpty { default(FunctionSymbol?) } else { Candidates[0] })
 
     /// ```xmldoc
     /// <inheritdoc />

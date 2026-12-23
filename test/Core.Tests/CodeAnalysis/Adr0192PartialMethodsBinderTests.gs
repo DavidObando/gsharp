@@ -201,16 +201,8 @@ partial class Greeter {
         // before the table was built). Deliberately no `package` line:
         // attaching a package's own doc comment happens to build the table
         // early, which masked that bug.
-        let declaringDoc = if onDeclaringPart {
-            "    /// Greets someone by name.\n"
-        } else {
-            string.Empty
-        }
-        let implementingDoc = if onDeclaringPart {
-            string.Empty
-        } else {
-            "    /// Greets someone by name.\n"
-        }
+        let declaringDoc = if onDeclaringPart { "    /// Greets someone by name.\n" } else { string.Empty }
+        let implementingDoc = if onDeclaringPart { string.Empty } else { "    /// Greets someone by name.\n" }
         let source = "partial class Greeter {\n" + declaringDoc + `    partial func Greet(name string) string;
 
 ` + implementingDoc + `    partial func Greet(name string) string {
@@ -1507,11 +1499,7 @@ partial class A {
         // replay on its own while the siblings were regrouped without it —
         // GS0609 appeared on the second bind (two declaring parts), or
         // GS0610 with the wrong counts (two implementing parts).
-        let part = if bothImplementing {
-            "partial func F() int32 { return 1 }"
-        } else {
-            "partial func F() int32;"
-        }
+        let part = if bothImplementing { "partial func F() int32 { return 1 }" } else { "partial func F() int32;" }
         let first = SyntaxTree.Parse(SourceText.From((`package App
 
 partial class A {

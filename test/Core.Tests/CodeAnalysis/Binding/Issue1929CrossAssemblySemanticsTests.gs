@@ -363,11 +363,7 @@ public class Generic<T> {
             )
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
-        let selected = if referenceAssembly {
-            referencePath
-        } else {
-            implementationPath
-        }
+        let selected = if referenceAssembly { referencePath } else { implementationPath }
         for prefix in[]string{
             "package Demo\nimport AliasArity5425\ntype A = Box\ntype B = A\ndata struct S(Value int32)\n",
             "import AliasArity5425\ntype A = Box\ntype B = A\ndata struct S(Value int32)\n"
