@@ -3429,22 +3429,16 @@ internal partial class OverloadResolver {
         /// whose original (uninstantiated) parameter types are more specific
         /// wins, so `Add[T](f Func[IServiceProvider, T])` beats `Add[T](x T)`.
         private func CompareOpenParameterSpecificity(w UserCandidateRankData, o UserCandidateRankData) int32 {
-            var wAtLeast = true
-            var oAtLeast = true
             let count = Math.Min(w.OpenParamTypes.Length, o.OpenParamTypes.Length)
+            let wTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            let oTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
             for var i = 0; i < count; i++ {
-                let wType TypeSymbol? = w.OpenParamTypes[i]
-                let oType TypeSymbol? = o.OpenParamTypes[i]
-                if wType == nil || oType == nil {
-                    continue
+                if w.OpenParamTypes[i] is {} wType && o.OpenParamTypes[i] is {} oType {
+                    wTypes.Add(wType)
+                    oTypes.Add(oType)
                 }
-                wAtLeast = wAtLeast && ClrOverloadResolution.IsOpenTypeAtLeastAsSpecific(wType, oType)
-                oAtLeast = oAtLeast && ClrOverloadResolution.IsOpenTypeAtLeastAsSpecific(oType, wType)
             }
-            if wAtLeast == oAtLeast {
-                return 0
-            }
-            return if wAtLeast { 1 } else { -1 }
+            return ClrOverloadResolution.CompareAllOpenTypeSpecificity(wTypes.ToImmutable(), oTypes.ToImmutable())
         }
 
         private func AreUserCandidateConversionsTied(

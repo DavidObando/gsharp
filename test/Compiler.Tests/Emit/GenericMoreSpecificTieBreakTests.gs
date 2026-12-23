@@ -101,6 +101,84 @@ Console.WriteLine(values.Count)
         }
     }
 
+    /// C# §12.6.4.7 compares declarations structurally: each walked kind
+    /// (constructed generic through a nullable wrapper, array, slice, tuple,
+    /// nullable value type, function type) picks the more specific overload,
+    /// and a tuple whose elements disagree compares as neither, so the next
+    /// parameter decides (Roslyn picks `c2`).
+    @Fact
+    func StructuralSpecificity_PicksTheMoreSpecificDeclaration() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(Spec.G(List[int32]()))
+Console.WriteLine(Spec.R([][]int32{}))
+Console.WriteLine(Spec.U((1, 2)))
+let n int32? = 1
+Console.WriteLine(Spec.N(n))
+let f Func[int32, int32] = x -> x
+Console.WriteLine(Spec.F(f))
+Console.WriteLine(Spec.C((1, 1), 1))
+Console.WriteLine(G(List[int32]()))
+Console.WriteLine(R([][]int32{}))
+Console.WriteLine(U((1, 2)))
+Console.WriteLine(F((x int32) -> x))
+Console.WriteLine(C((1, 1), 1))
+func G[T](x List[T]?) string -> "generic"
+func G[T](x T) string -> "T"
+func R[T](x [][]T) string -> "slice2"
+func R[T](x []T) string -> "slice1"
+func U[T](x (T, int32)) string -> "tuple-int"
+func U[T](x (T, T)) string -> "tuple-T"
+func F[T](f func(T) int32) string -> "func-int"
+func F[T](f func(T) T) string -> "func-T"
+func C[T](a (T, int32), b T) string -> "c1"
+func C[T](a (int32, T), b int32) string -> "c2"
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\n"
+                ),
+                fixture.Run()
+            )
+        }
+    }
+
+    /// Components that favour opposite overloads leave the call ambiguous, as
+    /// in C# (CS0121): reference-nullable wrappers don't expose erased
+    /// arguments, and slices and arrays compare their element types. Source
+    /// cases compile with gsc's default references because #6801 separates
+    /// nested source generics against explicit references before any
+    /// tie-break runs.
+    @Theory
+    @InlineData("import Probe", "Spec.A(List[List[int32]](), List[int32]())", "GS0160")
+    @InlineData("import Probe", "Spec.B([][]string{}, \"s\")", "GS0160")
+    @InlineData("", "A(List[List[int32]](), List[int32]())", "GS0266")
+    @InlineData("", "B([][]string{}, \"s\")", "GS0266")
+    func DisagreeingComponents_StayAmbiguous(header string, call string, code string) {
+        using let fixture = Fixture()
+        let references = if header.Length == 0 { Enumerable.Empty[string]() } else { nil }
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import System.Collections.Generic
+` + header + `
+Console.WriteLine(` + call + `)
+func A[T, U](a List[T]?, b List[U]) string -> "a1"
+func A[T, U](a List[List[T]]?, b U) string -> "a2"
+func B[T](a []T, b string) string -> "b1"
+func B[T](a [][]T, b T) string -> "b2"
+`, references)
+            Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+            Assert.Contains(code, log)
+        }
+    }
+
     private class Fixture : IDisposable {
         private let root string
         prop ContractPath string
@@ -212,6 +290,24 @@ namespace Probe {
  }
  public class Opts { public Opts With(System.Collections.Generic.IEnumerable<string> xs) => this; }
  public sealed class COpts : Opts { public new COpts With(System.Collections.Generic.IEnumerable<string>? xs) => this; }
+ public static class Spec {
+   public static string A<T, U>(System.Collections.Generic.List<T>? a, System.Collections.Generic.List<U> b) => "a1";
+   public static string A<T, U>(System.Collections.Generic.List<System.Collections.Generic.List<T>>? a, U b) => "a2";
+   public static string B<T>(T[] a, string b) => "b1";
+   public static string B<T>(T[][] a, T b) => "b2";
+   public static string C<T>((T, int) a, T b) => "c1";
+   public static string C<T>((int, T) a, int b) => "c2";
+   public static string G<T>(System.Collections.Generic.List<T>? x) => "generic";
+   public static string G<T>(T x) => "T";
+   public static string R<T>(T[][] x) => "array2";
+   public static string R<T>(T[] x) => "array1";
+   public static string U<T>((T, int) x) => "tuple-int";
+   public static string U<T>((T, T) x) => "tuple-T";
+   public static string N<T>(T? x) where T : struct => "nullable";
+   public static string N<T>(T x) => "T";
+   public static string F<T>(Func<T, int> f) => "func-int";
+   public static string F<T>(Func<T, T> f) => "func-T";
+ }
  public static class Use {
    public static string Take(COpts? o) => "ok";
    public static string Name(object o) => o.GetType().Name;

@@ -9393,11 +9393,9 @@ internal shared class ClrOverloadResolution {
                     continue
                 }
             }
-            let aType = pa[pair.A].ParameterType
-            let bType = pb[pair.B].ParameterType
-            let aClr = if aTail { GetParamsElementClrType(aType) ?? aType } else { aType }
-            let bClr = if bTail { GetParamsElementClrType(bType) ?? bType } else { bType }
-            if !IsParameterTypeAtLeastAsSpecific(aClr, bClr) {
+            let aOpen = GetOpenSpecificityParameterSymbol(a, pair.A, aTail)
+            let bOpen = GetOpenSpecificityParameterSymbol(b, pair.B, bTail)
+            if aOpen != nil && bOpen != nil && CompareOpenTypeSpecificity(aOpen, bOpen) < 0 {
                 return false
             }
         }
@@ -9440,76 +9438,215 @@ internal shared class ClrOverloadResolution {
         return pairs.MoveToImmutable()
     }
 
-    private func IsParameterTypeAtLeastAsSpecific(candidate Type, other Type) bool {
-        var candidate = candidate
-        var other = other
-        candidate = PeelByRef(candidate) ?? candidate
-        other = PeelByRef(other) ?? other
-        // C# better-member specificity treats a concrete type as more specific
-        // than a method type parameter. Two type-parameter slots are tied.
-        if candidate.IsGenericParameter || other.IsGenericParameter {
-            return other.IsGenericParameter
-        }
-        if ClrTypeUtilities.AreSame(candidate, other) {
-            return true
-        }
-        if candidate.IsArray && other.IsArray && candidate.GetArrayRank() == other.GetArrayRank() {
-            let candidateElement Type? = candidate.GetElementType()
-            let otherElement Type? = other.GetElementType()
-            return candidateElement != nil &&
-                otherElement != nil &&
-                IsParameterTypeAtLeastAsSpecific(candidateElement, otherElement)
-        }
-        if candidate.IsGenericType &&
-            other.IsGenericType &&
-            ClrTypeUtilities.AreSame(candidate.GetGenericTypeDefinition(), other.GetGenericTypeDefinition()) {
-            let candidateArguments = candidate.GetGenericArguments()
-            let otherArguments = other.GetGenericArguments()
-            if candidateArguments.Length != otherArguments.Length {
-                return false
-            }
-            for var i = 0; i < candidateArguments.Length; i++ {
-                if !IsParameterTypeAtLeastAsSpecific(candidateArguments[i], otherArguments[i]) {
-                    return false
+    /// Reads an open imported parameter as a symbolic type whose method and
+    /// declaring-type generic parameters are (cref:TypeParameterSymbol)s, so
+    /// (cref:CompareOpenTypeSpecificity) compares declarations, not erased CLR shapes.
+    private func GetOpenSpecificityParameterSymbol(method MethodBase, index int32, isTail bool) TypeSymbol? {
+        try {
+            let openMethod = method as MethodInfo
+            var methodArguments = default(ImmutableArray[TypeSymbol?])
+            if openMethod != nil && openMethod.IsGenericMethodDefinition {
+                let generics = openMethod.GetGenericArguments()
+                let builder = ImmutableArray.CreateBuilder[TypeSymbol?](generics.Length)
+                for generic in generics {
+                    builder.Add(CreateSpecificityTypeParameter(generic))
                 }
+                methodArguments = builder.MoveToImmutable()
             }
-            return true
+            var openDefinition Type? = nil
+            var typeArguments = ImmutableArray[TypeSymbol].Empty
+            if method.DeclaringType is {IsGenericTypeDefinition: true} declaring {
+                openDefinition = declaring
+                let generics = declaring.GetGenericArguments()
+                let builder = ImmutableArray.CreateBuilder[TypeSymbol](generics.Length)
+                for generic in generics {
+                    builder.Add(CreateSpecificityTypeParameter(generic))
+                }
+                typeArguments = builder.MoveToImmutable()
+            }
+            let symbol = MemberLookup.GetClrOpenParameterTypeSymbol(
+                method.GetParameters()[index],
+                openDefinition,
+                typeArguments,
+                openMethod,
+                methodArguments
+            )
+            return if isTail {
+                let element = VariadicCarriers.GetElementType(StripSpecificityWrappers(symbol))
+                if element == TypeSymbol.Error { nil } else { element }
+            } else {
+                symbol
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return nil
         }
-        return ClrTypeUtilities.IsAssignableByName(other, candidate)
     }
 
-    /// Symbolic form of (cref:IsParameterTypeAtLeastAsSpecific) for source
-    /// candidates whose substituted parameter types already tie: a type
-    /// parameter is less specific than any constructed type (C# §12.6.4.3).
-    internal func IsOpenTypeAtLeastAsSpecific(candidate TypeSymbol, other TypeSymbol) bool {
-        if candidate is TypeParameterSymbol || other is TypeParameterSymbol {
-            return other is TypeParameterSymbol
+    private func CreateSpecificityTypeParameter(generic Type) TypeParameterSymbol -> TypeParameterSymbol(
+        generic.Name,
+        generic.GenericParameterPosition,
+        TypeParameterConstraint.Any,
+        TypeParameterVariance.None
+    )
+
+    /// C# §12.6.4.7 "more specific" over symbolic type structure, shared by the
+    /// source and imported tie-breaks (Roslyn's `MoreSpecificType`): a type
+    /// parameter is less specific than any other type, and a composite type is
+    /// more specific when one component is more specific and none is less.
+    /// Reference-nullable, platform, annotation and by-ref wrappers are ignored
+    /// (betterness ignores nullability). It fails closed: an unmodelled or
+    /// mismatched kind, or components that disagree, compare as neither, so
+    /// they never produce a winner on their own.
+    /// @returns `1` when [`candidate`](paramref) is more specific, `-1` when
+    /// [`other`](paramref) is, and `0` when neither is.
+    internal func CompareOpenTypeSpecificity(candidate TypeSymbol, other TypeSymbol) int32 {
+        let candidate = StripSpecificityWrappers(candidate)
+        let other = StripSpecificityWrappers(other)
+        let candidateIsParameter = candidate is TypeParameterSymbol
+        let otherIsParameter = other is TypeParameterSymbol
+        if candidateIsParameter || otherIsParameter {
+            return if candidateIsParameter == otherIsParameter { 0 } else if otherIsParameter { 1 } else { -1 }
         }
-        if candidate is FunctionTypeSymbol candidateFn && other is FunctionTypeSymbol otherFn {
-            if candidateFn.ParameterTypes.Length != otherFn.ParameterTypes.Length {
+        if candidate.TryGetValueNullableUnderlying(out var candidateValue) {
+            return if other.TryGetValueNullableUnderlying(out var otherValue) {
+                CompareOpenTypeSpecificity(candidateValue, otherValue)
+            } else {
+                0
+            }
+        }
+        return switch candidate {
+            case candidateArray is ArrayTypeSymbol: if other is ArrayTypeSymbol otherArray {
+                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
+            } else {
+                0
+            }
+            case candidateArray is MetadataArrayTypeSymbol: if candidateArray.IsVector &&
+                other is MetadataArrayTypeSymbol{IsVector: true} otherArray {
+                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
+            } else {
+                0
+            }
+            case candidateArray is RectangularArrayTypeSymbol: if other is RectangularArrayTypeSymbol otherArray &&
+                candidateArray.Rank == otherArray.Rank {
+                CompareOpenTypeSpecificity(candidateArray.ElementType, otherArray.ElementType)
+            } else {
+                0
+            }
+            case candidateSlice is SliceTypeSymbol: if other is SliceTypeSymbol otherSlice {
+                CompareOpenTypeSpecificity(candidateSlice.ElementType, otherSlice.ElementType)
+            } else {
+                0
+            }
+            case candidateTuple is TupleTypeSymbol: if other is TupleTypeSymbol otherTuple {
+                CompareAllOpenTypeSpecificity(candidateTuple.ElementTypes, otherTuple.ElementTypes)
+            } else {
+                0
+            }
+            case candidatePointer is PointerTypeSymbol: if other is PointerTypeSymbol otherPointer {
+                CompareOpenTypeSpecificity(candidatePointer.PointeeType, otherPointer.PointeeType)
+            } else {
+                0
+            }
+            case candidateFunction is FunctionTypeSymbol: if other is FunctionTypeSymbol otherFunction {
+                CompareAllOpenTypeSpecificity(
+                    candidateFunction.ParameterTypes.Add(candidateFunction.ReturnType),
+                    otherFunction.ParameterTypes.Add(otherFunction.ReturnType)
+                )
+            } else {
+                0
+            }
+            default: if TryGetSpecificityGenericShape(candidate, out var candidateDefinition, out var candidateArguments) &&
+                TryGetSpecificityGenericShape(other, out var otherDefinition, out var otherArguments) &&
+                AreSameSpecificityDefinition(candidateDefinition, otherDefinition) {
+                CompareAllOpenTypeSpecificity(candidateArguments, otherArguments)
+            } else {
+                0
+            }
+        }
+    }
+
+    /// Aggregates component comparisons as Roslyn does: one direction wins only
+    /// when no component favours the other.
+    internal func CompareAllOpenTypeSpecificity(
+        candidate ImmutableArray[TypeSymbol],
+        other ImmutableArray[TypeSymbol]
+    ) int32 {
+        if candidate.IsDefault || other.IsDefault || candidate.Length != other.Length {
+            return 0
+        }
+        var result = 0
+        for var i = 0; i < candidate.Length; i++ {
+            let comparison = CompareOpenTypeSpecificity(candidate[i], other[i])
+            if comparison == 0 {
+                continue
+            }
+            if result == 0 {
+                result = comparison
+            } else if result != comparison {
+                return 0
+            }
+        }
+        return result
+    }
+
+    private func StripSpecificityWrappers(type TypeSymbol) TypeSymbol {
+        var type = type
+        while true {
+            if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+                type = referenceUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                type = platformUnderlying
+            } else if type.TryGetNullabilityAnnotationBase(out var annotationBase) {
+                type = annotationBase
+            } else if type is ByRefTypeSymbol byRef {
+                type = byRef.PointeeType
+            } else {
+                return type
+            }
+        }
+    }
+
+    /// Reads a constructed generic's definition and SYMBOLIC type arguments;
+    /// erased CLR arguments are never used, so a shape without symbolic
+    /// arguments fails closed.
+    private func TryGetSpecificityGenericShape(
+        type TypeSymbol,
+        @NotNullWhen(true) out definition object?,
+        out typeArguments ImmutableArray[TypeSymbol]
+    ) bool {
+        switch type {
+            case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
+                !imported.TypeArguments.IsDefaultOrEmpty {
+                definition = imported.OpenDefinition
+                typeArguments = imported.TypeArguments
+                return true
+            }
+            case constructed is ConstructedMetadataTypeSymbol {
+                definition = constructed.Definition
+                typeArguments = constructed.TypeArguments
+                return true
+            }
+            default {
+                if GSharp.Core.CodeAnalysis.Binding.Binder.TryGetUserGenericArguments(
+                    type,
+                    out var userDefinition,
+                    out var userArguments
+                ) {
+                    definition = userDefinition
+                    typeArguments = userArguments
+                    return true
+                }
+                definition = nil
+                typeArguments = ImmutableArray[TypeSymbol].Empty
                 return false
             }
-            for var i = 0; i < candidateFn.ParameterTypes.Length; i++ {
-                if !IsOpenTypeAtLeastAsSpecific(candidateFn.ParameterTypes[i], otherFn.ParameterTypes[i]) {
-                    return false
-                }
-            }
-            return IsOpenTypeAtLeastAsSpecific(candidateFn.ReturnType, otherFn.ReturnType)
         }
-        if candidate is ArrayTypeSymbol candidateArray && other is ArrayTypeSymbol otherArray {
-            return IsOpenTypeAtLeastAsSpecific(candidateArray.ElementType, otherArray.ElementType)
-        }
-        let candidateArguments = candidate.ConstructedTypeArguments
-        let otherArguments = other.ConstructedTypeArguments
-        if !candidateArguments.IsDefaultOrEmpty && candidateArguments.Length == otherArguments.Length {
-            for var i = 0; i < candidateArguments.Length; i++ {
-                if !IsOpenTypeAtLeastAsSpecific(candidateArguments[i], otherArguments[i]) {
-                    return false
-                }
-            }
-            return true
-        }
-        return !TypeSymbol.ContainsTypeParameter(candidate) || TypeSymbol.ContainsTypeParameter(other)
+    }
+
+    private func AreSameSpecificityDefinition(a object, b object) bool -> if a is Type aType && b is Type bType {
+        ClrTypeUtilities.AreSame(aType, bType)
+    } else {
+        object.ReferenceEquals(a, b)
     }
 
     private func TryRecoverErasedTypeArguments(

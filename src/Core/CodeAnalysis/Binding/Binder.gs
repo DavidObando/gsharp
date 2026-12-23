@@ -16691,7 +16691,7 @@ partial class Binder {
         // `interface` -> InterfaceSymbol), so generic-method inference can unify
         // a parameter like `Pair[T]` against an argument like `Pair[string]` the
         // same way it already does for imported CLR generics (`List[T]`).
-        private func TryGetUserGenericArguments(
+        internal func TryGetUserGenericArguments(
             type TypeSymbol,
             @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out definition TypeSymbol?,
             out typeArguments ImmutableArray[TypeSymbol]
