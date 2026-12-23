@@ -309,7 +309,11 @@ internal struct EffectiveType {
                     return false
                 }
                 for var i = 0; i < leftNamed.TypeArguments.Count; i++ {
-                    if !GTypeReferenceEquals(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i], identityConvertible) {
+                    if !GTypeReferenceEquals(
+                        leftNamed.TypeArguments[i],
+                        rightNamed.TypeArguments[i],
+                        identityConvertible
+                    ) {
                         return false
                     }
                 }
@@ -324,7 +328,11 @@ internal struct EffectiveType {
                     return false
                 }
                 for var i = 0; i < leftTuple.ElementTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftTuple.ElementTypes[i], rightTuple.ElementTypes[i], identityConvertible) {
+                    if !GTypeReferenceEquals(
+                        leftTuple.ElementTypes[i],
+                        rightTuple.ElementTypes[i],
+                        identityConvertible
+                    ) {
                         return false
                     }
                 }
@@ -364,7 +372,11 @@ internal struct EffectiveType {
                     return false
                 }
                 for var i = 0; i < leftArrow.ParameterTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftArrow.ParameterTypes[i], rightArrow.ParameterTypes[i], identityConvertible) {
+                    if !GTypeReferenceEquals(
+                        leftArrow.ParameterTypes[i],
+                        rightArrow.ParameterTypes[i],
+                        identityConvertible
+                    ) {
                         return false
                     }
                 }
