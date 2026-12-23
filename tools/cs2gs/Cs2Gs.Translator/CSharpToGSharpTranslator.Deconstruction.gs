@@ -2743,21 +2743,24 @@ partial class CSharpToGSharpTranslator {
                     .context
                     .Compilation
                     .CreateTupleTypeSymbol(
-                        outputParameters.Select(
-                            (parameter IParameterSymbol) -> if this.IsPointerOrFunctionPointerType(
-                                TranslationContext.GetRawCSharpParameterType(
-                                    parameter,
-                                    RawRoslynTypeReason.SyntaxDispatch
-                                )
-                            ) {
-                                cast[ITypeSymbol](this.context.Compilation.GetSpecialType(SpecialType.System_UIntPtr))
-                            } else {
-                                TranslationContext.GetRawCSharpParameterType(
-                                    parameter,
-                                    RawRoslynTypeReason.SyntaxDispatch
-                                )
-                            }
-                        )
+                        outputParameters
+                            .Select(
+                                (parameter IParameterSymbol) -> if this.IsPointerOrFunctionPointerType(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.SyntaxDispatch
+                                    )
+                                ) {
+                                    cast[ITypeSymbol](
+                                        this.context.Compilation.GetSpecialType(SpecialType.System_UIntPtr)
+                                    )
+                                } else {
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.SyntaxDispatch
+                                    )
+                                }
+                            )
                             .ToImmutableArray()
                     )
             }
@@ -5245,29 +5248,31 @@ partial class CSharpToGSharpTranslator {
                     // enclosing null seam above.
                     let rawBody = if localSymbol?.ReturnsVoid == false {
                         BlockStatement(
-                            this.WithSpillSeam(
-                                func() IReadOnlyList[GStatement] {
-                                    return List[GStatement]{
-                                        ReturnStatement(
-                                            this.TranslateValueWithNullForgiveness(
-                                                localFunction.ExpressionBody!!.Expression
-                                            ),
-                                            isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
-                                        )
+                            this
+                                .WithSpillSeam(
+                                    func() IReadOnlyList[GStatement] {
+                                        return List[GStatement]{
+                                            ReturnStatement(
+                                                this.TranslateValueWithNullForgiveness(
+                                                    localFunction.ExpressionBody!!.Expression
+                                                ),
+                                                isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
+                                            )
+                                        }
                                     }
-                                }
-                            )
+                                )
                                 .ToList()
                         )
                     } else {
                         BlockStatement(
-                            this.WithSpillSeam(
-                                func() IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        localFunction.ExpressionBody!!.Expression
-                                    )!!.ToList()
-                                }
-                            )
+                            this
+                                .WithSpillSeam(
+                                    func() IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(
+                                            localFunction.ExpressionBody!!.Expression
+                                        )!!.ToList()
+                                    }
+                                )
                                 .ToList()
                         )
                     }

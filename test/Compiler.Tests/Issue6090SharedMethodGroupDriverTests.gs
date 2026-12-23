@@ -57,13 +57,11 @@ forwarded.ConfigureRoot!!(forwarded, root)
 Console.Write(root.Width)
 Console.Write("|")
 Console.Write(GridHooks.Calls)
-`.Replace(
-                "RESULT",
-                result
-            ).Replace(
-                "LOCAL",
-                local
-            ).Replace("GROUP", group).Replace("PARAMETERS", parameters), "Configure|True|True|10|17|2")
+`
+            .Replace("RESULT", result)
+            .Replace("LOCAL", local)
+            .Replace("GROUP", group)
+            .Replace("PARAMETERS", parameters), "Configure|True|True|10|17|2")
     }
 
     @Theory

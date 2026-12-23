@@ -1241,20 +1241,21 @@ class LspServer : IDisposable {
             LogHandlerException(caller, ex)
             return missing
         }
-        return await Task.Run(
-            () -> {
-                try {
-                    cancellationToken.ThrowIfCancellationRequested()
-                    return compute(content!!, cancellationToken)
-                } catch (OperationCanceledException) {
-                    rethrow
-                } catch (ex Exception) {
-                    LogHandlerException(caller, ex)
-                    return missing
-                }
-            },
-            cancellationToken
-        )
+        return await Task
+            .Run(
+                () -> {
+                    try {
+                        cancellationToken.ThrowIfCancellationRequested()
+                        return compute(content!!, cancellationToken)
+                    } catch (OperationCanceledException) {
+                        rethrow
+                    } catch (ex Exception) {
+                        LogHandlerException(caller, ex)
+                        return missing
+                    }
+                },
+                cancellationToken
+            )
             .ConfigureAwait(false)
     }
 
@@ -1281,20 +1282,21 @@ class LspServer : IDisposable {
             LogHandlerException(caller, ex)
             return missing
         }
-        return await Task.Run(
-            () -> {
-                try {
-                    cancellationToken.ThrowIfCancellationRequested()
-                    return compute(documents, cancellationToken)
-                } catch (OperationCanceledException) {
-                    rethrow
-                } catch (ex Exception) {
-                    LogHandlerException(caller, ex)
-                    return missing
-                }
-            },
-            cancellationToken
-        )
+        return await Task
+            .Run(
+                () -> {
+                    try {
+                        cancellationToken.ThrowIfCancellationRequested()
+                        return compute(documents, cancellationToken)
+                    } catch (OperationCanceledException) {
+                        rethrow
+                    } catch (ex Exception) {
+                        LogHandlerException(caller, ex)
+                        return missing
+                    }
+                },
+                cancellationToken
+            )
             .ConfigureAwait(false)
     }
 
@@ -1329,20 +1331,21 @@ class LspServer : IDisposable {
             LogHandlerException(caller, ex)
             return missing
         }
-        return await Task.Run(
-            () -> {
-                try {
-                    cancellationToken.ThrowIfCancellationRequested()
-                    return compute(sources, cancellationToken)
-                } catch (OperationCanceledException) {
-                    rethrow
-                } catch (ex Exception) {
-                    LogHandlerException(caller, ex)
-                    return missing
-                }
-            },
-            cancellationToken
-        )
+        return await Task
+            .Run(
+                () -> {
+                    try {
+                        cancellationToken.ThrowIfCancellationRequested()
+                        return compute(sources, cancellationToken)
+                    } catch (OperationCanceledException) {
+                        rethrow
+                    } catch (ex Exception) {
+                        LogHandlerException(caller, ex)
+                        return missing
+                    }
+                },
+                cancellationToken
+            )
             .ConfigureAwait(false)
     }
 

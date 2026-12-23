@@ -2173,7 +2173,8 @@ internal partial class ExpressionBinder {
                         BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
                         method,
                         index
-                    )
+                    ),
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments)
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
