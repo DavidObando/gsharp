@@ -337,6 +337,86 @@ func Literal() []int32 -> []int32{1, 2}
         )
     }
 
+    // Defect 4: an if-expression that fits on its line stays on it, like any other group.
+    @Fact
+    func Format_KeepsAShortIfExpressionOnOneLine() {
+        AssertFormats(`func Sample(property string) string -> if property == "Features" {
+    "runtime-async=on"
+} else {
+    "true"
+}
+`, `func Sample(property string) string -> if property == "Features" { "runtime-async=on" } else { "true" }
+`)
+    }
+
+    // An `else if` chain is one layout: all on one line when it fits, every block broken otherwise.
+    @Fact
+    func Format_LaysOutAnElseIfChainAsOneUnit() {
+        AssertFormats(`func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 { "zero with a much longer text" } else if n == 1 { "one with a much longer text too" } else { "many" }
+    return short + long
+}
+`, `func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 {
+        "zero with a much longer text"
+    } else if n == 1 {
+        "one with a much longer text too"
+    } else {
+        "many"
+    }
+    return short + long
+}
+`)
+    }
+
+    // A block with a statement, a comment or a function literal keeps its lines; an argument stays inline.
+    @Fact
+    func Format_BreaksAnIfExpressionWhoseBlocksCannotBeFlat() {
+        AssertFormats(`func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 { Count(func(x int32) bool { return x > 0 }) } else { 0 }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`, `func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 {
+        Count(
+            func(x int32) bool {
+                return x > 0
+            }
+        )
+    } else {
+        0
+    }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

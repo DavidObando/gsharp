@@ -120,6 +120,17 @@ internal abstract class Doc {
         }
     }
 
+    // Records the column at which it is rendered, under Key.
+    private class ProbeDoc : Doc {
+        init(key int32) {
+            Key = key
+        }
+
+        prop Key int32 {
+            get;
+        }
+    }
+
     private class GroupDoc : Doc {
         init(document Doc) {
             Document = document
@@ -212,7 +223,12 @@ internal abstract class Doc {
         // enclosing indentation when that is deeper or when no Mark(key) was rendered before it.
         func Align(key int32, document Doc) Doc -> AlignDoc(key, document)
 
-        func Render(document Doc, width int32) string {
+        // Probe records the column at which it is rendered, under key, for Render's probes.
+        func Probe(key int32) Doc -> ProbeDoc(key)
+
+        func Render(document Doc, width int32) string -> Render(document, width, nil)
+
+        func Render(document Doc, width int32, probes Dictionary[int32, int32]?) string {
             let builder = StringBuilder()
             let pending = Stack[RenderItem]()
             pending.Push(RenderItem(0, RenderMode.Break, document))
@@ -266,6 +282,11 @@ internal abstract class Doc {
                     }
                     case mark is MarkDoc {
                         marks[mark.Key] = lineIndentation
+                    }
+                    case probe is ProbeDoc {
+                        if probes != nil {
+                            probes[probe.Key] = column
+                        }
                     }
                     case align is AlignDoc {
                         let anchored = if marks.TryGetValue(align.Key, out var recorded) {
@@ -355,6 +376,7 @@ internal abstract class Doc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, conditional.Document))
                     }
                     case MarkDoc { }
+                    case ProbeDoc { }
                     case align is AlignDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, align.Document))
                     }
