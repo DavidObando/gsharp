@@ -392,6 +392,36 @@ public static class P {
         }, "1")
     }
 
+    /// Issue #6725: a normal-form params argument is ordinary container storage, so a typed
+    /// default on the left of `??` records the widened params contract like any other parameter.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_NormalFormParams_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(params List<string> xs) => xs.Count;
+    static List<string> Empty() => new List<string>();
+    public static void Main() => Console.Write(Count(null!, "x") + "|" + Count(default(List<string>) ?? Empty()));
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
+        }, "2|0")
+    }
+
     @Fact
     func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
         WithTranslation(`

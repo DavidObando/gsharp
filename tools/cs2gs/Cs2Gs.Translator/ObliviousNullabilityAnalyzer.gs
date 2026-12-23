@@ -7517,9 +7517,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
-    private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?) bool {
+    private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?, normalFormParams bool = false) bool {
         let original = NullArgumentCollectionElementDeclaration(symbol)
         if original == nil ||
+            !normalFormParams &&
             original is IParameterSymbol{IsParams: true} ||
             !IsRepaintableReference(NullArgumentCollectionElementType(original)) {
             return false
@@ -7843,10 +7844,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax,
         model SemanticModel,
         graph NullArgumentGraph,
-        graphs List[NullArgumentGraph]
+        graphs List[NullArgumentGraph],
+        normalFormParams bool = false
     ) {
         let declaration = NullArgumentCollectionElementDeclaration(target)
-        if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
+        if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration, normalFormParams) {
             return
         }
         if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
@@ -8693,12 +8695,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if CallArgumentList(node) != nil || node is ElementAccessExpressionSyntax {
                     for incoming in CallArgumentOperations(node, model) {
                         if incoming.Parameter != nil && incoming.Value.Syntax is ExpressionSyntax incomingValue {
+                            // Issue #6725: a normal-form params argument is the parameter's
+                            // whole value, so it is container storage like any other parameter.
                             CollectNullArgumentContainerIncoming(
                                 incoming.Parameter,
                                 incomingValue,
                                 model,
                                 graph,
-                                graphs
+                                graphs,
+                                normalFormParams: incoming.ArgumentKind == ArgumentKind.Explicit
                             )
                             AddContainerAliases(incoming.Parameter, incomingValue, model)
                         }
