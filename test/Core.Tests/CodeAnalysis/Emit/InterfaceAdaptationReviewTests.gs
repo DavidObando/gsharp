@@ -239,11 +239,12 @@ public func Run() int32 {
                 .Where((type StructSymbol) -> type.Name.StartsWith("<>Adapter", StringComparison.Ordinal))
                 .ToArray()
             Assert.Equal(2, adapters.Length)
-            let methods = adapters.SelectMany(
-                func(type StructSymbol) IEnumerable[FunctionSymbol] {
-                    return type.Methods
-                }
-            )
+            let methods = adapters
+                .SelectMany(
+                    func(type StructSymbol) IEnumerable[FunctionSymbol] {
+                        return type.Methods
+                    }
+                )
                 .ToArray()
             Assert.Equal(2, methods.Length)
             for method in methods {

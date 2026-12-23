@@ -91,15 +91,10 @@ func Build[T](selectors ...CARRIER) IEnumerable[T] ->
     []T{selectors[0]().GetAwaiter().GetResult()}
 
 let text string? = VALUE
-Console.WriteLine(BuildTYPEARGS(async () -> text).OfType[string]().Count())`.Replace(
-                "VALUE",
-                value,
-                StringComparison.Ordinal
-            ).Replace(
-                "TYPEARGS",
-                typeArguments,
-                StringComparison.Ordinal
-            ).Replace("CARRIER", carrier, StringComparison.Ordinal)
+Console.WriteLine(BuildTYPEARGS(async () -> text).OfType[string]().Count())`
+            .Replace("VALUE", value, StringComparison.Ordinal)
+            .Replace("TYPEARGS", typeArguments, StringComparison.Ordinal)
+            .Replace("CARRIER", carrier, StringComparison.Ordinal)
         Assert.Equal(expected + Environment.NewLine, CompileAndRun(source))
     }
 

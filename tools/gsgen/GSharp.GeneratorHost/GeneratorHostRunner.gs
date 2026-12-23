@@ -174,13 +174,14 @@ shared class GeneratorHostRunner {
             runResult.GeneratorDiagnostics,
             runResult.Failures,
             renderer.Fallbacks,
-            notes.Concat(
-                translated.SelectMany(
-                    func(t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
-                        return t.HostDiagnostics
-                    }
+            notes
+                .Concat(
+                    translated.SelectMany(
+                        func(t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
+                            return t.HostDiagnostics
+                        }
+                    )
                 )
-            )
                 .ToList()
         )
     }

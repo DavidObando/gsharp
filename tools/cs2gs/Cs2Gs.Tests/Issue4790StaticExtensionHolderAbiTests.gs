@@ -168,13 +168,14 @@ public static class NativeConsumer
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
-                let methods = images.Select(
-                    func(image Assembly) []MethodInfo {
-                        return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
-                            BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
-                        )
-                    }
-                )
+                let methods = images
+                    .Select(
+                        func(image Assembly) []MethodInfo {
+                            return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
+                                BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
+                            )
+                        }
+                    )
                     .ToArray()
                 Assert.Equal(6, methods[0].Length)
                 Assert.Equal(

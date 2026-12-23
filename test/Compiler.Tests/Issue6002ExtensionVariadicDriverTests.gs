@@ -49,13 +49,11 @@ let callback (CARRIER) -> int32 = (0).Measure
 Console.Write(callback(items))
 Console.Write("|")
 Console.Write(Receiver().Measure(Next("A"), Next("B")))
-`.Replace(
-                "DECLARATION",
-                declaration
-            ).Replace(
-                "CARRIER",
-                carrier
-            ).Replace("CONSTRUCTION", construction).Replace("ELEMENT", element), "0131TrueTrue1|RAB2")
+`
+            .Replace("DECLARATION", declaration)
+            .Replace("CARRIER", carrier)
+            .Replace("CONSTRUCTION", construction)
+            .Replace("ELEMENT", element), "0131TrueTrue1|RAB2")
     }
 
     @Fact

@@ -540,13 +540,14 @@ class DerivedOutModifierToRef : BaseMut {
             Assert.Equal(0x28, int32(il!![0]))
             Assert.Equal(0x28, int32(il!![5]))
             Assert.Equal(0x2A, int32(il!![10]))
-            return []int32{1, 6}.Select(
-                (offset int32) -> {
-                    let handle = MetadataTokens.EntityHandle(BitConverter.ToInt32(il!!, offset))
-                    Assert.Equal(HandleKind.MethodDefinition, handle.Kind)
-                    return reader.GetString(reader.GetMethodDefinition(MethodDefinitionHandle(handle)).Name)
-                }
-            )
+            return []int32{1, 6}
+                .Select(
+                    (offset int32) -> {
+                        let handle = MetadataTokens.EntityHandle(BitConverter.ToInt32(il!!, offset))
+                        Assert.Equal(HandleKind.MethodDefinition, handle.Kind)
+                        return reader.GetString(reader.GetMethodDefinition(MethodDefinitionHandle(handle)).Name)
+                    }
+                )
                 .ToArray()
         }
 
