@@ -1744,19 +1744,35 @@ internal partial class ExpressionBinder {
         allowFirstArmFallback
     )
 
-    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression ->
+    BindExplicitCastOperand(syntax, targetType, binderCtx.IsCheckedContext, binderCtx.IsUncheckedContext)
+
+    /// Binds the operand of `cast[T](…)` and applies the explicit conversion.
+    /// The conversion belongs to the cast's own overflow context
+    /// ([`castIsChecked`](paramref) / [`castIsUnchecked`](paramref)), which a
+    /// `checked`/`unchecked` wrapper around the operand must not change: in
+    /// `unchecked(cast[uint8](checked(x)))` the operand is checked and the
+    /// narrowing conversion is not.
+    /// @param syntax The operand syntax.
+    /// @param targetType The cast's target type.
+    /// @param castIsChecked Whether the cast site is an explicit `checked` context.
+    /// @param castIsUnchecked Whether the cast site is an explicit `unchecked` context.
+    /// @returns The converted operand.
+    private func BindExplicitCastOperand(
+        syntax ExpressionSyntax,
+        targetType TypeSymbol,
+        castIsChecked bool,
+        castIsUnchecked bool
+    ) BoundExpression {
         // A lambda operand of a delegate cast keeps the contextual lambda path,
         // which gives untyped lambda parameters the delegate's parameter types.
         if conversions.ContainsNestedLambdaSyntax(syntax) &&
             MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _) {
             return conversions.BindConversion(syntax, targetType, allowExplicit: true)
         }
-        return conversions.BindConversion(
-            syntax.Location,
-            BindContextualCastOperand(syntax, targetType),
-            targetType,
-            allowExplicit: true
-        )
+        let operand = BindContextualCastOperand(syntax, targetType, castIsChecked, castIsUnchecked)
+        using let scope_ = binderCtx.PushCheckedContextState(castIsChecked, castIsUnchecked)
+        return conversions.BindConversion(syntax.Location, operand, targetType, allowExplicit: true)
     }
 
     /// Issue #6721: binds the operand of an explicit cast so that a
@@ -1770,19 +1786,31 @@ internal partial class ExpressionBinder {
     /// share no type.
     /// @param syntax The operand syntax.
     /// @param targetType The cast's target type.
+    /// @param castIsChecked Whether the cast site is an explicit `checked` context.
+    /// @param castIsUnchecked Whether the cast site is an explicit `unchecked` context.
     /// @returns The bound operand, before the cast's explicit conversion.
-    private func BindContextualCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+    private func BindContextualCastOperand(
+        syntax ExpressionSyntax,
+        targetType TypeSymbol,
+        castIsChecked bool,
+        castIsUnchecked bool
+    ) BoundExpression {
         if syntax is ParenthesizedExpressionSyntax parenthesized {
-            return BindContextualCastOperand(parenthesized.Expression, targetType)
+            return BindContextualCastOperand(parenthesized.Expression, targetType, castIsChecked, castIsUnchecked)
         }
         if syntax is CheckedExpressionSyntax checkedExpr {
             using let scope_ = binderCtx.PushCheckedContext(checkedExpr.IsChecked)
-            return BindContextualCastOperand(checkedExpr.Expression, targetType)
+            return BindContextualCastOperand(checkedExpr.Expression, targetType, castIsChecked, castIsUnchecked)
         }
         if syntax is BlockExpressionSyntax block {
             return BindBlockExpressionValue(
                 block,
-                bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(tail, targetType)
+                bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(
+                    tail,
+                    targetType,
+                    castIsChecked,
+                    castIsUnchecked
+                )
             )
         }
         if syntax is StackAllocExpressionSyntax stackAlloc && targetType is PointerTypeSymbol {

@@ -116,6 +116,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         DiagnosticDescriptors.StackAllocInExceptionHandler
     )
 
+    /// GS0702: a `stackalloc` whose operands cannot be hoisted to the start
+    /// of its statement sits in a position that is not evaluated in order.
+    /// @param location The `stackalloc` keyword location.
+    func ReportStackAllocEvaluatedOutOfOrder(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.StackAllocEvaluatedOutOfOrder
+    )
+
     /// GS0399: a `stackalloc [n]T` expression (ADR-0124 / issue #1024)
     /// names an element type `T` that is not unmanaged/blittable. Stack
     /// buffers are raw, GC-untracked memory, so only blittable primitives

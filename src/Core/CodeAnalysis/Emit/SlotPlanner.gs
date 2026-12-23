@@ -991,13 +991,23 @@ internal class SlotPlanner {
             if node == nil {
                 return
             }
+            this.AddRootsOf(node)
+            base.VisitStatement(node)
+        }
+
+        /// Adds the stackalloc nodes that [`node`](paramref) evaluates at an
+        /// empty evaluation stack, without walking into nested statements.
+        func AddRootsOf(node BoundStatement) {
             switch node {
                 case es is BoundExpressionStatement {
                     // A bare `stackalloc` statement, or a local-variable
                     // assignment `x = stackalloc …` (the RHS of an assignment to
                     // a VariableSymbol is emitted at an empty stack).
                     this.AddIfStackAlloc(es.Expression)
-                    if es.Expression is BoundAssignmentExpression asn {
+                    if es.Expression is BoundAssignmentExpression asn &&
+                        !(asn.Variable is LocalVariableSymbol refAlias && refAlias.RefKind != RefKind.None) {
+                        // A ref alias pushes the destination address before the
+                        // value, so its right-hand side is not at an empty stack.
                         this.AddIfStackAlloc(asn.Expression)
                     }
                 }
@@ -1009,12 +1019,28 @@ internal class SlotPlanner {
                 }
                 default { }
             }
-            base.VisitStatement(node)
         }
 
+        // Issue #6711: a root position carries through the parts that are
+        // still evaluated at an empty stack: the trailing value of a block
+        // expression, the arms of a conditional (the condition is consumed by
+        // the branch) and a conversion applied to the result.
         private func AddIfStackAlloc(expression BoundExpression?) {
-            if expression is BoundStackAllocExpression sa {
-                this.sink.Add(sa)
+            switch expression {
+                case sa is BoundStackAllocExpression {
+                    this.sink.Add(sa)
+                }
+                case block is BoundBlockExpression {
+                    this.AddIfStackAlloc(block.Expression)
+                }
+                case conditional is BoundConditionalExpression {
+                    this.AddIfStackAlloc(conditional.WhenTrue)
+                    this.AddIfStackAlloc(conditional.WhenFalse)
+                }
+                case conversion is BoundConversionExpression {
+                    this.AddIfStackAlloc(conversion.Expression)
+                }
+                default { }
             }
         }
     }
@@ -1648,10 +1674,15 @@ internal class SlotPlanner {
     private class FusedSlotCollector : BoundTreeWalker {
         private let scratch PlannerScratch
         private let collectRootStackAllocs bool
+        // Issue #6711: the root (empty-stack) classification lives in a single
+        // place so the fused pass and (cref:SlotPlanner.CollectRootStackAllocs)
+        // can never disagree.
+        private let rootStackAllocs RootStackAllocCollector
 
         init(scratch PlannerScratch, collectRootStackAllocs bool) {
             this.scratch = scratch
             this.collectRootStackAllocs = collectRootStackAllocs
+            this.rootStackAllocs = RootStackAllocCollector(scratch.RootStackAllocs)
         }
 
         override func VisitStatement(node BoundStatement?) {
@@ -1659,29 +1690,9 @@ internal class SlotPlanner {
                 return
             }
             if this.collectRootStackAllocs {
-                switch node {
-                    case es is BoundExpressionStatement {
-                        this.AddIfRootStackAlloc(es.Expression)
-                        if es.Expression is BoundAssignmentExpression asn {
-                            this.AddIfRootStackAlloc(asn.Expression)
-                        }
-                    }
-                    case rs is BoundReturnStatement {
-                        this.AddIfRootStackAlloc(rs.Expression)
-                    }
-                    case vd is BoundVariableDeclaration {
-                        this.AddIfRootStackAlloc(vd.Initializer)
-                    }
-                    default { }
-                }
+                this.rootStackAllocs.AddRootsOf(node)
             }
             base.VisitStatement(node)
-        }
-
-        private func AddIfRootStackAlloc(expression BoundExpression?) {
-            if expression is BoundStackAllocExpression sa {
-                this.scratch.RootStackAllocs.Add(sa)
-            }
         }
 
         override func VisitExpression(node BoundExpression?) {

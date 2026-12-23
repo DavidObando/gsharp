@@ -110,32 +110,6 @@ shared class SpillSequenceSpiller {
         }
     }
 
-    // Issue #6711: finds a stackalloc anywhere in the subtree, outside nested
-    // function bodies (lowered separately).
-    private class StackAllocWalker : BoundTreeWalker {
-        prop Found bool {
-            get;
-            private set;
-        }
-
-        override func VisitExpression(node BoundExpression?) {
-            if Found {
-                return
-            }
-            if node is BoundStackAllocExpression {
-                Found = true
-                return
-            }
-            // An interpolated string is lowered to its handler or format calls
-            // at emit time, which establishes its hole order and append guards;
-            // its stackallocs spill after that lowering.
-            if node is BoundInterpolatedStringExpression {
-                return
-            }
-            base.VisitExpression(node)
-        }
-    }
-
     private class PatternOperandSubstituter : BoundTreeRewriter {
         private let variable LocalVariableSymbol
         private let replacement BoundExpression
@@ -172,10 +146,8 @@ shared class SpillSequenceSpiller {
 
         private let yieldInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let controlFlowInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
-        private let stackAllocMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let includeYieldInBlockExpressions bool
         private let includeControlFlowInBlockExpressions bool
-        private let includeStackAllocs bool
         private let preserveDirectAwaits bool
 
         // Issue #3592: each spiller pass names its temps in its own domain
@@ -191,16 +163,12 @@ shared class SpillSequenceSpiller {
         init(
             includeYieldInBlockExpressions bool = false,
             includeControlFlowInBlockExpressions bool = false,
-            preserveDirectAwaits bool = false,
-            includeStackAllocs bool = false
+            preserveDirectAwaits bool = false
         ) {
             this.includeYieldInBlockExpressions = includeYieldInBlockExpressions
             this.includeControlFlowInBlockExpressions = includeControlFlowInBlockExpressions
             this.preserveDirectAwaits = preserveDirectAwaits
-            this.includeStackAllocs = includeStackAllocs
-            this.spillTempDomain = if includeStackAllocs {
-                "s"
-            } else if includeControlFlowInBlockExpressions {
+            this.spillTempDomain = if includeControlFlowInBlockExpressions {
                 "c"
             } else {
                 (
@@ -302,7 +270,7 @@ shared class SpillSequenceSpiller {
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
             let initializer = decl.Initializer
-            if initializer == nil || !HasAwait(initializer) || IsRootStackAlloc(initializer) {
+            if initializer == nil || !HasAwait(initializer) {
                 builder.Add(decl)
                 return false
             }
@@ -322,13 +290,7 @@ shared class SpillSequenceSpiller {
             exprStmt BoundExpressionStatement,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if !HasAwait(exprStmt.Expression) ||
-                IsRootStackAlloc(exprStmt.Expression) ||
-                (
-                    exprStmt.Expression is BoundAssignmentExpression rootAssignment &&
-                        IsByValueAssignment(rootAssignment) &&
-                        IsRootStackAlloc(rootAssignment.Expression)
-                ) {
+            if !HasAwait(exprStmt.Expression) {
                 builder.Add(exprStmt)
                 return false
             }
@@ -361,7 +323,7 @@ shared class SpillSequenceSpiller {
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
             let returnExpr = ret.Expression
-            if returnExpr == nil || !HasAwait(returnExpr) || IsRootStackAlloc(returnExpr) {
+            if returnExpr == nil || !HasAwait(returnExpr) {
                 builder.Add(ret)
                 return false
             }
@@ -1491,7 +1453,7 @@ shared class SpillSequenceSpiller {
             } else {
                 right = binary.Right
             }
-            let value = BoundBinaryExpression(nil, left, binary.Op, right, binary.IsChecked)
+            let value = BoundBinaryExpression(nil, left, binary.Op, right)
             if locals.Count == 0 && sideEffects.Count == 0 {
                 return Trivial(value)
             }
@@ -1738,33 +1700,14 @@ shared class SpillSequenceSpiller {
                     break
                 }
             }
-            // A value-type receiver that denotes storage (a local, a field or an
-            // element) keeps that storage, so a mutating call does not act on a
-            // copy; only its reference owner and index operands are captured.
-            // Read-only storage already gives the call a defensive copy.
-            let preserveStorage = !preserveReceiver &&
-                SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
-                !RefCapabilities.IsReadOnlyReference(receiver)
-            if preserveStorage {
-                receiver = PreserveStorageReceiver(receiver)
-            }
             if HasAwait(receiver) {
                 let spilledReceiver = SpillExpression(receiver)
                 locals.AddRange(spilledReceiver.Locals)
                 sideEffects.AddRange(spilledReceiver.SideEffects)
                 receiver = spilledReceiver.Value
             }
-            if argsHaveAwait && !preserveReceiver {
-                if preserveStorage && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) {
-                    receiver = propertyReceiverSpiller.CapturePropertyStorageReceiver(
-                        receiver,
-                        sideEffects,
-                        captureComponents: true
-                    )
-                    propertyReceiverSpiller.ProbeStorageReceiver(receiver, sideEffects)
-                } else if !CanDeferAcrossLift(receiver) {
-                    receiver = StoreOperand(receiver, locals, sideEffects)
-                }
+            if argsHaveAwait && !preserveReceiver && !CanDeferAcrossLift(receiver) {
+                receiver = StoreOperand(receiver, locals, sideEffects)
             }
             let (argLocals, argSideEffects, args) = SpillArgumentList(arguments)
             locals.AddRange(argLocals)
@@ -3794,7 +3737,7 @@ shared class SpillSequenceSpiller {
             combined.Add(stackAlloc.Count)
             combined.AddRange(stackAlloc.InitializerElements)
             let (locals, sideEffects, spilled) = SpillArgumentList(combined.ToImmutable())
-            if locals.Count == 0 && sideEffects.Count == 0 && !includeStackAllocs {
+            if locals.Count == 0 && sideEffects.Count == 0 {
                 return Trivial(stackAlloc)
             }
             let spilledCount = spilled[0]
@@ -3810,19 +3753,6 @@ shared class SpillSequenceSpiller {
                 stackAlloc.IsPointerForm,
                 spilledElements.ToImmutable()
             )
-            if includeStackAllocs {
-                // Issue #6711: allocate at this point of the evaluation order,
-                // at an empty evaluation stack, and read the result from a temp.
-                let result = MakeSpillTemp(stackAlloc.Type)
-                locals.Add(result)
-                sideEffects.Add(BoundVariableDeclaration(nil, result, value))
-                return BoundSpillSequenceExpression(
-                    nil,
-                    locals.ToImmutable(),
-                    sideEffects.ToImmutable(),
-                    BoundVariableExpression(nil, result)
-                )
-            }
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
@@ -3968,46 +3898,21 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillMapLiteral(mapLiteral BoundMapLiteralExpression) BoundSpillSequenceExpression {
-            var anyAwait = false
+            let kvExprs = ImmutableArray.CreateBuilder[BoundExpression](mapLiteral.Entries.Length * 2)
             for entry in mapLiteral.Entries {
-                anyAwait = anyAwait || HasAwait(entry.Key) || HasAwait(entry.Value)
+                kvExprs.Add(entry.Key)
+                kvExprs.Add(entry.Value)
             }
-            if !anyAwait {
+            let (locals, sideEffects, spilledKv) = SpillArgumentList(kvExprs.ToImmutable())
+            if locals.Count == 0 && sideEffects.Count == 0 {
                 return Trivial(mapLiteral)
             }
-            // The map is created first and each entry is inserted in order, as
-            // the unspilled literal does: a spilled entry's key and value run
-            // only after every earlier entry is in the map.
-            let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
-            let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
-            let mapTemp = MakeSpillTemp(mapLiteral.MapType)
-            locals.Add(mapTemp)
-            sideEffects.Add(
-                BoundVariableDeclaration(
-                    nil,
-                    mapTemp,
-                    BoundMapLiteralExpression(nil, mapLiteral.MapType, ImmutableArray[BoundMapEntry].Empty)
-                )
-            )
-            for entry in mapLiteral.Entries {
-                let (entryLocals, entrySideEffects, kv) = SpillArgumentList(
-                    ImmutableArray.Create(entry.Key, entry.Value)
-                )
-                locals.AddRange(entryLocals)
-                sideEffects.AddRange(entrySideEffects)
-                sideEffects.Add(
-                    BoundExpressionStatement(
-                        nil,
-                        BoundIndexAssignmentExpression(nil, mapTemp, kv[0], kv[1], mapLiteral.MapType.ValueType)
-                    )
-                )
+            let entries = ImmutableArray.CreateBuilder[BoundMapEntry](mapLiteral.Entries.Length)
+            for var i = 0; i < mapLiteral.Entries.Length; i++ {
+                entries.Add(BoundMapEntry(spilledKv[i * 2], spilledKv[(i * 2) + 1]))
             }
-            return BoundSpillSequenceExpression(
-                nil,
-                locals.ToImmutable(),
-                sideEffects.ToImmutable(),
-                BoundVariableExpression(nil, mapTemp)
-            )
+            let value = BoundMapLiteralExpression(nil, mapLiteral.MapType, entries.ToImmutable())
+            return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
         /// Spills a single-operand expression: if the operand has no await,
@@ -4321,8 +4226,7 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(statement, controlFlowInBlockMemo)
-            ) ||
-            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(statement, stackAllocMemo))
+            )
 
         private func HasAwait(expression BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
             expression,
@@ -4335,8 +4239,7 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(expression, controlFlowInBlockMemo)
-            ) ||
-            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(expression, stackAllocMemo))
+            )
 
         private func HasAwait(pattern BoundPattern) bool -> AsyncBoundTreeQueries.HasAwait(pattern, awaitMemo) ||
             (
@@ -4346,23 +4249,7 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(pattern, controlFlowInBlockMemo)
-            ) ||
-            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(pattern, stackAllocMemo))
-
-        // Issue #6711: a stackalloc the emitter already allocates at an empty
-        // evaluation stack (a statement root whose operands need no spill)
-        // stays where it is.
-        private func IsRootStackAlloc(expression BoundExpression?) bool -> includeStackAllocs &&
-            expression is BoundStackAllocExpression stackAlloc &&
-            !HasAwait(stackAlloc.Count) &&
-            !stackAlloc.InitializerElements.Any((element BoundExpression) -> HasAwait(element))
-
-        // An assignment through a `ref`/`out` parameter or a ref local pushes
-        // the destination address before the value, so its right-hand side is
-        // not at an empty evaluation stack.
-        private func IsByValueAssignment(assignment BoundAssignmentExpression) bool -> !(
-            assignment.Variable is LocalVariableSymbol local && local.RefKind != RefKind.None
-        )
+            )
 
         shared {
             private func MarkTypePatternBinding(
@@ -4561,32 +4448,6 @@ shared class SpillSequenceSpiller {
         return result
     }
 
-    /// Issue #6711: spills every stackalloc that is not at a statement root,
-    /// together with the operands evaluated before it, so each allocation is
-    /// emitted at an empty evaluation stack at its own place in the evaluation
-    /// order: after the prefix statements of an enclosing block expression,
-    /// after earlier sibling operands, and only on the taken arm of a
-    /// conditional.
-    /// @remarks Control-flow analyses keep reading the unspilled body: a spill
-    /// temp that holds an `out` argument's address would otherwise hide the
-    /// assignment from definite assignment.
-    /// @param body Lowered function body.
-    /// @returns Body whose stackallocs all appear at statement roots.
-    func RewriteNestedStackAllocs(body BoundBlockStatement) BoundBlockStatement {
-        if !HasStackAlloc(body) {
-            return body
-        }
-        var result = Spiller(includeStackAllocs: true).RewriteBlock(body)
-        if object.ReferenceEquals(result, body) {
-            return body
-        }
-        result = BoundBlockStatement(body.Syntax, result.Statements, body.PreEmitAnalysisBody ?? body)
-        if AsyncBoundTreeQueries.HasAwait(result) || BodyFacts.ContainsYield(result) {
-            MarkCrossSuspensionFixedBufferLocals(result)
-        }
-        return result
-    }
-
     private class FixedBufferOriginCollector : BoundTreeWalker {
         let Origins Dictionary[VariableSymbol, List[BoundExpression]] = Dictionary[
             VariableSymbol,
@@ -4720,16 +4581,6 @@ shared class SpillSequenceSpiller {
             return cached
         }
         let walker = YieldInBlockExpressionWalker()
-        walker.Visit(node)
-        memo?.Add(node, walker.Found)
-        return walker.Found
-    }
-
-    private func HasStackAlloc(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
-        if memo != nil && memo.TryGetValue(node, out var cached) {
-            return cached
-        }
-        let walker = StackAllocWalker()
         walker.Visit(node)
         memo?.Add(node, walker.Found)
         return walker.Found
