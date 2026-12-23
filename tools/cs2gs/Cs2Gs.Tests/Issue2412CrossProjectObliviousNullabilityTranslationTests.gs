@@ -732,10 +732,7 @@ namespace LibB
             sourceA string,
             obliviousB bool = true,
             diagnosticsA List[TranslationDiagnostic]? = nil
-        )(
-            PrintedB string,
-            PrintedA string
-        ) {
+        )(PrintedB string, PrintedA string) {
             let projectB = if obliviousB { LoadOblivious(sourceB, "LibB") } else { LoadEnabled(sourceB, "LibB") }
             let projectA = LoadOblivious(
                 sourceA,

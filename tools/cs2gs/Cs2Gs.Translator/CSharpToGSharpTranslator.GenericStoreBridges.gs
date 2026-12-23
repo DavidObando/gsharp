@@ -304,7 +304,9 @@ partial class CSharpToGSharpTranslator {
                     .GetReturnTypeAttributes()
                     .Any(
                         (attribute AttributeData) ->
-                        attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.NotNullAttribute"
+                        attribute
+                            .AttributeClass
+                            ?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.NotNullAttribute"
                     )
         }
 
