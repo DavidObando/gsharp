@@ -5062,7 +5062,7 @@ partial class CSharpToGSharpTranslator {
                         // fallback).
                         let dependencyBarrier = this.SiblingCaptureBarrierIndex(dependency, enclosingSpan, statements)
                         let dependencyAnchor = if (dependencyBarrier != nil) { dependencyBarrier + 1 } else { 0 }
-                        let dependentAnchor = if (entry.AnchorIndex != nil) { entry.AnchorIndex!!+ 1 } else { 0 }
+                        let dependentAnchor = if (entry.AnchorIndex != nil) { entry.AnchorIndex!! + 1 } else { 0 }
                         if dependencyAnchor > dependentAnchor {
                             toHoist.RemoveAll(
                                 (
