@@ -4077,60 +4077,12 @@ internal shared class StatementBinderHandleQueries {
         argSymbol TypeSymbol,
         argBare TypeSymbol
     ) bool {
-        if MetadataAssignability.IsValueType(imageSet, argSymbol) {
-            if TryGetMetadataDefinitionAndArgs(argBare, out var valDef, out _, out _) {
-                for method in valDef.Methods {
-                    if (method.Flags & MethodAttributes.Static) == 0 &&
-                        method.Name == ".ctor" &&
-                        method.Signature.Parameters.IsEmpty &&
-                        (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                        CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
-                            valDef.Module,
-                            method.Handle,
-                            out _
-                        ) {
-                        return false
-                    }
-                }
-            }
+        if !TryGetMetadataDefinitionAndArgs(argBare, out _, out _, out _) &&
+            argBare is not TypeParameterSymbol &&
+            MetadataAssignability.IsValueType(imageSet, argSymbol) {
             return true
         }
-        if argBare is MetadataArrayTypeSymbol {
-            return false
-        }
-        if argBare is StructSymbol{IsClass: true} srcClass {
-            return !srcClass.IsAbstract &&
-                !srcClass.HasPrimaryConstructor &&
-                (
-                    srcClass.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
-                        srcClass.EffectiveExplicitConstructors.Any(
-                            (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
-                                ctor.Function.Accessibility == Accessibility.Public
-                        )
-                )
-        }
-        if argBare is InterfaceSymbol {
-            return false
-        }
-        if argBare is TypeParameterSymbol tpCtor {
-            return MetadataAssignability.TypeParameterHasDefaultConstructorConstraint(tpCtor)
-        }
-        if !TryGetMetadataDefinitionAndArgs(argBare, out var def, out _, out _) {
-            return false
-        }
-        if def.IsInterface || (def.Attributes & TypeAttributes.Abstract) != 0 {
-            return false
-        }
-        for method in def.Methods {
-            if (method.Flags & MethodAttributes.Static) == 0 &&
-                method.Name == ".ctor" &&
-                method.Signature.Parameters.IsEmpty &&
-                (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                !CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(def.Module, method.Handle, out _) {
-                return true
-            }
-        }
-        return false
+        return Binder.HasDefaultConstructorForConstraint(argBare)
     }
 
     /// Projects an open extension `Deconstruct` parameter (`this` receiver or `out` element) with
