@@ -5237,25 +5237,26 @@ internal partial class ExpressionBinder {
     /// @returns Whether the operands may be hoisted to the statement start.
     private func HasHoistableStackAllocOperands(syntax StackAllocExpressionSyntax) bool {
         let statement = syntax.Ancestors().OfType[StatementSyntax]().FirstOrDefault()
-        if statement == nil {
-            return false
-        }
         // A statement that writes anywhere could write what the operands read,
         // so an identifier operand is only hoistable in a statement that has
-        // no assignment of its own.
-        var allowsIdentifiers = true
-        for node in statement.DescendantNodesAndSelf() {
-            if node is AssignmentExpressionSyntax ||
-                node is FieldAssignmentExpressionSyntax ||
-                node is MemberFieldAssignmentExpressionSyntax ||
-                node is IndexAssignmentExpressionSyntax ||
-                node is MemberIndexAssignmentExpressionSyntax ||
-                node is CompoundIndexAssignmentExpressionSyntax ||
-                node is IndirectAssignmentExpressionSyntax ||
-                node is IndirectCompoundAssignmentExpressionSyntax ||
-                node is NullCoalescingAssignmentExpressionSyntax {
-                allowsIdentifiers = false
-                break
+        // no assignment of its own. Outside any statement (a field or property
+        // initializer) no identifier read is hoistable.
+        var allowsIdentifiers = false
+        if statement is {} owner {
+            allowsIdentifiers = true
+            for node in owner.DescendantNodesAndSelf() {
+                if node is AssignmentExpressionSyntax ||
+                    node is FieldAssignmentExpressionSyntax ||
+                    node is MemberFieldAssignmentExpressionSyntax ||
+                    node is IndexAssignmentExpressionSyntax ||
+                    node is MemberIndexAssignmentExpressionSyntax ||
+                    node is CompoundIndexAssignmentExpressionSyntax ||
+                    node is IndirectAssignmentExpressionSyntax ||
+                    node is IndirectCompoundAssignmentExpressionSyntax ||
+                    node is NullCoalescingAssignmentExpressionSyntax {
+                    allowsIdentifiers = false
+                    break
+                }
             }
         }
         if !IsHoistableStackAllocOperand(syntax.CountExpression, allowsIdentifiers) {
