@@ -79,6 +79,7 @@ public static partial class Descriptors {
             Usage,
             Error,
             "message");
+    public static DiagnosticDescriptor X1058_Aot { get; } = Diagnostic("xUnit1058", "Aot", Usage, Error, "m");
     public static DiagnosticDescriptor X1099_Unused { get; } = Diagnostic("xUnit1099", "Unused", Usage, Warning, "m");
 }
 """,
@@ -96,6 +97,15 @@ public class Fact : XunitV2DiagnosticAnalyzer {
     void M(CompilationStartAnalysisContext context) { context.RegisterSymbolAction(x => {}, SymbolKind.Method); }
 }
 """,
+                "src/xa/Utility/XunitV3DiagnosticAnalyzer.cs": "public abstract class XunitV3DiagnosticAnalyzer(params DiagnosticDescriptor[] d) : XunitDiagnosticAnalyzer(d) { }",
+                "src/xa/Utility/XunitV3AotDiagnosticAnalyzer.cs": "public abstract class XunitV3AotDiagnosticAnalyzer(params DiagnosticDescriptor[] d) : XunitDiagnosticAnalyzer(d) { }",
+                "src/xa/X1000/GenericCollectionDefinitionsInAot.cs": """
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class GenericCollectionDefinitionsInAot : XunitV3AotDiagnosticAnalyzer {
+    public GenericCollectionDefinitionsInAot() : base(Descriptors.X1058_Aot) { }
+    void M(CompilationStartAnalysisContext context) { context.RegisterSymbolAction(x => {}, SymbolKind.NamedType); }
+}
+""",
                 "src/xa/Suppressors/Await.cs": """
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class Await : XunitDiagnosticSuppressor { public Await() : base(Descriptors.CA2007_Suppression) { } }
@@ -107,6 +117,9 @@ public sealed class Await : XunitDiagnosticSuppressor { public Await() : base(De
             self.assertEqual((fact["category"], fact["defaultSeverity"]), ("Usage", "error"))
             self.assertEqual((fact["actions"], fact["xunitVersions"], fact["languages"]), (["Symbol"], ["v2"], ["C#"]))
             self.assertEqual(fact["files"], ["src/xa/X1000/Fact.cs"])
+            self.assertEqual(rules["xUnit1058"]["xunitVersions"], ["v3"])
+            self.assertEqual(inv.xunit_versions(["A", "XunitV3NonAotDiagnosticAnalyzer", "XunitDiagnosticAnalyzer"]), ["v3"])
+            self.assertEqual(inv.xunit_versions(["A", "XunitDiagnosticAnalyzer"]), ["v2", "v3"])
             self.assertEqual(inv.shape_of(fact), "semantic")
             self.assertEqual(inv.shape_of(rules["xUnit1099"]), "unknown")
             self.assertEqual(inv.shape_of(rules["xUnitSuppress-CA2007"]), "suppressor")
@@ -142,7 +155,9 @@ class ClassificationTests(unittest.TestCase):
 
     def test_website_page_is_mdx_safe_and_has_no_design_record_citations(self):
         data = json.loads(inv.DATA.read_text(encoding="utf-8"))
-        self.assertNotRegex(inv.render(data, website=True), r"\bADR-\d{4}\b")
+        page = inv.render(data, website=True)
+        self.assertNotRegex(page, r"\bADR-\d{4}\b")
+        self.assertNotIn("<!--", page)
         self.assertEqual(inv.cell("IEquatable<T> {x} a|b"), "IEquatable&lt;T&gt; \\{x} a\\|b")
 
     def test_repository_pages_are_current(self):

@@ -56,6 +56,13 @@ jobs:
         run: python3 build/test-artifact-manifest.py
       - name: Test .NET major isolation helper
         run: python3 build/test-isolate-dotnet-major.py
+      - name: Test the Roslyn analyzer rule inventory
+        run: python3 build/test-roslyn-rule-inventory.py
+      - name: Check the Roslyn analyzer rule pages are current
+        # Issue #6712: docs/roslyn-analyzer-rules.md and its website page are generated
+        # from build/roslyn-rule-inventory.json. The select job always runs, so edits
+        # that touch only these files are checked too.
+        run: python3 build/roslyn-rule-inventory.py --check
       - name: Select affected components
         id: select
         run: python3 build/ci-selection.py
@@ -141,14 +148,6 @@ jobs:
         # Issue #5136: SyntaxNode.Children.g.gs is written by build/generate-syntax-children.py
         # from the node classes. A property change without a regenerated file fails here.
         run: python3 build/generate-syntax-children.py --check
-
-      - name: Test the Roslyn analyzer rule inventory
-        run: python3 build/test-roslyn-rule-inventory.py
-
-      - name: Check the Roslyn analyzer rule pages are current
-        # Issue #6712: docs/roslyn-analyzer-rules.md and its website page are generated
-        # from build/roslyn-rule-inventory.json.
-        run: python3 build/roslyn-rule-inventory.py --check
 
       - name: Test the netstandard host-reference check
         run: python3 build/test-check-netstandard-host-refs.py

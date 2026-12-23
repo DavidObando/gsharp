@@ -9671,7 +9671,6 @@
         "src/xunit.analyzers/X1000/GenericCollectionDefinitionsInAot.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
@@ -9778,7 +9777,6 @@
         "src/xunit.analyzers/X1000/TheoryMethodCannotBeGeneric.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
@@ -9832,7 +9830,6 @@
         "src/xunit.analyzers/X1000/TheoryParameterCannotUseParamsModifier.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
@@ -10045,7 +10042,6 @@
         "src/xunit.analyzers/X1000/TestMethodsFromReferencedAssembliesInAot.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
@@ -11149,7 +11145,6 @@
         "src/xunit.analyzers/X3000/TestCaseMustBeSerializable.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
@@ -11176,7 +11171,6 @@
         "src/xunit.analyzers/X3000/TestCaseMustBeSerializable.cs"
       ],
       "xunitVersions": [
-        "v2",
         "v3"
       ]
     },
