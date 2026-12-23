@@ -552,7 +552,8 @@ public class Probe {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        // Issue #6702: each inserted `!!` stored into `Read`'s parameter is reported.
+        // Issue #6702: each `!!` inserted on a read of the widened managed-array element is reported.
+        Assert.NotEmpty(context.Diagnostics)
         Assert.All(
             context.Diagnostics,
             (d TranslationDiagnostic) -> Assert.Equal(

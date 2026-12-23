@@ -206,7 +206,11 @@ partial class CSharpToGSharpTranslator {
             assertsNullableConversionResult bool
         ) InsertedNullAssertionJustification {
             if assertsNullableConversionResult {
-                return InsertedNullAssertionJustification.NullableConversionResult
+                return if this.UserDefinedConversionReturnsNotNull(value) {
+                    InsertedNullAssertionJustification.FlowProvenNonNull
+                } else {
+                    InsertedNullAssertionJustification.NullableConversionResult
+                }
             }
             if this.context.HasFlowState(value) {
                 if !this.context.IsFlowNonNull(value) {
@@ -225,11 +229,21 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
             }
-            if ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(value, this.context.SemanticModel) {
+            // The read's declaration may be widened by this run, including by a sibling project's evidence.
+            if ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(value, this.context.SemanticModel) ||
+                (
+                    !ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(value, this.context.SemanticModel) &&
+                        this.IsTranslatorWidenedDeclaration(this.context.GetSymbolInfo(value).Symbol)
+                ) {
                 return InsertedNullAssertionJustification.TranslatorWidened
             }
-            return if this.IsGSharpNullableAnalyzerExpression(value) {
-                InsertedNullAssertionJustification.AnalyzerOperandOnly
+            if this.IsGSharpNullableAnalyzerExpression(value) {
+                return InsertedNullAssertionJustification.AnalyzerOperandOnly
+            }
+            // Without C# evidence, a nullable emitted G# type comes from storage cs2gs widened (for
+            // example a managed-array element or a generic inferred from it).
+            return if this.YieldsValueNilableBeyondItsCSharpType(value) {
+                InsertedNullAssertionJustification.TranslatorWidened
             } else {
                 InsertedNullAssertionJustification.NoNullEvidence
             }
@@ -274,7 +288,24 @@ partial class CSharpToGSharpTranslator {
                 conversionOperator,
                 RawRoslynTypeReason.CSharpConversionClassification
             )
-            return resultType?.IsValueType != true && !NullabilityImportAdapter.IsDeclaredNonNull(resultType)
+            return resultType?.IsValueType != true &&
+                !NullabilityImportAdapter.IsDeclaredNonNull(resultType) &&
+                !this.UserDefinedConversionReturnsNotNull(value)
+        }
+
+        /// Whether the user-defined conversion applied to [`value`](paramref) has a `[return: NotNull]`
+        /// postcondition, which proves its result non-null whatever its declared return type.
+        private func UserDefinedConversionReturnsNotNull(value ExpressionSyntax) bool {
+            let conversion = this.context.SemanticModel.GetConversion(value)
+            return conversion.IsUserDefined &&
+                conversion.MethodSymbol is {} conversionOperator &&
+                conversionOperator
+                    .OriginalDefinition
+                    .GetReturnTypeAttributes()
+                    .Any(
+                        (attribute AttributeData) ->
+                        attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.NotNullAttribute"
+                    )
         }
 
         private func ReportImportedNonNullBridge(

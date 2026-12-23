@@ -1167,6 +1167,31 @@ public static class C
         Assert.Equal("18:18", Position(Assert.Single(sites)))
     }
 
+    /// Issue #6702: a `[return: NotNull]` postcondition proves a `Box?` conversion result non-null,
+    /// so the `!!` on that result is not reported.
+    @Fact
+    func InsertedNullAssertion_NotNullReturnConversion_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    [return: NotNull]
+    public static implicit operator Box?(string value) => new Box();
+}
+
+public static class C
+{
+    public static int Run(List<Box> list, string value)
+    {
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("list.Add(Box?(value)!!)", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
     /// Issue #6702: a tuple leaf is classified by its own nullability, so the `Item1` of a
     /// `(string?, int)` stored into a `(string, int)` slot is reported.
     @Fact

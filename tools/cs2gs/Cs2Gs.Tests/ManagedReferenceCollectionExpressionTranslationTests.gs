@@ -427,6 +427,7 @@ public class Probe {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.NotEmpty(context.Diagnostics)
         Assert.All(
             context.Diagnostics,
             (d TranslationDiagnostic) -> Assert.Equal(
