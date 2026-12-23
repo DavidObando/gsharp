@@ -422,6 +422,42 @@ public static class P {
         }, "2|0")
     }
 
+    /// Issue #6725: with an overload, a normal-form params typed default is rejected, and the
+    /// rejection pins the parameter, so the default and the fallback keep one element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_OverloadedNormalFormParams_PinsTheParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(int x) => x;
+    static int Count(params List<string> xs) => xs.Count;
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        int seeded = Count(null!, "x");
+        Console.Write(seeded + "|" + Count(default(List<string>) ?? Empty()) + "|" + Count(7));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains("Count(xs ...List[string])", printed)
+            Assert.DoesNotContain("List[string?]", printed)
+            // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746);
+            // the typed default and its fallback share the pinned element type, so `??` resolves.
+            Assert.NotEqual(0, compiled.ExitCode)
+            Assert.Contains("default(List[string]) ?? Empty()", printed)
+            Assert.DoesNotContain("GS0267", compiled.Output)
+            Assert.Contains(
+                "error GS0154: Parameter 'xs' requires a value of type 'string' but was given a value of type 'nil'",
+                compiled.Output
+            )
+        })
+    }
+
     @Fact
     func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
         WithTranslation(`

@@ -7785,7 +7785,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax,
         model SemanticModel,
         graph NullArgumentGraph,
-        graphs List[NullArgumentGraph]
+        graphs List[NullArgumentGraph],
+        normalFormParams bool = false
     ) bool {
         let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
         for (leaf, boundary, _) in NullArgumentBranchLeaves(value, model) {
@@ -7832,7 +7833,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             let symbol = model.GetSymbolInfo(expression).Symbol
             if symbol == nil ||
                 !IsEmittedByRun(symbol, graphs) ||
-                !IsNullArgumentCollectionElementCandidate(NullArgumentCollectionElementDeclaration(symbol)) {
+                // A params-to-params handoff is linked by ClassifyNullArgumentParamsRead.
+                !IsNullArgumentCollectionElementCandidate(
+                    NullArgumentCollectionElementDeclaration(symbol),
+                    normalFormParams && symbol is IParameterSymbol{IsParams: true}
+                ) {
                 return false
             }
         }
@@ -7851,8 +7856,14 @@ internal shared class ObliviousNullabilityAnalyzer {
         if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration, normalFormParams) {
             return
         }
-        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
-            for key in NullArgumentCollectionElementKeys(declaration) {
+        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs, normalFormParams) {
+            // A params parameter's element contract is widened under its own key.
+            let keys = if normalFormParams {
+                NullArgumentKeys(declaration)
+            } else {
+                NullArgumentCollectionElementKeys(declaration)
+            }
+            for key in keys {
                 graph.Symbols[key] = declaration
                 graph.UnsafeIncoming.Add(key)
             }
@@ -8703,7 +8714,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 model,
                                 graph,
                                 graphs,
-                                normalFormParams: incoming.ArgumentKind == ArgumentKind.Explicit
+                                normalFormParams: incoming.Parameter.IsParams &&
+                                    incoming.ArgumentKind == ArgumentKind.Explicit
                             )
                             AddContainerAliases(incoming.Parameter, incomingValue, model)
                         }
