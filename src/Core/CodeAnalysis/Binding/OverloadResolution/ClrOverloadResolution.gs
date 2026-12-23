@@ -1341,6 +1341,90 @@ internal shared class ClrOverloadResolution {
         return 0
     }
 
+    private func IsDelegateArgumentConversion(
+        kind ImplicitConversionKind
+    ) bool -> kind is ImplicitConversionKind.Identity or
+        ImplicitConversionKind.LambdaToVoidDelegate or
+        ImplicitConversionKind.DelegateStructuralMatch or
+        ImplicitConversionKind.DelegateReturnCovariance or
+        ImplicitConversionKind.DelegateReturnNumericWidening
+
+    /// Issue #6705: C# "better conversion from expression" for an anonymous function. With identical
+    /// parameter lists, the delegate whose return type is the better conversion target for the
+    /// function's return type wins, and a value-returning delegate beats a `void` one.
+    /// @param paramA The first delegate target.
+    /// @param paramB The second delegate target.
+    /// @param source The argument's natural delegate type.
+    /// @returns A negative value prefers [`paramA`](paramref), a positive value [`paramB`](paramref), and zero neither.
+    func CompareDelegateReturnTargets(paramA Type?, paramB Type?, source Type?) int32 {
+        if source == nil ||
+            paramA == nil ||
+            paramB == nil ||
+            !ClrTypeUtilities.IsDelegateType(source) ||
+            !ClrLoadContext.TryGetDelegateSignature(source, out _, out var returnX) ||
+            !ClrLoadContext.TryGetDelegateSignature(paramA, out var parametersA, out var returnA) ||
+            !ClrLoadContext.TryGetDelegateSignature(paramB, out var parametersB, out var returnB) ||
+            returnX == nil ||
+            returnA == nil ||
+            returnB == nil ||
+            parametersA.Length != parametersB.Length {
+            return 0
+        }
+        for var i = 0; i < parametersA.Length; i++ {
+            if !ClrTypeUtilities.AreSame(parametersA[i], parametersB[i]) {
+                return 0
+            }
+        }
+        return CompareDelegateReturnTypes(returnA, returnB, returnX)
+    }
+
+    private func CompareDelegateReturnTypes(returnA Type, returnB Type, returnX Type) int32 {
+        let voidA = string.Equals(returnA.FullName, "System.Void", StringComparison.Ordinal)
+        let voidB = string.Equals(returnB.FullName, "System.Void", StringComparison.Ordinal)
+        if voidA || voidB || string.Equals(returnX.FullName, "System.Void", StringComparison.Ordinal) {
+            return if voidA == voidB {
+                0
+            } else if voidB {
+                -1
+            } else {
+                1
+            }
+        }
+        // C#: for an async lambda, two task-like returns compare by their awaited types, so
+        // `Task<int>` against `ValueTask<int>` ties (CS0121) and `Task<long>` beats `Task<ulong>`.
+        if !ClrTypeUtilities.AreSame(returnA, returnB) &&
+            TryGetGenericTaskResult(returnA, out var awaitedA) &&
+            TryGetGenericTaskResult(returnB, out var awaitedB) {
+            return if TryGetGenericTaskResult(returnX, out var awaitedX) {
+                CompareDelegateReturnTypes(awaitedA, awaitedB, awaitedX)
+            } else {
+                0
+            }
+        }
+        let identityA = ClrTypeUtilities.AreSame(returnX, returnA)
+        if identityA != ClrTypeUtilities.AreSame(returnX, returnB) {
+            return if identityA {
+                -1
+            } else {
+                1
+            }
+        }
+        return CompareNumericTargets(returnA, returnB, returnX)
+    }
+
+    private func TryGetGenericTaskResult(type Type, @NotNullWhen(true) out result Type?) bool {
+        result = nil
+        if !type.IsGenericType || type.IsGenericTypeDefinition {
+            return false
+        }
+        let definition = type.GetGenericTypeDefinition().FullName
+        if definition != "System.Threading.Tasks.Task`1" && definition != "System.Threading.Tasks.ValueTask`1" {
+            return false
+        }
+        result = type.GetGenericArguments()[0]
+        return true
+    }
+
     /// Compares two candidate conversion targets for the same source type per
     /// C# §7.5.3.4 "Better conversion target". Returns a negative value when
     /// [`t1`](paramref) is the better target, a positive value when
@@ -1374,7 +1458,9 @@ internal shared class ClrOverloadResolution {
         // Signed integral T1 beats unsigned integral T2 (and vice versa) per
         // the signed-vs-unsigned subclause when neither dominates by the
         // conversion-direction rule above (e.g. int vs. uint).
-        if t1.FullName is {} t1Name && t2.FullName is {} t2Name {
+        // The subclause also covers `S1?` against `S2?`, in either nullable shape.
+        if (NullableLifting.GetValueTypeNullableUnderlyingClr(t1) ?? t1).FullName is {} t1Name &&
+            (NullableLifting.GetValueTypeNullableUnderlyingClr(t2) ?? t2).FullName is {} t2Name {
             if SignedBeatsUnsigned.TryGetValue(t1Name, out var t1Beats) && t1Beats.Contains(t2Name) {
                 return -1
             }
@@ -6167,7 +6253,10 @@ internal shared class ClrOverloadResolution {
         }
         // The source's return type must implicitly widen to the target's return
         // type per the lossless numeric-widening lattice (directional only).
-        if !IsNumericWidening(sourceReturn, targetReturn) {
+        // Issue #6705: the implicit nullable conversions `S -> T?` and `S? -> T?`
+        // over that lattice (or identity) count too, as in C#.
+        if !IsNumericWidening(sourceReturn, targetReturn) &&
+            !IsImplicitNullableNumericConversion(sourceReturn, targetReturn) {
             return false
         }
         // Parameter signatures must match exactly (by name, cross-context safe).
@@ -6180,6 +6269,15 @@ internal shared class ClrOverloadResolution {
             }
         }
         return true
+    }
+
+    private func IsImplicitNullableNumericConversion(source Type, target Type) bool {
+        if NullableLifting.GetValueTypeNullableUnderlyingClr(target) is not{} targetUnderlying {
+            return false
+        }
+        let sourceUnderlying = NullableLifting.GetValueTypeNullableUnderlyingClr(source) ?? source
+        return ClrTypeUtilities.AreSame(sourceUnderlying, targetUnderlying) ||
+            IsNumericWidening(sourceUnderlying, targetUnderlying)
     }
 
     /// Issue #932: determines whether [`source`](paramref) and
@@ -8620,6 +8718,14 @@ internal shared class ClrOverloadResolution {
         if numericTarget != 0 {
             return numericTarget
         }
+        // Issue #6705: C# ranks a lambda against two delegate targets by its return type, not by the
+        // mechanism that adapts the delegate.
+        if IsDelegateArgumentConversion(ka) && IsDelegateArgumentConversion(kb) {
+            let delegateTarget = CompareDelegateReturnTargets(paramA, paramB, source)
+            if delegateTarget != 0 {
+                return delegateTarget
+            }
+        }
         if ka != kb {
             return (int32(ka)).CompareTo(int32(kb))
         }
@@ -8652,26 +8758,6 @@ internal shared class ClrOverloadResolution {
         }
         if ka == ImplicitConversionKind.UserDefinedImplicit {
             return CompareReferenceTargets(paramA, paramB)
-        }
-        // Issue #1150: when two candidates both convert a delegate argument by
-        // numeric return-type widening, prefer the one whose delegate return is
-        // the "better conversion target" for the source's return type — so a
-        // uint32 selector prefers Func<T,long> over Func<T,double>/decimal,
-        // mirroring C#'s preference of the closest integral target.
-        if ka == ImplicitConversionKind.DelegateReturnNumericWidening {
-            // A null source has no delegate return type to compare against, so
-            // this tiebreak yields no preference -- the same `return 0` the
-            // TryGetDelegateSignature failures below already produce.
-            if source != nil &&
-                ClrLoadContext.TryGetDelegateSignature(paramA, out _, out var retA) &&
-                ClrLoadContext.TryGetDelegateSignature(paramB, out _, out var retB) &&
-                ClrLoadContext.TryGetDelegateSignature(source, out _, out var retSource) &&
-                retA != nil &&
-                retB != nil &&
-                retSource != nil {
-                return CompareNumericTargets(retA, retB, retSource)
-            }
-            return 0
         }
         // Issue #377 sub-item 4: FormattableString is more specific than
         // IFormattable for an interpolated-string argument.

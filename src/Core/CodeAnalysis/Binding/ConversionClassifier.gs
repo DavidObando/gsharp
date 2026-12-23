@@ -8996,7 +8996,11 @@ internal class ConversionClassifier {
                 sourceReturn = unwrappedSource
                 targetReturn = unwrappedTarget
             }
-            return sourceReturn != targetReturn && HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+            // Issue #6705: a standard implicit conversion (e.g. `uint32 -> decimal?`, although `decimal`
+            // declares `op_Implicit(uint)`) is not a user-defined one, as in C#.
+            return sourceReturn != targetReturn &&
+                !Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit &&
+                HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(

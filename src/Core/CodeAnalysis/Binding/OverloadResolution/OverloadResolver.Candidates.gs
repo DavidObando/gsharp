@@ -3728,6 +3728,10 @@ internal partial class OverloadResolver {
             if numericTarget != 0 {
                 return numericTarget
             }
+            let delegateTarget = CallBindingHandleQueries.CompareDelegateReturnTargetsForSymbols(paramA, paramB, source)
+            if delegateTarget != 0 {
+                return delegateTarget
+            }
             if ka == ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit &&
                 kb == ClrOverloadResolution.ImplicitConversionKind.Reference &&
                 paramA != nil &&

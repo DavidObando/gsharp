@@ -1156,6 +1156,82 @@ internal shared class CallBindingHandleQueries {
         return CompareNumericTargetFullNames(nameA, nameB)
     }
 
+    /// Issue #6705: symbol-path mirror of `ClrOverloadResolution.CompareDelegateReturnTargets`, the C#
+    /// "better conversion from expression" rule for a function argument against two delegate targets.
+    internal func CompareDelegateReturnTargetsForSymbols(
+        paramA TypeSymbol?,
+        paramB TypeSymbol?,
+        source TypeSymbol?
+    ) int32 {
+        if !(source is FunctionTypeSymbol sourceFn) ||
+            paramA == nil ||
+            paramB == nil ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(paramA, out var fnA) ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(paramB, out var fnB) ||
+            fnA.ParameterTypes.Length != fnB.ParameterTypes.Length {
+            return 0
+        }
+        for var i = 0; i < fnA.ParameterTypes.Length; i++ {
+            if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                fnA.ParameterTypes[i],
+                fnB.ParameterTypes[i]
+            ) {
+                return 0
+            }
+        }
+        return CompareDelegateReturnTypesForSymbols(fnA.ReturnType, fnB.ReturnType, sourceFn.ReturnType)
+    }
+
+    private func CompareDelegateReturnTypesForSymbols(returnA TypeSymbol, returnB TypeSymbol, returnX TypeSymbol) int32 {
+        let voidA = returnA == TypeSymbol.Void
+        let voidB = returnB == TypeSymbol.Void
+        if voidA || voidB || returnX == TypeSymbol.Void {
+            return if voidA == voidB {
+                0
+            } else if voidB {
+                -1
+            } else {
+                1
+            }
+        }
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(returnA, returnB) {
+            return 0
+        }
+        // C#: for an async lambda, two task-like returns compare by their awaited types, so
+        // `Task[int32]` against `ValueTask[int32]` ties (CS0121) and `Task[int64]` beats `Task[uint64]`.
+        if DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(returnA, out var awaitedA, out _) &&
+            DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(returnB, out var awaitedB, out _) {
+            return if DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(returnX, out var awaitedX, out _) {
+                CompareDelegateReturnTypesForSymbols(awaitedA, awaitedB, awaitedX)
+            } else {
+                0
+            }
+        }
+        let identityA = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(returnX, returnA)
+        if identityA != TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(returnX, returnB) {
+            return if identityA {
+                -1
+            } else {
+                1
+            }
+        }
+        let direction = CompareReferenceTargetsForSymbols(returnA, returnB)
+        if direction != 0 {
+            return direction
+        }
+        // The signed-over-unsigned subclause also covers `S1?` against `S2?`, in either nullable shape.
+        if TryGetNumericPrimitiveFullNameUnwrappingValueNullable(returnA, out var nameA) &&
+            TryGetNumericPrimitiveFullNameUnwrappingValueNullable(returnB, out var nameB) {
+            if SignedBeatsUnsigned.TryGetValue(nameA, out var aBeats) && aBeats.Contains(nameB) {
+                return -1
+            }
+            if SignedBeatsUnsigned.TryGetValue(nameB, out var bBeats) && bBeats.Contains(nameA) {
+                return 1
+            }
+        }
+        return 0
+    }
+
     /// Tells whether `System.MulticastDelegate` is assignable to handle-backed [`target`](paramref)
     /// (covering `object`, `Delegate`, `MulticastDelegate`, and interfaces such as `ICloneable` / `ISerializable`).
     internal func IsMulticastDelegateAssignableTo(target TypeSymbol) bool {
