@@ -8574,7 +8574,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if CallArgumentList(node) != nil || node is ElementAccessExpressionSyntax {
                     for incoming in CallArgumentOperations(node, model) {
-                        if incoming.Parameter != nil && incoming.Value.Syntax is ExpressionSyntax incomingValue {
+                        if incoming.Parameter is {} incomingParameter &&
+                            incoming.Value.Syntax is ExpressionSyntax incomingValue {
                             // Issue #6725: a normal-form params argument is the parameter's
                             // whole value, so it is container storage like any other parameter.
                             CollectNullArgumentContainerIncoming(
@@ -8583,7 +8584,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 model,
                                 graph,
                                 graphs,
-                                normalFormParams: incoming.Parameter.IsParams &&
+                                normalFormParams: incomingParameter.IsParams &&
                                     incoming.ArgumentKind == ArgumentKind.Explicit
                             )
                             AddContainerAliases(incoming.Parameter, incomingValue, model)
