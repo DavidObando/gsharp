@@ -8703,6 +8703,18 @@ internal shared class ClrOverloadResolution {
         return true
     }
 
+    private func IsReferenceElementArray(carrier Type) bool {
+        if !carrier.IsSZArray {
+            return false
+        }
+        let element = carrier.GetElementType()
+        return element != nil &&
+            !element.IsValueType &&
+            !element.IsGenericParameter &&
+            !element.IsPointer &&
+            !element.IsByRef
+    }
+
     internal func PreferExpandedCarrier(
         betterCarrier Type,
         worseCarrier Type,
@@ -8738,8 +8750,17 @@ internal shared class ClrOverloadResolution {
         let betterIsSpan = betterName is "System.ReadOnlySpan`1" or "System.Span`1"
         let worseIsSpan = worseName is "System.ReadOnlySpan`1" or "System.Span`1"
         if !betterIsSpan && !worseIsSpan {
-            return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
-                !Conversion.ClassifyNonStructural(worseSymbol, betterSymbol).IsImplicit
+            var betterTarget = betterSymbol
+            var worseTarget = worseSymbol
+            // C# ranks reference-element array carriers by CLR array covariance
+            // (`List<T>[]` over `IEnumerable<T>[]`). G# has no array covariance
+            // conversion, so compare the elements here for ranking only.
+            if IsReferenceElementArray(betterCarrier) && IsReferenceElementArray(worseCarrier) {
+                betterTarget = VariadicCarriers.GetElementType(betterSymbol)
+                worseTarget = VariadicCarriers.GetElementType(worseSymbol)
+            }
+            return Conversion.ClassifyNonStructural(betterTarget, worseTarget).IsImplicit &&
+                !Conversion.ClassifyNonStructural(worseTarget, betterTarget).IsImplicit
         }
         if !ConversionMetadataHelpers.AreSameTypeIdentity(
             VariadicCarriers.GetElementType(betterSymbol),
