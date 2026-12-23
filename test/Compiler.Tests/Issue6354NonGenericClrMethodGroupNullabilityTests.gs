@@ -2079,8 +2079,8 @@ namespace LibA
     public delegate string DelA<T>(ref SharedNs.Carrier<T> c);
 }
 `)}, tpa, CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary
-                ).WithNullableContextOptions(NullableContextOptions.Disable))
+                OutputKind.DynamicallyLinkedLibrary
+            ).WithNullableContextOptions(NullableContextOptions.Disable))
             Assert.True(compA.Emit(libAPath).Success)
             let compB = CSharpCompilation.Create("RefLibB", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
 namespace SharedNs
@@ -2100,8 +2100,8 @@ namespace LibB
     public delegate string DelB<T>(ref SharedNs.Carrier<T> c);
 }
 `)}, tpa, CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary
-                ).WithNullableContextOptions(NullableContextOptions.Disable))
+                OutputKind.DynamicallyLinkedLibrary
+            ).WithNullableContextOptions(NullableContextOptions.Disable))
             Assert.True(compB.Emit(libBPath).Success)
             let exePath = Path.Combine(tempDir, "CrossAsmRefDelegate.dll")
             let log = Compile(tempDir, "CrossAsmRefDelegate.gs", `package P

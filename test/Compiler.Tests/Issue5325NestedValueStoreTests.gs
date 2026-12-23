@@ -191,10 +191,10 @@ Console.WriteLine(owners)
 Console.WriteLine(indices)
 Console.WriteLine(changes)
 Console.WriteLine(frames[0].Left.Item)`).Replace(
-                "HEADER",
-                header,
-                StringComparison.Ordinal
-            ), "effects", true, references.Select((path string) -> "/reference:" + path).ToArray())
+            "HEADER",
+            header,
+            StringComparison.Ordinal
+        ), "effects", true, references.Select((path string) -> "/reference:" + path).ToArray())
         VerifyStrict(dll, references)
         Assert.Equal(
             Encoding.UTF8.GetBytes("1\n1\n1\n10\n0\n1\nrhs\nbounds\n4\n4\n1\n1\n"),

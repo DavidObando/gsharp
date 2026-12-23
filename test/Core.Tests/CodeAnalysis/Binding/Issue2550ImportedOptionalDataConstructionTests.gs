@@ -96,10 +96,10 @@ data class Settings(Retries int32 = 3, Label string = "ready")`))){IsLibrary = t
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        "namespace Models; public record Settings(int Retries = 3, string Label = \"ready\");"
-                    )
-                },
+                        CSharpSyntaxTree.ParseText(
+                            "namespace Models; public record Settings(int Retries = 3, string Label = \"ready\");"
+                        )
+                    },
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )

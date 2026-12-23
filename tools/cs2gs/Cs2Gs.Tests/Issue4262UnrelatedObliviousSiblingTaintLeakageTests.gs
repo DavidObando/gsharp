@@ -71,9 +71,9 @@ namespace LibB
         public void Seed() { Combiner.Build("seed", null); }
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Concat([]CompilationReference{compilationC.ToMetadataReference()})
-                .ToList(), "LibB")
+            .RuntimeReferences()
+            .Concat([]CompilationReference{compilationC.ToMetadataReference()})
+            .ToList(), "LibB")
         Assert.True(b.BoundWithoutErrors, string.Join("\n", b.ErrorDiagnostics))
         // A (enabled): calls C's Combiner.Build with a genuinely nullable
         // local. A has nothing to do with B — B just happens to be another
@@ -112,9 +112,9 @@ namespace LibB
         public void Seed() { Combiner.Build("seed", null); }
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Concat([]CompilationReference{compilationCForB.ToMetadataReference()})
-                .ToList(), "LibB")
+            .RuntimeReferences()
+            .Concat([]CompilationReference{compilationCForB.ToMetadataReference()})
+            .ToList(), "LibB")
         Assert.True(b.BoundWithoutErrors, string.Join("\n", b.ErrorDiagnostics))
         // Translate C ITSELF, with B present as a sibling. C's own params
         // element must stay `...string`, never repainted `...string?` purely
@@ -149,9 +149,9 @@ namespace LibB
         public override async Task<string> M() { await Task.Yield(); return null; }
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Concat([]CompilationReference{compilationAForB.ToMetadataReference()})
-                .ToList(), "LibB")
+            .RuntimeReferences()
+            .Concat([]CompilationReference{compilationAForB.ToMetadataReference()})
+            .ToList(), "LibB")
         Assert.True(b.BoundWithoutErrors, string.Join("\n", b.ErrorDiagnostics))
         // Translate A ITSELF (the base declaration), with B present as a
         // sibling. A's own async return type must stay `Task[string]`, never

@@ -135,13 +135,13 @@ Console.Write(Object.ReferenceEquals(Cell(State.Readers[1]), Cell(State.Readers[
 Console.Write("|")
 Console.Write(Object.ReferenceEquals(Cell(State.Readers[3]), Cell(State.Readers[4])))
 `, (
-                if expression {
-                    "TrueTrue"
-                } else {
-                    ""
-                }
-            ) +
-                "|42|43|43|99|99|False|True|True")
+            if expression {
+                "TrueTrue"
+            } else {
+                ""
+            }
+        ) +
+            "|42|43|43|99|99|False|True|True")
     }
 
     @Fact

@@ -3560,22 +3560,22 @@ internal partial class OverloadResolver {
                     .Candidate
                     .Parameters
                     .Length - (
-                    if w.Candidate.ExplicitReceiverParameter == nil {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                        if w.Candidate.ExplicitReceiverParameter == nil {
+                            0
+                        } else {
+                            1
+                        }
+                    )
                 let oParams = o
                     .Candidate
                     .Parameters
                     .Length - (
-                    if o.Candidate.ExplicitReceiverParameter == nil {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                        if o.Candidate.ExplicitReceiverParameter == nil {
+                            0
+                        } else {
+                            1
+                        }
+                    )
                 if wParams != oParams {
                     return if wParams > oParams {
                         1

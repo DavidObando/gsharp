@@ -128,7 +128,7 @@ import Oahu.Widgets
 func Run() {
     SelectList[string, int32]{ Value: "bad" }
 }`), (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0148" &&
-                diagnostic.Message == "Generic function 'SelectList' requires 1 type arguments but was given 2.")
+            diagnostic.Message == "Generic function 'SelectList' requires 1 type arguments but was given 2.")
     }
 
     @Fact

@@ -4008,19 +4008,19 @@ class Conversion {
                     out var clrArray
                 ) &&
                     clrArray.IsSZArray: if !imported.TypeArguments.IsDefaultOrEmpty &&
-                    imported.TypeArguments.Length == 1 {
-                    imported.TypeArguments[0]
-                } else {
-                    MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
-                        clrArray.GetElementType(),
-                        openDefinition: nil,
-                        ImmutableArray[TypeSymbol].Empty,
-                        openMethodDefinition: nil,
-                        default(ImmutableArray[TypeSymbol?]),
-                        NullabilityFreeReason.TypeStructure,
-                        preserveReferenceTupleIdentity: true
-                    )
-                }
+                        imported.TypeArguments.Length == 1 {
+                        imported.TypeArguments[0]
+                    } else {
+                        MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+                            clrArray.GetElementType(),
+                            openDefinition: nil,
+                            ImmutableArray[TypeSymbol].Empty,
+                            openMethodDefinition: nil,
+                            default(ImmutableArray[TypeSymbol?]),
+                            NullabilityFreeReason.TypeStructure,
+                            preserveReferenceTupleIdentity: true
+                        )
+                    }
                 default: if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var legacyArray) &&
                     legacyArray.IsSZArray {
                     MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(

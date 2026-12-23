@@ -66,6 +66,40 @@ internal class ConversionClassifier {
 
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
+
+    internal func IsAccessibleBuilder(method MethodInfo) bool {
+        let owner = method.DeclaringType
+        if owner == nil {
+            return false
+        }
+        let includeInternal = binderCtx.CanAccessInternalMembers(owner.Assembly)
+        if !ClrMemberVisibility.IsVisible(method, includeInternal) &&
+            !(
+                binderCtx.HasClrFamilyAccess(owner, getCurrentFunction()) &&
+                    (
+                        ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal) ||
+                            (includeInternal && method.IsFamilyAndAssembly)
+                    )
+            ) {
+            return false
+        }
+        var current Type? = owner
+        while current != nil {
+            if current.IsNested {
+                if !ClrMemberVisibility.IsNestedTypeVisible(
+                    current,
+                    includeInternal,
+                    binderCtx.HasClrFamilyAccess(current.DeclaringType, getCurrentFunction())
+                ) {
+                    return false
+                }
+            } else if !current.IsPublic && !includeInternal {
+                return false
+            }
+            current = current.DeclaringType
+        }
+        return true
+    }
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
     private let isFormattableStringTargetType(TypeSymbol) -> bool
@@ -5528,6 +5562,45 @@ internal class ConversionClassifier {
     private func ClrMatchesOrImplementsInterface(candidate Type, targetInterface Type) bool ->
     ClrTypeUtilities.AreSame(candidate, targetInterface) ||
         ClrTypeUtilities.ImplementsInterfaceByName(candidate, targetInterface)
+
+    /// Issue #6618: converts one expanded `params` element to the element type with the implicit
+    /// argument conversion every imported argument needs. An explicit-only conversion is reported
+    /// here, because a silent downcast would throw at run time.
+    /// @param location The element's argument location.
+    /// @param element The bound element.
+    /// @param parameter The imported `params` parameter.
+    /// @param elementType The symbolic element type.
+    /// @returns The converted element or an error expression.
+    internal func BindParamsElementConversion(
+        location TextLocation,
+        element BoundExpression,
+        parameter ParameterInfo,
+        elementType TypeSymbol
+    ) BoundExpression {
+        if element is BoundErrorExpression || element.Type == elementType {
+            return element
+        }
+        if element.Type == nil || element.Type == TypeSymbol.Error {
+            // A target-typed placeholder (bare `default`) takes the element type
+            // through the same conversion an ordinary argument uses.
+            return BindConversion(location, element, elementType)
+        }
+        let conversion = Conversion.Classify(element.Type, elementType)
+        if TryRejectClrPlatformContainerArgument(
+            element,
+            parameter,
+            elementType,
+            location,
+            out var rejected,
+            conversion
+        ) {
+            return rejected
+        }
+        if !conversion.IsImplicit && TryApplyUserDefinedImplicitArgumentConversion(element, elementType, out var udc) {
+            return udc
+        }
+        return BindConversion(location, element, elementType)
+    }
 
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an
     /// explicitly supplied argument location.

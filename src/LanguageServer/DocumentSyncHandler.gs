@@ -249,12 +249,12 @@ shared class DocumentSyncHandler {
             .LanguageServer
             .Protocol
             .Diagnostic{
-            Code: DiagnosticCode(code),
-            Message: message,
-            Range: Range(ToPosition(start, sourceText), ToPosition(end, sourceText)),
-            Severity: severity,
-            Source: Constants.LanguageIdentifier
-        }
+                Code: DiagnosticCode(code),
+                Message: message,
+                Range: Range(ToPosition(start, sourceText), ToPosition(end, sourceText)),
+                Severity: severity,
+                Source: Constants.LanguageIdentifier
+            }
     }
 
     internal func ToLspSeverity(severity GSharp.Core.CodeAnalysis.DiagnosticSeverity) GSharp

@@ -182,8 +182,8 @@ func Use() int32 {
                 []Microsoft
                     .CodeAnalysis
                     .PortableExecutableReference{
-                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
-                },
+                        Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
+                    },
                 CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
             )
             let result = compilation.Emit(LibraryPath)

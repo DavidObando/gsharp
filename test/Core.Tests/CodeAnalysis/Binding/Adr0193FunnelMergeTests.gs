@@ -371,9 +371,9 @@ func FirstTuple(xs List[(Key int32, Label string)]) int32 {
 }
 
 func TakeNullable() Src? -> SymbolicContracts.PickOrDefault(Src())`}, EmittedOracleOptions{
-                IsLibrary: true,
-                References: []string{fixture.AssemblyPath}
-            })
+            IsLibrary: true,
+            References: []string{fixture.AssemblyPath}
+        })
         Assert.Empty(accepted.Diagnostics)
     }
 
@@ -622,9 +622,9 @@ func Main() {
 class Src { }
 
 func Count() int32 -> SymbolicContracts.CountNonNullBoxes(Src(), nil)`}, EmittedOracleOptions{
-                IsLibrary: true,
-                References: []string{fixture.AssemblyPath}
-            })
+            IsLibrary: true,
+            References: []string{fixture.AssemblyPath}
+        })
         Assert.NotEmpty(rejected.Diagnostics)
 
         let accepted = EmittedOracle.Evaluate([]string{`import System

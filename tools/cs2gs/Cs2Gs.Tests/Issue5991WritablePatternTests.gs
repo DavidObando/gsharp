@@ -475,12 +475,12 @@ public static class P {
     public static void Main() { Console.Write(Read("old")); }
 }
 `.Replace(
-                    "CALLBACK",
-                    callback
-                ).Replace(
-                    "PATTERN",
-                    pattern
-                ).Replace("CAPTURETYPE", captureType).Replace("WRITE", write).Replace("RESULT", result), expected)
+                "CALLBACK",
+                callback
+            ).Replace(
+                "PATTERN",
+                pattern
+            ).Replace("CAPTURETYPE", captureType).Replace("WRITE", write).Replace("RESULT", result), expected)
     }
 
     @Theory
@@ -624,39 +624,39 @@ public static class P
     public static void Main() { Console.Write(Read()); }
 }
 `, "True|True|True", (
-                translated string
-            ) -> {
-                Assert.Contains(
-                    "in this",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "in x.Value",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "in xs[0]",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "&this",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "&x.Value",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "&xs[0]",
-                    translated,
-                    StringComparison.Ordinal
-                )
-            })
+            translated string
+        ) -> {
+            Assert.Contains(
+                "in this",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "in x.Value",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "in xs[0]",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "&this",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "&x.Value",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "&xs[0]",
+                translated,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Fact
@@ -698,24 +698,24 @@ public static class P
     }
 }
 `, "True|True|True|True|True|False|True|True|True|True|True|True|False", (
-                translated string
-            ) -> {
-                Assert.Contains(
-                    "in left int32, in right int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "Same(in x, in x)",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "Same(in pair.Value, in pair.Value)",
-                    translated,
-                    StringComparison.Ordinal
-                )
-            })
+            translated string
+        ) -> {
+            Assert.Contains(
+                "in left int32, in right int32",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "Same(in x, in x)",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "Same(in pair.Value, in pair.Value)",
+                translated,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Theory
@@ -744,26 +744,26 @@ public static class P {
     public static void Main() { Console.Write(Read(false) + ";" + Read(true)); }
 }
 `.Replace(
-                "READ",
-                read
-            ), expected, (
-                translated string
-            ) -> {
-                Assert.Contains(
-                    "ref p Node?",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "ref p Node)",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.Equal(
-                    read == "p.Read()",
-                    translated.Contains("p!!.Read()", StringComparison.Ordinal)
-                )
-            })
+            "READ",
+            read
+        ), expected, (
+            translated string
+        ) -> {
+            Assert.Contains(
+                "ref p Node?",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "ref p Node)",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.Equal(
+                read == "p.Read()",
+                translated.Contains("p!!.Read()", StringComparison.Ordinal)
+            )
+        })
     }
 
     @Theory
@@ -934,19 +934,19 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`, "x:1", (
-                translated string
-            ) -> {
-                Assert.Contains(
-                    "in x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "// unsupported:",
-                    translated,
-                    StringComparison.Ordinal
-                )
-            })
+            translated string
+        ) -> {
+            Assert.Contains(
+                "in x int32",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "// unsupported:",
+                translated,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Fact
@@ -964,24 +964,24 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`, "1", (
-                translated string
-            ) -> {
-                Assert.DoesNotContain(
-                    "in x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "ref x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "// unsupported:",
-                    translated,
-                    StringComparison.Ordinal
-                )
-            })
+            translated string
+        ) -> {
+            Assert.DoesNotContain(
+                "in x int32",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "ref x int32",
+                translated,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "// unsupported:",
+                translated,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     shared {

@@ -925,12 +925,13 @@ class InterpolatedStringHandlerInfo {
             if ConversionMetadataHelpers.SymbolMatchesReflectionType(read, handler) {
                 return read
             }
-            let elements = read.GetElementPositions()
-            return if elements.Length == 1 {
-                elements[0].StripToBareShape()
-            } else {
-                read
+            if ClrOverloadResolution.IsParamsArrayParameter(parameter) {
+                let element = VariadicCarriers.GetElementType(read)
+                if element != TypeSymbol.Error {
+                    return element.StripToBareShape()
+                }
             }
+            return read
         }
     }
 }
