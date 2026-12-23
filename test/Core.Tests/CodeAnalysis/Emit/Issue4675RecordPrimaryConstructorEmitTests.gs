@@ -52,11 +52,9 @@ KIND Pair(A int32) {
     public var Items List[int32] = List[int32]()
 }
 let pair = Pair{Extra: Counter.Next(), A: Counter.Next()SUFFIX}
-pair.A * 10 + pair.Extra`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace("SUFFIX", if braced { ", Items: {1}" } else { string.Empty }, StringComparison.Ordinal))
+pair.A * 10 + pair.Extra`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace("SUFFIX", if braced { ", Items: {1}" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(if kind == "data struct" { 12 } else { 21 }, result.Value)
@@ -390,15 +388,16 @@ class Counter {
 }
 let counter = Counter{}
 let item = Item(ARGUMENTS)
-counter.Count`.Replace(
-            "DECLARATION",
-            if variadic {
-                "data struct Item(Values ...int32) { public prop Values []int32 -> []int32{42} }"
-            } else {
-                "data struct Item(Value int32) { public prop Value int32 -> 42 }"
-            },
-            StringComparison.Ordinal
-        )
+counter.Count`
+            .Replace(
+                "DECLARATION",
+                if variadic {
+                    "data struct Item(Values ...int32) { public prop Values []int32 -> []int32{42} }"
+                } else {
+                    "data struct Item(Value int32) { public prop Value int32 -> 42 }"
+                },
+                StringComparison.Ordinal
+            )
             .Replace(
                 "ARGUMENTS",
                 if variadic { "counter.Next(), counter.Next()" } else { "counter.Next()" },
@@ -445,11 +444,9 @@ Box(7).ReadMarker()`)
     private var Marker int32 = INITIALIZER
     public func ReadMarker() int32 -> Marker
 }
-Box{Value: 7}.ReadMarker()`.Replace(
-                "INITIALIZER",
-                initializer,
-                StringComparison.Ordinal
-            ).Replace("KIND", kind, StringComparison.Ordinal))
+Box{Value: 7}.ReadMarker()`
+            .Replace("INITIALIZER", initializer, StringComparison.Ordinal)
+            .Replace("KIND", kind, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(11, result.Value)

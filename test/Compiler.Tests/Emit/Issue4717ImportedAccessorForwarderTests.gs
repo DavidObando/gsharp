@@ -376,13 +376,14 @@ import ExternalBase
             if requireImplementations {
                 Assert.NotEmpty(implementations)
             }
-            return implementations.Select(
-                (implementation MethodImplementation) -> {
-                    let body = reader.GetMethodDefinition(MethodDefinitionHandle(implementation.MethodBody))
-                    return "${reader.GetString(body.Name)}:${body.Attributes}:${Convert.ToHexString(reader.GetBlobBytes(body.Signature))}" +
-                        ":${implementation.MethodDeclaration.Kind}"
-                }
-            )
+            return implementations
+                .Select(
+                    (implementation MethodImplementation) -> {
+                        let body = reader.GetMethodDefinition(MethodDefinitionHandle(implementation.MethodBody))
+                        return "${reader.GetString(body.Name)}:${body.Attributes}:${Convert.ToHexString(reader.GetBlobBytes(body.Signature))}" +
+                            ":${implementation.MethodDeclaration.Kind}"
+                    }
+                )
                 .ToArray()
         }
     }
