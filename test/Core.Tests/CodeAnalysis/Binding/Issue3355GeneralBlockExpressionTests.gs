@@ -137,7 +137,8 @@ open class Issue3355GeneralBlockExpressionTests {
         let result = EmittedOracle.Evaluate(`unsafe func run() int32 {
     var x int32 = 513
     let p *int32 = &x
-    let b *uint8 = *uint8(({ let q = p; q }))
+    let b *uint8 = *uint8(({ let q = p
+        q }))
     return int32(*b)
 }
 run()`)
