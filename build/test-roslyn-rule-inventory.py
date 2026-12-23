@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Regression tests for build/roslyn-rule-inventory.py (issue #6712).
+
+The tests run the scanner on small C# fixtures: callbacks inherited from base
+types and added by derived types, callbacks in comments and strings ignored,
+xUnit descriptor and version mapping, classification, and data validation. The
+last test runs `--check` on the repository, so a stale page fails here as well
+as in CI.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPT = REPO / "build" / "roslyn-rule-inventory.py"
+SPEC = importlib.util.spec_from_file_location("roslyn_rule_inventory", SCRIPT)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("cannot load build/roslyn-rule-inventory.py")
+inv = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = inv
+SPEC.loader.exec_module(inv)
+
+
+def write(root: Path, files: dict[str, str]) -> list[Path]:
+    paths = []
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        paths.append(path)
+    return paths
+
+
+class ScannerTests(unittest.TestCase):
+    def test_callbacks_follow_base_and_derived_types_and_skip_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = write(root, {
+                "Shared/Base.cs": """
+abstract class AbstractRule : DiagnosticAnalyzer {
+    public override void Initialize(AnalysisContext context) {
+        // context.RegisterSyntaxTreeAction(x => {});
+        var text = "context.RegisterSymbolAction(";
+        context.RegisterCompilationStartAction(c => c.RegisterOperationAction(Analyze, OperationKind.Invocation));
+    }
+    sealed class Nested { void M(CompilationStartAnalysisContext c) { c.RegisterSymbolEndAction(x => {}); } }
+}
+class Unrelated : DiagnosticAnalyzer { void M(AnalysisContext c) { c.RegisterSyntaxNodeAction(x => {}); } }
+""",
+                "CSharp/CSharpRule.cs": """
+using Microsoft.CodeAnalysis.CSharp;
+sealed class CSharpRule : AbstractRule { }
+""",
+            })
+            index = inv.TypeIndex(root, paths)
+            related = index.related("AbstractRule")
+            self.assertEqual(inv.actions_of(related), ["CompilationStart", "Operation", "SymbolEnd"])
+            self.assertEqual(index.ancestors("CSharpRule"), ["CSharpRule", "AbstractRule"])
+            self.assertTrue(any(d["usesCSharp"] for d in related))
+
+    def test_xunit_rules_map_descriptors_versions_and_suppressors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {
+                "src/xa/Utility/Descriptors.xUnit1xxx.cs": """
+public static partial class Descriptors {
+    public static DiagnosticDescriptor X1001_Fact { get; } =
+        Diagnostic(
+            "xUnit1001",
+            "Fact methods cannot have \\"parameters\\"",
+            Usage,
+            Error,
+            "message");
+    public static DiagnosticDescriptor X1099_Unused { get; } = Diagnostic("xUnit1099", "Unused", Usage, Warning, "m");
+}
+""",
+                "src/xa/Utility/Descriptors.Suppressors.cs": """
+public static partial class Descriptors {
+    public static SuppressionDescriptor CA2007_Suppression { get; } =
+        Suppression("CA2007", "Test methods should not call ConfigureAwait");
+}
+""",
+                "src/xa/Utility/XunitV2DiagnosticAnalyzer.cs": "public abstract class XunitV2DiagnosticAnalyzer(params DiagnosticDescriptor[] d) : XunitDiagnosticAnalyzer(d) { }",
+                "src/xa/X1000/Fact.cs": """
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public class Fact : XunitV2DiagnosticAnalyzer {
+    public Fact() : base(Descriptors.X1001_Fact) { }
+    void M(CompilationStartAnalysisContext context) { context.RegisterSymbolAction(x => {}, SymbolKind.Method); }
+}
+""",
+                "src/xa/Suppressors/Await.cs": """
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class Await : XunitDiagnosticSuppressor { public Await() : base(Descriptors.CA2007_Suppression) { } }
+""",
+            })
+            rules = {r["id"]: r for r in inv.extract_xunit(root, {"root": "src/xa"})}
+            fact = rules["xUnit1001"]
+            self.assertEqual(fact["title"], 'Fact methods cannot have "parameters"')
+            self.assertEqual((fact["category"], fact["defaultSeverity"]), ("Usage", "error"))
+            self.assertEqual((fact["actions"], fact["xunitVersions"], fact["languages"]), (["Symbol"], ["v2"], ["C#"]))
+            self.assertEqual(fact["files"], ["src/xa/X1000/Fact.cs"])
+            self.assertEqual(inv.shape_of(fact), "semantic")
+            self.assertEqual(inv.shape_of(rules["xUnit1099"]), "unknown")
+            self.assertEqual(inv.shape_of(rules["xUnitSuppress-CA2007"]), "suppressor")
+            self.assertEqual(list(rules)[-1], "xUnitSuppress-CA2007")
+
+
+class ClassificationTests(unittest.TestCase):
+    def rule(self, actions, csharp=False, languages=("C#",)):
+        return {"actions": actions, "csharpSpecific": csharp, "languages": list(languages)}
+
+    def test_shapes(self):
+        self.assertEqual(inv.shape_of(self.rule(["CompilationStart", "Symbol"])), "semantic")
+        self.assertEqual(inv.shape_of(self.rule(["Compilation"])), "semantic")
+        self.assertEqual(inv.shape_of(self.rule(["Operation"], csharp=True)), "mixed")
+        self.assertEqual(inv.shape_of(self.rule(["Operation", "SyntaxNode"])), "mixed")
+        self.assertEqual(inv.shape_of(self.rule(["CompilationStart", "SyntaxNode"])), "syntax")
+        self.assertEqual(inv.shape_of(self.rule(["Symbol"], languages=("Visual Basic",))), "language")
+        self.assertEqual(inv.shape_of(self.rule([])), "unknown")
+
+    def test_validation_rejects_bad_data(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        self.assertEqual(inv.validate(data), [])
+        broken = copy.deepcopy(data)
+        broken["rules"].append(copy.deepcopy(broken["rules"][0]))
+        broken["rules"][1]["category"] = "Unassessed"
+        broken["rules"][2]["actions"] = ["Mystery"]
+        broken["sources"]["xunit"]["commit"] = "main"
+        errors = inv.validate(broken)
+        self.assertIn("duplicate rule IDs", errors)
+        self.assertIn("xunit: commit must be a full SHA", errors)
+        self.assertTrue(any("has no recommendation" in e for e in errors))
+        self.assertTrue(any("unknown action Mystery" in e for e in errors))
+
+    def test_website_page_is_mdx_safe_and_has_no_design_record_citations(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        self.assertNotRegex(inv.render(data, website=True), r"\bADR-\d{4}\b")
+        self.assertEqual(inv.cell("IEquatable<T> {x} a|b"), "IEquatable&lt;T&gt; \\{x} a\\|b")
+
+    def test_repository_pages_are_current(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
