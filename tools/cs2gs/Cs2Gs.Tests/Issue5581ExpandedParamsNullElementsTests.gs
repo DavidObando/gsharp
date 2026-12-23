@@ -364,13 +364,13 @@ public static class P {
         }, "1|0")
     }
 
-    // Issue #6746: the conversion boundary pins `List[string]`, so the authored `null!` element keeps
-    // C#'s assertion (ADR-0115): it compiles, and it throws where C# stores the null.
+    // Issue #6746: the conversion boundary pins `List[string]`, so the authored `null!` element lowers
+    // like `default(string)!`: a typed default that stores null without a G# check, as C# does.
     @Theory
     @InlineData("default(Carrier)")
     @InlineData("outer ? (List<string>)default(Carrier) : new List<string>()")
     @InlineData("(outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>()) ?? new List<string>()")
-    func Issue6746_PinnedNullForgivenElement_KeepsTheAuthoredAssertion(fallback string) {
+    func Issue6746_PinnedNullForgivenElement_LowersToTypedDefault(fallback string) {
         WithTranslation(`
 #nullable enable
 using System;
@@ -384,8 +384,7 @@ public static class P {
         return ` + fallback + `;
     }
     public static void Main() {
-        Console.Write(Create(true, true).Count + "|");
-        try { Console.Write(Create(false, true).Count); } catch (NullReferenceException) { Console.Write("NRE"); }
+        Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
     }
 }
 `, (
@@ -394,8 +393,9 @@ public static class P {
             compiled ProcessRunResult
         ) -> {
             Assert.DoesNotContain("List[string?]", printed)
-            Assert.Contains("List[string]{default(string?)!!}", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|NRE")
+            Assert.Contains("List[string]{default(string)}", printed)
+            Assert.DoesNotContain("!!", printed)
+            AssertSuccessfulTarget(directory, compiled, "1|1")
         }, "1|1")
     }
 
