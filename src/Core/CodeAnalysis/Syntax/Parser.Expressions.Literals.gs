@@ -394,11 +394,7 @@ open partial class Parser {
         // identifier (the method name) immediately followed by its own `(`. When
         // we see that shape, the following `func` is a declaration: leave it for
         // the declaration parser and do not attach it as a trailing lambda.
-        let funcOffset = if isAsyncLiteral {
-            1
-        } else {
-            0
-        }
+        let funcOffset = if isAsyncLiteral { 1 } else { 0 }
         if LooksLikeReceiverMethodDeclaration(funcOffset) {
             return arguments
         }
@@ -1494,11 +1490,7 @@ open partial class Parser {
 
     private func ParseBooleanLiteral() ExpressionSyntax {
         let isTrue = Current.Kind == SyntaxKind.TrueKeyword
-        let keywordToken = if isTrue {
-            MatchToken(SyntaxKind.TrueKeyword)
-        } else {
-            MatchToken(SyntaxKind.FalseKeyword)
-        }
+        let keywordToken = if isTrue { MatchToken(SyntaxKind.TrueKeyword) } else { MatchToken(SyntaxKind.FalseKeyword) }
         return LiteralExpressionSyntax(syntaxTree, keywordToken, isTrue)
     }
 
@@ -1680,11 +1672,7 @@ open partial class Parser {
             }
             if hole[expressionLength] == ',' {
                 let colonIndex = hole.IndexOf(':', expressionLength + 1)
-                let alignmentEnd = if colonIndex >= 0 {
-                    colonIndex
-                } else {
-                    hole.Length
-                }
+                let alignmentEnd = if colonIndex >= 0 { colonIndex } else { hole.Length }
                 alignment = hole.Substring(expressionLength + 1, alignmentEnd - expressionLength - 1)
                 if colonIndex >= 0 {
                     format = hole.Substring(colonIndex + 1)

@@ -710,11 +710,7 @@ open partial class Parser {
         if patternNestingDepth > 0 {
             return true
         }
-        let offset = if IsPatternDesignationCandidate(property) {
-            1
-        } else {
-            0
-        }
+        let offset = if IsPatternDesignationCandidate(property) { 1 } else { 0 }
         let next = Peek(offset)
         if next.Kind == SyntaxKind.IdentifierToken && (next.Text == "and" || next.Text == "or") {
             return true

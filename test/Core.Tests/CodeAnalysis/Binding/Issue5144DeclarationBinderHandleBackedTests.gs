@@ -2013,11 +2013,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 annotation,
                 attrType,
                 AttributeTargetKind.Type,
-                if positional.IsDefault {
-                    ImmutableArray[BoundAttributeArgument].Empty
-                } else {
-                    positional
-                },
+                if positional.IsDefault { ImmutableArray[BoundAttributeArgument].Empty } else { positional },
                 ImmutableArray[BoundAttributeArgument].Empty
             )
         }
@@ -2053,11 +2049,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             let decl = tree.Root.Members.OfType[StructDeclarationSyntax]().First()
             let sym = StructSymbol(
                 name,
-                if fields.IsDefault {
-                    ImmutableArray[FieldSymbol].Empty
-                } else {
-                    fields
-                },
+                if fields.IsDefault { ImmutableArray[FieldSymbol].Empty } else { fields },
                 Accessibility.Public,
                 decl,
                 "VerifyTest",

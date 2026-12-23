@@ -202,16 +202,8 @@ internal shared class MetadataTableDigest {
     ) IReadOnlyList[string] {
         let lines = List[string]()
         for table in expected.Keys.Union(actual.Keys).OrderBy((k string) -> k, StringComparer.Ordinal) {
-            let e = if expected.TryGetValue(table, out var ev) {
-                ev
-            } else {
-                Array.Empty[string]()
-            }
-            let a = if actual.TryGetValue(table, out var av) {
-                av
-            } else {
-                Array.Empty[string]()
-            }
+            let e = if expected.TryGetValue(table, out var ev) { ev } else { Array.Empty[string]() }
+            let a = if actual.TryGetValue(table, out var av) { av } else { Array.Empty[string]() }
             if e.SequenceEqual(a, StringComparer.Ordinal) {
                 continue
             }

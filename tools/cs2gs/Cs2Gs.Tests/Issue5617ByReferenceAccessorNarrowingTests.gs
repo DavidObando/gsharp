@@ -46,13 +46,7 @@ open class Issue5617ByReferenceAccessorNarrowingTests {
         let tree = CSharpSyntaxTree.ParseText(
             "#nullable enable\npublic class Numbers { public void Deconstruct(out int first, out int second) { first = 3; second = 4; } } public static class Demo { public static string Run() { " +
                 "(string?, int) pair = (\"x\", 1); int tuple = 0; int other = 0; " +
-                (
-                    if deconstructionFirst {
-                        deconstruction + bridge
-                    } else {
-                        bridge + deconstruction
-                    }
-                ) +
+                (if deconstructionFirst { deconstruction + bridge } else { bridge + deconstruction }) +
                 "return typed.Item1 + \":\" + tuple + \":\" + other; } }",
             path: "CachedBridgeBodyOccupancy.cs"
         )
@@ -66,15 +60,7 @@ open class Issue5617ByReferenceAccessorNarrowingTests {
         let special = compilation.GetSemanticModel(tree, ignoreAccessibility: true)
         var previous string? = nil
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = TranslationContext(
-                compilation,
-                if isSpecial {
-                    special
-                } else {
-                    normal
-                },
-                tree.FilePath
-            )
+            let context = TranslationContext(compilation, if isSpecial { special } else { normal }, tree.FilePath)
             for var pass = 0; pass < 3; pass++ {
                 let printed = GSharpPrinter.Print(
                     CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
@@ -123,15 +109,7 @@ public static class Demo {
         let special = compilation.GetSemanticModel(tree, ignoreAccessibility: true)
         var previous string? = nil
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = TranslationContext(
-                compilation,
-                if isSpecial {
-                    special
-                } else {
-                    normal
-                },
-                tree.FilePath
-            )
+            let context = TranslationContext(compilation, if isSpecial { special } else { normal }, tree.FilePath)
             for var pass = 0; pass < 2; pass++ {
                 let printed = GSharpPrinter.Print(
                     CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
@@ -187,38 +165,18 @@ public static class Demo {
                 original,
                 "public static int First() { return item(1); static int item(int n) => n == 0 ? 42 : OtherA<int>(n - 1); static int OtherA<T>(int n) => item(n); }"
             )
-            let firstMode = if fresh == 0 {
-                specialFirst
-            } else {
-                !specialFirst
-            }
+            let firstMode = if fresh == 0 { specialFirst } else { !specialFirst }
             for isSpecial in[]bool{firstMode, !firstMode, firstMode} {
-                for reverse in(
-                    if fresh == 0 {
-                        []bool{false, true}
-                    } else {
-                        []bool{true, false}
-                    }
-                ) {
+                for reverse in(if fresh == 0 { []bool{false, true} } else { []bool{true, false} }) {
                     let translator = CSharpToGSharpTranslator()
                     let printed = Dictionary[string, string](StringComparer.Ordinal)
-                    for current in(
-                        if reverse {
-                            []SyntaxTree{second, first}
-                        } else {
-                            []SyntaxTree{first, second}
-                        }
-                    ) {
+                    for current in(if reverse { []SyntaxTree{second, first} } else { []SyntaxTree{first, second} }) {
                         printed[current.FilePath] = GSharpPrinter.Print(
                             translator.TranslateDocument(
                                 LoadedDocument(current.FilePath, current, compilation.GetSemanticModel(current)),
                                 TranslationContext(
                                     compilation,
-                                    if isSpecial {
-                                        special
-                                    } else {
-                                        normal
-                                    },
+                                    if isSpecial { special } else { normal },
                                     current.FilePath
                                 )
                             )
@@ -227,16 +185,7 @@ public static class Demo {
                     let output = printed[first.FilePath] + "\n" + printed[second.FilePath]
                     Assert.Contains("func item", output)
                     Assert.Equal(
-                        Encoding.UTF8.GetBytes(
-                            (
-                                if isSpecial {
-                                    "42:7"
-                                } else {
-                                    "1:7"
-                                }
-                            ) +
-                                Environment.NewLine
-                        ),
+                        Encoding.UTF8.GetBytes((if isSpecial { "42:7" } else { "1:7" }) + Environment.NewLine),
                         Encoding.UTF8.GetBytes(CompileAndRun(output, Array.Empty[byte](), strictIl: true))
                     )
                     if outputs.TryGetValue(isSpecial, out var previous) {
@@ -261,13 +210,7 @@ public static class Demo {
         let observe = "SawShared = System.Object.ReferenceEquals(items, System.Array.Empty<int>()); "
         let tree = CSharpSyntaxTree.ParseText(
             "public sealed class Owner { public int[] items; public bool SawShared; public Owner() { " +
-                (
-                    if replacementReads {
-                        ""
-                    } else {
-                        observe
-                    }
-                ) +
+                (if replacementReads { "" } else { observe }) +
                 "items = new int[1]; } public Owner(int control) { items = new int[2]; } } " +
                 "public static class Demo { public static string Run() { var other = new Owner(2); var value = new Owner(); return value.SawShared.ToString() + \":\" + other.items.Length; } }",
             path: "SpeculativeArrayConstructor.cs"
@@ -292,25 +235,13 @@ public static class Demo {
         let special = CreateSpeculativeBodyModel(
             normal,
             original,
-            "public Owner() { " +
-                (
-                    if replacementReads {
-                        observe
-                    } else {
-                        ""
-                    }
-                ) +
-                "items = new int[1]; }"
+            "public Owner() { " + (if replacementReads { observe } else { "" }) + "items = new int[1]; }"
         )
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
         let specialContext = TranslationContext(compilation, special, tree.FilePath)
         using let enclosing = ObliviousNullabilityAnalyzer.UseCatalogScope(specialContext)
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
+            let context = if isSpecial { specialContext } else { normalContext }
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
             )
@@ -318,11 +249,7 @@ public static class Demo {
                 Encoding.UTF8.GetBytes("False:2" + Environment.NewLine),
                 Encoding.UTF8.GetBytes(CompileAndRun(printed, Array.Empty[byte](), strictIl: true))
             )
-            let observes = if isSpecial {
-                replacementReads
-            } else {
-                !replacementReads
-            }
+            let observes = if isSpecial { replacementReads } else { !replacementReads }
             Assert.Equal(!observes, Regex.IsMatch(printed, "items\\s+\\[\\]int32\\s*=\\s*(?:System\\.)?Array.Empty"))
         }
     }
@@ -337,13 +264,7 @@ public static class Demo {
         let swapped = "First = second; Second = first;"
         let tree = CSharpSyntaxTree.ParseText(
             "public record struct Pair { public int First; public int Second; public Pair(int first, int second) { " +
-                (
-                    if replacementSwaps {
-                        straight
-                    } else {
-                        swapped
-                    }
-                ) +
+                (if replacementSwaps { straight } else { swapped }) +
                 " } } " +
                 "public struct Other { public int Value; public Other(int value) { Value = value; } } " +
                 "public static class SourceProbe { private static int order; private static int Next(int value) { order = order * 10 + value; return value; } " +
@@ -369,41 +290,21 @@ public static class Demo {
         let special = CreateSpeculativeBodyModel(
             normal,
             original,
-            "public Pair(int first, int second) { " +
-                (
-                    if replacementSwaps {
-                        swapped
-                    } else {
-                        straight
-                    }
-                ) +
-                " }"
+            "public Pair(int first, int second) { " + (if replacementSwaps { swapped } else { straight }) + " }"
         )
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
         let specialContext = TranslationContext(compilation, special, tree.FilePath)
         using let enclosing = ObliviousNullabilityAnalyzer.UseCatalogScope(specialContext)
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let expectedSwaps = if isSpecial {
-                replacementSwaps
-            } else {
-                !replacementSwaps
-            }
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
+            let expectedSwaps = if isSpecial { replacementSwaps } else { !replacementSwaps }
+            let context = if isSpecial { specialContext } else { normalContext }
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
             )
             let runtime = printed +
                 "\npublic class Demo { shared { public func Run() string { let value = Pair(1, 2)\n" +
                 "return SourceProbe.Run() + \":\" + value.First.ToString() + \":\" + value.Second.ToString()\n} } }\n"
-            let values = if expectedSwaps {
-                "2:1"
-            } else {
-                "1:2"
-            }
+            let values = if expectedSwaps { "2:1" } else { "1:2" }
             Assert.Equal(
                 Encoding.UTF8.GetBytes(values + ":12:9:" + values + Environment.NewLine),
                 Encoding.UTF8.GetBytes(CompileAndRun(runtime, Array.Empty[byte](), strictIl: true))
@@ -443,33 +344,13 @@ public static class Demo {
                 original,
                 "public static int Read() { int item(int n) { return n == 0 ? 42 : item(n - 1); } return item(1); }"
             )
-            let firstMode = if fresh == 0 {
-                specialFirst
-            } else {
-                !specialFirst
-            }
+            let firstMode = if fresh == 0 { specialFirst } else { !specialFirst }
             for isSpecial in[]bool{firstMode, !firstMode, firstMode} {
-                let model = if isSpecial {
-                    special
-                } else {
-                    normal
-                }
-                for reverse in(
-                    if fresh == 0 {
-                        []bool{false, true}
-                    } else {
-                        []bool{true, false}
-                    }
-                ) {
+                let model = if isSpecial { special } else { normal }
+                for reverse in(if fresh == 0 { []bool{false, true} } else { []bool{true, false} }) {
                     let translator = CSharpToGSharpTranslator()
                     let printed = Dictionary[string, string](StringComparer.Ordinal)
-                    for tree in(
-                        if reverse {
-                            []SyntaxTree{second, first}
-                        } else {
-                            []SyntaxTree{first, second}
-                        }
-                    ) {
+                    for tree in(if reverse { []SyntaxTree{second, first} } else { []SyntaxTree{first, second} }) {
                         printed[tree.FilePath] = GSharpPrinter.Print(
                             translator.TranslateDocument(
                                 LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)),
@@ -484,16 +365,7 @@ public static class Demo {
                         results.Add(isSpecial, output)
                     }
                     Assert.Equal(
-                        Encoding.UTF8.GetBytes(
-                            (
-                                if isSpecial {
-                                    "42:1"
-                                } else {
-                                    "1:1"
-                                }
-                            ) +
-                                Environment.NewLine
-                        ),
+                        Encoding.UTF8.GetBytes((if isSpecial { "42:1" } else { "1:1" }) + Environment.NewLine),
                         Encoding.UTF8.GetBytes(CompileAndRun(output, Array.Empty[byte](), strictIl: true))
                     )
                     GC.Collect()
@@ -535,13 +407,7 @@ public static class Demo {
         let unfolded = "Slot = Touch();"
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Demo { public static string Slot = \"initial\"; static Demo() { " +
-                (
-                    if replacementFolds {
-                        unfolded
-                    } else {
-                        folded
-                    }
-                ) +
+                (if replacementFolds { unfolded } else { folded }) +
                 " } private static string Touch() => \"from-call\"; public static string Run() => Slot; }",
             path: "SpeculativeConstructorFacts.cs"
         )
@@ -559,15 +425,7 @@ public static class Demo {
             .Single()
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
-                "static Demo() { " +
-                    (
-                        if replacementFolds {
-                            folded
-                        } else {
-                            unfolded
-                        }
-                    ) +
-                    " }"
+                "static Demo() { " + (if replacementFolds { folded } else { unfolded }) + " }"
             )
         )
         Assert.True(
@@ -590,16 +448,7 @@ public static class Demo {
             )
         )
         Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                (
-                    if replacementFolds {
-                        "from-literal"
-                    } else {
-                        "from-call"
-                    }
-                ) +
-                    Environment.NewLine
-            ),
+            Encoding.UTF8.GetBytes((if replacementFolds { "from-literal" } else { "from-call" }) + Environment.NewLine),
             Encoding.UTF8.GetBytes(CompileAndRun(printed, Array.Empty[byte](), strictIl: true))
         )
     }
@@ -614,13 +463,7 @@ public static class Demo {
         let ordinary = "return new[] { \"safe\" };"
         let tree = CSharpSyntaxTree.ParseText(
             "using System.Collections.Generic; public static class Demo { public static IEnumerable<string> Items() { " +
-                (
-                    if replacementYields {
-                        ordinary
-                    } else {
-                        iterator
-                    }
-                ) +
+                (if replacementYields { ordinary } else { iterator }) +
                 " } public static string Keep() => \"other\"; public static string Run() { foreach(var value in Items()) return (value ?? \"nil\") + \":\" + Keep(); return \"empty\"; } }",
             path: "SpeculativeIteratorSignature.cs"
         )
@@ -643,13 +486,7 @@ public static class Demo {
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
                 "public static IEnumerable<string> Items() { " +
-                    (
-                        if replacementYields {
-                            iterator
-                        } else {
-                            ordinary
-                        }
-                    ) +
+                    (if replacementYields { iterator } else { ordinary }) +
                     " }"
             )
         )
@@ -669,39 +506,18 @@ public static class Demo {
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
         let specialContext = TranslationContext(compilation, supplied, tree.FilePath)
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
+            let context = if isSpecial { specialContext } else { normalContext }
             using let active = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
             )
-            let expectedYields = if isSpecial {
-                replacementYields
-            } else {
-                !replacementYields
-            }
+            let expectedYields = if isSpecial { replacementYields } else { !replacementYields }
             Assert.Equal(
-                Encoding.UTF8.GetBytes(
-                    (
-                        if expectedYields {
-                            "nil:other"
-                        } else {
-                            "safe:other"
-                        }
-                    ) +
-                        Environment.NewLine
-                ),
+                Encoding.UTF8.GetBytes((if expectedYields { "nil:other" } else { "safe:other" }) + Environment.NewLine),
                 Encoding.UTF8.GetBytes(CompileAndRun(printed, Array.Empty[byte](), strictIl: true))
             )
             Assert.Contains(
-                if expectedYields {
-                    "func Items() sequence[string?]"
-                } else {
-                    "func Items() IEnumerable[string]"
-                },
+                if expectedYields { "func Items() sequence[string?]" } else { "func Items() IEnumerable[string]" },
                 printed
             )
         }
@@ -733,13 +549,7 @@ public static class Demo {
                     }
                 ) +
                 " public static void Change() { " +
-                (
-                    if replacementCompares {
-                        ""
-                    } else {
-                        comparison
-                    }
-                ) +
+                (if replacementCompares { "" } else { comparison }) +
                 " } }",
             path: "SpeculativeMemberScope.cs"
         )
@@ -772,15 +582,7 @@ public static class Demo {
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
-                "public static void Change() { " +
-                    (
-                        if replacementCompares {
-                            comparison
-                        } else {
-                            ""
-                        }
-                    ) +
-                    " }"
+                "public static void Change() { " + (if replacementCompares { comparison } else { "" }) + " }"
             )
         )
         Assert.True(
@@ -797,11 +599,7 @@ public static class Demo {
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let model = if isSpecial {
-                supplied
-            } else {
-                normal
-            }
+            let model = if isSpecial { supplied } else { normal }
             let translator = CSharpToGSharpTranslator()
             let printed = string.Join(
                 "\n",
@@ -815,11 +613,7 @@ public static class Demo {
                     )
                 )
             )
-            let expected = if isSpecial {
-                replacementCompares
-            } else {
-                !replacementCompares
-            }
+            let expected = if isSpecial { replacementCompares } else { !replacementCompares }
             Assert.Equal(expected, printed.Contains("field Box?", StringComparison.Ordinal))
             Assert.Equal(expected, printed.Contains("Property Box?", StringComparison.Ordinal))
             Assert.Contains("Other Box?", printed)
@@ -843,13 +637,7 @@ public static class Demo {
         let unchanged = "Use(\"safe\"); var shape = new { Item = \"safe\" };"
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Demo { public static string Slot = \"safe\"; private static void Use(string text) {} private static void Ref(ref string value) {} public static object Stable() => new { Item = \"safe\" }; public static void Change() { " +
-                (
-                    if replacementWritesNull {
-                        unchanged
-                    } else {
-                        changed
-                    }
-                ) +
+                (if replacementWritesNull { unchanged } else { changed }) +
                 " } public static string Run() { Change(); return \"ok\"; } }",
             path: "SpeculativeAllInventories.cs"
         )
@@ -871,15 +659,7 @@ public static class Demo {
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
-                "public static void Change() { " +
-                    (
-                        if replacementWritesNull {
-                            changed
-                        } else {
-                            unchanged
-                        }
-                    ) +
-                    " }"
+                "public static void Change() { " + (if replacementWritesNull { changed } else { unchanged }) + " }"
             )
         )
         Assert.True(
@@ -912,21 +692,9 @@ public static class Demo {
             }
         }
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let model = if isSpecial {
-                supplied
-            } else {
-                normal
-            }
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
-            let expected = if isSpecial {
-                replacementWritesNull
-            } else {
-                !replacementWritesNull
-            }
+            let model = if isSpecial { supplied } else { normal }
+            let context = if isSpecial { specialContext } else { normalContext }
+            let expected = if isSpecial { replacementWritesNull } else { !replacementWritesNull }
             using let analysis = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
             Assert.Equal(
                 expected,
@@ -935,14 +703,7 @@ public static class Demo {
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
             )
-            Assert.Equal(
-                expected,
-                if isSpecial {
-                    specialConnected
-                } else {
-                    normalConnected
-                }
-            )
+            Assert.Equal(expected, if isSpecial { specialConnected } else { normalConnected })
             Assert.Equal(expected, Regex.IsMatch(printed, "data class [^\\n]+\\(Item string\\?\\)"))
             Assert.Equal(
                 Encoding.UTF8.GetBytes("ok" + Environment.NewLine),
@@ -955,16 +716,8 @@ public static class Demo {
     @InlineData(false)
     @InlineData(true)
     func RefParameter_SpeculativeBodyOverlayExecutesReplacementNotOriginal(replacementNull bool) {
-        let originalWrite = if replacementNull {
-            "Value = \"safe\";"
-        } else {
-            "Value = null;"
-        }
-        let replacementWrite = if replacementNull {
-            "Value = null;"
-        } else {
-            "Value = \"safe\";"
-        }
+        let originalWrite = if replacementNull { "Value = \"safe\";" } else { "Value = null;" }
+        let replacementWrite = if replacementNull { "Value = null;" } else { "Value = \"safe\";" }
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Demo { public static string Value = \"safe\"; public static string Other = \"before\"; public static void Change() { " +
                 originalWrite +
@@ -1008,16 +761,7 @@ public static class Demo {
             CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), context)
         )
         Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                (
-                    if replacementNull {
-                        "nil:other"
-                    } else {
-                        "safe:other"
-                    }
-                ) +
-                    Environment.NewLine
-            ),
+            Encoding.UTF8.GetBytes((if replacementNull { "nil:other" } else { "safe:other" }) + Environment.NewLine),
             Encoding.UTF8.GetBytes(CompileAndRun(printed, Array.Empty[byte](), strictIl: true))
         )
         let peer = TranslationContext(compilation, normal, tree.FilePath)
@@ -1025,16 +769,7 @@ public static class Demo {
             CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, normal), peer)
         )
         Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                (
-                    if replacementNull {
-                        "safe:other"
-                    } else {
-                        "nil:other"
-                    }
-                ) +
-                    Environment.NewLine
-            ),
+            Encoding.UTF8.GetBytes((if replacementNull { "safe:other" } else { "nil:other" }) + Environment.NewLine),
             Encoding.UTF8.GetBytes(CompileAndRun(originalOutput, Array.Empty[byte](), strictIl: true))
         )
     }
@@ -1131,25 +866,13 @@ public static class Demo {
             (target, source)
         )
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
-            let model = if isSpecial {
-                special
-            } else {
-                normal
-            }
+            let context = if isSpecial { specialContext } else { normalContext }
+            let model = if isSpecial { special } else { normal }
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), context)
             )
             Assert.Equal(isSpecial, printed.Contains("func Set(ref value string?)", StringComparison.Ordinal))
-            let edges = if isSpecial {
-                specialEdges
-            } else {
-                normalEdges
-            }
+            let edges = if isSpecial { specialEdges } else { normalEdges }
             Assert.Equal(
                 isSpecial,
                 edges.Any(
@@ -1212,16 +935,8 @@ public static class Demo {
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
         let specialContext = TranslationContext(compilation, special, tree.FilePath)
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = if isSpecial {
-                specialContext
-            } else {
-                normalContext
-            }
-            let model = if isSpecial {
-                special
-            } else {
-                normal
-            }
+            let context = if isSpecial { specialContext } else { normalContext }
+            let model = if isSpecial { special } else { normal }
             using let analysis = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
             Assert.Equal(
                 isSpecial,
@@ -1285,11 +1000,7 @@ public static class Demo {
         Assert.NotNull(special.GetSymbolInfo(call).Symbol)
         let sharedMapper = CSharpTypeMapper()
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let model = if isSpecial {
-                special
-            } else {
-                normal
-            }
+            let model = if isSpecial { special } else { normal }
             let context = TranslationContext(compilation, model, tree.FilePath)
             let firstCreation = tree
                 .GetRoot()
@@ -1326,16 +1037,8 @@ public static class Demo {
             let contract = GSharpPrinter.Print(
                 Cs2Gs.CodeModel.Ast.CompilationUnit(members: []Cs2Gs.CodeModel.Ast.GNode{declaration})
             )
-            let argument = if isSpecial {
-                "nil"
-            } else {
-                "\"safe\""
-            }
-            let result = if isSpecial {
-                "if value.Item == nil { \"nil\" } else { \"wrong\" }"
-            } else {
-                "value.Item"
-            }
+            let argument = if isSpecial { "nil" } else { "\"safe\"" }
+            let result = if isSpecial { "if value.Item == nil { \"nil\" } else { \"wrong\" }" } else { "value.Item" }
             let runtime = contract +
                 "\npublic class Demo {\nshared {\npublic func Run() string {\nlet value = " +
                 declaration.Name +
@@ -1345,16 +1048,7 @@ public static class Demo {
                 result +
                 "\n}\n}\n}\n"
             Assert.Equal(
-                Encoding.UTF8.GetBytes(
-                    (
-                        if isSpecial {
-                            "nil"
-                        } else {
-                            "safe"
-                        }
-                    ) +
-                        Environment.NewLine
-                ),
+                Encoding.UTF8.GetBytes((if isSpecial { "nil" } else { "safe" }) + Environment.NewLine),
                 Encoding.UTF8.GetBytes(CompileAndRun(runtime, Array.Empty[byte](), strictIl: true))
             )
             let printed = GSharpPrinter.Print(
@@ -1405,11 +1099,7 @@ public static class Demo {
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousObjectCreationExpressionSyntax]()
             .First()
         for nullable in[]bool{nullableFirst, !nullableFirst, nullableFirst} {
-            let compilation = if nullable {
-                nullableCompilation
-            } else {
-                nonnullableCompilation
-            }
+            let compilation = if nullable { nullableCompilation } else { nonnullableCompilation }
             let model = compilation.GetSemanticModel(tree)
             let context = TranslationContext(compilation, model, tree.FilePath)
             let type = Assert.IsAssignableFrom[INamedTypeSymbol](model.GetTypeInfo(creation).Type)
@@ -1496,11 +1186,7 @@ public static class Demo {
         Assert.Null(normal.GetSymbolInfo(projected).Symbol)
         Assert.NotNull(special.GetSymbolInfo(projected).Symbol)
         for isSpecial in[]bool{specialFirst, !specialFirst} {
-            let model = if isSpecial {
-                special
-            } else {
-                normal
-            }
+            let model = if isSpecial { special } else { normal }
             let context = TranslationContext(compilation, model, tree.FilePath)
             let printed = GSharpPrinter.Print(
                 CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), context)
@@ -1588,14 +1274,7 @@ public static class Demo {
                 statement +
                 " return text.Length; } public static string Run() { global = \"safe\"; try { return Guard(ref global, new List<int>{1,2}).ToString(); } catch(NullReferenceException) { return \"cleared\"; } } }"
         )
-        Assert.Contains(
-            if immediate {
-                "return text!!.Length"
-            } else {
-                "return text.Length"
-            },
-            printed
-        )
+        Assert.Contains(if immediate { "return text!!.Length" } else { "return text.Length" }, printed)
     }
 
     @Theory
@@ -1633,11 +1312,7 @@ public static class Demo {
             CSharpProjectLoader.RuntimeReferences(),
             options
         )
-        let trees = if consumerSharesTree {
-            []SyntaxTree{source, shared, rootHelper}
-        } else {
-            []SyntaxTree{source}
-        }
+        let trees = if consumerSharesTree { []SyntaxTree{source, shared, rootHelper} } else { []SyntaxTree{source} }
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Concat(
@@ -1677,11 +1352,7 @@ public static class Demo {
     private static void Probe(List<IEnumerable<int>> values, Func<IEnumerable<int>,IEnumerable<int>,IEnumerable<int>> callback) { _ = values.Aggregate(callback); }
     private static int Guard(ref string? text, List<IEnumerable<int>> values) {
         if(text == null) return 0;
-        ` + if inHelper {
-            "Probe(values, (left, right) => { global = null; return left; });"
-        } else {
-            call
-        } + `
+        ` + if inHelper { "Probe(values, (left, right) => { global = null; return left; });" } else { call } + `
         return text.Length;
     }
     public static string Run() {
@@ -3295,11 +2966,7 @@ public static class Library {
     public static bool Check() => true;
 }`)
         Assert.Contains(
-            if asserted {
-                "return s!!.Length + total + 11"
-            } else {
-                "return s.Length + total + 11"
-            },
+            if asserted { "return s!!.Length + total + 11" } else { "return s.Length + total + 11" },
             printed
         )
     }
@@ -3710,11 +3377,7 @@ public static class Factory {
 `)
         Assert.True(
             printed.Contains(
-                if asserted {
-                    "return value!!.Length + 53"
-                } else {
-                    "return value.Length + 53"
-                },
+                if asserted { "return value!!.Length + 53" } else { "return value.Length + 53" },
                 StringComparison.Ordinal
             ),
             printed
@@ -4123,11 +3786,7 @@ public static class Demo {
             "using System; namespace Lib5617 { internal static class Helper { public static void Touch() {} } public static class Producer { public static string? Value; public static void Invoke(Action action) { SharedCallback.Invoke(action); } } }",
             path: "Producer.cs"
         )
-        let clear = if callbackClears {
-            "Producer.Value = null;"
-        } else {
-            ""
-        }
+        let clear = if callbackClears { "Producer.Value = null;" } else { "" }
         let helperTree = CSharpSyntaxTree.ParseText(
             "namespace Lib5617 { internal static class Helper { public static void Touch() { $clear } } }",
             path: "CallerHelper.cs"
@@ -4158,14 +3817,7 @@ public static class Demo {
         let document = LoadedDocument(consumerTree.FilePath, consumerTree, model)
         let context = TranslationContext(consumer, model, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Contains(
-            if callbackClears {
-                "return value!!.Length"
-            } else {
-                "return value.Length"
-            },
-            printed
-        )
+        Assert.Contains(if callbackClears { "return value!!.Length" } else { "return value.Length" }, printed)
     }
 
     @Fact
@@ -6178,14 +5830,7 @@ public class Demo
             let libraryImage = if library == nil {
                 Array.Empty[byte]()
             } else {
-                EmitCSharp(
-                    if runtimeOnlyLibrary {
-                        "HiddenCaller5326"
-                    } else {
-                        "Lib5617"
-                    },
-                    library
-                )
+                EmitCSharp(if runtimeOnlyLibrary { "HiddenCaller5326" } else { "Lib5617" }, library)
             }
             let references = List[MetadataReference](CSharpProjectLoader.RuntimeReferences())
             if libraryImage.Length > 0 && !runtimeOnlyLibrary {
@@ -6317,11 +5962,7 @@ public class Demo
                 if libraryImage.Length > 0 {
                     let libraryPath = Path.Combine(
                         workDir,
-                        if runtimeOnlyLibrary {
-                            "HiddenCaller5326.dll"
-                        } else {
-                            "Lib5617.dll"
-                        }
+                        if runtimeOnlyLibrary { "HiddenCaller5326.dll" } else { "Lib5617.dll" }
                     )
                     File.WriteAllBytes(libraryPath, libraryImage)
                     verifyReferences.Add(libraryPath)

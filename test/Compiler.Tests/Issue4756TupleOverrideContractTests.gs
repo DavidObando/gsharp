@@ -26,85 +26,23 @@ class Issue4756TupleOverrideContractTests {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let generic = genericMode != "none"
         let isOpen = genericMode == "open"
-        let kind = if isInterface {
-            "interface"
-        } else {
-            "abstract class"
-        }
-        let nativeGeneric = if generic {
-            "<T> where T : class"
-        } else {
-            ""
-        }
-        let nativeRequired = if generic {
-            "T"
-        } else {
-            "Box"
-        }
-        let sourceGeneric = if isOpen {
-            "[T class]"
-        } else {
-            ""
-        }
-        let sourceRequired = if isOpen {
-            "T"
-        } else {
-            "Box"
-        }
-        let parent = if isOpen {
-            "Contract[T]"
-        } else if generic {
-            "Contract[Box]"
-        } else {
-            "Contract"
-        }
-        let overrideModifier = if isInterface {
-            ""
-        } else {
-            "override "
-        }
-        let abstractModifier = if isInterface {
-            ""
-        } else {
-            "abstract "
-        }
-        let nullableValueNative = if arity >= 4 {
-            ", int? Number"
-        } else {
-            ""
-        }
-        let nullableValueSource = if arity >= 4 {
-            ", Number int32?"
-        } else {
-            ""
-        }
-        let nullableValueResult = if arity >= 4 {
-            ", nil"
-        } else {
-            ""
-        }
-        let tailNative = if arity == 8 {
-            ", int D, int E, int F, OptionalBox? Last"
-        } else {
-            ""
-        }
-        let tailSource = if arity == 8 {
-            ", D int32, E int32, F int32, Last OptionalBox?"
-        } else {
-            ""
-        }
-        let tailResult = if arity == 8 {
-            ", 4, 5, 6, nil"
-        } else {
-            ""
-        }
+        let kind = if isInterface { "interface" } else { "abstract class" }
+        let nativeGeneric = if generic { "<T> where T : class" } else { "" }
+        let nativeRequired = if generic { "T" } else { "Box" }
+        let sourceGeneric = if isOpen { "[T class]" } else { "" }
+        let sourceRequired = if isOpen { "T" } else { "Box" }
+        let parent = if isOpen { "Contract[T]" } else if generic { "Contract[Box]" } else { "Contract" }
+        let overrideModifier = if isInterface { "" } else { "override " }
+        let abstractModifier = if isInterface { "" } else { "abstract " }
+        let nullableValueNative = if arity >= 4 { ", int? Number" } else { "" }
+        let nullableValueSource = if arity >= 4 { ", Number int32?" } else { "" }
+        let nullableValueResult = if arity >= 4 { ", nil" } else { "" }
+        let tailNative = if arity == 8 { ", int D, int E, int F, OptionalBox? Last" } else { "" }
+        let tailSource = if arity == 8 { ", D int32, E int32, F int32, Last OptionalBox?" } else { "" }
+        let tailResult = if arity == 8 { ", 4, 5, 6, nil" } else { "" }
         let nativeTuple = "($nativeRequired Required, OptionalBox? Optional, int Code$nullableValueNative$tailNative)"
         let sourceTuple = "(Required $sourceRequired, Optional OptionalBox?, Code int32$nullableValueSource$tailSource)"
-        let sourceReturn = if envelope == "ValueTask" {
-            "ValueTask[$sourceTuple]"
-        } else {
-            sourceTuple
-        }
+        let sourceReturn = if envelope == "ValueTask" { "ValueTask[$sourceTuple]" } else { sourceTuple }
         let native = fixture.CompileCSharp(
             "#nullable enable\nusing System.Threading.Tasks;\nnamespace Tuple4756;\n" +
                 "public sealed class Box { }\npublic sealed class OptionalBox { }\n" +
@@ -120,26 +58,10 @@ class Issue4756TupleOverrideContractTests {
             executable: false,
             "/r:" + native
         )
-        let closedRows = if isOpen {
-            "Rows<Box>"
-        } else {
-            "Rows"
-        }
-        let closedContract = if generic {
-            "Contract<Box>"
-        } else {
-            "Contract"
-        }
-        let valueCheck = if arity >= 4 {
-            " || row.Number != null"
-        } else {
-            ""
-        }
-        let tailCheck = if arity == 8 {
-            " || row.D != 4 || row.E != 5 || row.F != 6 || row.Last != null"
-        } else {
-            ""
-        }
+        let closedRows = if isOpen { "Rows<Box>" } else { "Rows" }
+        let closedContract = if generic { "Contract<Box>" } else { "Contract" }
+        let valueCheck = if arity >= 4 { " || row.Number != null" } else { "" }
+        let tailCheck = if arity == 8 { " || row.D != 4 || row.E != 5 || row.F != 6 || row.Last != null" } else { "" }
         let consumer = fixture.CompileCSharp(
             "using System;\nusing Tuple4756;\npublic static class Consumer {\n" +
                 "public static string Run() { $closedContract rows = new $closedRows(); var value = new Box();\n" +
@@ -178,43 +100,17 @@ class Issue4756TupleOverrideContractTests {
         isTuple bool
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let nativeResult = if isTuple {
-            "(Box Value, int Code)"
-        } else {
-            "Box"
-        }
-        let sourceResult = if isTuple {
-            "(Value $leaf, Code int32)"
-        } else {
-            leaf
-        }
-        let nativeReturn = if envelope == "" {
-            nativeResult
-        } else {
-            "$envelope<$nativeResult>"
-        }
-        let sourceReturn = if envelope == "ValueTask" {
-            "ValueTask[$sourceResult]"
-        } else {
-            sourceResult
-        }
-        let asyncModifier = if envelope == "" {
-            ""
-        } else {
-            "async "
-        }
+        let nativeResult = if isTuple { "(Box Value, int Code)" } else { "Box" }
+        let sourceResult = if isTuple { "(Value $leaf, Code int32)" } else { leaf }
+        let nativeReturn = if envelope == "" { nativeResult } else { "$envelope<$nativeResult>" }
+        let sourceReturn = if envelope == "ValueTask" { "ValueTask[$sourceResult]" } else { sourceResult }
+        let asyncModifier = if envelope == "" { "" } else { "async " }
         let native = fixture.CompileCSharp(
             "#nullable $context\nusing System.Threading.Tasks;\nnamespace Tuple4795;\npublic sealed class Box { }\n" +
                 "public abstract class Contract { public abstract $nativeReturn Read(bool choose); }",
             "native4795"
         )
-        let result = if !isTuple {
-            "nil"
-        } else if leaf == "Box?" {
-            "(nil, 1)"
-        } else {
-            "(Box(), 1)"
-        }
+        let result = if !isTuple { "nil" } else if leaf == "Box?" { "(nil, 1)" } else { "(Box(), 1)" }
         let (exit, output) = fixture.TryCompile(
             "package Tuple4795\nimport System.Threading.Tasks\nclass Rows : Contract {\n" +
                 "    override ${asyncModifier}func Read(choose bool) $sourceReturn -> $result\n}",
@@ -226,37 +122,21 @@ class Issue4756TupleOverrideContractTests {
         if !accepted {
             Assert.NotEqual(0, exit)
             Assert.Contains("error GS0185", output, StringComparison.Ordinal)
-            let column = if envelope == "" {
-                19
-            } else {
-                25
-            }
+            let column = if envelope == "" { 19 } else { 25 }
             Assert.Contains("Tuple4795.gs(4,$column,4,", output, StringComparison.Ordinal)
             Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
             Assert.False(File.Exists(emitted))
             return
         }
         Assert.True(exit == 0, output)
-        let expectedNil = if leaf == "Box?" {
-            "true"
-        } else {
-            "false"
-        }
-        let awaitSuffix = if envelope == "" {
-            ""
-        } else {
-            ".GetAwaiter().GetResult()"
-        }
+        let expectedNil = if leaf == "Box?" { "true" } else { "false" }
+        let awaitSuffix = if envelope == "" { "" } else { ".GetAwaiter().GetResult()" }
         let check = if isTuple {
             "(row.Value == null) != $expectedNil || row.Code != 1"
         } else {
             "(row == null) != $expectedNil"
         }
-        let expected = if isTuple {
-            "tuple:base-dispatch;code:1"
-        } else {
-            "reference:base-dispatch;nil"
-        }
+        let expected = if isTuple { "tuple:base-dispatch;code:1" } else { "reference:base-dispatch;nil" }
         let consumer = fixture.CompileCSharp(
             "using System;\nusing Tuple4795;\npublic static class Consumer {\n" +
                 "public static string Run() { Contract rows = new Rows(); var row = rows.Read(false)$awaitSuffix;\n" +
@@ -347,21 +227,9 @@ class Issue4756TupleOverrideContractTests {
     @InlineData("nullable-generic-subclass", false)
     func CovariantTaskOverride_ProjectsOnlyTheContractResult(shape string, accepted bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let annotation = if accepted {
-            ""
-        } else {
-            "?"
-        }
-        let value = if accepted {
-            "new Box()"
-        } else {
-            "null"
-        }
-        let nativeReturn = if shape == "nongeneric-base" {
-            "Task"
-        } else {
-            "Task<(Box Value, int Code)>"
-        }
+        let annotation = if accepted { "" } else { "?" }
+        let value = if accepted { "new Box()" } else { "null" }
+        let nativeReturn = if shape == "nongeneric-base" { "Task" } else { "Task<(Box Value, int Code)>" }
         let native = fixture.CompileCSharp(
             "#nullable enable\nusing System.Threading.Tasks;\nnamespace Covariant4795;\npublic sealed class Box { }\n" +
                 "public abstract class Contract { public abstract $nativeReturn Read(); }\n" +
@@ -376,11 +244,7 @@ class Issue4756TupleOverrideContractTests {
             case "source-subclass": "SourceTask"
             default: "RowsTask"
         }
-        let sourceValue = if shape == "nongeneric-base" {
-            "Task.FromResult[Box](Box())"
-        } else {
-            "$sourceReturn()"
-        }
+        let sourceValue = if shape == "nongeneric-base" { "Task.FromResult[Box](Box())" } else { "$sourceReturn()" }
         let (exit, output) = fixture.TryCompile(
             "package Covariant4795\nimport System.Threading.Tasks\nclass SourceTask : RowsTask { }\n" +
                 "class Rows : Contract {\n    override func Read() $sourceReturn -> $sourceValue\n}",
@@ -461,21 +325,13 @@ class Issue4756TupleOverrideContractTests {
         accepted bool
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let prefix = if modifier == "" {
-            ""
-        } else {
-            modifier + " "
-        }
+        let prefix = if modifier == "" { "" } else { modifier + " " }
         let native = fixture.CompileCSharp(
             "#nullable enable\nnamespace Alias4795;\npublic sealed class Box { }\n" +
                 "public abstract class Contract { public abstract ${prefix}(Box$nativeAnnotation Value, int Code) Read(); }",
             "nativeAlias4795"
         )
-        let value = if modifier == "" {
-            "row"
-        } else {
-            "ref row"
-        }
+        let value = if modifier == "" { "row" } else { "ref row" }
         let (exit, output) = fixture.TryCompile(
             "package Alias4795\nclass Rows : Contract {\n" +
                 "    var row (Value Box$sourceAnnotation, Code int32) = (Box(), 1)\n" +
@@ -500,11 +356,7 @@ class Issue4756TupleOverrideContractTests {
         } else {
             "var row = rows.Read(); if (row.Value == null || row.Code != 1) throw new Exception(\"nonnull result\");"
         }
-        let expected = if modifier == "ref" {
-            "alias:nil;code:9"
-        } else {
-            "return:nonnull;code:1"
-        }
+        let expected = if modifier == "ref" { "alias:nil;code:9" } else { "return:nonnull;code:1" }
         let consumer = fixture.CompileCSharp(
             "using System;\nusing Alias4795;\npublic static class Consumer {\n" +
                 "public static string Run() { Contract rows = new Rows(); $action return \"$expected\"; }\n}",
@@ -520,21 +372,9 @@ class Issue4756TupleOverrideContractTests {
     @InlineData(true)
     func UnconstrainedGenericRefTuple_UsesTheInScopeMethodArgument(genericOwner bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let nativeOwner = if genericOwner {
-            "<O> where O : class"
-        } else {
-            ""
-        }
-        let sourceOwner = if genericOwner {
-            "[O class]"
-        } else {
-            ""
-        }
-        let parent = if genericOwner {
-            "Contract[O]"
-        } else {
-            "Contract"
-        }
+        let nativeOwner = if genericOwner { "<O> where O : class" } else { "" }
+        let sourceOwner = if genericOwner { "[O class]" } else { "" }
+        let parent = if genericOwner { "Contract[O]" } else { "Contract" }
         let native = fixture.CompileCSharp(
             "#nullable enable\nnamespace GenericRef4795;\npublic sealed class Box { }\n" +
                 "public abstract class Contract$nativeOwner {\n" +
@@ -549,11 +389,7 @@ class Issue4756TupleOverrideContractTests {
             executable: false,
             "/r:" + native
         )
-        let owner = if genericOwner {
-            "<Box>"
-        } else {
-            ""
-        }
+        let owner = if genericOwner { "<Box>" } else { "" }
         let consumer = fixture.CompileCSharp(
             "#nullable enable\nusing System;\nusing GenericRef4795;\npublic static class Consumer {\n" +
                 "public static string Run() { Contract$owner rows = new Rows$owner(); var box = new Box();\n" +
@@ -583,11 +419,7 @@ class Issue4756TupleOverrideContractTests {
         accepted bool
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let optionalAnnotation = if context == "enable" {
-            "?"
-        } else {
-            ""
-        }
+        let optionalAnnotation = if context == "enable" { "?" } else { "" }
         let native = fixture.CompileCSharp(
             "#nullable $context\nusing System.Threading.Tasks;\nnamespace Generic4756;\n" +
                 "public sealed class Box { }\npublic abstract class Contract {\n" +
@@ -596,11 +428,7 @@ class Issue4756TupleOverrideContractTests {
             "nativeGeneric4756"
         )
         let tuple = "(Value U, Required Box?, Optional Box?)"
-        let sourceReturn = if envelope == "ValueTask" {
-            "ValueTask[$tuple]"
-        } else {
-            tuple
-        }
+        let sourceReturn = if envelope == "ValueTask" { "ValueTask[$tuple]" } else { tuple }
         let (exit, output) = fixture.TryCompile(
             "package Generic4756\nimport System.Threading.Tasks\nclass Rows : Contract {\n" +
                 "    override async func Read[U class](value U) $sourceReturn -> (value, nil, nil)\n}",

@@ -42,16 +42,8 @@ class Issue4785InheritedTupleReturnEmitTests {
                 case 3: "class Leaf[T] : ReorderedReturnOwner[T, string] {}"
                 default: "class Leaf[T] : NestedReturnOwner[string, T] {}"
             }
-            let receiver = if owner == 0 {
-                "ReturnOwner[string, Item]"
-            } else {
-                "Leaf[Item]"
-            }
-            let element = if owner == 4 {
-                "List[Item]"
-            } else {
-                "Item"
-            }
+            let receiver = if owner == 0 { "ReturnOwner[string, Item]" } else { "Leaf[Item]" }
+            let element = if owner == 4 { "List[Item]" } else { "Item" }
             let source = (`package Issue4785.Consumer
 import System.Collections.Generic
 import Issue4738.Contracts
@@ -188,11 +180,7 @@ public func NewItem() Item -> Item(37)`, contractPath)
                         )
                     ) != 0
                 )
-                let value = if name == "Reference" {
-                    item
-                } else {
-                    object(59)
-                }
+                let value = if name == "Reference" { item } else { object(59) }
                 let closed = method.MakeGenericMethod(value.GetType())
                 let result = Assert.IsAssignableFrom[object](closed.Invoke(nil, []object? {item, value}))
                 Assert.Equal(

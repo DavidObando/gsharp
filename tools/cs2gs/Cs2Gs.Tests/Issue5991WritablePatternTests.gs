@@ -154,11 +154,7 @@ public static class P {
                 pattern
             ).Replace(
                 "RECEIVERTYPE",
-                if pattern.StartsWith("{", StringComparison.Ordinal) {
-                    "Box"
-                } else {
-                    "object"
-                }
+                if pattern.StartsWith("{", StringComparison.Ordinal) { "Box" } else { "object" }
             ).Replace("RECEIVER", receiver)
         AssertParity(source, "node7|7|6")
     }

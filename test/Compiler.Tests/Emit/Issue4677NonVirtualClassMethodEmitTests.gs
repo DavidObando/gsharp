@@ -108,11 +108,7 @@ class Issue4677NonVirtualClassMethodEmitTests {
     @InlineData(true, false)
     @InlineData(true, true)
     async func IteratorInterfaceMethods_KeepVirtualSlots(isAsync bool, generic bool) {
-        let element = if generic {
-            "T"
-        } else {
-            "int32"
-        }
+        let element = if generic { "T" } else { "int32" }
         let source = (`package IteratorSlots
 import System.Threading.Tasks
 ` + "${(if isAsync { "async " } else { "" })}" + `func Values` + "${(if generic { "[T]" } else { "" })}" + `(value ` + "$element" + `) sequence[` + "$element" + `] {
@@ -136,14 +132,7 @@ import System.Threading.Tasks
                 .Select(metadata.GetMethodDefinition)
                 .Where((method MethodDefinition) -> metadata.GetString(method.Name) != ".ctor")
                 .ToArray()
-            Assert.Equal(
-                if isAsync {
-                    9
-                } else {
-                    7
-                },
-                methods.Length
-            )
+            Assert.Equal(if isAsync { 9 } else { 7 }, methods.Length)
             Assert.All(
                 methods,
                 (method MethodDefinition) -> Assert.Equal(
@@ -363,11 +352,7 @@ class ExplicitLeaf : ExplicitBase, ISelected {
             let tree = GSharpSyntaxTree.Parse(GSharpSourceText.From(source))
             let result = GSharpCompilation(tree).Emit(
                 stream,
-                if referenceAssembly {
-                    referenceStream
-                } else {
-                    default(MemoryStream?)
-                }
+                if referenceAssembly { referenceStream } else { default(MemoryStream?) }
             )
             Assert.True(
                 result.Success,
@@ -377,11 +362,7 @@ class ExplicitLeaf : ExplicitBase, ISelected {
                         result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
                     )
             )
-            return if referenceAssembly {
-                referenceStream.ToArray()
-            } else {
-                stream.ToArray()
-            }
+            return if referenceAssembly { referenceStream.ToArray() } else { stream.ToArray() }
         }
 
         private func EmitCSharp() []uint8 {

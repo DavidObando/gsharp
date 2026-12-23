@@ -105,13 +105,7 @@ internal class BlittableDetector {
             // Already reported as a separate diagnostic; don't double-fire.
             return true
         }
-        let modeCache = if callback {
-            callbackCache
-        } else if unmanaged {
-            unmanagedCache
-        } else {
-            cache
-        }
+        let modeCache = if callback { callbackCache } else if unmanaged { unmanagedCache } else { cache }
         if modeCache.TryGetValue(type, out var cached) {
             return cached
         }

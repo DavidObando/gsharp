@@ -233,13 +233,7 @@ class Issue4777InheritedDataEqualityTranslationTests {
         func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
-            (
-                if isRequired {
-                    " modreq("
-                } else {
-                    " modopt("
-                }
-            ) +
+            (if isRequired { " modreq(" } else { " modopt(" }) +
             modifier +
             ")"
 

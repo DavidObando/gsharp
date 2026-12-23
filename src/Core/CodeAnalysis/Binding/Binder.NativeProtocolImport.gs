@@ -132,13 +132,7 @@ partial class Binder {
                             origin
                         )
                         let targets = NativeProtocolMetadata.Require(decision, "targets", JsonValueKind.Array)
-                        if targets.GetArrayLength() != (
-                            if positive {
-                                slots.Length
-                            } else {
-                                0
-                            }
-                        ) {
+                        if targets.GetArrayLength() != (if positive { slots.Length } else { 0 }) {
                             throw InvalidDataException("incomplete native protocol witness coverage")
                         }
                         let seenSlots = HashSet[string](StringComparer.Ordinal)
@@ -205,11 +199,7 @@ partial class Binder {
                                 throw InvalidDataException("stale or inaccessible exact native protocol witness target")
                             }
                             let candidate = CreateImportedAdapterContractMethod(methods[0], ownerSymbol)
-                            let offset = if kind == "extension-value" {
-                                1
-                            } else {
-                                0
-                            }
+                            let offset = if kind == "extension-value" { 1 } else { 0 }
                             if !NativeProtocolSignaturesMatch(matchingSlots[0], candidate, offset) ||
                                 offset == 1 &&
                                 candidate.Parameters[0].Type != source ||

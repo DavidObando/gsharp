@@ -387,14 +387,7 @@ class Probe {
             let compilation = Compilation(resolver, SyntaxTree.Parse(SourceText.From(source)))
             using let peStream = MemoryStream()
             let result = compilation.Emit(peStream)
-            return (
-                result.Diagnostics,
-                if result.Success {
-                    peStream.ToArray()
-                } else {
-                    default([]?uint8)
-                }
-            )
+            return (result.Diagnostics, if result.Success { peStream.ToArray() } else { default([]?uint8) })
         }
 
         private func CompileOrFail(references IReadOnlyList[string]?, source string) []uint8 {

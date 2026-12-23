@@ -459,11 +459,7 @@ shared class ImportedSymbolQueries {
                 return true
             }
             case rectangular is RectangularArrayTypeSymbol {
-                let rankSuffix = if rectangular.Rank > 1 {
-                    "[${String(',', rectangular.Rank - 1)}]"
-                } else {
-                    "[]"
-                }
+                let rankSuffix = if rectangular.Rank > 1 { "[${String(',', rectangular.Rank - 1)}]" } else { "[]" }
                 spelled = spellArgument(rectangular.ElementType) + rankSuffix
                 return true
             }
@@ -703,11 +699,7 @@ shared class ImportedSymbolQueries {
             }
             case property is PropertyInfo {
                 let accessor = property.GetGetMethod(nonPublic: true) ?? property.GetSetMethod(nonPublic: true)
-                let accessorToken int32? = if accessor != nil {
-                    accessor.MetadataToken
-                } else {
-                    nil
-                }
+                let accessorToken int32? = if accessor != nil { accessor.MetadataToken } else { nil }
                 metadata = ImportedMemberMetadata(
                     ImportedMemberKind.Property,
                     property.Name,
@@ -731,11 +723,7 @@ shared class ImportedSymbolQueries {
             }
             case evt is EventInfo {
                 let accessor = evt.GetAddMethod(nonPublic: true) ?? evt.GetRemoveMethod(nonPublic: true)
-                let accessorToken int32? = if accessor != nil {
-                    accessor.MetadataToken
-                } else {
-                    nil
-                }
+                let accessorToken int32? = if accessor != nil { accessor.MetadataToken } else { nil }
                 metadata = ImportedMemberMetadata(
                     ImportedMemberKind.Event,
                     evt.Name,
@@ -837,28 +825,16 @@ shared class ImportedSymbolQueries {
         if clrType.IsArray {
             let element = clrType.GetElementType()
             let rank = clrType.GetArrayRank()
-            let suffix = if rank > 1 {
-                "[${String(',', rank - 1)}]"
-            } else {
-                "[]"
-            }
+            let suffix = if rank > 1 { "[${String(',', rank - 1)}]" } else { "[]" }
             return (
-                if element != nil {
-                    SpellLegacyClrType(element, fallbackType, recordAnonymous)
-                } else {
-                    fallbackType
-                }
+                if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
             ) +
                 suffix
         }
         if clrType.IsPointer {
             let element = clrType.GetElementType()
             return (
-                if element != nil {
-                    SpellLegacyClrType(element, fallbackType, recordAnonymous)
-                } else {
-                    fallbackType
-                }
+                if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
             ) +
                 "*"
         }
@@ -941,11 +917,7 @@ shared class ImportedSymbolQueries {
             }
             let level = chain[i]
             sb.Append(StripSingleArity(level.Name))
-            let totalArity = if level.IsGenericType {
-                level.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let totalArity = if level.IsGenericType { level.GetGenericArguments().Length } else { 0 }
             let enclosingArity = if level.DeclaringType is {IsGenericType: true} enc {
                 enc.GetGenericArguments().Length
             } else {
@@ -988,11 +960,7 @@ shared class ImportedSymbolQueries {
             }
             let level = chain[i]
             sb.Append(StripSingleArity(level.Name))
-            let totalArity = if level.IsGenericType {
-                level.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let totalArity = if level.IsGenericType { level.GetGenericArguments().Length } else { 0 }
             let enclosingArity = if level.DeclaringType is {IsGenericType: true} enc {
                 enc.GetGenericArguments().Length
             } else {
@@ -1016,11 +984,7 @@ shared class ImportedSymbolQueries {
 
     private func StripSingleArity(name string) string {
         let tick = name.IndexOf('`')
-        return if tick >= 0 {
-            name.Substring(0, tick)
-        } else {
-            name
-        }
+        return if tick >= 0 { name.Substring(0, tick) } else { name }
     }
 
     private func StripGenericArity(metadataName string) string {

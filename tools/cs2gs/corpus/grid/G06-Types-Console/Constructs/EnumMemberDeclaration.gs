@@ -28,26 +28,14 @@ shared class EnumMemberDeclarationFixture {
         Console.WriteLine("EnumMemberDeclaration: default-error=" + (int32(StatusCode.DefaultError)).ToString())
         Console.WriteLine(
             "EnumMemberDeclaration: alias-equals=" +
-                (
-                    if StatusCode.DefaultError == StatusCode.ServerError {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+                (if StatusCode.DefaultError == StatusCode.ServerError { "true" } else { "false" })
         )
         Console.WriteLine("EnumMemberDeclaration: read=" + (int32(AccessMode.Read)).ToString())
         Console.WriteLine("EnumMemberDeclaration: write=" + (int32(AccessMode.Write)).ToString())
         Console.WriteLine("EnumMemberDeclaration: readwrite=" + (int32(AccessMode.ReadWrite)).ToString())
         Console.WriteLine(
             "EnumMemberDeclaration: readwrite-is-flags-combo=" +
-                (
-                    if AccessMode.ReadWrite == (AccessMode.Read | AccessMode.Write) {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+                (if AccessMode.ReadWrite == (AccessMode.Read | AccessMode.Write) { "true" } else { "false" })
         )
     }
 }

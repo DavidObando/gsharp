@@ -901,13 +901,7 @@ partial class CSharpToGSharpTranslator {
                     return nil
                 }
                 case b is bool {
-                    return IdentifierExpression(
-                        if b {
-                            "true"
-                        } else {
-                            "false"
-                        }
-                    )
+                    return IdentifierExpression(if b { "true" } else { "false" })
                 }
                 case s is string {
                     return LiteralExpression.String(s)
@@ -924,11 +918,7 @@ partial class CSharpToGSharpTranslator {
                         LiteralExpression.Float(this.ToFloatLiteralText(f, isSingle: true))
                 }
                 case m is decimal {
-                    let prefix = if m == 0m && decimal.IsNegative(m) {
-                        "-"
-                    } else {
-                        ""
-                    }
+                    let prefix = if m == 0m && decimal.IsNegative(m) { "-" } else { "" }
                     return LiteralExpression.Float(prefix + m.ToString(CultureInfo.InvariantCulture) + "m")
                 }
                 default {
@@ -1250,11 +1240,7 @@ partial class CSharpToGSharpTranslator {
             let primaryCtorParamNames = this.CollectPrimaryConstructorParameterNames(
                 symbol,
                 node,
-                if lift.DropConstructor {
-                    lift.PrimaryParameters
-                } else {
-                    default(IReadOnlyList[Parameter]?)
-                }
+                if lift.DropConstructor { lift.PrimaryParameters } else { default(IReadOnlyList[Parameter]?) }
             )
             // Issue #4350 (review): allocate every lowered get-only
             // auto-property's backing field NOW, with the primary-constructor
@@ -2730,11 +2716,7 @@ partial class CSharpToGSharpTranslator {
             if !float64.IsNaN(value) && !float64.IsPositiveInfinity(value) && !float64.IsNegativeInfinity(value) {
                 return nil
             }
-            let specialType = if isDouble {
-                SpecialType.System_Double
-            } else {
-                SpecialType.System_Single
-            }
+            let specialType = if isDouble { SpecialType.System_Double } else { SpecialType.System_Single }
             let ownerSymbol = this.context.Compilation.GetSpecialType(specialType)
             let owner = if ownerSymbol.TypeKind != TypeKind.Error {
                 this.typeMapper.RenderDestinationSafeTypeName(ownerSymbol, this.context, location)

@@ -1551,11 +1551,7 @@ class StructSymbol : TypeSymbol {
     /// interfaces.
     /// @param interfaces The imported CLR interface types this class implements directly.
     func SetImplementedClrInterfaces(interfaces ImmutableArray[TypeSymbol]) {
-        ImplementedClrInterfaces = if interfaces.IsDefault {
-            ImmutableArray[TypeSymbol].Empty
-        } else {
-            interfaces
-        }
+        ImplementedClrInterfaces = if interfaces.IsDefault { ImmutableArray[TypeSymbol].Empty } else { interfaces }
     }
 
     /// Sets (cref:Methods) after binding class-body methods.
@@ -1750,19 +1746,11 @@ class StructSymbol : TypeSymbol {
         }
         if SymbolMemberOverlayContext.Active is {} overlay {
             let current = Methods
-            let updated = if current.IsDefaultOrEmpty {
-                methods
-            } else {
-                current.AddRange(methods)
-            }
+            let updated = if current.IsDefaultOrEmpty { methods } else { current.AddRange(methods) }
             overlay.SetStructInstanceMethods(this, updated, staticMethods)
             return
         }
-        Methods = if Methods.IsDefaultOrEmpty {
-            methods
-        } else {
-            Methods.AddRange(methods)
-        }
+        Methods = if Methods.IsDefaultOrEmpty { methods } else { Methods.AddRange(methods) }
     }
 
     /// Removes methods a lowering pass attached earlier with
@@ -1794,19 +1782,11 @@ class StructSymbol : TypeSymbol {
         }
         if SymbolMemberOverlayContext.Active is {} overlay {
             let current = StaticMethods
-            let updated = if current.IsDefaultOrEmpty {
-                methods
-            } else {
-                current.AddRange(methods)
-            }
+            let updated = if current.IsDefaultOrEmpty { methods } else { current.AddRange(methods) }
             overlay.SetStructStaticMethods(this, this.methods, updated)
             return
         }
-        StaticMethods = if StaticMethods.IsDefaultOrEmpty {
-            methods
-        } else {
-            StaticMethods.AddRange(methods)
-        }
+        StaticMethods = if StaticMethods.IsDefaultOrEmpty { methods } else { StaticMethods.AddRange(methods) }
     }
 
     /// Creates a compilation-bound shallow view of this symbol reflecting [`overlay`](paramref)
@@ -1837,11 +1817,7 @@ class StructSymbol : TypeSymbol {
             )
             let updatedCtors = overlay.MaterializeConstructorArray(_explicitConstructors)
             clone._explicitConstructors = updatedCtors
-            clone.ExplicitConstructor = if updatedCtors.IsDefaultOrEmpty {
-                nil
-            } else {
-                updatedCtors[0]
-            }
+            clone.ExplicitConstructor = if updatedCtors.IsDefaultOrEmpty { nil } else { updatedCtors[0] }
             clone.Deinitializer = overlay.MaterializeDeinit_Locked(Deinitializer)
             if baseClassStore is {} baseCls {
                 clone.baseClassStore = overlay.MaterializeSymbol_Locked(baseCls) as StructSymbol ?? baseCls
@@ -2105,11 +2081,7 @@ class StructSymbol : TypeSymbol {
             if builder != nil {
                 return builder.ToImmutable()
             }
-            return if first != nil {
-                ImmutableArray.Create(first)
-            } else {
-                ImmutableArray[FunctionSymbol].Empty
-            }
+            return if first != nil { ImmutableArray.Create(first) } else { ImmutableArray[FunctionSymbol].Empty }
         }
         let cached = Volatile.Read(&cache)
         var resolved MethodNameIndex
@@ -2173,11 +2145,7 @@ class StructSymbol : TypeSymbol {
         if builder != nil {
             return builder.ToImmutable()
         }
-        return if first != nil {
-            ImmutableArray.Create(first)
-        } else {
-            ImmutableArray[FunctionSymbol].Empty
-        }
+        return if first != nil { ImmutableArray.Create(first) } else { ImmutableArray[FunctionSymbol].Empty }
     }
 
     /// ADR-0063: returns every method named [`name`](paramref) visible on this
@@ -2211,11 +2179,7 @@ class StructSymbol : TypeSymbol {
                 builder.Add(m)
             }
         }
-        return if builder == nil {
-            ImmutableArray[FunctionSymbol].Empty
-        } else {
-            builder.ToImmutable()
-        }
+        return if builder == nil { ImmutableArray[FunctionSymbol].Empty } else { builder.ToImmutable() }
     }
 
     /// Issue #987: enumerates the unimplemented abstract methods this class would
@@ -2322,11 +2286,7 @@ class StructSymbol : TypeSymbol {
                 }
             }
         }
-        return if builder == nil {
-            ImmutableArray[FunctionSymbol].Empty
-        } else {
-            builder.ToImmutable()
-        }
+        return if builder == nil { ImmutableArray[FunctionSymbol].Empty } else { builder.ToImmutable() }
     }
 
     /// ADR-0063: returns every shared/static method whose name equals [`name`](paramref) (the overload
@@ -2544,11 +2504,7 @@ class StructSymbol : TypeSymbol {
     /// @returns The corresponding declared field, or null for storage outside the field list.
     internal func GetDefinitionField(field FieldSymbol) FieldSymbol? {
         let index = Fields.IndexOf(field)
-        return if index < 0 {
-            default(FieldSymbol?)
-        } else {
-            Definition!!.Fields[index]
-        }
+        return if index < 0 { default(FieldSymbol?) } else { Definition!!.Fields[index] }
     }
 
     /// Gets this class and every ancestor along its (cref:BaseClass)
@@ -2634,11 +2590,7 @@ class StructSymbol : TypeSymbol {
         }
         let def = Definition
         let map_ = Dictionary[TypeParameterSymbol, TypeSymbol](
-            if def!!.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                def!!.TypeParameters.Length
-            }
+            if def!!.TypeParameters.IsDefaultOrEmpty { 0 } else { def!!.TypeParameters.Length }
         )
         // Issue #1537: for a constructed nested-generic reference the emitter
         // re-ordinalizes the definition's TypeParameters over the flattened
@@ -3335,11 +3287,7 @@ class StructSymbol : TypeSymbol {
                 changed |= !object.ReferenceEquals(substituted, arg)
                 builder.Add(substituted)
             }
-            return if changed {
-                builder.ToImmutable()
-            } else {
-                default(ImmutableArray[TypeSymbol])
-            }
+            return if changed { builder.ToImmutable() } else { default(ImmutableArray[TypeSymbol]) }
         }
 
         internal func SubstituteConstructionArguments(
@@ -3732,11 +3680,7 @@ class StructSymbol : TypeSymbol {
 
         private func CallableParametersOf(method FunctionSymbol) ImmutableArray[
             ParameterSymbol
-        ] -> if method.ExplicitReceiverParameter == nil {
-            method.Parameters
-        } else {
-            method.Parameters.RemoveAt(0)
-        }
+        ] -> if method.ExplicitReceiverParameter == nil { method.Parameters } else { method.Parameters.RemoveAt(0) }
 
         // Every recursive call below feeds this a sub-part of an already-non-null
         // constructed type (element/underlying/parameter/argument types, which are
@@ -3835,11 +3779,7 @@ class StructSymbol : TypeSymbol {
                 }
             }
             if type is TypeParameterSymbol tp {
-                return if subst.TryGetValue(tp, out var concrete) {
-                    concrete
-                } else {
-                    type
-                }
+                return if subst.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
             if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
@@ -3928,11 +3868,7 @@ class StructSymbol : TypeSymbol {
                     } else {
                         MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(substitutedArgs[i]) ?? typeof(object)
                     }
-                    resolvedClrArgs[i] = if mapClrType != nil {
-                        mapClrType(clr)
-                    } else {
-                        clr
-                    }
+                    resolvedClrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
                 }
                 try {
                     let closed = imported.OpenDefinition!!.MakeGenericType(resolvedClrArgs)

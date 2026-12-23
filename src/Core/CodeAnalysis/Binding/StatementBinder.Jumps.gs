@@ -92,11 +92,7 @@ internal partial class StatementBinder {
         let wasReachable = currentStatementListFallsThrough
         let incomingJumps = JoinForwardJumpsAtLabel(labelName, currentStatementListFallsThrough)
         let hadIncomingForwardJump = incomingJumps != nil && incomingJumps.Count > 0
-        let span = if syntax == nil {
-            default(BackwardJumpSpan?)
-        } else {
-            GetEnclosingBackwardJumpSpan(syntax)
-        }
+        let span = if syntax == nil { default(BackwardJumpSpan?) } else { GetEnclosingBackwardJumpSpan(syntax) }
         let isParticipant = span != nil && span.Labels.Contains(labelName)
         currentStatementListFallsThrough = currentStatementListFallsThrough ||
             hadIncomingForwardJump ||
@@ -169,13 +165,7 @@ internal partial class StatementBinder {
             let builder = ImmutableArray.CreateBuilder[NarrowingFrameSnapshot?](binderCtx.NarrowedVariables.Count)
             for var i = 0; i < binderCtx.NarrowedVariables.Count; i++ {
                 let frame = binderCtx.NarrowedVariables[i]
-                builder.Add(
-                    if frame.Count > 0 {
-                        frame.SnapshotEntries()
-                    } else {
-                        default(NarrowingFrameSnapshot?)
-                    }
-                )
+                builder.Add(if frame.Count > 0 { frame.SnapshotEntries() } else { default(NarrowingFrameSnapshot?) })
             }
             frameSnapshots = builder.MoveToImmutable()
         }
@@ -838,26 +828,10 @@ internal partial class StatementBinder {
         Diagnostics.Count,
         Diagnostics.SuppressionCount,
         speculativeFrameUndoLog.Count,
-        if externalCallableAliases.Count == 0 {
-            default([]?VariableSymbol)
-        } else {
-            externalCallableAliases.ToArray()
-        },
-        if activeFinallyClauses.Count == 0 {
-            default([]?FinallyClauseSyntax)
-        } else {
-            activeFinallyClauses.ToArray()
-        },
-        if activeCleanupStatements.Count == 0 {
-            default([]?BoundStatement)
-        } else {
-            activeCleanupStatements.ToArray()
-        },
-        if activeCleanupRegions.Count == 0 {
-            default([]?GotoCleanupRegion)
-        } else {
-            activeCleanupRegions.ToArray()
-        },
+        if externalCallableAliases.Count == 0 { default([]?VariableSymbol) } else { externalCallableAliases.ToArray() },
+        if activeFinallyClauses.Count == 0 { default([]?FinallyClauseSyntax) } else { activeFinallyClauses.ToArray() },
+        if activeCleanupStatements.Count == 0 { default([]?BoundStatement) } else { activeCleanupStatements.ToArray() },
+        if activeCleanupRegions.Count == 0 { default([]?GotoCleanupRegion) } else { activeCleanupRegions.ToArray() },
         speculativeLabelUndoLog.Count,
         userGotoHandlerRegions.Count,
         binderCtx.UserGotoBlockRegions.Count,
@@ -1800,11 +1774,7 @@ internal partial class StatementBinder {
         var survivingBranchFacts Dictionary[AccessPath, TypeSymbol]? = nil
         if conditionBranch is {} whenTrue && prefix is BoundExpression condExpr {
             let (thenNarrow, elseNarrow) = ComputeConditionNarrowing(condExpr, aliasesBefore)
-            survivingBranchFacts = if whenTrue {
-                thenNarrow
-            } else {
-                elseNarrow
-            }
+            survivingBranchFacts = if whenTrue { thenNarrow } else { elseNarrow }
         }
         let filterWrites = EnclosingFilterWrites(syntax, collector)
         for entry in snapshot.GetNarrowedVariablesSnapshot() {
@@ -2830,11 +2800,7 @@ internal partial class StatementBinder {
             if Found || node == nil {
                 return
             }
-            let type = if node.Type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                node.Type
-            }
+            let type = if node.Type is ByRefTypeSymbol byRef { byRef.PointeeType } else { node.Type }
             if node is BoundStackAllocExpression || TypeSymbol.IsByRefLike(type) {
                 Found = true
                 return
@@ -2846,11 +2812,7 @@ internal partial class StatementBinder {
             if Found {
                 return
             }
-            let type = if node.Variable.Type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                node.Variable.Type
-            }
+            let type = if node.Variable.Type is ByRefTypeSymbol byRef { byRef.PointeeType } else { node.Variable.Type }
             if TypeSymbol.IsByRefLike(type) {
                 Found = true
                 return
@@ -4814,11 +4776,7 @@ internal partial class StatementBinder {
                         Binder.IsReferenceTypeForConstraint(effectiveSubjectType) ||
                         effectiveSubjectType.IsStatedNullable ||
                         effectiveSubjectType is TypeParameterSymbol
-                    let accumulatedFail = if canFailNullCheck {
-                        CloneState(state)
-                    } else {
-                        NewState()
-                    }
+                    let accumulatedFail = if canFailNullCheck { CloneState(state) } else { NewState() }
                     var hasFailState = canFailNullCheck
                     var currentSubjectScoped = subjectIsFunctionLocal
                     for field in propPattern.Fields {
@@ -4848,11 +4806,7 @@ internal partial class StatementBinder {
                             }
                         }
                     }
-                    failState = if hasFailState {
-                        accumulatedFail
-                    } else {
-                        CloneState(state)
-                    }
+                    failState = if hasFailState { accumulatedFail } else { CloneState(state) }
                 }
                 case listPattern is BoundListPattern {
                     let effectiveSubjectType = subjectType ?? listPattern.Type
@@ -6503,16 +6457,8 @@ internal partial class StatementBinder {
                     receiverRefScoped = true
                 }
             }
-            let argCount = if arguments.IsDefault {
-                0
-            } else {
-                arguments.Length
-            }
-            let paramCount = if parameters.IsDefault {
-                0
-            } else {
-                parameters.Length
-            }
+            let argCount = if arguments.IsDefault { 0 } else { arguments.Length }
+            let paramCount = if parameters.IsDefault { 0 } else { parameters.Length }
             let evaluatedArgs = List[
                 (
                     ArgIndex int32,
@@ -6538,11 +6484,7 @@ internal partial class StatementBinder {
                 let isByRef = (parameter != nil && parameter.RefKind != RefKind.None) ||
                     arg is BoundAddressOfExpression ||
                     arg.Type is ByRefTypeSymbol
-                let argOperand = if isByRef && arg is BoundAddressOfExpression addr {
-                    addr.Operand
-                } else {
-                    arg
-                }
+                let argOperand = if isByRef && arg is BoundAddressOfExpression addr { addr.Operand } else { arg }
                 let argPointeeType = UnwrapByRefType(argOperand.Type)
                 let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)
                 let capturedTarget = if isByRef {
@@ -6935,11 +6877,7 @@ internal partial class StatementBinder {
             let handlerLocal = LocalVariableSymbol("<>interpEscape", isReadOnly: false, handler.HandlerType)
             let handlerVar = BoundVariableExpression(interp.Syntax, handlerLocal)
             let ctorArgsBuilder = ImmutableArray.CreateBuilder[BoundExpression](
-                2 + if handler.ForwardedArguments.IsDefault {
-                    0
-                } else {
-                    handler.ForwardedArguments.Length
-                }
+                2 + if handler.ForwardedArguments.IsDefault { 0 } else { handler.ForwardedArguments.Length }
             )
             ctorArgsBuilder.Add(BoundLiteralExpression(nil, literalLength))
             ctorArgsBuilder.Add(BoundLiteralExpression(nil, formattedCount))
@@ -6963,11 +6901,7 @@ internal partial class StatementBinder {
                 MarkLocalScoped(state, handlerLocal)
             }
             var gated = handler.HasTrailingOutBool
-            let joinedState = if gated {
-                CloneState(state)
-            } else {
-                NewState()
-            }
+            let joinedState = if gated { CloneState(state) } else { NewState() }
             for part in interp.Parts {
                 if part.IsLiteral {
                     let text = part.Literal

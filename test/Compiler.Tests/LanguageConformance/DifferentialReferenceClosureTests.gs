@@ -63,11 +63,7 @@ open class DifferentialReferenceClosureTests {
         let outcome = await DriverConformanceHarness.RunDifferentialAsync(
             sampleName,
             []string{sourcePath},
-            if File.Exists(goldenPath) {
-                goldenPath
-            } else {
-                default(string?)
-            }
+            if File.Exists(goldenPath) { goldenPath } else { default(string?) }
         )
         AssertBothClosuresWereRealised(outcome)
         AssertRefPackCompileStaysInItsClosure(outcome)

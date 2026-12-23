@@ -531,11 +531,7 @@ internal shared class GSharpProjectTransformer {
                 changed = true
             }
         }
-        return if changed {
-            string.Join(";", specs)
-        } else {
-            value
-        }
+        return if changed { string.Join(";", specs) } else { value }
     }
 
     // Maps one path spec to its generated counterpart, preserving the leading
@@ -597,11 +593,7 @@ internal shared class GSharpProjectTransformer {
         }
         let sourceReferencePath = Path.GetFullPath(
             Path.Combine(
-                if rootRelativeExpression {
-                    sourceRoot
-                } else {
-                    sourceProjectDirectory
-                },
+                if rootRelativeExpression { sourceRoot } else { sourceProjectDirectory },
                 NormalizeDirectorySeparators(remainder)
             )
         )
@@ -742,14 +734,7 @@ internal shared class GSharpProjectTransformer {
                 XName?("Reference")!!,
                 XAttribute(XName?("Include")!!, "GSharp.Core"),
                 XElement(XName?("HintPath")!!, CompilerDirectoryExpression + "/GSharp.Core.dll"),
-                XElement(
-                    XName?("Private")!!,
-                    if isAnalyzerTestProject {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+                XElement(XName?("Private")!!, if isAnalyzerTestProject { "true" } else { "false" })
             )
         )
         document.Root!!.Add(itemGroup)
@@ -884,11 +869,7 @@ internal shared class GSharpProjectTransformer {
                 changed = true
             }
         }
-        rewritten = if changed {
-            string.Join(";", specs)
-        } else {
-            value
-        }
+        rewritten = if changed { string.Join(";", specs) } else { value }
         return changed
     }
 

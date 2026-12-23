@@ -324,11 +324,7 @@ internal shared class DataPrintMembersModel {
         if GetBase(owner, out _) is not StructSymbol baseOwner || FindDeclared(baseOwner) is not{} slot {
             return nil
         }
-        return if slot.IsOverride && !slot.IsOpen && !slot.IsAbstract {
-            slot
-        } else {
-            default(FunctionSymbol?)
-        }
+        return if slot.IsOverride && !slot.IsOpen && !slot.IsAbstract { slot } else { default(FunctionSymbol?) }
     }
 
     /// Gets the accessibility the slot must have: `private` for a sealed

@@ -19,11 +19,7 @@ class BoundDereferenceExpression : BoundExpression {
     /// @param operand The pointer expression to dereference.
     init(syntax SyntaxNode?, operand BoundExpression) : base(syntax) {
         Operand = operand
-        _type = if TypeSymbol.TryGetPointeeType(operand.Type, out var pointee) {
-            pointee
-        } else {
-            TypeSymbol.Error
-        }
+        _type = if TypeSymbol.TryGetPointeeType(operand.Type, out var pointee) { pointee } else { TypeSymbol.Error }
     }
 
     /// ```xmldoc

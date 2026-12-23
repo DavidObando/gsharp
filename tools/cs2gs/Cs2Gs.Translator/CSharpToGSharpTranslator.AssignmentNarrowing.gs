@@ -652,11 +652,7 @@ partial class CSharpToGSharpTranslator {
                     symbol,
                     use,
                     $scope,
-                    if this.IsNonNullCheckOf(conditional.Condition, symbol) {
-                        conditional.Condition
-                    } else {
-                        entry
-                    },
+                    if this.IsNonNullCheckOf(conditional.Condition, symbol) { conditional.Condition } else { entry },
                     requireRuntimeNonNullProof
                 )
                 let elseEntry = if this.IsNullCheckOf(conditional.Condition, symbol) {
@@ -777,11 +773,7 @@ partial class CSharpToGSharpTranslator {
                         !this.AssignmentHasNullableTargetTypedRhs(assignment) &&
                             this.GSharpAssignmentRhsProvesNonNull(assignment.Right, allowPlatform: true)
                     }
-                    let value ExpressionSyntax = if coalescing {
-                        assignment
-                    } else {
-                        assignment.Right
-                    }
+                    let value ExpressionSyntax = if coalescing { assignment } else { assignment.Right }
                     return if staticProof &&
                         (!requireRuntimeNonNullProof || this.GSharpValueHasRuntimeNonNullProof(value)) {
                         cast[SyntaxNode](statement)

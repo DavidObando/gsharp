@@ -505,17 +505,9 @@ class ImportedTypeSymbol : TypeSymbol {
         ) TypeSymbol {
             let type = ByRefStorageMatching.PreserveReferenceTupleIdentity(clrType, type)
             let nullable = type.TryGetStatedNullableUnderlying(out var nullableUnderlying)
-            let unwrapped = if nullable {
-                nullableUnderlying!!
-            } else {
-                type
-            }
+            let unwrapped = if nullable { nullableUnderlying!! } else { type }
             let hasAnnotation = unwrapped.TryGetNullabilityAnnotationBase(out var annotatedBase)
-            let baseType = if hasAnnotation {
-                annotatedBase!!
-            } else {
-                unwrapped
-            }
+            let baseType = if hasAnnotation { annotatedBase!! } else { unwrapped }
             // The CLR-keyed aggregate cannot retain unreified generic arguments.
             if baseType is not ImportedTypeSymbol imported ||
                 !imported.TypeArguments.IsDefaultOrEmpty ||
@@ -533,11 +525,7 @@ class ImportedTypeSymbol : TypeSymbol {
             } else {
                 cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(aggregate, flags))
             }
-            return if nullable {
-                cast[TypeSymbol](NullableTypeSymbol.Get(normalized))
-            } else {
-                normalized
-            }
+            return if nullable { cast[TypeSymbol](NullableTypeSymbol.Get(normalized)) } else { normalized }
         }
 
         /// ADR-0193 §3: (cref:Get) for an audited, nullability-free
@@ -770,11 +758,7 @@ class ImportedTypeSymbol : TypeSymbol {
 
         private func StripGenericArity(name string) string {
             let tick = name.IndexOf('`', StringComparison.Ordinal)
-            return if tick >= 0 {
-                name.Substring(0, tick)
-            } else {
-                name
-            }
+            return if tick >= 0 { name.Substring(0, tick) } else { name }
         }
 
         private func BuildPrimaryConstructorParameters(type Type, semantics ImportedTypeSemantics) ImmutableArray[
@@ -842,11 +826,7 @@ class ImportedTypeSymbol : TypeSymbol {
             type Type,
             primaryParameters ImmutableArray[ParameterSymbol]
         ) ConstructorInfo? {
-            let definition = if type.IsGenericType {
-                type.GetGenericTypeDefinition()
-            } else {
-                type
-            }
+            let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
             if !ImportedAssemblySemantics.TryGetTypeSemantics(type, out var semantics) &&
                 !ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(type, out semantics) {
                 return nil
@@ -980,19 +960,11 @@ class ImportedTypeSymbol : TypeSymbol {
             return FunctionSymbol(
                 method.Name,
                 parameters,
-                if returnType is ByRefTypeSymbol byRefReturn {
-                    byRefReturn.PointeeType
-                } else {
-                    returnType
-                },
+                if returnType is ByRefTypeSymbol byRefReturn { byRefReturn.PointeeType } else { returnType },
                 declaration: nil,
                 $package: nil,
                 accessibility: MapAccessibility(method, includeInternal),
-                receiverType: if isStatic {
-                    default(StructSymbol?)
-                } else {
-                    aggregate
-                }
+                receiverType: if isStatic { default(StructSymbol?) } else { aggregate }
             ){ReturnRefKind = RefCapabilities.GetReturnRefKind(method), ImportedMember = method}
         }
 
@@ -1019,11 +991,7 @@ class ImportedTypeSymbol : TypeSymbol {
                 }
                 return Accessibility.Private
             }
-            return if type.IsPublic {
-                Accessibility.Public
-            } else {
-                Accessibility.Internal
-            }
+            return if type.IsPublic { Accessibility.Public } else { Accessibility.Internal }
         }
 
         private func MapAccessibility(field FieldInfo, includeInternal bool) Accessibility -> if field.IsPublic {

@@ -10,11 +10,7 @@ abstract class MaybeShower {
 
 class PlainShower : MaybeShower {
     override func Show[T](value T?) string {
-        return if value == nil {
-            "null"
-        } else {
-            "value"
-        }
+        return if value == nil { "null" } else { "value" }
     }
 }
 

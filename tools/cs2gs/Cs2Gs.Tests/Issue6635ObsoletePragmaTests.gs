@@ -21,16 +21,8 @@ open class Issue6635ObsoletePragmaTests {
     @InlineData(true)
     @InlineData(false)
     func ObsoleteSwitchArm_UsesCSharpSuppression(suppressed bool) {
-        let before = if suppressed {
-            "#pragma warning disable CS0618\n"
-        } else {
-            ""
-        }
-        let after = if suppressed {
-            "#pragma warning restore CS0618\n"
-        } else {
-            ""
-        }
+        let before = if suppressed { "#pragma warning disable CS0618\n" } else { "" }
+        let after = if suppressed { "#pragma warning restore CS0618\n" } else { "" }
         let source = `
 using System.Reflection.Emit;
 public static class C
@@ -260,11 +252,7 @@ public class C
     public static int Visible() => Old();
 }
 `
-        let actualSource = if id == "CS0612" {
-            source.Replace("[Obsolete(\"\")]", "[Obsolete]")
-        } else {
-            source
-        }
+        let actualSource = if id == "CS0612" { source.Replace("[Obsolete(\"\")]", "[Obsolete]") } else { source }
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", actualSource)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -318,16 +306,8 @@ public class C
     @InlineData(true, "FEATURE001")
     @InlineData(false, "FEATURE001")
     func ExperimentalPragma_CarriesTheAttributeDiagnosticId(suppressed bool, id string) {
-        let before = if suppressed {
-            "#pragma warning disable " + id + "\n"
-        } else {
-            ""
-        }
-        let after = if suppressed {
-            "#pragma warning restore " + id + "\n"
-        } else {
-            ""
-        }
+        let before = if suppressed { "#pragma warning disable " + id + "\n" } else { "" }
+        let after = if suppressed { "#pragma warning restore " + id + "\n" } else { "" }
         let source = `
 using System.Diagnostics.CodeAnalysis;
 [Experimental("` + id + `")] public class Preview { public static int Get() => 1; }
@@ -454,14 +434,7 @@ public class C {
         Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
         let assembly = System.Reflection.Assembly.Load(stream.ToArray())
         let type_ = Assert.Single(assembly.GetTypes(), (t Type) -> t.Name == "C")
-        Assert.Equal(
-            if expressionBody {
-                10
-            } else {
-                7
-            },
-            Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil))
-        )
+        Assert.Equal(if expressionBody { 10 } else { 7 }, Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil)))
     }
 
     @Fact

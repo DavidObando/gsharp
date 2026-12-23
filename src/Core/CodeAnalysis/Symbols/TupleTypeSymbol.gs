@@ -79,16 +79,8 @@ class TupleTypeSymbol : TypeSymbol {
         get {
             let builder = ImmutableArray.CreateBuilder[FieldSymbol](ElementTypes.Length)
             for var i = 0; i < ElementTypes.Length; i++ {
-                let declared string? = if ElementNames.IsDefaultOrEmpty {
-                    default(string?)
-                } else {
-                    ElementNames[i]
-                }
-                let elementName = if string.IsNullOrEmpty(declared) {
-                    "Item${i + 1}"
-                } else {
-                    declared
-                }
+                let declared string? = if ElementNames.IsDefaultOrEmpty { default(string?) } else { ElementNames[i] }
+                let elementName = if string.IsNullOrEmpty(declared) { "Item${i + 1}" } else { declared }
                 builder.Add(FieldSymbol(elementName, ElementTypes[i], Accessibility.Public, isReadOnly: true))
             }
             return builder.MoveToImmutable()
@@ -112,11 +104,7 @@ class TupleTypeSymbol : TypeSymbol {
             stripped.Add(strippedElement)
             changed |= !object.ReferenceEquals(strippedElement, elementType)
         }
-        let result = if changed {
-            Get(stripped.MoveToImmutable())
-        } else {
-            this
-        }
+        let result = if changed { Get(stripped.MoveToImmutable()) } else { this }
         return Interlocked.CompareExchange(&withoutNames, result, nil) ?? result
     }
 
@@ -583,11 +571,7 @@ class TupleTypeSymbol : TypeSymbol {
         internal func FindLoadContextObject(type Type) Type? {
             try {
                 let root = type.MakeArrayType().BaseType?.BaseType
-                return if root != nil && root.FullName == "System.Object" {
-                    root
-                } else {
-                    default(Type?)
-                }
+                return if root != nil && root.FullName == "System.Object" { root } else { default(Type?) }
             } catch (ex Exception) when ex is NotSupportedException || ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return nil
             }

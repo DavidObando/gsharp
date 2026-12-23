@@ -48,11 +48,7 @@ public data class Payload(Value int32) {
     public var Unrelated string = ""
 }
 `, "Storage", executable: false, "/refout:" + reference)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         using let metadata = OpenMetadataContext()
         let assembly = metadata.LoadFromByteArray(File.ReadAllBytes(selected))
         let payload = assembly.GetType("RewriteStorage.Payload")!!
@@ -93,11 +89,7 @@ public struct Collections {
     public var Fixed [4]int32
 }
 `, "Collections", executable: false, "/refout:" + reference)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         using let metadata = OpenMetadataContext()
         let assembly = metadata.LoadFromByteArray(File.ReadAllBytes(selected))
         let collections = assembly.GetType("RewriteCollections.Collections")!!

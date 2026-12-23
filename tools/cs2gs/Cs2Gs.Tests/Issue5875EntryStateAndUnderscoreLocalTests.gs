@@ -38,11 +38,7 @@ open class Issue5875EntryStateTranslationTests {
             case "constructor-only": "static P() { Console.WriteLine(\"initialized\"); }"
             default: "static int Seed; static P() { Seed = 42; Console.WriteLine(\"initialized\"); }"
         }
-        let reader = if kind == "constructor-only" {
-            "static int Read() => 42;"
-        } else {
-            "static int Read() => Seed;"
-        }
+        let reader = if kind == "constructor-only" { "static int Read() => 42;" } else { "static int Read() => Seed;" }
         let main = if asyncMain {
             "public static async Task Main() { await Task.Delay(1); Console.WriteLine(Read()); }"
         } else {

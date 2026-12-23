@@ -494,11 +494,7 @@ internal shared class MagicCollectionZeroValue {
                     } else {
                         ClrNullability.GetFieldTypeSymbol(field)
                     },
-                    if field.IsPublic {
-                        Accessibility.Public
-                    } else {
-                        Accessibility.Private
-                    },
+                    if field.IsPublic { Accessibility.Public } else { Accessibility.Private },
                     isReadOnly: field.IsInitOnly
                 )
             )

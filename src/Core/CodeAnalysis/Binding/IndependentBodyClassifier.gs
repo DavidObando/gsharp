@@ -213,11 +213,7 @@ internal class IndependentBodyClassifier {
             case AssignmentExpressionSyntax assignment {
                 let value = ExpressionType(assignment.Expression, locals)
                 let type = LookupLocal(assignment.IdentifierToken.ValueText, locals)
-                return if type != nil && value == type {
-                    type
-                } else {
-                    default(TypeSymbol?)
-                }
+                return if type != nil && value == type { type } else { default(TypeSymbol?) }
             }
             case AccessorExpressionSyntax accessor {
                 let scope_ = declarationScope
@@ -278,10 +274,6 @@ internal class IndependentBodyClassifier {
 
     private func LookupLocal(name string, locals Dictionary[string, TypeSymbol]) TypeSymbol? {
         // Discards do not create lookup-visible local bindings.
-        return if name != "_" && locals.TryGetValue(name, out var type) {
-            type
-        } else {
-            default(TypeSymbol?)
-        }
+        return if name != "_" && locals.TryGetValue(name, out var type) { type } else { default(TypeSymbol?) }
     }
 }

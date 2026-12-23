@@ -348,11 +348,7 @@ shared class CodeActionComputer {
                 Title: fix.Title,
                 Kind: CodeActionKind.QuickFix,
                 Diagnostics: fix.Diagnostics.Select((d CoreDiagnostic) -> ToProtocolDiagnostic(d, tree.Text)).ToList(),
-                IsPreferred: if IsPreferred(fix, offered) {
-                    true
-                } else {
-                    default(bool?)
-                },
+                IsPreferred: if IsPreferred(fix, offered) { true } else { default(bool?) },
                 Command: candidate.Selection
             }
             if client.SupportsResolveEdit {

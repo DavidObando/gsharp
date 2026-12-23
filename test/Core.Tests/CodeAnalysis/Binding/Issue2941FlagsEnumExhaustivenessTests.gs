@@ -49,11 +49,7 @@ open class Issue2941FlagsEnumExhaustivenessTests {
         Assert.Equal(shape != SwitchShape.Incomplete, peStream.Length > int64(0))
         if form == SwitchForm.Statement {
             Assert.Equal(
-                if shape == SwitchShape.Incomplete {
-                    1
-                } else {
-                    0
-                },
+                if shape == SwitchShape.Incomplete { 1 } else { 0 },
                 diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0100")
             )
         } else {
@@ -179,11 +175,7 @@ enum Access { None = 0, Read = 1, Write = 2 }`, "Access", []string{"None", "Read
             }
             if shape == SwitchShape.HasDefault {
                 builder.Append(
-                    if form == SwitchForm.Statement {
-                        "        default { return 9 }\n"
-                    } else {
-                        "        default: 9\n"
-                    }
+                    if form == SwitchForm.Statement { "        default { return 9 }\n" } else { "        default: 9\n" }
                 )
             }
             return builder.ToString()

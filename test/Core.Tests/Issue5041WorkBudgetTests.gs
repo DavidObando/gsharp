@@ -53,11 +53,7 @@ class Issue5041WorkBudgetTests {
         let compilation = Compilation(SyntaxTree.Parse("package Receivers\nclass Holder {\n" + member + "\n}"))
         Assert.Empty(compilation.GlobalScope.Diagnostics)
         let holder = Assert.Single(compilation.GlobalScope.Structs)
-        let methods = if holder.Methods.IsEmpty {
-            holder.StaticMethods
-        } else {
-            holder.Methods
-        }
+        let methods = if holder.Methods.IsEmpty { holder.StaticMethods } else { holder.Methods }
         let method = Assert.Single(methods)
         Assert.Equal(eligible, IndependentBodyClassifier.CanBind(method))
         if member.Contains(`$this`, StringComparison.Ordinal) {

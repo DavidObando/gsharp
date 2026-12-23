@@ -94,11 +94,7 @@ class CompileStage : IMigrationStage {
                         context.IsAnalyzerTestProject,
                         context.Options.RepositorySdkMoniker,
                         context.Options.RepositoryAnalyzerVerifierPackageVersion,
-                        if survey {
-                            NullAssertionPolishPass.SurveyWarningsNotAsErrors
-                        } else {
-                            default(string?)
-                        }
+                        if survey { NullAssertionPolishPass.SurveyWarningsNotAsErrors } else { default(string?) }
                     )
                 } else {
                     runner.Compile(
@@ -281,11 +277,7 @@ class CompileStage : IMigrationStage {
                     return nil
                 }
             }
-            return if files.Count == 1 {
-                files[0]
-            } else {
-                default(EmittedGsFile?)
-            }
+            return if files.Count == 1 { files[0] } else { default(EmittedGsFile?) }
         }
 
         // A basename can collide across sibling projects. The app's own files are the
@@ -296,11 +288,7 @@ class CompileStage : IMigrationStage {
                 return candidates[0]
             }
             let own = candidates.Where((f EmittedGsFile) -> !f.IsFromReferencedProject).ToArray()
-            return if own.Length == 1 {
-                own[0]
-            } else {
-                default(EmittedGsFile?)
-            }
+            return if own.Length == 1 { own[0] } else { default(EmittedGsFile?) }
         }
 
         private func NormalizeSeparators(path string?) string -> path!!.Replace('\\', '/')
@@ -941,11 +929,7 @@ class CompileStage : IMigrationStage {
                     break
                 }
             }
-            let where = if frame == nil {
-                string.Empty
-            } else {
-                " First compiler frame: " + Truncate(frame) + "."
-            }
+            let where = if frame == nil { string.Empty } else { " First compiler frame: " + Truncate(frame) + "." }
             return " THE COMPILER CRASHED (" +
                 kind +
                 ") — this is a gsc bug, not a translation error;" +
@@ -958,11 +942,7 @@ class CompileStage : IMigrationStage {
                 return string.Empty
             }
             let oneLine = value.Replace("\r", " ").Replace("\n", " ").Trim()
-            return if oneLine.Length <= 200 {
-                oneLine
-            } else {
-                oneLine.Substring(0, 200)
-            }
+            return if oneLine.Length <= 200 { oneLine } else { oneLine.Substring(0, 200) }
         }
     }
 }

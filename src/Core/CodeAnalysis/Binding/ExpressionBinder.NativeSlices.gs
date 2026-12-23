@@ -326,17 +326,15 @@ internal partial class ExpressionBinder {
             }
             ApplySubExpressionNarrowingEffects(syntax, index)
             arguments = ImmutableArray.Create(index)
-            indexer = clrType.GetProperties().Single(
-                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters &&
-                    ClrTypeUtilities.AreSame(
-                        parameters[0].ParameterType,
-                        if isIndex {
-                            typeof(Index)
-                        } else {
-                            typeof(int32)
-                        }
-                    )
-            )
+            indexer = clrType
+                .GetProperties()
+                .Single(
+                    (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters &&
+                        ClrTypeUtilities.AreSame(
+                            parameters[0].ParameterType,
+                            if isIndex { typeof(Index) } else { typeof(int32) }
+                        )
+                )
             let pointerWithIndex = BoundClrIndexExpression(
                 syntax,
                 receiver,

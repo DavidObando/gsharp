@@ -134,11 +134,7 @@ class CSharpTestOracle {
                 if string.Equals(trimmed, ListHeader, StringComparison.Ordinal) {
                     sawHeader = true
                     inBlock = true
-                    currentFramework = if pendingFrameworks.Count > 0 {
-                        pendingFrameworks.Dequeue()
-                    } else {
-                        nil
-                    }
+                    currentFramework = if pendingFrameworks.Count > 0 { pendingFrameworks.Dequeue() } else { nil }
                     if string.IsNullOrEmpty(currentFramework) {
                         allBlocksHaveFramework = false
                     }
@@ -336,16 +332,8 @@ class CSharpTestOracle {
             if text.StartsWith(".NETCoreApp,Version=v", StringComparison.OrdinalIgnoreCase) {
                 let version = text.Substring(".NETCoreApp,Version=v".Length).ToLowerInvariant()
                 let dotIndex = version.IndexOf('.')
-                let majorText = if dotIndex >= 0 {
-                    version.Substring(0, dotIndex)
-                } else {
-                    version
-                }
-                let prefix = if int32.TryParse(majorText, out var major) && major >= 5 {
-                    "net"
-                } else {
-                    "netcoreapp"
-                }
+                let majorText = if dotIndex >= 0 { version.Substring(0, dotIndex) } else { version }
+                let prefix = if int32.TryParse(majorText, out var major) && major >= 5 { "net" } else { "netcoreapp" }
                 return prefix + version
             }
             if text.StartsWith(".NETStandard,Version=v", StringComparison.OrdinalIgnoreCase) {
@@ -358,50 +346,26 @@ class CSharpTestOracle {
             let lower = text.ToLowerInvariant()
             if lower.StartsWith("netstandard", StringComparison.Ordinal) {
                 let versionPart = lower.Substring("netstandard".Length)
-                return if IsMajorMinorDigits(versionPart) {
-                    lower
-                } else {
-                    default(string?)
-                }
+                return if IsMajorMinorDigits(versionPart) { lower } else { default(string?) }
             }
             if lower.StartsWith("netcoreapp", StringComparison.Ordinal) {
                 let versionPart = lower.Substring("netcoreapp".Length)
-                return if IsMajorMinorDigits(versionPart) {
-                    lower
-                } else {
-                    default(string?)
-                }
+                return if IsMajorMinorDigits(versionPart) { lower } else { default(string?) }
             }
             if lower.StartsWith("net", StringComparison.Ordinal) && lower.Length > 3 && char.IsDigit(lower[3]) {
                 let remainder = lower.Substring(3)
                 let dashIndex = remainder.IndexOf('-')
-                let versionPart = if dashIndex >= 0 {
-                    remainder.Substring(0, dashIndex)
-                } else {
-                    remainder
-                }
-                let platformSuffix = if dashIndex >= 0 {
-                    remainder.Substring(dashIndex + 1)
-                } else {
-                    default(string?)
-                }
+                let versionPart = if dashIndex >= 0 { remainder.Substring(0, dashIndex) } else { remainder }
+                let platformSuffix = if dashIndex >= 0 { remainder.Substring(dashIndex + 1) } else { default(string?) }
                 if platformSuffix != nil && !IsValidTargetPlatformSuffix(platformSuffix) {
                     return nil
                 }
                 if IsAsciiDigits(versionPart) {
                     if IsCompactNetFrameworkVersion(versionPart) {
-                        return if platformSuffix != nil {
-                            "net$versionPart-$platformSuffix"
-                        } else {
-                            "net$versionPart"
-                        }
+                        return if platformSuffix != nil { "net$versionPart-$platformSuffix" } else { "net$versionPart" }
                     }
                     if int32.TryParse(versionPart, out var major) && major >= 5 && major <= 10 {
-                        return if platformSuffix != nil {
-                            "net$major.0-$platformSuffix"
-                        } else {
-                            "net$major.0"
-                        }
+                        return if platformSuffix != nil { "net$major.0-$platformSuffix" } else { "net$major.0" }
                     }
                     return nil
                 }
@@ -570,11 +534,7 @@ class CSharpTestOracle {
 
         private func Tail(output string) string {
             let text = (output ?? string.Empty).Trim()
-            return if text.Length <= 2000 {
-                text
-            } else {
-                text.Substring(text.Length - 2000)
-            }
+            return if text.Length <= 2000 { text } else { text.Substring(text.Length - 2000) }
         }
     }
 }

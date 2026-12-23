@@ -173,11 +173,7 @@ partial class CSharpToGSharpTranslator {
             }
             switch pattern {
                 case VarPatternSyntax{Designation: SingleVariableDesignationSyntax variable} {
-                    return if variable == targetDesignation {
-                        receiverType
-                    } else {
-                        default(ITypeSymbol?)
-                    }
+                    return if variable == targetDesignation { receiverType } else { default(ITypeSymbol?) }
                 }
                 case declaration is DeclarationPatternSyntax {
                     return if declaration.Designation == targetDesignation {
@@ -903,11 +899,7 @@ partial class CSharpToGSharpTranslator {
             whenTrue bool
         ) ITypeSymbol? {
             let frames = this.ClassifyLoweredPatternNarrowing(pattern, underlyingType, underlyingType)
-            return if whenTrue {
-                frames.TypeThen ?? frames.NilThen
-            } else {
-                frames.TypeElse ?? frames.NilElse
-            }
+            return if whenTrue { frames.TypeThen ?? frames.NilThen } else { frames.TypeElse ?? frames.NilElse }
         }
 
         // The mirror of gsc's TryClassifyTypeTestNarrowing and TryClassifyNilGuard for the lowered test, with the
@@ -1021,11 +1013,7 @@ partial class CSharpToGSharpTranslator {
                 if this.context.GetSymbolInfo(constant.Expression).Symbol is ITypeSymbol constantType {
                     return this.TypeTestNarrowing(constantType, underlyingType)
                 }
-                return if this.IsNullPatternValue(constant.Expression) {
-                    default(ITypeSymbol?)
-                } else {
-                    underlyingType
-                }
+                return if this.IsNullPatternValue(constant.Expression) { default(ITypeSymbol?) } else { underlyingType }
             }
             return this.GetTypeTestNarrowedType(pattern, underlyingType)
         }
@@ -1267,14 +1255,7 @@ partial class CSharpToGSharpTranslator {
                                 designationAfterType: true
                             )
                         }
-                        return PropertyPattern(
-                            fields,
-                            if designator == "_" {
-                                default(string?)
-                            } else {
-                                designator
-                            }
-                        )
+                        return PropertyPattern(fields, if designator == "_" { default(string?) } else { designator })
                     }
                 }
                 case unary is UnaryPatternSyntax when unary.OperatorToken.IsKind(SyntaxKind.NotKeyword) {
@@ -1303,11 +1284,7 @@ partial class CSharpToGSharpTranslator {
                                 let sliceDesignator string? = this.NativeDesignator(sliceDesignation, binders)
                                 elements.Add(
                                     SlicePattern(
-                                        if sliceDesignator == "_" {
-                                            default(string?)
-                                        } else {
-                                            sliceDesignator
-                                        }
+                                        if sliceDesignator == "_" { default(string?) } else { sliceDesignator }
                                     )
                                 )
                                 continue
@@ -1440,13 +1417,7 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     case conditional is ConditionalExpressionSyntax when conditional.Condition == node {
-                        regions.Add(
-                            if whenTrue {
-                                conditional.WhenTrue
-                            } else {
-                                conditional.WhenFalse
-                            }
-                        )
+                        regions.Add(if whenTrue { conditional.WhenTrue } else { conditional.WhenFalse })
                         return regions
                     }
                     case ifStatement is IfStatementSyntax when ifStatement.Condition == node {

@@ -77,11 +77,7 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
                     out var workerExit
                 )
             )
-            let expectedExit = if isNegativeProbeCase {
-                1
-            } else {
-                0
-            }
+            let expectedExit = if isNegativeProbeCase { 1 } else { 0 }
             Assert.Equal(expectedExit, workerExit)
 
             // Spot-check byte-identical output and diagnostics against standalone gsc across the single worker lifetime.

@@ -326,13 +326,7 @@ class GSharpAnalyzerDriver {
         // known, and the body-local check falls back.
         let aligned = produced.Length == origins.Count
         for var i = 0; i < produced.Length; i++ {
-            sources.Add(
-                if aligned {
-                    origins[i]
-                } else {
-                    default(Symbol?)
-                }
-            )
+            sources.Add(if aligned { origins[i] } else { default(Symbol?) })
         }
         // Issue #6183: the time of each analyzer's callbacks, which the time budget limits.
         let times = ImmutableArray.CreateBuilder[TimeSpan](initialized.Length)

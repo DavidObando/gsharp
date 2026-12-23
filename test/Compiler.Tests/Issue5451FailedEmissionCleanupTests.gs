@@ -76,14 +76,7 @@ class Issue5451FailedEmissionCleanupTests {
                 Assert.True(Directory.Exists(paths[i]))
             } else if i == preservedIndex {
                 Assert.True(File.Exists(paths[i]), "Removed pre-existing output: " + paths[i])
-                Assert.Equal(
-                    if i < failedIndex {
-                        Array.Empty[uint8]()
-                    } else {
-                        original
-                    },
-                    File.ReadAllBytes(paths[i])
-                )
+                Assert.Equal(if i < failedIndex { Array.Empty[uint8]() } else { original }, File.ReadAllBytes(paths[i]))
             } else {
                 Assert.False(File.Exists(paths[i]), "Left failed output: " + paths[i])
             }

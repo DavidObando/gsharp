@@ -419,11 +419,7 @@ internal partial class DeclarationBinder {
         if !$scope.HasNestedTypeAliasCandidates(name) {
             return nil
         }
-        let lookupArity = if arity < 0 {
-            0
-        } else {
-            arity
-        }
+        let lookupArity = if arity < 0 { 0 } else { arity }
         if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, lookupArity, out _) {
             found = true
             return nil
@@ -505,11 +501,7 @@ internal partial class DeclarationBinder {
         }
         let previousTree = $scope.SetCurrentReferencingSyntaxTree(clause.SyntaxTree)
         try {
-            let headArity = clause.GetSegmentTypeArguments(0)?.Count ?? if clause.HasQualifier {
-                -1
-            } else {
-                0
-            }
+            let headArity = clause.GetSegmentTypeArguments(0)?.Count ?? if clause.HasQualifier { -1 } else { 0 }
             if !nominalOnly {
                 let lexicalPrerequisite = FindPendingLexicalTypeHeader(identifier.ValueText, headArity, activeHeaders)
                 if lexicalPrerequisite != nil {
@@ -525,11 +517,7 @@ internal partial class DeclarationBinder {
             var current TypeSymbol? = nil
             for var index = 0; index < segments.Length; index++ {
                 let name = string.Join(".", segments.Take(index + 1))
-                let arity = if index == 0 {
-                    headArity
-                } else {
-                    clause.GetSegmentTypeArguments(index)?.Count ?? -1
-                }
+                let arity = if index == 0 { headArity } else { clause.GetSegmentTypeArguments(index)?.Count ?? -1 }
                 var resolved TypeSymbol? = nil
                 if current is {} previous {
                     if $scope.TryLookupNestedTypeAliasInHierarchy(
@@ -600,11 +588,7 @@ internal partial class DeclarationBinder {
                         !ready &&
                         !activeHeaders.Contains(definition) {
                         prerequisite = definition
-                        return if index == segments.Length - 1 {
-                            current
-                        } else {
-                            nil
-                        }
+                        return if index == segments.Length - 1 { current } else { nil }
                     }
                 }
             }
@@ -1464,16 +1448,8 @@ internal partial class DeclarationBinder {
                 syntax.Annotations,
                 AttributeTargetKind.Type,
                 Binder.TypeDeclarationAllowedTargets,
-                if syntax.IsClass {
-                    "a class declaration"
-                } else {
-                    "a struct declaration"
-                },
-                if syntax.IsClass {
-                    AttributeTargets.Class
-                } else {
-                    AttributeTargets.Struct
-                }
+                if syntax.IsClass { "a class declaration" } else { "a struct declaration" },
+                if syntax.IsClass { AttributeTargets.Class } else { AttributeTargets.Struct }
             )
         )
         if IsComImportClass(structSymbol) {
@@ -1844,13 +1820,7 @@ internal partial class DeclarationBinder {
                             asyncOrIteratorKind: if methodSyntax.IsAsync {
                                 "async"
                             } else {
-                                (
-                                    if methodSyntax.IsSuspend {
-                                        "suspend"
-                                    } else {
-                                        default(string?)
-                                    }
-                                )
+                                (if methodSyntax.IsSuspend { "suspend" } else { default(string?) })
                             }
                         )
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
@@ -2417,11 +2387,7 @@ internal partial class DeclarationBinder {
                     property.BackingField = FieldSymbol(
                         "<${parameter.Name}>k__BackingField",
                         parameter.Type,
-                        if structSymbol.IsClass {
-                            Accessibility.Private
-                        } else {
-                            Accessibility.Internal
-                        },
+                        if structSymbol.IsClass { Accessibility.Private } else { Accessibility.Internal },
                         isReadOnly: false
                     )
                     let propertyAttributes = BindDataPositionalPropertyAttributes(parameterSyntax)
@@ -2454,11 +2420,7 @@ internal partial class DeclarationBinder {
                     }
                     indexerParameters = BindIndexerParameters(propSyntax, structSymbol, $package)
                 }
-                let propName = if isIndexer {
-                    "Item"
-                } else {
-                    propSyntax.Identifier.ValueText
-                }
+                let propName = if isIndexer { "Item" } else { propSyntax.Identifier.ValueText }
                 var positionalPropertyIndex = -1
                 let replacesPositionalProperty = !isIndexer &&
                     !propSyntax.HasExplicitInterfaceClause &&
@@ -2870,11 +2832,7 @@ internal partial class DeclarationBinder {
                         // an override accessor.
                         let getterSymbol = FunctionSymbol(
                             "get_$propName",
-                            if isIndexer {
-                                indexerParameters
-                            } else {
-                                ImmutableArray[ParameterSymbol].Empty
-                            },
+                            if isIndexer { indexerParameters } else { ImmutableArray[ParameterSymbol].Empty },
                             propType,
                             declaration: nil,
                             $package,
@@ -3338,11 +3296,7 @@ internal partial class DeclarationBinder {
 
     /// Issue #5520: a built-in type, or `T?` of one, that a literal initializes without a user-defined conversion.
     private func IsBuiltInLiteralTarget(fieldType TypeSymbol) bool {
-        let target = if fieldType.TryGetStatedNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            fieldType
-        }
+        let target = if fieldType.TryGetStatedNullableUnderlying(out var underlying) { underlying } else { fieldType }
         return target == TypeSymbol.Bool ||
             target == TypeSymbol.Int8 ||
             target == TypeSymbol.UInt8 ||
@@ -3601,13 +3555,7 @@ internal partial class DeclarationBinder {
                             asyncOrIteratorKind: if methodSyntax.IsAsync {
                                 "async"
                             } else {
-                                (
-                                    if methodSyntax.IsSuspend {
-                                        "suspend"
-                                    } else {
-                                        default(string?)
-                                    }
-                                )
+                                (if methodSyntax.IsSuspend { "suspend" } else { default(string?) })
                             }
                         )
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
@@ -4328,11 +4276,7 @@ internal partial class DeclarationBinder {
         action() -> void
     ) {
         let savedUnsafeDepth = binderCtx.UnsafeDepth
-        binderCtx.UnsafeDepth = if fieldInitUnsafeContext {
-            1
-        } else {
-            0
-        }
+        binderCtx.UnsafeDepth = if fieldInitUnsafeContext { 1 } else { 0 }
         let savedFieldInitScope = $scope
         let savedFieldInitTypeParameters = binderCtx.CurrentTypeParameters
         let savedFieldInitFunction = getCurrentFunction()
@@ -5438,16 +5382,8 @@ internal partial class DeclarationBinder {
         ) bool {
             var left = left
             var right = right
-            left = if left.IsDefault {
-                ImmutableArray[BoundAttributeArgument].Empty
-            } else {
-                left
-            }
-            right = if right.IsDefault {
-                ImmutableArray[BoundAttributeArgument].Empty
-            } else {
-                right
-            }
+            left = if left.IsDefault { ImmutableArray[BoundAttributeArgument].Empty } else { left }
+            right = if right.IsDefault { ImmutableArray[BoundAttributeArgument].Empty } else { right }
             if left.Length != right.Length {
                 return false
             }
@@ -5518,11 +5454,7 @@ internal partial class DeclarationBinder {
                     Consider(handler)
                 }
             }
-            return if ambiguous {
-                handlerType
-            } else {
-                selected ?? handlerType
-            }
+            return if ambiguous { handlerType } else { selected ?? handlerType }
         }
 
         private func NamedDelegateIdentitiesMatch(left TypeSymbol, right TypeSymbol) bool {

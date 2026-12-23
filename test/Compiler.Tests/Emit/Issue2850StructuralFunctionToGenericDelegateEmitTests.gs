@@ -18,16 +18,8 @@ open class Issue2850StructuralFunctionToGenericDelegateEmitTests {
     @InlineData(false)
     @InlineData(true)
     func StructuralFunctionArgument_AllGenericDeclaringForms_VerifyAndRun(nullable bool) {
-        let suffix = if nullable {
-            "nullable"
-        } else {
-            "nonnullable"
-        }
-        let parameterType = if nullable {
-            "Conv[T]?"
-        } else {
-            "Conv[T]"
-        }
+        let suffix = if nullable { "nullable" } else { "nonnullable" }
+        let parameterType = if nullable { "Conv[T]?" } else { "Conv[T]" }
         let nilCalls = if nullable {
             `genericJob.Do(Cancel(), nil)
 methodJob.Do(Cancel(), nil)

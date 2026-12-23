@@ -452,16 +452,8 @@ internal shared class MetadataAssignability {
         if !object.ReferenceEquals(defA, defB) {
             return false
         }
-        let lenA = if argsA.IsDefault {
-            0
-        } else {
-            argsA.Length
-        }
-        let lenB = if argsB.IsDefault {
-            0
-        } else {
-            argsB.Length
-        }
+        let lenA = if argsA.IsDefault { 0 } else { argsA.Length }
+        let lenB = if argsB.IsDefault { 0 } else { argsB.Length }
         if lenA != lenB {
             return false
         }
@@ -1107,16 +1099,8 @@ internal shared class MetadataAssignability {
         right ImmutableArray[TypeSymbol],
         context CompilationImportContext?
     ) bool {
-        let leftLen = if left.IsDefault {
-            0
-        } else {
-            left.Length
-        }
-        let rightLen = if right.IsDefault {
-            0
-        } else {
-            right.Length
-        }
+        let leftLen = if left.IsDefault { 0 } else { left.Length }
+        let rightLen = if right.IsDefault { 0 } else { right.Length }
         if leftLen != rightLen {
             return false
         }

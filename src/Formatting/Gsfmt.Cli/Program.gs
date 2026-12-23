@@ -144,11 +144,7 @@ internal shared class Program {
         if failed {
             return 2
         }
-        return if options.Check && changedPaths.Count > 0 {
-            1
-        } else {
-            0
-        }
+        return if options.Check && changedPaths.Count > 0 { 1 } else { 0 }
     }
 
     // `--check` names every file that would change on stdout, one per line in the order `-l` uses, then
@@ -172,11 +168,7 @@ internal shared class Program {
                 plain = false
             }
         }
-        return if plain {
-            argument
-        } else {
-            "'" + argument.Replace("'", "'\\''", StringComparison.Ordinal) + "'"
-        }
+        return if plain { argument } else { "'" + argument.Replace("'", "'\\''", StringComparison.Ordinal) + "'" }
     }
 
     private func CollectFiles(paths IEnumerable[string]) IReadOnlyList[string] {

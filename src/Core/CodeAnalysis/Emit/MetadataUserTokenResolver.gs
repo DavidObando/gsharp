@@ -109,11 +109,7 @@ internal class MetadataUserTokenResolver {
         isSetter bool,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle? {
-        let accessorHandle = if isSetter {
-            property.Setter
-        } else {
-            property.Getter
-        }
+        let accessorHandle = if isSetter { property.Setter } else { property.Getter }
         if accessorHandle.IsNil {
             return nil
         }

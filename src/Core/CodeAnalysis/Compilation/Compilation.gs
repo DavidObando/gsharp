@@ -546,11 +546,7 @@ open class Compilation : IDisposable {
         get -> incrementalBodyReuse
         set {
             incrementalBodyReuse = value
-            bodyCache = if value {
-                bodyCache ?? BoundBodyCache()
-            } else {
-                default(BoundBodyCache?)
-            }
+            bodyCache = if value { bodyCache ?? BoundBodyCache() } else { default(BoundBodyCache?) }
         }
     }
 
@@ -636,11 +632,7 @@ open class Compilation : IDisposable {
         allDiagnostics = nil
         FailedCalls.Clear()
         semanticModels.Clear()
-        bodyCache = if incrementalBodyReuse {
-            BoundBodyCache()
-        } else {
-            default(BoundBodyCache?)
-        }
+        bodyCache = if incrementalBodyReuse { BoundBodyCache() } else { default(BoundBodyCache?) }
     }
 
     /// Gets or sets the interactive submission options (ADR-0156 Phase 2).
@@ -744,11 +736,7 @@ open class Compilation : IDisposable {
             return nil
         }
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
-        return if overlay != nil {
-            overlay.MaterializeSymbol(symbol)
-        } else {
-            symbol
-        }
+        return if overlay != nil { overlay.MaterializeSymbol(symbol) } else { symbol }
     }
 
     internal func MaterializeTypeForCaller(type TypeSymbol?) TypeSymbol? {
@@ -756,11 +744,7 @@ open class Compilation : IDisposable {
             return nil
         }
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
-        return if overlay != nil {
-            overlay.MaterializeType(type)
-        } else {
-            type
-        }
+        return if overlay != nil { overlay.MaterializeType(type) } else { type }
     }
 
     internal func MaterializeBoundNodeForCaller(node BoundNode?) BoundNode? {
@@ -768,29 +752,17 @@ open class Compilation : IDisposable {
             return nil
         }
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
-        return if overlay != nil {
-            overlay.MaterializeBoundNode(node)
-        } else {
-            node
-        }
+        return if overlay != nil { overlay.MaterializeBoundNode(node) } else { node }
     }
 
     internal func MaterializeSymbolsForCaller(symbols ImmutableArray[Symbol]) ImmutableArray[Symbol] {
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
-        return if overlay != nil {
-            overlay.MaterializeSymbols(symbols)
-        } else {
-            symbols
-        }
+        return if overlay != nil { overlay.MaterializeSymbols(symbols) } else { symbols }
     }
 
     internal func UnwrapTypeForLookup(type TypeSymbol) TypeSymbol {
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
-        return if overlay != nil {
-            overlay.UnwrapType(type)
-        } else {
-            type
-        }
+        return if overlay != nil { overlay.UnwrapType(type) } else { type }
     }
 
     /// Lazily builds and caches the immutable identifier-to-body index used by member-level reuse (#6270).
@@ -977,11 +949,7 @@ open class Compilation : IDisposable {
             Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
             Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
             Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
-            bodyCache = if incrementalBodyReuse {
-                BoundBodyCache()
-            } else {
-                default(BoundBodyCache?)
-            }
+            bodyCache = if incrementalBodyReuse { BoundBodyCache() } else { default(BoundBodyCache?) }
         }
         using let measurement = CompilationMeasurements.BeginPhase("declarations", reused == nil)
         if reused != nil {
@@ -1262,11 +1230,7 @@ open class Compilation : IDisposable {
             (!isForkCompilation || isBodyOnlyReuse) {
             DocumentationValidator.ValidateActiveIncremental(
                 SyntaxTrees,
-                if isBodyOnlyReuse {
-                    DirtyBodyTrees
-                } else {
-                    default(ImmutableHashSet[SyntaxTree]?)
-                },
+                if isBodyOnlyReuse { DirtyBodyTrees } else { default(ImmutableHashSet[SyntaxTree]?) },
                 activeScope,
                 program,
                 documentationDiagnostics,
@@ -2368,11 +2332,7 @@ open class Compilation : IDisposable {
         } else {
             symbol = getModel().GetDeclaredSymbol(owner, cancellationToken)
         }
-        let expectedType = if symbol is FunctionSymbol function {
-            function.Type
-        } else {
-            default(TypeSymbol?)
-        }
+        let expectedType = if symbol is FunctionSymbol function { function.Type } else { default(TypeSymbol?) }
         return OpenConstruct(owner.Kind, symbol, expectedType)
     }
 
@@ -2711,11 +2671,7 @@ open class Compilation : IDisposable {
                     iteratorRewriteResult: lowered.IteratorRewriteResult,
                     asyncIteratorRewriteResult: lowered.AsyncIteratorRewriteResult,
                     debugInformation: DebugInformation,
-                    pdbStream: if pdbStream == nil {
-                        nil
-                    } else {
-                        stagedPdb
-                    },
+                    pdbStream: if pdbStream == nil { nil } else { stagedPdb },
                     targetFrameworkMoniker: targetFrameworkMoniker,
                     embeddedResources: EmbeddedResources
                 )
@@ -3165,17 +3121,9 @@ open class Compilation : IDisposable {
             }
             if symbol.ContainingType is {} enclosing {
                 let enclosingName = GetMetadataName(enclosing)
-                return if enclosingName == nil {
-                    default(string?)
-                } else {
-                    enclosingName + "+" + simpleName
-                }
+                return if enclosingName == nil { default(string?) } else { enclosingName + "+" + simpleName }
             }
-            return if string.IsNullOrEmpty(packageName) {
-                simpleName
-            } else {
-                packageName + "." + simpleName
-            }
+            return if string.IsNullOrEmpty(packageName) { simpleName } else { packageName + "." + simpleName }
         }
 
         private func CloneDebugInformation(source DebugInformationOptions?) DebugInformationOptions {

@@ -221,11 +221,7 @@ Console.WriteLine(result.ToString())`
             )
             AssertNoUnreachableStoreOrBranchAfterThrow(instructions, exceptionRegions)
             Assert.Equal(0, minStack)
-            let expectedMinMaxStack = if RuntimeAsyncTestHarness.IsEnabled {
-                2
-            } else {
-                4
-            }
+            let expectedMinMaxStack = if RuntimeAsyncTestHarness.IsEnabled { 2 } else { 4 }
             Assert.True(
                 cecilMaxStack >= expectedMinMaxStack,
                 "Expected Cecil/ILLink linear maxstack >= ${expectedMinMaxStack} for '${name}', got ${cecilMaxStack}."
@@ -586,30 +582,12 @@ Console.WriteLine(result.ToString())`
                 if opcode == OpCodes.Newobj {
                     return (sig.ParameterTypes.Length, 1)
                 }
-                let pop = sig.ParameterTypes.Length +
-                    (
-                        if sig.Header.IsInstance {
-                            1
-                        } else {
-                            0
-                        }
-                    )
-                let push = if sig.ReturnType == 0 {
-                    0
-                } else {
-                    1
-                }
+                let pop = sig.ParameterTypes.Length + (if sig.Header.IsInstance { 1 } else { 0 })
+                let push = if sig.ReturnType == 0 { 0 } else { 1 }
                 return (pop, push)
             }
             if opcode == OpCodes.Ret {
-                return (
-                    if methodReturnsValue {
-                        1
-                    } else {
-                        0
-                    },
-                    0
-                )
+                return (if methodReturnsValue { 1 } else { 0 }, 0)
             }
             let popCount = switch opcode.StackBehaviourPop {
                 case StackBehaviour.Pop0: 0

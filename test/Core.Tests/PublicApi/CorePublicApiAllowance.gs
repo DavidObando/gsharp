@@ -166,11 +166,7 @@ internal shared class CorePublicApiAllowance {
                 continue
             }
             let colon = line.IndexOf(" : ", StringComparison.Ordinal)
-            let head = if colon < 0 {
-                line
-            } else {
-                line[.. colon]
-            }
+            let head = if colon < 0 { line } else { line[.. colon] }
             if head.EndsWith(" " + typeName, StringComparison.Ordinal) {
                 return i
             }

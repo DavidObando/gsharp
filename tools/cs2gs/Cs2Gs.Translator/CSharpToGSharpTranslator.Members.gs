@@ -491,11 +491,7 @@ partial class CSharpToGSharpTranslator {
                             yield this.TranslateMethod(
                                 method,
                                 ownerKind,
-                                if isStatic {
-                                    default(Receiver?)
-                                } else {
-                                    receiver
-                                }
+                                if isStatic { default(Receiver?) } else { receiver }
                             )
                         }
                     }
@@ -1353,11 +1349,7 @@ partial class CSharpToGSharpTranslator {
                     symbol,
                     parameters,
                     useDefinitionScope: false,
-                    parameterOffset: if skipFirstParameter {
-                        1
-                    } else {
-                        0
-                    }
+                    parameterOffset: if skipFirstParameter { 1 } else { 0 }
                 )
             }
             let isOwnerScopedExtensionCompanion = ownedExtensionSelf != nil ||
@@ -1388,11 +1380,7 @@ partial class CSharpToGSharpTranslator {
             }
             let typeParameters = this.MapMethodTypeParameters(
                 symbol,
-                if isDeclaringPart {
-                    symbol!!.PartialDefinitionPart
-                } else {
-                    default(IMethodSymbol?)
-                }
+                if isDeclaringPart { symbol!!.PartialDefinitionPart } else { default(IMethodSymbol?) }
             )
             // ADR-0192: the declaring part is signature-only — the
             // implementation's body is translated once, by the implementing
@@ -1580,11 +1568,7 @@ partial class CSharpToGSharpTranslator {
                 isReadOnlyRefReturn: symbol?.ReturnsByRefReadonly == true,
                 isSuspend: isEmittedSuspend,
                 isPartial: isPartialPart || isGeneratedImplementingPart || isGeneratedRegexDefinition,
-                partialPairKey: if isPartialPart {
-                    PartialPairKeyOf(symbol)
-                } else {
-                    default(string?)
-                }
+                partialPairKey: if isPartialPart { PartialPairKeyOf(symbol) } else { default(string?) }
             )
             return (method, isStatic)
         }
@@ -2057,13 +2041,7 @@ partial class CSharpToGSharpTranslator {
                 parts.Add(
                     parameter.RefKind.ToString() +
                         ":" +
-                        (
-                            if parameter.IsParams {
-                                "params:"
-                            } else {
-                                string.Empty
-                            }
-                        ) +
+                        (if parameter.IsParams { "params:" } else { string.Empty }) +
                         this.CanonicalEmittedType(
                             TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
                             method
@@ -2414,11 +2392,7 @@ partial class CSharpToGSharpTranslator {
             // rendered `T?` so the initializer assignment type-checks.
             type = this.PromoteIfUsedAsNullable(type, symbol)
             type = this.PromoteIfInitializerNullable(type, symbol, node.Initializer!!.Value)
-            let binding = if hasSet {
-                BindingKind.Var
-            } else {
-                BindingKind.Let
-            }
+            let binding = if hasSet { BindingKind.Var } else { BindingKind.Let }
             let backingName = this.RegisterSynthesizedPropertyBackingField(symbol, primaryCtorParamNames: nil)
             field = FieldDeclaration(
                 binding,

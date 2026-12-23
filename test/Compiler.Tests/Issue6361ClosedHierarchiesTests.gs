@@ -1205,11 +1205,7 @@ namespace ClosedFixture6361 {
                 let td = reader.GetTypeDefinition(tdHandle)
                 let ns = reader.GetString(td.Namespace)
                 let name = reader.GetString(td.Name)
-                let combined = if string.IsNullOrEmpty(ns) {
-                    name
-                } else {
-                    ns + "." + name
-                }
+                let combined = if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
                 if combined == fullName {
                     targetHandle = tdHandle
                     break
@@ -1322,11 +1318,7 @@ namespace ClosedFixture6361 {
             File.WriteAllText(sourcePath, source)
             let rspPath = Path.Combine(DirectoryPath, assemblyName + ".rsp")
             let lines = List[string]{
-                if executable {
-                    "-target:exe"
-                } else {
-                    "-target:library"
-                },
+                if executable { "-target:exe" } else { "-target:library" },
                 "-langversion:15",
                 "-nullable:enable",
                 "-deterministic",
@@ -1372,11 +1364,7 @@ namespace ClosedFixture6361 {
             File.WriteAllText(sourceFile, source)
             let args = List[string]{
                 "/out:" + Path.Combine(DirectoryPath, name + ".dll"),
-                if executable {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                },
+                if executable { "/target:exe" } else { "/target:library" },
                 "/targetframework:net11.0"
             }
             for refPath in Net11RefPaths {

@@ -31,11 +31,7 @@ namespace SignatureLayouts {
         public delegate*<ref T?, ref string> Value;
     }
 }`, allowUnsafe: true)
-        let argument = if constructed {
-            typeof(List[string])
-        } else {
-            typeof(string)
-        }
+        let argument = if constructed { typeof(List[string]) } else { typeof(string) }
         let closed = fixture.Load().GetType("SignatureLayouts.Managed`1")!!.MakeGenericType(argument)
         let field = closed.GetField("Value")!!
         let readers = []TypeSymbol{

@@ -160,11 +160,7 @@ class LspServer : IDisposable {
     func Attach(connection JsonRpc) {
         this.rpc = connection
         connection.Disconnected += (_ object?, _ JsonRpcDisconnectedEventArgs) -> this.exitSource.TrySetResult(
-            if this.shutdownRequested {
-                0
-            } else {
-                1
-            }
+            if this.shutdownRequested { 0 } else { 1 }
         )
     }
 
@@ -406,13 +402,7 @@ class LspServer : IDisposable {
 
     @JsonRpcMethod("exit")
     func Exit() {
-        this.exitSource.TrySetResult(
-            if this.shutdownRequested {
-                0
-            } else {
-                1
-            }
-        )
+        this.exitSource.TrySetResult(if this.shutdownRequested { 0 } else { 1 })
     }
 
     @JsonRpcMethod("textDocument/didOpen", UseSingleObjectParameterDeserialization = true)
@@ -1861,11 +1851,7 @@ class LspServer : IDisposable {
         }
         let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
-        return if SemanticLookup.CanRename(symbol) {
-            SemanticLookup.ToRange(token)
-        } else {
-            default(Range?)
-        }
+        return if SemanticLookup.CanRename(symbol) { SemanticLookup.ToRange(token) } else { default(Range?) }
     }
 
     private func ComputeImplementation(
@@ -2213,20 +2199,12 @@ class LspServer : IDisposable {
         private func ProjectLabel(project ProjectState) string {
             let name = Path.GetFileNameWithoutExtension(project.ProjectFilePath)
             let tfm = project.TargetFramework
-            return if string.IsNullOrEmpty(tfm) {
-                name
-            } else {
-                "$name ($tfm)"
-            }
+            return if string.IsNullOrEmpty(tfm) { name } else { "$name ($tfm)" }
         }
 
         private func PathKeyFor(tree SyntaxTree, fallback string) string {
             let fileName = tree?.Text?.FileName
-            let candidate string? = if !string.IsNullOrEmpty(fileName) {
-                fileName
-            } else {
-                fallback
-            }
+            let candidate string? = if !string.IsNullOrEmpty(fileName) { fileName } else { fallback }
             try {
                 return Path.GetFullPath(candidate!!)
             } catch (Exception) {

@@ -517,16 +517,8 @@ internal shared class CallBindingHandleQueries {
             clrType = typeof(Action)
             return true
         }
-        let totalArgs = if isVoid {
-            paramCount
-        } else {
-            paramCount + 1
-        }
-        let openName = if isVoid {
-            "System.Action`$totalArgs"
-        } else {
-            "System.Func`$totalArgs"
-        }
+        let totalArgs = if isVoid { paramCount } else { paramCount + 1 }
+        let openName = if isVoid { "System.Action`$totalArgs" } else { "System.Func`$totalArgs" }
         var openDef Type? = nil
         if references != nil &&
             references.TryResolveType(openName, requireExternalVisibility: false, out var resolved) {
@@ -720,11 +712,7 @@ internal shared class CallBindingHandleQueries {
             if definition != nil &&
                 string.Equals(definition.BaseType?.FullName, "System.MulticastDelegate", StringComparison.Ordinal) &&
                 coreLibrary != nil {
-                let arity = if definition.IsGenericTypeDefinition {
-                    definition.GetGenericArguments().Length
-                } else {
-                    0
-                }
+                let arity = if definition.IsGenericTypeDefinition { definition.GetGenericArguments().Length } else { 0 }
                 let fullName = definition.FullName
                 if (
                     string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
@@ -1885,11 +1873,7 @@ internal shared class CallBindingHandleQueries {
                 }
             }
             if MemberLookupHandleQueries.TryGetMetadataRelationshipTypeSymbols(
-                if currentArgs.IsDefaultOrEmpty {
-                    currentDef
-                } else {
-                    ctx.GetConstructed(currentDef, currentArgs)
-                },
+                if currentArgs.IsDefaultOrEmpty { currentDef } else { ctx.GetConstructed(currentDef, currentArgs) },
                 out var rels
             ) {
                 for rel in rels {
@@ -2100,11 +2084,7 @@ internal shared class CallBindingHandleQueries {
                 return true
             }
             case arr is MetadataArrayTypeSymbol {
-                let shape = if arr.IsVector {
-                    "SZ"
-                } else {
-                    "MD1"
-                }
+                let shape = if arr.IsVector { "SZ" } else { "MD1" }
                 key = "MDA($shape:${formatNested(arr.ElementType)})"
                 return true
             }

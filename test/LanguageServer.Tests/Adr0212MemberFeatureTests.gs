@@ -444,11 +444,7 @@ func Use(b Box, pair (left int32, right int32)) {
             } else {
                 Source
             }
-            let text = if marker == "// outside" {
-                source
-            } else {
-                source
-            }
+            let text = if marker == "// outside" { source } else { source }
             let content = LanguageServerTestHelpers.Content(text)
             let anchor = if marker == "// console" {
                 "Console.\n"

@@ -63,11 +63,7 @@ run().Wait()`
         let trace FieldInfo? = program.GetField("trace", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal("RIPCO:job:0:2:3", cast[string](trace!!.GetValue(nil)!!))
     }
@@ -110,11 +106,7 @@ result = run().Result`
         let result FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(77, int32(result!!.GetValue(nil)!!))
     }
@@ -178,11 +170,7 @@ run().Wait()`
         let trace FieldInfo? = program.GetField("trace", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal("DO1CO2", cast[string](trace!!.GetValue(nil)!!))
     }

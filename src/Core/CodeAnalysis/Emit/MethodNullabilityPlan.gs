@@ -214,11 +214,7 @@ internal class MethodNullabilityPlan {
             if countOblivious > best {
                 common = NullableFlagsBuilder.Oblivious
             }
-            let contextByte uint8? = if common == TypeDefault {
-                nil
-            } else {
-                common
-            }
+            let contextByte uint8? = if common == TypeDefault { nil } else { common }
             return MethodNullabilityPlan(returnFlags, parameterFlags, common, contextByte)
         }
     }

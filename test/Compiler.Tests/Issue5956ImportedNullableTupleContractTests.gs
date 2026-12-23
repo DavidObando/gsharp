@@ -50,11 +50,7 @@ shared class Api {
         return nil
     }
 }`, "OptionalLibrary5956", executable: false)
-        let argument = if present {
-            "true"
-        } else {
-            "false"
-        }
+        let argument = if present { "true" } else { "false" }
         let consumer = fixture.Compile(`import OptionalLibrary5956
 import System
 let sdk = Api.Read(` + argument + `)
@@ -63,11 +59,7 @@ Console.WriteLine(sdk.HasValue)
 Console.WriteLine(sdk.Equals(nil))
 `, "OptionalConsumer5956", executable: true, "/r:" + library)
         IlVerifier.Verify(consumer, []string{library})
-        let expected = if present {
-            "SDK package: (sdk, )\nTrue\nFalse\n"
-        } else {
-            "SDK package: \nFalse\nTrue\n"
-        }
+        let expected = if present { "SDK package: (sdk, )\nTrue\nFalse\n" } else { "SDK package: \nFalse\nTrue\n" }
         Assert.Equal(
             Encoding.UTF8.GetBytes(expected.Replace("\n", System.Environment.NewLine)),
             fixture.RunBytes(consumer)

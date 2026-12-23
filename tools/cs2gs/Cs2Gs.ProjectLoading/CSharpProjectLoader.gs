@@ -1188,11 +1188,7 @@ shared class CSharpProjectLoader {
             combined.Substring(0, sepIndex)
         }
         let baseDir = Path.GetFullPath(rawBase)
-        let patternPart = if sepIndex < 0 {
-            combined
-        } else {
-            combined.Substring(sepIndex + 1)
-        }
+        let patternPart = if sepIndex < 0 { combined } else { combined.Substring(sepIndex + 1) }
         let segments = patternPart.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)
         return (baseDir, segments)
     }
@@ -1413,11 +1409,7 @@ shared class CSharpProjectLoader {
         if tokens.Count == 0 {
             return true
         }
-        let baseDir = if !string.IsNullOrEmpty(rootProjectDir) {
-            rootProjectDir
-        } else {
-            currentFileDir
-        }
+        let baseDir = if !string.IsNullOrEmpty(rootProjectDir) { rootProjectDir } else { currentFileDir }
         var index = 0
         let result = ParseConditionOr(tokens, ref index, baseDir)
         if index < tokens.Count {
@@ -1679,11 +1671,7 @@ shared class CSharpProjectLoader {
             } else {
                 Path.GetFullPath(Path.Combine(baseDir, normalized))
             }
-            return if File.Exists(resolved) || Directory.Exists(resolved) {
-                "true"
-            } else {
-                "false"
-            }
+            return if File.Exists(resolved) || Directory.Exists(resolved) { "true" } else { "false" }
         }
         if token.Item1 == "val" {
             index += 1

@@ -452,11 +452,7 @@ public static class Consumer
                 let outputPath = CompileGSharp(directory, source, target: "exe", contractPath)
                 IlVerifier.Verify(
                     outputPath,
-                    if contractPath == nil {
-                        default([]?string)
-                    } else {
-                        []string{contractPath}
-                    }
+                    if contractPath == nil { default([]?string) } else { []string{contractPath} }
                 )
                 using let process Process? = Process.Start(
                     ProcessStartInfo("dotnet"){

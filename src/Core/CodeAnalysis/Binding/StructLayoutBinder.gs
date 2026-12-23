@@ -167,26 +167,10 @@ internal shared class StructLayoutBinder {
                 if (rightIsReference && IsMisalignedReference(rightOffset)) || leftIsReference == rightIsReference {
                     continue
                 }
-                let reference = if leftIsReference {
-                    left
-                } else {
-                    right
-                }
-                let referenceOffset = if leftIsReference {
-                    leftOffset
-                } else {
-                    rightOffset
-                }
-                let nonReference = if leftIsReference {
-                    right
-                } else {
-                    left
-                }
-                let nonReferenceOffset = if leftIsReference {
-                    rightOffset
-                } else {
-                    leftOffset
-                }
+                let reference = if leftIsReference { left } else { right }
+                let referenceOffset = if leftIsReference { leftOffset } else { rightOffset }
+                let nonReference = if leftIsReference { right } else { left }
+                let nonReferenceOffset = if leftIsReference { rightOffset } else { leftOffset }
                 if !TryGetStorageSize(nonReference.Type, out var nonReferenceSize) {
                     continue
                 }

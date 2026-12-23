@@ -56,11 +56,7 @@ internal shared class GoldenFile {
         if comparison.IsMatch {
             return string.Empty
         }
-        let missing = if comparison.IsMissing {
-            "Missing golden at `$goldenPath`. "
-        } else {
-            string.Empty
-        }
+        let missing = if comparison.IsMissing { "Missing golden at `$goldenPath`. " } else { string.Empty }
         return missing +
             "Wrote generated output to `${comparison.ActualPath}`. " +
             "Set $UpdateEnvironmentVariable=1 to update in place."
@@ -102,16 +98,8 @@ internal shared class GoldenFile {
         let actualLines = actual.Split('\n')
         let count = Math.Max(expectedLines.Length, actualLines.Length)
         for var i = 0; i < count; i++ {
-            let expectedLine string? = if i < expectedLines.Length {
-                expectedLines[i]
-            } else {
-                default(string?)
-            }
-            let actualLine string? = if i < actualLines.Length {
-                actualLines[i]
-            } else {
-                default(string?)
-            }
+            let expectedLine string? = if i < expectedLines.Length { expectedLines[i] } else { default(string?) }
+            let actualLine string? = if i < actualLines.Length { actualLines[i] } else { default(string?) }
             if !string.Equals(expectedLine, actualLine, StringComparison.Ordinal) {
                 return GoldenFileComparison.Mismatch(i + 1, expectedLine, actualLine)
             }

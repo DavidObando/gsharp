@@ -1339,11 +1339,7 @@ class Box {
     shared {
         private func CreateReferencePackResolver() ReferenceResolver {
             let TryParseVersion = func(s string) Version? {
-                return if Version.TryParse(s, out var v) {
-                    v
-                } else {
-                    Version(0, 0)
-                }
+                return if Version.TryParse(s, out var v) { v } else { Version(0, 0) }
             }
             let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let dotnetRoot = Directory.GetParent(runtimeDir!!)!!.Parent!!.Parent!!.FullName

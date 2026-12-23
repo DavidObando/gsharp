@@ -127,11 +127,7 @@ partial class FieldDeclarationSyntax : SyntaxNode {
     /// @param annotations The annotation list to attach (may be empty).
     /// @returns This same (cref:FieldDeclarationSyntax), with (cref:Annotations) updated.
     internal func WithAnnotations(annotations ImmutableArray[AnnotationSyntax]) FieldDeclarationSyntax {
-        Annotations = if annotations.IsDefault {
-            ImmutableArray[AnnotationSyntax].Empty
-        } else {
-            annotations
-        }
+        Annotations = if annotations.IsDefault { ImmutableArray[AnnotationSyntax].Empty } else { annotations }
         InvalidateCachedSpan()
         return this
     }

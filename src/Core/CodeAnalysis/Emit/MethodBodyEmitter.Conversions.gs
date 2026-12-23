@@ -103,11 +103,7 @@ internal partial class MethodBodyEmitter {
             let channelClr = typeof(System.Threading.Channels.Channel[_]).MakeGenericType(elementClr)
             let view = BclMember.Getter(
                 channelClr,
-                if targetDirection == ChannelDirection.In {
-                    "Reader"
-                } else {
-                    "Writer"
-                }
+                if targetDirection == ChannelDirection.In { "Reader" } else { "Writer" }
             )
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.GetChannelMethodEntityHandle(view, targetElement))
@@ -348,11 +344,7 @@ internal partial class MethodBodyEmitter {
         // A narrower integer source (`int32`/`uint32`/etc.) is widened to a
         // native int via `conv.i`.
         if from is PointerTypeSymbol || to is PointerTypeSymbol {
-            let partner = if to is PointerTypeSymbol {
-                from
-            } else {
-                to
-            }
+            let partner = if to is PointerTypeSymbol { from } else { to }
             if partner == TypeSymbol.NInt ||
                 partner == TypeSymbol.NUInt ||
                 partner is PointerTypeSymbol or
@@ -598,13 +590,7 @@ internal partial class MethodBodyEmitter {
             } else {
                 to
             }
-            this.il.OpCode(
-                if checkedTarget is TypeParameterSymbol {
-                    ILOpCode.Unbox_any
-                } else {
-                    ILOpCode.Castclass
-                }
-            )
+            this.il.OpCode(if checkedTarget is TypeParameterSymbol { ILOpCode.Unbox_any } else { ILOpCode.Castclass })
             this.il.Token(this.ResolveElementTypeToken(checkedTarget))
             return
         }
@@ -886,17 +872,9 @@ internal partial class MethodBodyEmitter {
                 MethodBodyHandleQueries.IsUnsignedSpecialType(from)
             }
             if to == SpecialType.Int64 || to == SpecialType.UInt64 {
-                op = if useUnsigned {
-                    ILOpCode.Conv_u8
-                } else {
-                    ILOpCode.Conv_i8
-                }
+                op = if useUnsigned { ILOpCode.Conv_u8 } else { ILOpCode.Conv_i8 }
             } else {
-                op = if useUnsigned {
-                    ILOpCode.Conv_u
-                } else {
-                    ILOpCode.Conv_i
-                }
+                op = if useUnsigned { ILOpCode.Conv_u } else { ILOpCode.Conv_i }
             }
         } else if to == SpecialType.Single {
             op = ILOpCode.Conv_r4
@@ -979,47 +957,23 @@ internal partial class MethodBodyEmitter {
         let sourceUnsigned = MethodBodyHandleQueries.IsUnsignedSpecialType(from)
         var op ILOpCode? = nil
         if to == SpecialType.SByte {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_i1_un
-            } else {
-                ILOpCode.Conv_ovf_i1
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_i1_un } else { ILOpCode.Conv_ovf_i1 }
         } else if to == SpecialType.Byte {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_u1_un
-            } else {
-                ILOpCode.Conv_ovf_u1
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_u1_un } else { ILOpCode.Conv_ovf_u1 }
         } else if to == SpecialType.Int16 {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_i2_un
-            } else {
-                ILOpCode.Conv_ovf_i2
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_i2_un } else { ILOpCode.Conv_ovf_i2 }
         } else if to == SpecialType.UInt16 || to == SpecialType.Char {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_u2_un
-            } else {
-                ILOpCode.Conv_ovf_u2
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_u2_un } else { ILOpCode.Conv_ovf_u2 }
         } else if to == SpecialType.Int32 {
             if from == SpecialType.Int32 {
                 return true
             }
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_i4_un
-            } else {
-                ILOpCode.Conv_ovf_i4
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_i4_un } else { ILOpCode.Conv_ovf_i4 }
         } else if to == SpecialType.UInt32 {
             if from == SpecialType.UInt32 {
                 return true
             }
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_u4_un
-            } else {
-                ILOpCode.Conv_ovf_u4
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_u4_un } else { ILOpCode.Conv_ovf_u4 }
         } else if to == SpecialType.Int64 {
             if from == SpecialType.Int64 {
                 return true
@@ -1035,23 +989,11 @@ internal partial class MethodBodyEmitter {
             if from == SpecialType.UInt64 {
                 return true
             }
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_u8_un
-            } else {
-                ILOpCode.Conv_ovf_u8
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_u8_un } else { ILOpCode.Conv_ovf_u8 }
         } else if to == SpecialType.IntPtr {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_i_un
-            } else {
-                ILOpCode.Conv_ovf_i
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_i_un } else { ILOpCode.Conv_ovf_i }
         } else if to == SpecialType.UIntPtr {
-            op = if sourceUnsigned {
-                ILOpCode.Conv_ovf_u_un
-            } else {
-                ILOpCode.Conv_ovf_u
-            }
+            op = if sourceUnsigned { ILOpCode.Conv_ovf_u_un } else { ILOpCode.Conv_ovf_u }
         } else if to == SpecialType.Single {
             op = ILOpCode.Conv_r4
         } else if to == SpecialType.Double {

@@ -285,11 +285,7 @@ partial class SemanticModel {
                 return nil
             }
         }
-        return if matchedAny {
-            expected
-        } else {
-            default(TypeSymbol?)
-        }
+        return if matchedAny { expected } else { default(TypeSymbol?) }
     }
 
     private func IsMissingArgumentExpression(expression ExpressionSyntax) bool ->
@@ -312,11 +308,7 @@ partial class SemanticModel {
                         result.Add(
                             ExpectedCallCandidate(
                                 sourceFunction: function,
-                                receiverType: if isExtension {
-                                    memberReceiverType
-                                } else {
-                                    default(TypeSymbol?)
-                                },
+                                receiverType: if isExtension { memberReceiverType } else { default(TypeSymbol?) },
                                 isExtension: isExtension
                             )
                         )
@@ -401,11 +393,7 @@ partial class SemanticModel {
                     result.Add(
                         ExpectedCallCandidate(
                             sourceFunction: function,
-                            receiverType: if isExtension {
-                                memberReceiverType
-                            } else {
-                                default(TypeSymbol?)
-                            },
+                            receiverType: if isExtension { memberReceiverType } else { default(TypeSymbol?) },
                             isExtension: isExtension
                         )
                     )
@@ -532,11 +520,7 @@ partial class SemanticModel {
                 function.Parameters,
                 candidateTypeParameters,
                 ownerType,
-                parameterOffset: if candidate.IsExtension {
-                    1
-                } else {
-                    0
-                },
+                parameterOffset: if candidate.IsExtension { 1 } else { 0 },
                 receiverType: candidate.ReceiverType,
                 allowExplicitTypeArguments: !isConstructor,
                 isConstructor: isConstructor,
@@ -646,11 +630,7 @@ partial class SemanticModel {
                 if sawOutOfOrderNamed {
                     return false
                 }
-                localIdx = if isVariadic && i >= callableCount - 1 {
-                    callableCount - 1
-                } else {
-                    i
-                }
+                localIdx = if isVariadic && i >= callableCount - 1 { callableCount - 1 } else { i }
                 if localIdx < 0 ||
                     localIdx >= callableCount ||
                     (filled[localIdx] && !(isVariadic && localIdx == callableCount - 1)) {
@@ -793,11 +773,7 @@ partial class SemanticModel {
         } else {
             openMethod.GetParameters()
         }
-        let parameterOffset = if isExtension {
-            1
-        } else {
-            0
-        }
+        let parameterOffset = if isExtension { 1 } else { 0 }
         let callableCount = parameters.Length - parameterOffset
         if callableCount < 0 {
             return false
@@ -826,11 +802,7 @@ partial class SemanticModel {
                 if sawOutOfOrderNamed {
                     return false
                 }
-                localIdx = if isParams && i >= callableCount - 1 {
-                    callableCount - 1
-                } else {
-                    i
-                }
+                localIdx = if isParams && i >= callableCount - 1 { callableCount - 1 } else { i }
                 if localIdx < 0 ||
                     localIdx >= callableCount ||
                     (filled[localIdx] && !(isParams && localIdx == callableCount - 1)) {
@@ -905,11 +877,7 @@ partial class SemanticModel {
                 )
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol?](genericArity)
                 for var i = 0; i < genericArity; i++ {
-                    let inferredArg = if i < inferred.Length {
-                        inferred[i]
-                    } else {
-                        default(TypeSymbol?)
-                    }
+                    let inferredArg = if i < inferred.Length { inferred[i] } else { default(TypeSymbol?) }
                     builder.Add(
                         if inferredArg != nil && MemberLookup.IsSymbolicInferenceConflict(inferredArg) {
                             default(TypeSymbol?)

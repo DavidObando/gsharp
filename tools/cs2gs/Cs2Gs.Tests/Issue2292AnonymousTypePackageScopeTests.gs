@@ -88,11 +88,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("ScopedOrdinaryAlias.cs", source)})
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
-        let expectedOutput = if kind == "containing" {
-            "True:1:0"
-        } else {
-            "True:same:0"
-        }
+        let expectedOutput = if kind == "containing" { "True:1:0" } else { "True:same:0" }
         CompileAndRunNative(project.Compilation, expectedOutput)
         let translator = CSharpToGSharpTranslator()
         var previous string? = nil
@@ -131,13 +127,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
                     let mapper = Mapper()
                     let spellings = HashSet[string](StringComparer.Ordinal)
                     for var replay = 0; replay < 2; replay++ {
-                        for index in(
-                            if reverse {
-                                []int32{1, 0}
-                            } else {
-                                []int32{0, 1}
-                            }
-                        ) {
+                        for index in(if reverse { []int32{1, 0} } else { []int32{0, 1} }) {
                             let creation = creations[index]
                             let type = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.INamedTypeSymbol](
                                 context.SemanticModel.GetTypeInfo(creation).Type
@@ -185,17 +175,9 @@ open class Issue2292AnonymousTypePackageScopeTests {
     @InlineData(true, false)
     @InlineData(true, true)
     func OrdinaryAliasesAcrossDocumentsSharePhysicalOutput(generic bool, reversedFirst bool) {
-        let carrier = if generic {
-            "List[ALIAS]"
-        } else {
-            "ALIAS"
-        }
+        let carrier = if generic { "List[ALIAS]" } else { "ALIAS" }
         let csCarrier = carrier.Replace("[", "<").Replace("]", ">")
-        let value = if generic {
-            "new List<A>{element}"
-        } else {
-            "element"
-        }
+        let value = if generic { "new List<A>{element}" } else { "element" }
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, string){
                 (
@@ -224,13 +206,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
         for special in[]bool{reversedFirst, !reversedFirst, reversedFirst} {
             for reverse in[]bool{reversedFirst, !reversedFirst} {
                 let printed = [2]string
-                for index in(
-                    if reverse {
-                        []int32{1, 0}
-                    } else {
-                        []int32{0, 1}
-                    }
-                ) {
+                for index in(if reverse { []int32{1, 0} } else { []int32{0, 1} }) {
                     let document = project.Documents[index]
                     printed[index] = GSharpPrinter.Print(
                         translator.TranslateDocument(
@@ -310,16 +286,8 @@ open class Issue2292AnonymousTypePackageScopeTests {
     @InlineData("ReadOnlySlice", false)
     @InlineData("ReadOnlySlice", true)
     func EquivalentRuntimeSpellingsAcrossDocumentsRetainOneDeclaration(family string, shadowedFirst bool) {
-        let shadow = if family.Contains("ManagedRef", StringComparison.Ordinal) {
-            "managed"
-        } else {
-            "slice"
-        }
-        let arguments = if shadow == "managed" {
-            "Store.Values, 0"
-        } else {
-            "Store.Values"
-        }
+        let shadow = if family.Contains("ManagedRef", StringComparison.Ordinal) { "managed" } else { "slice" }
+        let arguments = if shadow == "managed" { "Store.Values, 0" } else { "Store.Values" }
         let references = List[Microsoft.CodeAnalysis.MetadataReference](CSharpProjectLoader.RuntimeReferences())
         {
             Microsoft
@@ -357,13 +325,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
         for special in[]bool{shadowedFirst, !shadowedFirst, shadowedFirst} {
             for reverse in[]bool{shadowedFirst, !shadowedFirst} {
                 let printed = [2]string
-                for index in(
-                    if reverse {
-                        []int32{1, 0}
-                    } else {
-                        []int32{0, 1}
-                    }
-                ) {
+                for index in(if reverse { []int32{1, 0} } else { []int32{0, 1} }) {
                     let document = project.Documents[index]
                     printed[index] = GSharpPrinter.Print(
                         translator.TranslateDocument(
@@ -405,40 +367,15 @@ open class Issue2292AnonymousTypePackageScopeTests {
     @InlineData("ReadOnlyManagedRef", false, true)
     @InlineData("ReadOnlyManagedRef", true, true)
     func EquivalentRuntimeSpellingsShareAnonymousOutputIdentity(family string, assignToShadowed bool, deep bool) {
-        let shadow = if family.Contains("ManagedRef", StringComparison.Ordinal) {
-            "managed"
-        } else {
-            "slice"
-        }
-        let read = (
-            if shadow == "managed" {
-                ".Borrow()"
-            } else {
-                "[0]"
-            }
-        ) +
-            (
-                if deep {
-                    ".Borrow()"
-                } else {
-                    ""
-                }
-            )
-        let element = if deep {
-            "ManagedRef<string?>"
-        } else {
-            "string?"
-        }
+        let shadow = if family.Contains("ManagedRef", StringComparison.Ordinal) { "managed" } else { "slice" }
+        let read = (if shadow == "managed" { ".Borrow()" } else { "[0]" }) + (if deep { ".Borrow()" } else { "" })
+        let element = if deep { "ManagedRef<string?>" } else { "string?" }
         let array = if deep {
             "var values = new string?[]{\"same\"}; var array = new ManagedRef<string?>[]{ManagedRef<string?>.FromArray(values, 0)}; "
         } else {
             "var array = new string?[]{\"same\"}; "
         }
-        let arguments = if shadow == "managed" {
-            "array, 0"
-        } else {
-            "array"
-        }
+        let arguments = if shadow == "managed" { "array, 0" } else { "array" }
         let source = "#nullable enable\nusing Gsharp.Values; public static class First { public static string Run() { " +
             array +
             "var first = new { Reference = " +
@@ -457,13 +394,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
             ">.FromArray(" +
             arguments +
             ") }; var equal = first.Equals(second); " +
-            (
-                if assignToShadowed {
-                    "second = first;"
-                } else {
-                    "first = second;"
-                }
-            ) +
+            (if assignToShadowed { "second = first;" } else { "first = second;" }) +
             "return equal.ToString() + \":\" + (first.Reference" +
             read +
             " ?? \"nil\") + \":\" + (second.Reference" +
@@ -546,11 +477,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
     @InlineData(false, true, true)
     @InlineData(true, true, true)
     func SameDocumentAnonymousMergesRespectIncomingManagedContracts(nullableFirst bool, deep bool, identical bool) {
-        let safeType = if deep {
-            "ManagedRef<ManagedRef<string>>"
-        } else {
-            "ManagedRef<string>"
-        }
+        let safeType = if deep { "ManagedRef<ManagedRef<string>>" } else { "ManagedRef<string>" }
         let otherType = if identical {
             safeType
         } else {
@@ -566,21 +493,11 @@ open class Issue2292AnonymousTypePackageScopeTests {
         } else {
             "ManagedRef<string?>.FromArray(new string?[]{null}, 0)"
         }
-        let safeCreation = if deep {
-            safeType + ".FromArray(new ManagedRef<string>[] {" + safe + "}, 0)"
-        } else {
-            safe
-        }
+        let safeCreation = if deep { safeType + ".FromArray(new ManagedRef<string>[] {" + safe + "}, 0)" } else { safe }
         let otherCreation = if deep {
             otherType +
                 ".FromArray(new " +
-                (
-                    if identical {
-                        "ManagedRef<string>"
-                    } else {
-                        "ManagedRef<string?>"
-                    }
-                ) +
+                (if identical { "ManagedRef<string>" } else { "ManagedRef<string?>" }) +
                 "[] {" +
                 other +
                 "}, 0)"
@@ -589,19 +506,9 @@ open class Issue2292AnonymousTypePackageScopeTests {
         }
         let first = "var first = new { Reference = " + safeCreation + " };"
         let second = "var second = new { Reference = " + otherCreation + " };"
-        let borrow = if deep {
-            ".Borrow().Borrow()"
-        } else {
-            ".Borrow()"
-        }
+        let borrow = if deep { ".Borrow().Borrow()" } else { ".Borrow()" }
         let source = "#nullable enable\nusing Gsharp.Values; public static class First { public static string Run() { " +
-            (
-                if nullableFirst {
-                    second + first
-                } else {
-                    first + second
-                }
-            ) +
+            (if nullableFirst { second + first } else { first + second }) +
             "return first.Reference" +
             borrow +
             " + \":\" + (second.Reference" +
@@ -632,21 +539,10 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
                 CompileAndRunOutput(
                     printed,
-                    if identical {
-                        "safe:next"
-                    } else {
-                        "safe:nil"
-                    },
+                    if identical { "safe:next" } else { "safe:nil" },
                     []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
                 )
-                Assert.Equal(
-                    if identical {
-                        1
-                    } else {
-                        2
-                    },
-                    AnonymousTypeNames(printed).Count()
-                )
+                Assert.Equal(if identical { 1 } else { 2 }, AnonymousTypeNames(printed).Count())
                 if previous != nil {
                     Assert.Equal(Encoding.UTF8.GetBytes(previous), Encoding.UTF8.GetBytes(printed))
                 }
@@ -689,13 +585,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
         let translator = CSharpToGSharpTranslator()
         for special in[]bool{false, true, false} {
             let printed = [2]string
-            for index in(
-                if nullableFirst {
-                    []int32{1, 0}
-                } else {
-                    []int32{0, 1}
-                }
-            ) {
+            for index in(if nullableFirst { []int32{1, 0} } else { []int32{0, 1} }) {
                 let document = project.Documents[index]
                 printed[index] = GSharpPrinter.Print(
                     translator.TranslateDocument(
@@ -711,11 +601,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
             CompileFilesTogether(("First.gs", printed[0]), ("Second.gs", printed[1]))
             CompileAndRunOutput(
                 [](Name string, Text string){("First.gs", printed[0]), ("Second.gs", printed[1])},
-                if sameContract {
-                    "safe:next"
-                } else {
-                    "safe:nil"
-                },
+                if sameContract { "safe:next" } else { "safe:nil" },
                 []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
             )
             if sameContract {
@@ -779,16 +665,8 @@ open class Issue2292AnonymousTypePackageScopeTests {
     @InlineData(false, true)
     @InlineData(true, true)
     func OutputDeclarationOwnership_DistinguishesEffectivePropertyContracts(specialFirst bool, nested bool) {
-        let creation = if nested {
-            "new { Wrap = new { Item = VALUE } }"
-        } else {
-            "new { Item = VALUE }"
-        }
-        let read = if nested {
-            "item.Wrap.Item"
-        } else {
-            "item.Item"
-        }
+        let creation = if nested { "new { Wrap = new { Item = VALUE } }" } else { "new { Item = VALUE }" }
+        let read = if nested { "item.Wrap.Item" } else { "item.Item" }
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, string){
                 (
@@ -843,19 +721,9 @@ open class Issue2292AnonymousTypePackageScopeTests {
         let special = speculative ?? throw InvalidOperationException("Speculative model missing.")
         let translator = CSharpToGSharpTranslator()
         let printed = [2]string
-        for index in(
-            if specialFirst {
-                []int32{1, 0}
-            } else {
-                []int32{0, 1}
-            }
-        ) {
+        for index in(if specialFirst { []int32{1, 0} } else { []int32{0, 1} }) {
             let document = project.Documents[index]
-            let model = if index == 1 {
-                special
-            } else {
-                document.SemanticModel
-            }
+            let model = if index == 1 { special } else { document.SemanticModel }
             let catalog = List[Microsoft.CodeAnalysis.CSharp.CSharpCompilation]{project.Compilation}
             let context = TranslationContext(project.Compilation, model, document.FilePath, catalog, catalog)
             printed[index] = GSharpPrinter.Print(translator.TranslateDocument(document, context))

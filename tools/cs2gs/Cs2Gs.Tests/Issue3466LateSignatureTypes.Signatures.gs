@@ -16,26 +16,13 @@ shared class OptionalSignatureMethod {
     func Read(first StringBuilder? = nil, second Models.TextStringBuilder? = nil, values ...List[int32]) int32 -> (
         first?.Length ?? 1
     ) +
-        (
-            if second == nil {
-                2
-            } else {
-                0
-            }
-        ) +
+        (if second == nil { 2 } else { 0 }) +
         values.Count
 }
 
 class OptionalSignatureConstructor {
     init(first StringBuilder? = nil, second Models.TextStringBuilder? = nil) {
-        this.Value = (first?.Length ?? 1) +
-            (
-                if second == nil {
-                    2
-                } else {
-                    0
-                }
-            )
+        this.Value = (first?.Length ?? 1) + (if second == nil { 2 } else { 0 })
     }
 
     prop Value int32 {

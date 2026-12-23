@@ -37,11 +37,7 @@ internal shared class ServerOptions {
             }
             let body = argument.Substring(2)
             let separator = body.IndexOf('=')
-            let argumentName = if separator < 0 {
-                body
-            } else {
-                body.Substring(0, separator)
-            }
+            let argumentName = if separator < 0 { body } else { body.Substring(0, separator) }
             let matchesForm = if entry.ValueKind == OptionValueKind.None {
                 separator < 0
             } else if entry.ValuePresence == OptionValuePresence.Required {
@@ -50,11 +46,7 @@ internal shared class ServerOptions {
                 true
             }
             if matchesForm && entry.Answers(argumentName.ToLowerInvariant()) {
-                return if separator < 0 {
-                    string.Empty
-                } else {
-                    body.Substring(separator + 1)
-                }
+                return if separator < 0 { string.Empty } else { body.Substring(separator + 1) }
             }
         }
         return nil
