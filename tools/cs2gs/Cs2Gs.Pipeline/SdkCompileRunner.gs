@@ -386,20 +386,21 @@ class SdkCompileRunner {
         let assemblyPath string? = FindEmittedAssembly(appRunDir, projectName, config, assemblyName)
         if result.ExitCode == 0 && string.IsNullOrEmpty(assemblyPath) {
             let expectedName string? = if string.IsNullOrEmpty(assemblyName) { projectName } else { assemblyName }
-            diagnostics = diagnostics.Append(
-                GscDiagnostic(
-                    "GS9999",
-                    "Expected output assembly '$expectedName.dll' was not found after a successful SDK build.",
-                    "error",
-                    if gsFilePaths != nil && gsFilePaths.Count > 0 {
-                        Path.GetFileName(gsFilePaths[0])
-                    } else {
-                        "unknown"
-                    },
-                    1,
-                    1
+            diagnostics = diagnostics
+                .Append(
+                    GscDiagnostic(
+                        "GS9999",
+                        "Expected output assembly '$expectedName.dll' was not found after a successful SDK build.",
+                        "error",
+                        if gsFilePaths != nil && gsFilePaths.Count > 0 {
+                            Path.GetFileName(gsFilePaths[0])
+                        } else {
+                            "unknown"
+                        },
+                        1,
+                        1
+                    )
                 )
-            )
                 .ToList()
         }
         return SdkCompileResult.Completed(result.ExitCode, result.Output, diagnostics, assemblyPath)

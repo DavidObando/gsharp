@@ -90,15 +90,10 @@ func Main() {
     Console.WriteLine(owner.Value.Left.Item)
     Console.WriteLine(owner.Value.Right.Item)
     Console.WriteLine(*objectHeld)
-}`).Replace(
-                "IMPORTS",
-                imports,
-                StringComparison.Ordinal
-            ).Replace(
-                "DECLARATIONS",
-                declarations,
-                StringComparison.Ordinal
-            ).Replace(
+}`)
+            .Replace("IMPORTS", imports, StringComparison.Ordinal)
+            .Replace("DECLARATIONS", declarations, StringComparison.Ordinal)
+            .Replace(
                 "PAIR",
                 if mode == "canonical" {
                     "Branch[int32, Leaf[int32], Leaf[int32]]"

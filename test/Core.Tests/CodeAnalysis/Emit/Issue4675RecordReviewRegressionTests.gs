@@ -187,15 +187,10 @@ func Main() { let outer = Outer{} }`))
         let result = EmittedOracle.Evaluate(`data class Child(Own int32) : MiddleTYPE
 open class MiddlePARAM : BasePARENT
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
-Child(7)`.Replace(
-                "TYPE",
-                if generic { "[int32]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace(
-                "PARAM",
-                if generic { "[T]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace("PARENT", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
+Child(7)`
+            .Replace("TYPE", if generic { "[int32]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("PARENT", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
@@ -430,19 +425,11 @@ Child()`)
 import System.Linq.Expressions
 open class BasePARAM { public var Value FIELD }
 data class Child(Value int32) : BaseTYPE
-CONSTRUCTION`.Replace(
-                "PARAM",
-                if generic { "[T]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace(
-                "FIELD",
-                if generic { "T" } else { "string" },
-                StringComparison.Ordinal
-            ).Replace(
-                "TYPE",
-                if generic { "[string]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace(
+CONSTRUCTION`
+            .Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("FIELD", if generic { "T" } else { "string" }, StringComparison.Ordinal)
+            .Replace("TYPE", if generic { "[string]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace(
                 "CONSTRUCTION",
                 if tree {
                     "let expression Expression[Func[Child]] = () -> Child{Value: \"hello\"}\nexpression.Compile()()"
@@ -485,19 +472,11 @@ data class Child(Value int32) : BaseTYPE {
     public var Items List[int32] = List[int32]()
     public func Add(value int32) { Items.Add(value) }
 }
-Child{ENTRY, Value: Counter.Next()}`.Replace(
-                "PARAM",
-                if generic { "[T]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace(
-                "FIELD",
-                if generic { "T" } else { "int32" },
-                StringComparison.Ordinal
-            ).Replace(
-                "TYPE",
-                if generic { "[int32]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace(
+Child{ENTRY, Value: Counter.Next()}`
+            .Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("FIELD", if generic { "T" } else { "int32" }, StringComparison.Ordinal)
+            .Replace("TYPE", if generic { "[int32]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace(
                 "ENTRY",
                 if content { "Items: List[int32](), Counter.Next()" } else { "Items: {Counter.Next()}" },
                 StringComparison.Ordinal
@@ -564,11 +543,9 @@ Counter.Count * 100 + item.Marker * 10 + Counter.Values[0]`.Replace(
     func ForwardEmittedBaseEquality_ComparesInheritedState(generic bool) {
         let result = EmittedOracle.Evaluate(`data class Child(Own int32) : BaseTYPE
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
-Child(7)`.Replace(
-                "TYPE",
-                if generic { "[int32]" } else { string.Empty },
-                StringComparison.Ordinal
-            ).Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
+Child(7)`
+            .Replace("TYPE", if generic { "[int32]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)

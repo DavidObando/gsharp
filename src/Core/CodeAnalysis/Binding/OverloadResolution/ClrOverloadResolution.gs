@@ -2178,13 +2178,15 @@ internal shared class ClrOverloadResolution {
         while contextObject.BaseType is {} baseType {
             contextObject = baseType
         }
-        let arguments = parameters.Select(
-            (parameter Type) -> if bounds.TryGetValue(parameter, out var bound) && !bound.ContainsGenericParameters {
-                ClrTypeUtilities.RemapHostCoreTypeToContext(bound, contextObject) ?? bound
-            } else {
-                parameter
-            }
-        )
+        let arguments = parameters
+            .Select(
+                (parameter Type) -> if bounds.TryGetValue(parameter, out var bound) &&
+                    !bound.ContainsGenericParameters {
+                    ClrTypeUtilities.RemapHostCoreTypeToContext(bound, contextObject) ?? bound
+                } else {
+                    parameter
+                }
+            )
             .ToArray()
         let freeBounds = Dictionary[Type, Type](GenericParameterIdentityComparer.Instance)
         for var i = 0; i < parameters.Length; i++ {
@@ -2356,13 +2358,14 @@ internal shared class ClrOverloadResolution {
             contextBounds[entry.Key] = ClrTypeUtilities.RemapHostCoreTypeToContext(entry.Value, contextObject) ??
                 entry.Value
         }
-        let typeArguments = typeParameters.Select(
-            (parameter Type) -> if contextBounds.TryGetValue(parameter, out var argument) {
-                argument
-            } else {
-                parameter
-            }
-        )
+        let typeArguments = typeParameters
+            .Select(
+                (parameter Type) -> if contextBounds.TryGetValue(parameter, out var argument) {
+                    argument
+                } else {
+                    parameter
+                }
+            )
             .ToArray()
         if !ClosedExtensionReceiverConversionMayApply(method, receiver, typeArguments) {
             return false
