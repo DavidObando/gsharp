@@ -104,7 +104,6 @@ open class SB[T struct] {
             "struct-constrained default must initobj Nullable<T> into a slot"
         )
         Assert.DoesNotContain(uint8(0x8C), il) // no box: reified over Nullable<!T>
-
     }
 
     shared {

@@ -345,7 +345,6 @@ shared class ClrTypeUtilities {
                 // upcast (e.g. MemoryStream → Stream). Fall through to the
                 // by-name walk, which is reference-context independent and only
                 // ever returns true for real inheritance / implementation.
-
             } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
                 ex is InvalidOperationException ||
                 ex is NotSupportedException {
@@ -355,7 +354,6 @@ shared class ClrTypeUtilities {
                 // a type still being defined by emit's TypeBuilders) throws from
                 // IsAssignableFrom. In both cases fall through to the reference-context-
                 // independent by-name walk below (issue #2135).
-
             }
         }
         // Cross-context fallback (#610): when the same-context fast path
@@ -1296,7 +1294,6 @@ shared class ClrTypeUtilities {
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                         // A partial graph is still useful to callers.
-
                     }
                 }
                 Visit(t)
@@ -2385,7 +2382,6 @@ func (type Type?) GetMethodSafe(name string?) MethodInfo? {
         }
     } catch (NotSupportedException) {
         // Resolved through the open definition below.
-
     }
     if !ClrTypeUtilities.IsConstructedGenericWithTypeBuilderArgument(type) {
         return nil
@@ -2417,7 +2413,6 @@ func (type Type?) GetMethodSafe(name string?, types []?Type) MethodInfo? {
         }
     } catch (NotSupportedException) {
         // Resolved through the open definition below.
-
     }
     if !ClrTypeUtilities.IsConstructedGenericWithTypeBuilderArgument(type) {
         return nil

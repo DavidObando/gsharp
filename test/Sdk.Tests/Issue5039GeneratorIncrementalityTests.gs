@@ -339,7 +339,6 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
                     child.WaitForExit()
                 } catch (ex ArgumentException) {
                     // The owned helper already exited.
-
                 }
             }
             Assert.True(execution.Wait(10000), "The cancelled task did not stop after helper cleanup.")

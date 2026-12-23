@@ -594,7 +594,6 @@ internal shared class ClrOverloadResolution {
                     // conversion; IList/ICollection therefore stay exact-only.
                     if source.IsArray && target.IsArray {
                         // Distinct array identity was ruled out above.
-
                     } else if source.IsArray &&
                         target.IsInterface &&
                         target.IsGenericType &&
@@ -608,7 +607,6 @@ internal shared class ClrOverloadResolution {
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
                 // MLC cross-context or missing-assembly paths throw; fall through to safe walks (#6425).
-
             }
         }
         // Issue #570/#610: cross-context reference upcast fallback. When the
@@ -10037,7 +10035,6 @@ internal shared class ClrOverloadResolution {
                     // A cross-context type argument can make the substitution
                     // itself fail. It did not disprove the language constraint;
                     // the MakeGenericMethod failure is classified below.
-
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     failedConstraint = param
                     missingArgHierarchy?.RecordMissingConstraint(constraintOwnerMethod)
@@ -12793,7 +12790,6 @@ internal shared class ClrOverloadResolution {
                     best = candidate
                 } else if candidateToBest && !bestToCandidate {
                     // `best` already absorbs `candidate`; keep it.
-
                 } else {
                     return false
                 }
@@ -13269,10 +13265,8 @@ internal shared class ClrOverloadResolution {
         } catch (InvalidOperationException) {
             // A dynamic or otherwise token-less member: fall back to the
             // slot-blind answer above.
-
         } catch (NotSupportedException) {
             // Same, for a reflection context that refuses metadata tokens.
-
         }
         return nil
     }
@@ -13354,7 +13348,6 @@ internal shared class ClrOverloadResolution {
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             // TypeBuilderInstantiation or missing base assembly may
             // throw on BaseType traversal; fall through to interface walk.
-
         }
         // Like symbolic hierarchy inference, multiple instantiations contribute
         // no bound: another argument must fix the slot before applicability.

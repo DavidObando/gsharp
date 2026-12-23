@@ -241,7 +241,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // ignored
-
                 }
             }
         }

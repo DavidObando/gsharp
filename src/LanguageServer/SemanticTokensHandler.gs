@@ -85,7 +85,6 @@ shared class SemanticTokensComputer {
                 CollectInactiveSpans(tree.Root, resolvedCompilation, inactiveSpans, ct)
             } catch {
                 // Fall back to syntax-only classification
-
             }
             TokenizeWithModel(builder, tree, text, resolvedCompilation, declarationPositions, inactiveSpans, ct)
         } finally {

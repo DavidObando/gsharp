@@ -170,7 +170,6 @@ open class D {
                 proc.Kill(entireProcessTree: true)
             } catch (InvalidOperationException) {
                 // Already exited.
-
             }
             proc.WaitForExit(5_000)
         }

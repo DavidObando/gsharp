@@ -14756,7 +14756,6 @@ internal partial class ExpressionBinder {
                     }
                 } catch (AmbiguousMatchException) {
                     // Fall back to the erased element type below.
-
                 }
             }
             // Symbolic receivers were projected above. Preserve the remaining closed signature's array surface and modifiers.

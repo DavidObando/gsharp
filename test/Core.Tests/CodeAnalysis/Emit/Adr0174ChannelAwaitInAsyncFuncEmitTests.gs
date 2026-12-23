@@ -189,7 +189,6 @@ take().Result`)
                         } catch (ArgumentException) {
                             // Not a method token at this offset; opcode bytes can
                             // coincide with operand bytes.
-
                         }
                     }
                 }
