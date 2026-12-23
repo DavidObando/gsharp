@@ -53,11 +53,7 @@ internal shared class NativeProtocolMetadata {
             name.Name ?? string.Empty,
             name.Version ?? Version(0, 0, 0, 0),
             name.CultureName ?? string.Empty,
-            if token == nil {
-                ImmutableArray[uint8].Empty
-            } else {
-                ImmutableArray.Create(token)
-            }
+            if token == nil { ImmutableArray[uint8].Empty } else { ImmutableArray.Create(token) }
         )
     }
 
@@ -152,11 +148,7 @@ internal shared class NativeProtocolMetadata {
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let shape = TypeShape(nullableUnderlying, localAssembly)
-            return if nullableUnderlying.IsValueType {
-                "nullable-value(" + shape + ")"
-            } else {
-                shape
-            }
+            return if nullableUnderlying.IsValueType { "nullable-value(" + shape + ")" } else { shape }
         }
         if type is ArrayTypeSymbol array {
             return "array[" + array.Length.ToString() + "](" + TypeShape(array.ElementType, localAssembly) + ")"
@@ -172,13 +164,7 @@ internal shared class NativeProtocolMetadata {
                 ")"
         }
         if type is MetadataArrayTypeSymbol metaArray {
-            return (
-                if metaArray.IsVector {
-                    "array[0]"
-                } else {
-                    "rectangular[1]"
-                }
-            ) +
+            return (if metaArray.IsVector { "array[0]" } else { "rectangular[1]" }) +
                 "(" +
                 TypeShape(metaArray.ElementType, localAssembly) +
                 ")"
@@ -217,11 +203,7 @@ internal shared class NativeProtocolMetadata {
                 )
         }
         let clr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
-        let definition = if clr is {IsGenericType: true} generic {
-            generic.GetGenericTypeDefinition()
-        } else {
-            clr
-        }
+        let definition = if clr is {IsGenericType: true} generic { generic.GetGenericTypeDefinition() } else { clr }
         let positions = type.GetElementPositions()
         if clr is {IsArray: true} importedArray {
             return (

@@ -175,16 +175,8 @@ shared class XmlDocumentationParser {
             }
             items.Add(
                 DocListItem(
-                    if term == nil {
-                        ImmutableArray[DocInline].Empty
-                    } else {
-                        ParseInline(term)
-                    },
-                    if description == nil {
-                        ImmutableArray[DocInline].Empty
-                    } else {
-                        ParseInline(description)
-                    }
+                    if term == nil { ImmutableArray[DocInline].Empty } else { ParseInline(term) },
+                    if description == nil { ImmutableArray[DocInline].Empty } else { ParseInline(description) }
                 )
             )
         }

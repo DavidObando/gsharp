@@ -14,11 +14,7 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
         isCompilationOwned bool = false,
         isPermanentForSet bool = false
     ) : base(
-        elementType.Name + if isVector {
-            "[]"
-        } else {
-            "[*]"
-        },
+        elementType.Name + if isVector { "[]" } else { "[*]" },
         nil,
         ownerImageSet,
         false,

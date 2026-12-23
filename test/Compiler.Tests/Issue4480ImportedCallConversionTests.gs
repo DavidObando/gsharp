@@ -186,11 +186,7 @@ class Derived : GenericBase[IEnumerable[string?]] {
             File.WriteAllText(sourcePath, source)
             let args = List[string]{
                 "/out:" + AppPath,
-                if library {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if library { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0",
                 "/reference:" + libraryPath
             }

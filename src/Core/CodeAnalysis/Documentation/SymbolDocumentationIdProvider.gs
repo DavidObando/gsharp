@@ -33,11 +33,7 @@ internal shared class SymbolDocumentationIdProvider {
     }
 
     internal func GetDocumentationId($package PackageSymbol?) string? {
-        return if $package == nil {
-            default(string?)
-        } else {
-            "N:${$package.Name}"
-        }
+        return if $package == nil { default(string?) } else { "N:${$package.Name}" }
     }
 
     internal func GetDocumentationId(type TypeSymbol?) string? {
@@ -124,24 +120,14 @@ internal shared class SymbolDocumentationIdProvider {
 
     private func AppendMethodName(builder StringBuilder, function FunctionSymbol) {
         if IsConstructor(function) {
-            builder.Append(
-                if IsStaticConstructor(function) {
-                    "#cctor"
-                } else {
-                    "#ctor"
-                }
-            )
+            builder.Append(if IsStaticConstructor(function) { "#cctor" } else { "#ctor" })
             return
         }
         builder.Append(EncodeName(function.Name))
     }
 
     private func AppendParameterList(builder StringBuilder, function FunctionSymbol, ownerType TypeSymbol?) {
-        let start = if function.ReceiverType != nil && function.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let start = if function.ReceiverType != nil && function.ExplicitReceiverParameter != nil { 1 } else { 0 }
         if function.Parameters.Length <= start {
             return
         }
@@ -254,13 +240,7 @@ internal shared class SymbolDocumentationIdProvider {
             }
             case metadataArray is MetadataArrayTypeSymbol {
                 AppendTypeReference(builder, metadataArray.ElementType, ownerType, function)
-                builder.Append(
-                    if metadataArray.IsVector {
-                        "[]"
-                    } else {
-                        "[0:]"
-                    }
-                )
+                builder.Append(if metadataArray.IsVector { "[]" } else { "[0:]" })
                 return
             }
             case rectangularArrayType is RectangularArrayTypeSymbol {
@@ -422,21 +402,8 @@ internal shared class SymbolDocumentationIdProvider {
         function FunctionSymbol?
     ) {
         let returnsVoid = object.ReferenceEquals(type.ReturnType, TypeSymbol.Void)
-        builder.Append(
-            if returnsVoid {
-                "System.Action"
-            } else {
-                "System.Func"
-            }
-        )
-        let argumentCount = type.ParameterTypes.Length +
-            (
-                if returnsVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+        builder.Append(if returnsVoid { "System.Action" } else { "System.Func" })
+        let argumentCount = type.ParameterTypes.Length + (if returnsVoid { 0 } else { 1 })
         if argumentCount == 0 {
             return
         }
@@ -764,14 +731,7 @@ internal shared class SymbolDocumentationIdProvider {
             return
         }
         if type.IsGenericParameter {
-            builder.Append(
-                if type.DeclaringMethod != nil {
-                    "``"
-                } else {
-                    "`"
-                }
-            )
-                .Append(type.GenericParameterPosition)
+            builder.Append(if type.DeclaringMethod != nil { "``" } else { "`" }).Append(type.GenericParameterPosition)
             return
         }
         AppendClrConstructedTypeReference(builder, type)
@@ -785,11 +745,7 @@ internal shared class SymbolDocumentationIdProvider {
         }
         // NestingChain returns an empty list for a null type, so the chain[0]
         // above would already have thrown; reaching here means type is present.
-        let allArgs = if type!!.IsGenericType {
-            type!!.GetGenericArguments()
-        } else {
-            Type.EmptyTypes
-        }
+        let allArgs = if type!!.IsGenericType { type!!.GetGenericArguments() } else { Type.EmptyTypes }
         var consumed = 0
         for var i = 0; i < chain.Count; i++ {
             if i > 0 {
@@ -877,11 +833,7 @@ internal shared class SymbolDocumentationIdProvider {
     }
 
     private func LevelArity(level Type) int32 {
-        let own = if level.IsGenericType {
-            level.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let own = if level.IsGenericType { level.GetGenericArguments().Length } else { 0 }
         let enclosing = if level.DeclaringType is {IsGenericType: true} declaring {
             declaring.GetGenericArguments().Length
         } else {
@@ -892,11 +844,7 @@ internal shared class SymbolDocumentationIdProvider {
 
     private func StripArity(name string) string {
         let tick = name.IndexOf('`')
-        return if tick >= 0 {
-            name.Substring(0, tick)
-        } else {
-            name
-        }
+        return if tick >= 0 { name.Substring(0, tick) } else { name }
     }
 
     private func IsMethodTypeParameter(typeParameter TypeParameterSymbol, function FunctionSymbol?) bool {

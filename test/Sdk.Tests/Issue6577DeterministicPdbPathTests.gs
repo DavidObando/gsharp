@@ -581,40 +581,17 @@ class Generated {
                 compiler
             ).Replace(
                 "__SHARED__",
-                if useSharedCompilation {
-                    "true"
-                } else {
-                    "false"
-                }
+                if useSharedCompilation { "true" } else { "false" }
             ).Replace(
                 "__SCM__",
-                if enableSourceControl {
-                    "true"
-                } else {
-                    "false"
-                }
+                if enableSourceControl { "true" } else { "false" }
             ).Replace(
                 "__PUBURL__",
-                if publishRepositoryUrl {
-                    "true"
-                } else {
-                    "false"
-                }
+                if publishRepositoryUrl { "true" } else { "false" }
             ).Replace(
                 "__SOURCE_ROOT__",
-                if includeSourceRoot {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "__INTERMEDIATE_SOURCE__",
-                if includeIntermediateSource {
-                    "true"
-                } else {
-                    "false"
-                }
-            ))
+                if includeSourceRoot { "true" } else { "false" }
+            ).Replace("__INTERMEDIATE_SOURCE__", if includeIntermediateSource { "true" } else { "false" }))
         File.WriteAllText(Path.Combine(directory, "Lib.gs"), `package ReproLib
 import System
 import System.Runtime.CompilerServices

@@ -1094,11 +1094,7 @@ namespace Demo {
             Directory.CreateDirectory(input)
             try {
                 GsharpTestProjectRunner.WriteIsolationBoundary(input)
-                let unsafeProp = if allowUnsafe {
-                    "\n    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>"
-                } else {
-                    ""
-                }
+                let unsafeProp = if allowUnsafe { "\n    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>" } else { "" }
                 File.WriteAllText(Path.Combine(input, "Probe.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -1182,11 +1178,7 @@ namespace Demo {
             Directory.CreateDirectory(input)
             try {
                 GsharpTestProjectRunner.WriteIsolationBoundary(input)
-                let nullableSetting = if nullableEnable {
-                    "enable"
-                } else {
-                    "disable"
-                }
+                let nullableSetting = if nullableEnable { "enable" } else { "disable" }
                 File.WriteAllText(Path.Combine(input, "Probe.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>

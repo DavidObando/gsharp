@@ -232,11 +232,7 @@ internal partial class StatementBinder {
                     syntaxMutates || effects.MayMutateMemberPaths,
                     syntaxMutates || effects.MayWriteStorageOf(path)
                 ) {
-                    state = if held == nil {
-                        state.Remove(path)
-                    } else {
-                        state.With(path, held)
-                    }
+                    state = if held == nil { state.Remove(path) } else { state.With(path, held) }
                 }
             }
         }

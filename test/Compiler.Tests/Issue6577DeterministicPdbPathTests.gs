@@ -32,11 +32,7 @@ Console.Write(Caller())
         } else {
             SampleSource
         }
-        let target = if topLevel {
-            "/target:exe"
-        } else {
-            "/target:library"
-        }
+        let target = if topLevel { "/target:exe" } else { "/target:library" }
         let root = Directory.CreateTempSubdirectory("gsc-6577-").FullName
         try {
             let dirA = Path.Combine(root, "alpha")

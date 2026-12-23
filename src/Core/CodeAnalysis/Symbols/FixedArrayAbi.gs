@@ -162,11 +162,7 @@ internal class FixedArrayAbi {
             throw InvalidDataException("fixed-array carrier does not use the canonical ABI owner")
         }
         let arguments = constructed.TypeArguments
-        let expectedArity = if isBranch {
-            3
-        } else {
-            1
-        }
+        let expectedArity = if isBranch { 3 } else { 1 }
         if arguments.Length != expectedArity {
             throw InvalidDataException("fixed-array carrier must be a canonical constructed value type")
         }
@@ -267,13 +263,7 @@ internal class FixedArrayAbi {
         }
         if unwrappedCarrier is ConstructedMetadataTypeSymbol && IsCandidateMetadata(unwrappedCarrier) {
             let decoded = DecodeMetadataCore(unwrappedCarrier, depth, ref remainingNodes, &decodeMemo)
-            if positions.Length != (
-                if decoded.Length < 2 {
-                    1
-                } else {
-                    3
-                }
-            ) {
+            if positions.Length != (if decoded.Length < 2 { 1 } else { 3 }) {
                 throw InvalidDataException("fixed-array signature has incompatible generic positions")
             }
             if decoded.Length >= 2 {
@@ -288,13 +278,7 @@ internal class FixedArrayAbi {
             }
         } else if IsCandidate(shape) {
             let decoded = Decode(shape!!)
-            if positions.Length != (
-                if decoded.Length < 2 {
-                    1
-                } else {
-                    3
-                }
-            ) {
+            if positions.Length != (if decoded.Length < 2 { 1 } else { 3 }) {
                 throw InvalidDataException("fixed-array signature has incompatible generic positions")
             }
             if decoded.Length >= 2 {
@@ -1000,13 +984,7 @@ internal class FixedArrayAbi {
                     throw InvalidDataException("incompatible fixed-array generic constraints " + name)
                 }
                 let constraints = parameters[index].GetGenericParameterConstraints()
-                if constraints.Length > (
-                    if index == 0 {
-                        0
-                    } else {
-                        1
-                    }
-                ) ||
+                if constraints.Length > (if index == 0 { 0 } else { 1 }) ||
                     constraints.Length == 1 &&
                     constraints[0].FullName != "System.ValueType" ||
                     parameters[index]
@@ -1029,13 +1007,7 @@ internal class FixedArrayAbi {
                 if fields[index].Name != names[index] ||
                     !fields[index].IsPublic ||
                     fields[index].IsInitOnly ||
-                    fields[index].FieldType != parameters[
-                        if arity == 1 {
-                            0
-                        } else {
-                            index + 1
-                        }
-                    ] {
+                    fields[index].FieldType != parameters[if arity == 1 { 0 } else { index + 1 }] {
                     throw InvalidDataException("incompatible fixed-array field layout " + name)
                 }
             }

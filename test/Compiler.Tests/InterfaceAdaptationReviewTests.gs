@@ -442,16 +442,8 @@ class Source : IBoth {
     func (IRight) Read() int32 -> 22
 }`
         }
-        let left = if generic {
-            "IGeneric[int32, string]"
-        } else {
-            "ILeft"
-        }
-        let right = if generic {
-            "IGeneric[int32, bool]"
-        } else {
-            "IRight"
-        }
+        let left = if generic { "IGeneric[int32, string]" } else { "ILeft" }
+        let right = if generic { "IGeneric[int32, bool]" } else { "IRight" }
         let prefix = `package IndependentSlotConsumer
 import System
 import IndependentSlotContracts
@@ -1594,11 +1586,7 @@ func Bad() {
 
         private func DefineModifierPropertyType(module ModuleBuilder, name string, isInterface bool, useModifier bool) {
             let attributes = TypeAttributes.Public | (
-                if isInterface {
-                    TypeAttributes.Interface | TypeAttributes.Abstract
-                } else {
-                    TypeAttributes.Class
-                }
+                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
             )
             let type = module.DefineType(name, attributes)
             if !isInterface {
@@ -1632,11 +1620,7 @@ func Bad() {
 
         private func DefineModifierMethodType(module ModuleBuilder, name string, isInterface bool) {
             let attributes = TypeAttributes.Public | (
-                if isInterface {
-                    TypeAttributes.Interface | TypeAttributes.Abstract
-                } else {
-                    TypeAttributes.Class
-                }
+                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
             )
             let type = module.DefineType(name, attributes)
             if !isInterface {
@@ -1664,11 +1648,7 @@ func Bad() {
 
         private func DefineModifierEventType(module ModuleBuilder, name string, isInterface bool) {
             let attributes = TypeAttributes.Public | (
-                if isInterface {
-                    TypeAttributes.Interface | TypeAttributes.Abstract
-                } else {
-                    TypeAttributes.Class
-                }
+                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
             )
             let type = module.DefineType(name, attributes)
             if !isInterface {

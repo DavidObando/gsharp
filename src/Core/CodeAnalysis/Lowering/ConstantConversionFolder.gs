@@ -105,11 +105,7 @@ internal class ConstantConversionFolder : NestedFunctionBodyRewriter {
             changed |= rewritten != argument
             builder.Add(rewritten)
         }
-        return if changed {
-            initializer.WithArguments(builder.MoveToImmutable())
-        } else {
-            nil
-        }
+        return if changed { initializer.WithArguments(builder.MoveToImmutable()) } else { nil }
     }
 
     shared {

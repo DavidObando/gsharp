@@ -111,11 +111,7 @@ class AsyncLetCell : IGoroutineSink {
         let value object? = await completion.Task.ConfigureAwait(false)
         // TResult is unconstrained: its zero value is what a child that
         // deposited nothing is defined to yield, and it may be null.
-        return if value == nil {
-            ReceiveResult[TResult].ZeroValue()
-        } else {
-            TResult(value)
-        }
+        return if value == nil { ReceiveResult[TResult].ZeroValue() } else { TResult(value) }
     }
 
     /// The blocking form of (cref:CancelIfUnreadAsync), for the

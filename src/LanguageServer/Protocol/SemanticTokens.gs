@@ -158,11 +158,7 @@ class SemanticTokensBuilder {
         var previousCharacter = 0
         for token in ordered {
             let deltaLine = token.Line - previousLine
-            let deltaCharacter = if deltaLine == 0 {
-                token.Character - previousCharacter
-            } else {
-                token.Character
-            }
+            let deltaCharacter = if deltaLine == 0 { token.Character - previousCharacter } else { token.Character }
             data.Add(deltaLine)
             data.Add(deltaCharacter)
             data.Add(token.Length)

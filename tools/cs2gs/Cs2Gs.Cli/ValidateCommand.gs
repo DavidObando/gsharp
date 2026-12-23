@@ -215,11 +215,7 @@ internal shared class ValidateCommand {
         let runDir = Path.Combine(options.ArtifactRoot!!, result.RunId)
         Console.WriteLine("partial run: ${Path.Combine(runDir, "run.json")}")
         Program.GenerateReport(runDir)
-        return if result.Succeeded {
-            0
-        } else {
-            1
-        }
+        return if result.Succeeded { 0 } else { 1 }
     }
 
     /// Gets the stages a validation shard runs: everything after translate.

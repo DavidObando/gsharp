@@ -64,16 +64,8 @@ internal struct RemapScope : IEquatable[RemapScope] {
     /// <inheritdoc />
     /// ```
     override func GetHashCode() int32 {
-        let hash = if this.classRemap == nil {
-            0
-        } else {
-            RuntimeHelpers.GetHashCode(this.classRemap)
-        }
-        let methodHash = if this.methodRemap == nil {
-            0
-        } else {
-            RuntimeHelpers.GetHashCode(this.methodRemap)
-        }
+        let hash = if this.classRemap == nil { 0 } else { RuntimeHelpers.GetHashCode(this.classRemap) }
+        let methodHash = if this.methodRemap == nil { 0 } else { RuntimeHelpers.GetHashCode(this.methodRemap) }
         return unchecked((hash * 31) + methodHash)
     }
 }

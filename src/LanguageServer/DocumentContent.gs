@@ -90,11 +90,7 @@ open class DocumentContent {
                     default(ProjectState?)
                 }
             }
-            return if directProject != nil && !directProject.IsRetired {
-                directProject
-            } else {
-                default(ProjectState?)
-            }
+            return if directProject != nil && !directProject.IsRetired { directProject } else { default(ProjectState?) }
         }
     }
 

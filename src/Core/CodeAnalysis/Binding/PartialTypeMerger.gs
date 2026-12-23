@@ -658,11 +658,7 @@ internal shared class PartialTypeMerger {
         )
         if openPart != nil && sealedPart != nil {
             // Report on the second-appearing offender in part order.
-            let offender = if parts.IndexOf(openPart) > parts.IndexOf(sealedPart) {
-                openPart
-            } else {
-                sealedPart
-            }
+            let offender = if parts.IndexOf(openPart) > parts.IndexOf(sealedPart) { openPart } else { sealedPart }
             diagnostics.ReportPartialOpenSealedConflict(offender.Identifier?.Location ?? default(TextLocation), name)
         }
     }
@@ -776,11 +772,7 @@ internal shared class PartialTypeMerger {
                 }
                 rebuilt?.Add(normalized)
             }
-            return if rebuilt == nil {
-                nested
-            } else {
-                rebuilt.MoveToImmutable()
-            }
+            return if rebuilt == nil { nested } else { rebuilt.MoveToImmutable() }
         }
         let emittedStruct = HashSet[(Name string, Arity int32)]()
         let emittedInterface = HashSet[(Name string, Arity int32)]()

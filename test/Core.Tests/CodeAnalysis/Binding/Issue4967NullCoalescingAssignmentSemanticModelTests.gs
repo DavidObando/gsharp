@@ -89,14 +89,7 @@ class Holder {
             ASSIGN
         }
     }
-}`.Replace(
-            "ASSIGN",
-            if valuePosition {
-                `let _ = (this.Box.F ??= "v")`
-            } else {
-                `this.Box.F ??= "v"`
-            }
-        )
+}`.Replace("ASSIGN", if valuePosition { `let _ = (this.Box.F ??= "v")` } else { `this.Box.F ??= "v"` })
         let tree = SyntaxTree.Parse(SourceText.From(source, "app.gs"))
         let error = Assert.Single(Compilation(tree).BoundProgram.Diagnostics, (d Diagnostic) -> d.IsError)
         Assert.Equal("GS0499", error.Id)
@@ -118,27 +111,10 @@ func pick(a []S) ref S {
 }
 async func Test(a []S) {
     ASSIGN
-}`.Replace(
-            "ASSIGN",
-            (
-                if valuePosition {
-                    "let _ = ("
-                } else {
-                    ""
-                }
-            ) +
-                `pick(a).F ??= {
+}`.Replace("ASSIGN", (if valuePosition { "let _ = (" } else { "" }) + `pick(a).F ??= {
         await Task.Yield()
         "v"
-    }` +
-                (
-                    if valuePosition {
-                        ")"
-                    } else {
-                        ""
-                    }
-                )
-        )
+    }` + (if valuePosition { ")" } else { "" }))
         let tree = SyntaxTree.Parse(SourceText.From(source, "app.gs"))
         let error = Assert.Single(Compilation(tree).BoundProgram.Diagnostics, (d Diagnostic) -> d.IsError)
         Assert.Equal("GS0258", error.Id)

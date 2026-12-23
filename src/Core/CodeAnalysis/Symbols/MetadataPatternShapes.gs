@@ -740,11 +740,7 @@ internal shared class MetadataPatternShapes {
             ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "InterpolatedStringHandlerArgumentAttribute")
             // Match InterpolatedStringHandlerInfo.ReadForwardedNames: a null single-string payload yields empty,
             // while the string[] overload retains null elements.
-            return if single == nil {
-                ImmutableArray[string?].Empty
-            } else {
-                ImmutableArray.Create[string?](single)
-            }
+            return if single == nil { ImmutableArray[string?].Empty } else { ImmutableArray.Create[string?](single) }
         }
         if blob.RemainingBytes < 4 {
             throw BadImageFormatException("InterpolatedStringHandlerArgumentAttribute array length is truncated.")
@@ -1129,11 +1125,7 @@ internal shared class MetadataPatternShapes {
             if TryReadAsyncMethodBuilderAttribute(set, retDef.Module, retDef.Handle, out var attrBuilder, context) &&
                 attrBuilder != nil {
                 // Match AsyncMethodBuilderInfo.ExtractResultType: use the first generic argument when nonempty.
-                let resultType = if retArgs.Length > 0 {
-                    retArgs[0]
-                } else {
-                    cast[TypeSymbol](TypeSymbol.Void)
-                }
+                let resultType = if retArgs.Length > 0 { retArgs[0] } else { cast[TypeSymbol](TypeSymbol.Void) }
                 let constructed = ConstructAsyncBuilder(set, attrBuilder, resultType, context)
                 return (AsyncMethodBuilderKind.Custom, constructed, resultType)
             }
@@ -1493,19 +1485,11 @@ internal shared class MetadataPatternShapes {
         }
         if typeName.IsPointer {
             let elem = ResolveParsedTypeName(set, originModule, typeName.GetElementType(), context)
-            return if elem != nil {
-                PointerTypeSymbol.Get(elem)
-            } else {
-                nil
-            }
+            return if elem != nil { PointerTypeSymbol.Get(elem) } else { nil }
         }
         if typeName.IsByRef {
             let elem = ResolveParsedTypeName(set, originModule, typeName.GetElementType(), context)
-            return if elem != nil {
-                ByRefTypeSymbol.Get(elem)
-            } else {
-                nil
-            }
+            return if elem != nil { ByRefTypeSymbol.Get(elem) } else { nil }
         }
         if !typeName.IsSimple && !typeName.IsNested {
             return nil
@@ -2044,11 +2028,7 @@ internal shared class MetadataPatternShapes {
             }
         }
         if exactMatch != nil {
-            return if exactAmbiguous {
-                nil
-            } else {
-                exactMatch
-            }
+            return if exactAmbiguous { nil } else { exactMatch }
         }
         if candidates.Count == 1 {
             return candidates[0].Entry
@@ -2389,10 +2369,6 @@ internal shared class MetadataPatternShapes {
 
     private func DereferenceByRef(type TypeSymbol) TypeSymbol {
         let stripped = MetadataModifiers.Strip(type)
-        return if stripped is ByRefTypeSymbol byRef {
-            MetadataModifiers.Strip(byRef.PointeeType)
-        } else {
-            stripped
-        }
+        return if stripped is ByRefTypeSymbol byRef { MetadataModifiers.Strip(byRef.PointeeType) } else { stripped }
     }
 }

@@ -182,11 +182,7 @@ class BoundFunctionLiteralExpression : BoundExpression {
             RuntimeInternStaticMethod = RuntimeInternStaticMethod,
             RuntimeInternStaticOwner = RuntimeInternStaticOwner,
             RuntimeInternStaticMethodTypeArguments = RuntimeInternStaticMethodTypeArguments,
-            LoweredBody = if object.ReferenceEquals(body, Body) {
-                LoweredBody
-            } else {
-                default(BoundBlockStatement?)
-            },
+            LoweredBody = if object.ReferenceEquals(body, Body) { LoweredBody } else { default(BoundBlockStatement?) },
             DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
             EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
             EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,
@@ -220,11 +216,7 @@ class BoundFunctionLiteralExpression : BoundExpression {
         RuntimeInternStaticMethod = RuntimeInternStaticMethod,
         RuntimeInternStaticOwner = runtimeInternStaticOwner,
         RuntimeInternStaticMethodTypeArguments = runtimeInternStaticMethodTypeArguments,
-        LoweredBody = if object.ReferenceEquals(body, Body) {
-            LoweredBody
-        } else {
-            default(BoundBlockStatement?)
-        },
+        LoweredBody = if object.ReferenceEquals(body, Body) { LoweredBody } else { default(BoundBlockStatement?) },
         DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
         EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
         EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,

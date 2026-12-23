@@ -86,11 +86,7 @@ public sealed class ObliviousMaybeBox
             } else {
                 "parts.Add(current.Tag)"
             }
-            let expectedMiddle = if obliviousMode {
-                "nil"
-            } else {
-                "second"
-            }
+            let expectedMiddle = if obliviousMode { "nil" } else { "second" }
             let source = `package Issue4760Repro
 import System
 import System.Collections.Generic
@@ -168,11 +164,7 @@ async func RunAsync() string {
 
 Console.WriteLine(RunAsync().GetAwaiter().GetResult())
 `
-            let extraArgs = if obliviousMode {
-                []string{"/nullability:oblivious"}
-            } else {
-                Array.Empty[string]()
-            }
+            let extraArgs = if obliviousMode { []string{"/nullability:oblivious"} } else { Array.Empty[string]() }
             let output = CompileVerifyAndRun(tempDir, source, fixturePath, extraArgs)
             Assert.Equal("alpha|beta|" + expectedMiddle + "|25|src|omega" + Environment.NewLine, output)
         } finally {

@@ -369,11 +369,7 @@ class SourceText {
 
         private func GetLineBreakWidth(text string, position int32) int32 {
             let c = text[position]
-            let l = if position + 1 >= text.Length {
-                '\u0000'
-            } else {
-                text[position + 1]
-            }
+            let l = if position + 1 >= text.Length { '\u0000' } else { text[position + 1] }
             if c == '\r' && l == '\n' {
                 return 2
             }

@@ -421,11 +421,7 @@ internal shared class ClosedTypeMetadata {
 
     private func StripAssemblyQualification(typeName string) string {
         let comma = typeName.IndexOf(',')
-        return if comma >= 0 {
-            typeName.Substring(0, comma).Trim()
-        } else {
-            typeName.Trim()
-        }
+        return if comma >= 0 { typeName.Substring(0, comma).Trim() } else { typeName.Trim() }
     }
 
     private func TryReadSerString(blob []uint8, ref pos int32, out value string?) bool {

@@ -12,11 +12,7 @@ class Issue6039GenericTupleSubstitutionTests {
     @InlineData(true)
     func NullableTaskTuple_RefReturnPreservesCallerStorage(explicitArguments bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let call = if explicitArguments {
-            "Slot[(string, int32)](&value)"
-        } else {
-            "Slot(&value)"
-        }
+        let call = if explicitArguments { "Slot[(string, int32)](&value)" } else { "Slot(&value)" }
         let dll = fixture.Compile(`import System
 import System.Threading.Tasks
 shared class P {
@@ -52,11 +48,7 @@ public static class Contract {
     public static List<T>? Missing<T>() => null;
     public static void Clear<T>(out List<T>? value) { value = null; }
 }`, "Contract6039")
-        let owner = if imported {
-            "Contract"
-        } else {
-            "P"
-        }
+        let owner = if imported { "Contract" } else { "P" }
         let dll = fixture.Compile(`package Source6039
 import System
 import System.Collections.Generic
@@ -145,11 +137,7 @@ shared class P {
     }
 }`.Replace("OWNER", owner), "Reject6039", executable: true, "/r:" + contract)
         Assert.NotEqual(0, code)
-        let end = if imported {
-            72
-        } else {
-            65
-        }
+        let end = if imported { 72 } else { 65 }
         Assert.True(
             diagnostics.Contains("Reject6039.gs(8,46,8,$end): error GS0155", StringComparison.Ordinal),
             diagnostics
@@ -164,11 +152,7 @@ shared class P {
     }
 }`.Replace("OWNER", owner), "RejectContainer6039", executable: true, "/r:" + contract)
         Assert.NotEqual(0, containerCode)
-        let containerEnd = if imported {
-            81
-        } else {
-            74
-        }
+        let containerEnd = if imported { 81 } else { 74 }
         Assert.True(
             containerDiagnostics.Contains(
                 "RejectContainer6039.gs(7,46,7,$containerEnd): error GS0155",

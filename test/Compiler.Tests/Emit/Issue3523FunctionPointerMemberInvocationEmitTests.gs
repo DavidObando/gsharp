@@ -147,11 +147,7 @@ unsafe func Main() {
         if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) {
             return
         }
-        let defaultSymbolHandle = if RuntimeInformation.IsOSPlatform(OSPlatform.OSX) {
-            "-2"
-        } else {
-            "0"
-        }
+        let defaultSymbolHandle = if RuntimeInformation.IsOSPlatform(OSPlatform.OSX) { "-2" } else { "0" }
         let source = (`package Issue3523Unmanaged
 import System
 import System.Runtime.InteropServices

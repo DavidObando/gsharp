@@ -66,11 +66,7 @@ internal class CallbackTextReader : TextReader {
 
     override func ReadLine() string? -> readLine()
 
-    override func Peek() int32 -> if EnsureBuffer() {
-        int32(buffer!![bufferPos])
-    } else {
-        -1
-    }
+    override func Peek() int32 -> if EnsureBuffer() { int32(buffer!![bufferPos]) } else { -1 }
 
     override func Read() int32 {
         if !EnsureBuffer() {

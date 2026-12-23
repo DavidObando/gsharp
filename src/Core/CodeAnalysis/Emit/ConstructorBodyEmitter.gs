@@ -328,11 +328,7 @@ internal class ConstructorBodyEmitter {
         let localsSignature = session.BuildLocalsSignature()
         let emitter = session.CreateEmitter(
             paramSlots,
-            structThisParameter: if classSym.IsClass {
-                default(ParameterSymbol?)
-            } else {
-                thisParam
-            }
+            structThisParameter: if classSym.IsClass { default(ParameterSymbol?) } else { thisParam }
         )
         let richObject = classSym.Declaration?.IsSynthesizedRichAnonymousObject == true
         if !classSym.IsClass {
@@ -772,23 +768,12 @@ internal class ConstructorBodyEmitter {
             slots[receiver] = 0
         }
         for var i = 0; i < plan.Function.Parameters.Length; i++ {
-            slots[plan.Function.Parameters[i]] = i +
-                (
-                    if isStatic {
-                        0
-                    } else {
-                        1
-                    }
-                )
+            slots[plan.Function.Parameters[i]] = i + (if isStatic { 0 } else { 1 })
         }
         let signature = session.BuildLocalsSignature()
         let emitter = session.CreateEmitter(
             slots,
-            structThisParameter: if aggregate?.IsClass == false {
-                receiver
-            } else {
-                default(ParameterSymbol?)
-            }
+            structThisParameter: if aggregate?.IsClass == false { receiver } else { default(ParameterSymbol?) }
         )
         let previousOwner = this.emitCtx.CurrentStaticConstructorOwner
         if isStatic {

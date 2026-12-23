@@ -280,14 +280,7 @@ class Leaf : List[Item] {}`, "Leaf", "sequence[Other]", "value")
             compilation.GlobalScope.Diagnostics.Concat(compilation.BoundProgram.Diagnostics),
             (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
         )
-        Assert.Equal(
-            if sourceType == "Leaf?" {
-                "GS0156"
-            } else {
-                "GS0155"
-            },
-            error.Id
-        )
+        Assert.Equal(if sourceType == "Leaf?" { "GS0156" } else { "GS0155" }, error.Id)
         Assert.True(error.Location.Span.Length > 0)
     }
 

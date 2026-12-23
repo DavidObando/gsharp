@@ -1227,11 +1227,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             var selectorArgExpr ExpressionSyntax? = nil
-            let selectorOrdinal = if selectSym.ReducedFrom != nil {
-                0
-            } else {
-                1
-            }
+            let selectorOrdinal = if selectSym.ReducedFrom != nil { 0 } else { 1 }
             let selectorParamName = if selectorOrdinal < selectSym.Parameters.Length {
                 selectSym.Parameters[selectorOrdinal].Name
             } else {
@@ -1925,11 +1921,7 @@ partial class CSharpToGSharpTranslator {
             private func IsSimpleNullComparisonOrPattern(whole ExpressionSyntax) bool {
                 if whole.Parent is BinaryExpressionSyntax binary &&
                     (binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression)) {
-                    let other = if binary.Left == whole {
-                        binary.Right
-                    } else {
-                        binary.Left
-                    }
+                    let other = if binary.Left == whole { binary.Right } else { binary.Left }
                     return IsNullOrDefaultLiteral(Unparenthesize(other))
                 }
                 if whole.Parent is IsPatternExpressionSyntax isPattern && isPattern.Expression == whole {

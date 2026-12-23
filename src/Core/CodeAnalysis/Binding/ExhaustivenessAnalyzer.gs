@@ -1143,11 +1143,7 @@ shared class ExhaustivenessAnalyzer {
         out derivedInstance ClosedTypeInstance
     ) ClosedUnifyStatus {
         derivedInstance = default(ClosedTypeInstance)
-        let derivedArity = if derivedDef.IsGenericTypeDefinition {
-            derivedDef.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let derivedArity = if derivedDef.IsGenericTypeDefinition { derivedDef.GetGenericArguments().Length } else { 0 }
         if baseInstance.Arguments.IsDefaultOrEmpty {
             if derivedArity == 0 {
                 derivedInstance = ClosedTypeInstance(derivedDef, ImmutableArray[ClosedTypeArg].Empty)
@@ -1246,11 +1242,7 @@ shared class ExhaustivenessAnalyzer {
             }
             return status
         }
-        return if pattern.EqualsArg(actual) {
-            ClosedUnifyStatus.Matched
-        } else {
-            ClosedUnifyStatus.Impossible
-        }
+        return if pattern.EqualsArg(actual) { ClosedUnifyStatus.Matched } else { ClosedUnifyStatus.Impossible }
     }
 
     private func SubstituteCandidateTemplate(
@@ -1619,11 +1611,7 @@ shared class ExhaustivenessAnalyzer {
 
     private func BuildClosedTupleArg(elements ImmutableArray[TypeSymbol], offset int32) ClosedTypeArg {
         let remaining = elements.Length - offset
-        let directCount = if remaining > 7 {
-            7
-        } else {
-            remaining
-        }
+        let directCount = if remaining > 7 { 7 } else { remaining }
         let openDef = switch remaining {
             case 1: typeof(ValueTuple[int32]).GetGenericTypeDefinition()
             case 2: typeof(ValueTuple[int32, int32]).GetGenericTypeDefinition()
@@ -1636,13 +1624,7 @@ shared class ExhaustivenessAnalyzer {
                 ValueTuple[int32, int32, int32, int32, int32, int32, int32, ValueTuple[int32]]
             ).GetGenericTypeDefinition()
         }
-        let args = ImmutableArray.CreateBuilder[ClosedTypeArg](
-            if remaining > 7 {
-                8
-            } else {
-                directCount
-            }
-        )
+        let args = ImmutableArray.CreateBuilder[ClosedTypeArg](if remaining > 7 { 8 } else { directCount })
         for var i = 0; i < directCount; i++ {
             args.Add(BuildClosedTypeArgFromSymbol(elements[offset + i]))
         }
@@ -1720,11 +1702,7 @@ shared class ExhaustivenessAnalyzer {
     private func FormatClosedDefinitionName(type Type) string {
         let raw = type.Name
         let tick = raw.IndexOf('`')
-        return if tick >= 0 {
-            raw.Substring(0, tick)
-        } else {
-            raw
-        }
+        return if tick >= 0 { raw.Substring(0, tick) } else { raw }
     }
 
     private func FormatClosedArgName(arg ClosedTypeArg) string {
@@ -1733,26 +1711,11 @@ shared class ExhaustivenessAnalyzer {
                 return arg.TypeParameter?.Name ?? "?"
             }
             case ClosedTypeArgKind.Array {
-                let prefix = if arg.ArrayRank <= 1 {
-                    "[]"
-                } else {
-                    "[" + String(',', arg.ArrayRank - 1) + "]"
-                }
-                return prefix +
-                    (
-                        if arg.Element is {} elem {
-                            FormatClosedArgName(elem)
-                        } else {
-                            "?"
-                        }
-                    )
+                let prefix = if arg.ArrayRank <= 1 { "[]" } else { "[" + String(',', arg.ArrayRank - 1) + "]" }
+                return prefix + (if arg.Element is {} elem { FormatClosedArgName(elem) } else { "?" })
             }
             case ClosedTypeArgKind.NamedClr {
-                let name = if arg.ClrDefinition is {} clrDef {
-                    FormatClosedDefinitionName(clrDef)
-                } else {
-                    "?"
-                }
+                let name = if arg.ClrDefinition is {} clrDef { FormatClosedDefinitionName(clrDef) } else { "?" }
                 if arg.Arguments.IsDefaultOrEmpty {
                     return name
                 }

@@ -264,11 +264,7 @@ func F(flag bool, point Point) int32 {
                 initializer.Append("s")
                 for var i = 0; i < depth; i++ {
                     initializer.Append(
-                        if form == "while let" {
-                            " && true { break } s }"
-                        } else {
-                            " && true else { return } s }"
-                        }
+                        if form == "while let" { " && true { break } s }" } else { " && true else { return } s }" }
                     )
                 }
                 let tree = SyntaxTree.Parse("package P\nfunc F(s string?) {\n    let value = $initializer\n}\n")

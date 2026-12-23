@@ -201,11 +201,7 @@ class BoundProgram {
         Interfaces = interfaces
         Enums = enums
         Globals = globals
-        Delegates = if delegates.IsDefault {
-            ImmutableArray[DelegateTypeSymbol].Empty
-        } else {
-            delegates
-        }
+        Delegates = if delegates.IsDefault { ImmutableArray[DelegateTypeSymbol].Empty } else { delegates }
     }
 
     /// Initializes a new instance of the (cref:BoundProgram) class.

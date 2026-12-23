@@ -447,11 +447,7 @@ internal class IlVerifyUnmanagedConstraintRule {
             }
             let tableOffset = md.GetTableMetadataOffset(TableIndex.GenericParamConstraint)
             let rowSize = md.GetTableRowSize(TableIndex.GenericParamConstraint)
-            let ownerSize = if md.GetTableRowCount(TableIndex.GenericParam) < 65536 {
-                2
-            } else {
-                4
-            }
+            let ownerSize = if md.GetTableRowCount(TableIndex.GenericParam) < 65536 { 2 } else { 4 }
             let constraintSize = rowSize - ownerSize
             if constraintSize != 2 && constraintSize != 4 {
                 return false

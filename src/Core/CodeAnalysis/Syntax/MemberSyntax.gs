@@ -33,11 +33,7 @@ abstract class MemberSyntax : SyntaxNode {
     /// @param annotations The annotation list to attach (may be empty).
     /// @returns This same (cref:MemberSyntax), with (cref:Annotations) updated.
     internal func WithAnnotations(annotations ImmutableArray[AnnotationSyntax]) MemberSyntax {
-        Annotations = if annotations.IsDefault {
-            ImmutableArray[AnnotationSyntax].Empty
-        } else {
-            annotations
-        }
+        Annotations = if annotations.IsDefault { ImmutableArray[AnnotationSyntax].Empty } else { annotations }
         InvalidateCachedSpan()
         return this
     }

@@ -427,11 +427,7 @@ internal class SignatureEncoder {
                 shapeEncoder.Shape(
                     rank,
                     ImmutableArray[int32].Empty,
-                    if rank == 1 {
-                        ImmutableArray[int32].Empty
-                    } else {
-                        Enumerable.Repeat(0, rank).ToImmutableArray()
-                    }
+                    if rank == 1 { ImmutableArray[int32].Empty } else { Enumerable.Repeat(0, rank).ToImmutableArray() }
                 )
             }
         } else if type is ArrayTypeSymbol arr {
@@ -643,11 +639,7 @@ internal class SignatureEncoder {
         start int32,
         count int32
     ) {
-        let physicalArity = if count <= 7 {
-            count
-        } else {
-            8
-        }
+        let physicalArity = if count <= 7 { count } else { 8 }
         let genericInst = encoder.GenericInstantiation(
             this.outer.memberRefs.GetTypeReference(TupleTypeSymbol.GetOpenClrType(physicalArity)),
             physicalArity,
@@ -996,14 +988,7 @@ internal class SignatureEncoder {
         }
         let type = ClrNullability.GetSignatureType(parameter)
         // IsByRef guarantees reflection supplies the parameter's element type.
-        this.EncodeClrType(
-            encoder.Type(isByRef: type.IsByRef),
-            if type.IsByRef {
-                type.GetElementType()
-            } else {
-                type
-            }
-        )
+        this.EncodeClrType(encoder.Type(isByRef: type.IsByRef), if type.IsByRef { type.GetElementType() } else { type })
     }
 
     internal func EncodeReturnClr(encoder ReturnTypeEncoder, returnParameter ParameterInfo, type Type?) {
@@ -1105,16 +1090,7 @@ internal class SignatureEncoder {
             "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)
         }
         let openDef = this.emitCtx.References.GetCoreType(typeName)
-        let args = [
-            arity +
-                (
-                    if isVoid {
-                        0
-                    } else {
-                        1
-                    }
-                )
-        ]Type
+        let args = [arity + (if isVoid { 0 } else { 1 })]Type
         for var i = 0; i < arity; i++ {
             args[i] = this.ResolveDelegateArgClrType(fnType.ParameterTypes[i])
         }
@@ -1235,14 +1211,7 @@ internal class SignatureEncoder {
         }
         let openDef = this.emitCtx.References.GetCoreType(typeName)
         let openHandle = this.outer.memberRefs.GetTypeReference(openDef)
-        let typeArgCount = arity +
-            (
-                if isVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+        let typeArgCount = arity + (if isVoid { 0 } else { 1 })
         let gi = encoder.GenericInstantiation(openHandle, typeArgCount, isValueType: openDef.IsValueTypeSafe())
         for var i = 0; i < arity; i++ {
             this.EncodeTypeSymbol(gi.AddArgument(), fnType.ParameterTypes[i])

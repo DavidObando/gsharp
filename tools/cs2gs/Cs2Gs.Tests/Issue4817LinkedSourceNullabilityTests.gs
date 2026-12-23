@@ -31,16 +31,8 @@ internal static class Caller
     internal static void Run() => Shared.Oracle.Accept("value");
 }`)
         AssertRepositoryOrder(
-            if nullableFirst {
-                nullableCaller
-            } else {
-                nonNullCaller
-            },
-            if nullableFirst {
-                nonNullCaller
-            } else {
-                nullableCaller
-            }
+            if nullableFirst { nullableCaller } else { nonNullCaller },
+            if nullableFirst { nonNullCaller } else { nullableCaller }
         )
     }
 

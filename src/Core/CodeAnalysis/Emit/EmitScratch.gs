@@ -43,11 +43,7 @@ internal class ScratchPool[T] {
 
     /// Gets the number of items currently waiting for reuse.
     func GetFreeCount() int32 {
-        let fastCount = if Volatile.Read(&this.fastSlot) != nil {
-            1
-        } else {
-            0
-        }
+        let fastCount = if Volatile.Read(&this.fastSlot) != nil { 1 } else { 0 }
         lock this.free {
             return fastCount + this.free.Count
         }

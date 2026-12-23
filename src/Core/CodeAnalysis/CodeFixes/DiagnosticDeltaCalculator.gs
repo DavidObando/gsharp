@@ -51,11 +51,7 @@ internal shared class DiagnosticDeltaCalculator {
             newTrees.Add(newTree)
             maps.Add(document.Tree.Text, DocumentMap(newTree.Text, document.Changes))
         }
-        let targetList = if targets.IsDefault {
-            ImmutableArray[Diagnostic].Empty
-        } else {
-            targets
-        }
+        let targetList = if targets.IsDefault { ImmutableArray[Diagnostic].Empty } else { targets }
         // PhaseAware relaxes the gate only for parse errors: every target is a syntax diagnostic
         // and an error at its effective severity.
         let targetsAreSyntax = targetList.Length > 0 &&
