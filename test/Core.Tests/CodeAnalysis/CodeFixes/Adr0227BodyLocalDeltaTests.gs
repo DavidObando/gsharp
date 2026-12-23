@@ -217,6 +217,41 @@ open class Adr0227BodyLocalDeltaTests {
     }
 
     @Fact
+    func EditInAFileWithAnInterceptedCall_AfterAForkOfAnotherFile_FallsBack() {
+        // #6696: a fork copy does not carry the interceptor symbols of its base, so the body-local path
+        // must treat the default (unknown) set as evidence of nothing.
+        let trees = Parse(
+            ImmutableArray.Create(
+                "package P\n\nshared class Origin {\n    public func Original(value int32) int32 -> value\n}\n\nfunc Run() int32 -> Origin.Original(1)\n\nfunc F() int32 {\n    return 1\n}\n",
+                "package System.Runtime.CompilerServices\n\nimport System\n\nclass InterceptsLocationAttribute : Attribute {\n    init(version int32, data string) { }\n}\n",
+                "package U\n\nfunc Unrelated() int32 {\n    return 10\n}\n"
+            )
+        )
+        let call = trees[0].Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]().Single()
+        trees.Add(
+            SyntaxTree.Parse(
+                SourceText.From(
+                    "package G\n\nshared class Interceptor {\n    @System.Runtime.CompilerServices.InterceptsLocation(1, \"${InvocationInterception.Key(call)}\")\n    public func Replace(value int32) int32 -> value + 1\n}\n",
+                    "f3.gs"
+                )
+            )
+        )
+        let compilation = Compilation(trees.ToArray())
+        Assert.DoesNotContain(compilation.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0650")
+        // The baseline is a fork made for an edit of an unrelated file.
+        let editedUnrelated = SyntaxTree.Parse(
+            SourceText.From("package U\n\nfunc Unrelated() int32 {\n    return 11\n}\n", "f2.gs")
+        )
+        let forked = compilation.Fork(trees[2], editedUnrelated)
+        Assert.DoesNotContain(forked.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0650")
+        let (full, local) = BothOn(forked, trees[0], "    return 1\n", "    return 2\n")
+        Assert.Contains(full.Added, (d Diagnostic) -> d.Id == "GS0650")
+        Assert.False(local.BodyLocal)
+        Assert.Equal("the compilation's interceptor set is unknown", local.BodyLocalFallbackReason)
+        AssertSameDelta(full, local, "forked interception key")
+    }
+
+    @Fact
     func EditThatCallsASuspendingFunction_FallsBack() {
         const source = "package P\n\nsuspend func S() int32 -> 1\n\nfunc F() int32 {\n    return 1\n}\n"
         let (full, local) = Both(ImmutableArray.Create(source), 0, "    return 1\n", "    return S()\n")

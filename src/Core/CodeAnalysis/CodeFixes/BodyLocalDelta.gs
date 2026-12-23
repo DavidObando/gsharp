@@ -85,7 +85,12 @@ internal shared class BodyLocalDelta {
             return BodyLocalResult("the compilation has no published body pass")
         }
         // #6696: GS0650 depends on file-wide interception keys that a body edit can change.
-        if !declarations.InterceptorFunctions.IsDefaultOrEmpty {
+        // A fork copy leaves the field default, which means the interceptor set is unknown, so the
+        // body-local path must not be taken on that evidence either.
+        if declarations.InterceptorFunctions.IsDefault {
+            return BodyLocalResult("the compilation's interceptor set is unknown")
+        }
+        if !declarations.InterceptorFunctions.IsEmpty {
             return BodyLocalResult("the compilation declares interceptors")
         }
         // Issue #6183: no analyzer code runs while this thread holds the build gate. An analyzer can

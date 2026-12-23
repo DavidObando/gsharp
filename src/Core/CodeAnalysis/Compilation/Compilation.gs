@@ -1304,7 +1304,7 @@ open class Compilation : IDisposable {
         using let overlayScope = EnterSymbolOverlay()
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let priorDiagnosticCount = program.Diagnostics.Length
-        let intercepted = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions)
+        let intercepted = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions, FindPrefixCut() != nil)
         let diagnostics = intercepted.Diagnostics.Skip(priorDiagnosticCount).ToImmutableArray()
         // Stamped before publication, so a later Emit cannot change a result a query already returned.
         Diagnostic.StampPhase(diagnostics, DiagnosticPhase.Emit)

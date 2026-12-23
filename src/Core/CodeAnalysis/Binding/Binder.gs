@@ -7462,10 +7462,12 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
-        // #6703: a built-in type such as `int32` is a singleton whose attributes never change, so cache it like a CLR member.
-        let cacheable = target is MemberInfo || (target is TypeSymbol type && type.IsBuiltInSingleton)
+        // #6703: a reflected member, a built-in singleton such as `int32` and an imported CLR type
+        // are all metadata whose attributes never change during a compilation, so they are cached.
+        // A source symbol is not cached: binding can still add attributes to it.
+        let cacheKey = UseSiteAttributeCacheKey(target)
         let cache = binderCtx.Services.AttributeUseSiteCache
-        if cacheable && cache.TryGetValue((target, kind), out info) {
+        if cacheKey is {} lookupKey && cache.TryGetValue((lookupKey, kind), out info) {
             return info != nil
         }
         var found = false
@@ -7477,10 +7479,41 @@ partial class Binder {
         if !found {
             info = nil
         }
-        if cacheable {
-            cache[(target, kind)] = info
+        if cacheKey is {} key {
+            cache[(key, kind)] = info
         }
         return found
+    }
+
+    /// #6703: the stable cache key for [`target`](paramref), or `null` when its use-site attributes
+    /// are not stable enough to cache. An imported CLR type is keyed by its canonical CLR definition,
+    /// so every instantiation and every symbol wrapper over the same metadata shares one entry.
+    /// @param target The member or symbol whose use-site attributes are read.
+    /// @returns The cache key, or `null`.
+    private func UseSiteAttributeCacheKey(target object) object? {
+        if target is MemberInfo {
+            return target
+        }
+        if target is not TypeSymbol type {
+            return nil
+        }
+        if type.IsBuiltInSingleton {
+            return type
+        }
+        if type is not ImportedTypeSymbol && type is not MetadataTypeSymbol && type is not
+            ConstructedMetadataTypeSymbol {
+            return nil
+        }
+        if type.ClrType is not{} clrType {
+            // A handle-backed metadata symbol is interned by its reference image set, so the symbol
+            // itself is the canonical key.
+            return type
+        }
+        return if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
+            clrType.GetGenericTypeDefinition()
+        } else {
+            clrType
+        }
     }
 
     // #6703: a built-in type such as `int32` is checked once per kind through the use-site cache.

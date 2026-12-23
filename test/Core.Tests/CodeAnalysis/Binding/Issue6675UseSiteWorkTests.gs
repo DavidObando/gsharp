@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System
+import System.Collections.Generic
 import System.Linq
 import System.Text
 import Xunit
@@ -37,6 +38,35 @@ open class Issue6675UseSiteWorkTests {
         Assert.True(large.ContainsKey("use-site.context-entries"))
         let violations = CompilerEventRecorder.SuperlinearCounters(small, large)
         Assert.True(violations.Count == 0, "Superlinear use-site work:\n" + string.Join("\n", violations))
+    }
+
+    /// Issue #6703: the use-site attributes of an imported CLR type or member are read once for the
+    /// whole compilation, whatever the number of uses.
+    @Fact
+    func ImportedTypeUseSites_AreReadOncePerCompilation() {
+        let small = MeasureImportedTypeReads(8)
+        let large = MeasureImportedTypeReads(64)
+        Assert.True(small > 0, "no imported use-site attribute was read")
+        Assert.Equal(small, large)
+    }
+
+    private func MeasureImportedTypeReads(count int32) int64 {
+        let source = StringBuilder(
+            "package App\nimport System\nimport System.Collections.Generic\nimport System.Text\n"
+        )
+        for var i = 0; i < count; i++ {
+            source.Append(
+                "func F$i(lookup Dictionary[string, int32], items Span[int32], text StringBuilder) int32 ->\n" +
+                    "    lookup.Count + items.Length + text.Length\n"
+            )
+        }
+        using let events = CompilerEventRecorder("imported-use-sites")
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source.ToString(), "Uses.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToList()
+        Assert.True(errors.Count == 0, string.Join("\n", errors))
+        return events.UseSiteReads.Values.Sum()
     }
 
     private func BindIntercepted(count int32) {

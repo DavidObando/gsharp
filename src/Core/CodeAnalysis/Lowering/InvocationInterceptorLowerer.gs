@@ -19,8 +19,19 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     private let ambiguous HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private let diagnostics ImmutableArray[Diagnostic].Builder = ImmutableArray.CreateBuilder[Diagnostic]()
 
-    private func Error(attribute BoundAttribute, message string) {
-        diagnostics.Add(Diagnostic(attribute.Syntax.Location, "GS0650", DiagnosticSeverity.Error, message))
+    // ADR-0225: a prefix bind sees only the text before the cut, so a call that the prefix pruned
+    // cannot make a missing target final.
+    private var prefixBind bool = false
+
+    private func Error(attribute BoundAttribute, message string, futureDependentInPrefix bool = false) {
+        let diagnostic = Diagnostic(attribute.Syntax.Location, "GS0650", DiagnosticSeverity.Error, message)
+        diagnostics.Add(
+            if futureDependentInPrefix && prefixBind {
+                diagnostic.WithPrefixFinality(DiagnosticFinality.FutureDependent, "rest-of-program")
+            } else {
+                diagnostic
+            }
+        )
     }
 
     override func RewriteExpression(node BoundExpression) BoundExpression {
@@ -244,8 +255,13 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             return nil
         }
 
-        func Lower(program BoundProgram, globalFunctions ImmutableArray[FunctionSymbol]) BoundProgram {
+        func Lower(
+            program BoundProgram,
+            globalFunctions ImmutableArray[FunctionSymbol],
+            prefixBind bool = false
+        ) BoundProgram {
             let rewriter = InvocationInterceptorLowerer()
+            rewriter.prefixBind = prefixBind
             let declared = HashSet[FunctionSymbol](globalFunctions)
             // #6696: diagnostics queries run this too, so collection must not force the ordered function view.
             declared.UnionWith(program.Functions.Keys)
@@ -305,7 +321,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 if !rewriter.used.ContainsKey(pair.Key) {
                     rewriter.Error(
                         rewriter.attributes[pair.Key],
-                        "The intercepted source location is stale or unsupported. Run gsgen again for the current inputs."
+                        "The intercepted source location is stale or unsupported. Run gsgen again for the current inputs.",
+                        futureDependentInPrefix: true
                     )
                 }
             }
