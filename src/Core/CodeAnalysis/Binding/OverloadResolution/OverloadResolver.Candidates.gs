@@ -3712,6 +3712,10 @@ internal partial class OverloadResolver {
             if platformTieBreak != 0 {
                 return platformTieBreak
             }
+            // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
+            if CallBindingHandleQueries.CompareFunctionArgumentTargets(source, paramA, paramB) is {} functionTarget {
+                return functionTarget
+            }
             // Issue #1631 (B1'): per C# §7.5.3.2, "non-expanded form preferred
             // over expanded form" is a LATE tie-break applied only when per-arg
             // betterness is otherwise tied across every argument — it is not a
@@ -3727,10 +3731,6 @@ internal partial class OverloadResolver {
             )
             if numericTarget != 0 {
                 return numericTarget
-            }
-            let delegateTarget = CallBindingHandleQueries.CompareDelegateReturnTargetsForSymbols(paramA, paramB, source)
-            if delegateTarget != 0 {
-                return delegateTarget
             }
             if ka == ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit &&
                 kb == ClrOverloadResolution.ImplicitConversionKind.Reference &&

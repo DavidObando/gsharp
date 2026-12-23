@@ -9024,7 +9024,7 @@ internal class ConversionClassifier {
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(expression, target)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
                 ) {
                 return Conversion.Implicit
             }
@@ -9042,6 +9042,14 @@ internal class ConversionClassifier {
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,
             targetType TypeSymbol?
+        ) bool -> CanConvertFunctionLiteralReturn(expression, targetType, allowStandard: false)
+
+        // Issue #6705: `allowStandard` also accepts a standard implicit return conversion, such as the nullable
+        // widening `uint32 -> int64?`, which the type-pair classification of a function literal does not report.
+        private func CanConvertFunctionLiteralReturn(
+            expression BoundExpression,
+            targetType TypeSymbol?,
+            allowStandard bool
         ) bool {
             if targetType == nil ||
                 !TryGetEligibleRuntimeDelegateFunctionLiteral(expression, out var literal) ||
@@ -9069,11 +9077,11 @@ internal class ConversionClassifier {
                 sourceReturn = unwrappedSource
                 targetReturn = unwrappedTarget
             }
-            // Issue #6705: a standard implicit conversion (e.g. `uint32 -> decimal?`, although `decimal`
-            // declares `op_Implicit(uint)`) is not a user-defined one, as in C#.
             return sourceReturn != targetReturn &&
-                !Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit &&
-                HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+                (
+                    allowStandard && Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit ||
+                        HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+                )
         }
 
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(
