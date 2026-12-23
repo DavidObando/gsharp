@@ -9562,7 +9562,11 @@ internal shared class ClrOverloadResolution {
             )
             return if isTail {
                 let element = VariadicCarriers.GetElementType(StripSpecificityWrappers(symbol))
-                if element == TypeSymbol.Error { nil } else { element }
+                if element == TypeSymbol.Error {
+                    nil
+                } else {
+                    element
+                }
             } else {
                 symbol
             }
@@ -9644,7 +9648,11 @@ internal shared class ClrOverloadResolution {
             } else {
                 0
             }
-            default: if TryGetSpecificityGenericShape(candidate, out var candidateDefinition, out var candidateArguments) &&
+            default: if TryGetSpecificityGenericShape(
+                candidate,
+                out var candidateDefinition,
+                out var candidateArguments
+            ) &&
                 TryGetSpecificityGenericShape(other, out var otherDefinition, out var otherArguments) &&
                 AreSameSpecificityDefinition(candidateDefinition, otherDefinition) {
                 CompareAllOpenTypeSpecificity(candidateArguments, otherArguments)
@@ -9716,11 +9724,12 @@ internal shared class ClrOverloadResolution {
                 return true
             }
             default {
-                if GSharp.Core.CodeAnalysis.Binding.Binder.TryGetUserGenericArguments(
-                    type,
-                    out var userDefinition,
-                    out var userArguments
-                ) {
+                if GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .Binder
+                    .TryGetUserGenericArguments(type, out var userDefinition, out var userArguments) {
                     definition = userDefinition
                     typeArguments = userArguments
                     return true
