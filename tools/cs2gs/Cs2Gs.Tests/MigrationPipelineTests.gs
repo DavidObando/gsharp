@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -33,7 +34,7 @@ open class MigrationPipelineTests {
             "src/App/App.csproj",
             appProject,
             TargetKind.Library,
-            relativeProjectPath: "src/App/App.csproj"
+            relativeProjectPath: RepositoryPaths.PathOf("src/App/App.csproj")
         )
         let paths = MigrationPipeline.BuildGeneratedProjectPaths(
             []CorpusApp{app},
@@ -372,7 +373,7 @@ public delegate void GlobalCallback();`)
             SourceRoot: sourceRoot,
             OutputRoot: destinationRoot,
             OutputLayout: MigrationOutputLayout.Repository,
-            RepositoryAdditionalFiles: HashSet[string](StringComparer.OrdinalIgnoreCase)
+            RepositoryAdditionalFiles: HashSet[RelativePath]()
         }
         let context = StageExecutionContext(
             app,
@@ -706,7 +707,7 @@ public sealed class Marker
                 original.Id,
                 projectPath,
                 original.TargetKind,
-                relativeProjectPath: Path.Combine("L2-Library", Path.GetFileName(projectPath))
+                relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("L2-Library", Path.GetFileName(projectPath)))
             )
         }
 

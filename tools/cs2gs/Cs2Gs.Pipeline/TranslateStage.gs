@@ -622,12 +622,12 @@ class TranslateStage : IMigrationStage {
                             packages[0],
                             usedOutputPaths
                         )
-                        let additionalRelativePath = Path.GetRelativePath(
+                        let additionalPath = RepositoryPaths.PathBelow(
                             Path.GetFullPath(context.Options.OutputRoot!!),
                             Path.Combine(context.ProjectOutputDir, gsRelativePath)
                         )
-                        if !RepositoryFileInventory.HasExcludedDirectory(additionalRelativePath) {
-                            context.Options.RepositoryAdditionalFiles!!.Add(additionalRelativePath)
+                        if !RepositoryFileInventory.HasExcludedDirectory(additionalPath.Value) {
+                            context.Options.RepositoryAdditionalFiles!!.Add(additionalPath)
                         }
                     }
                     let gsPath = Path.Combine(context.ProjectOutputDir, gsRelativePath)
