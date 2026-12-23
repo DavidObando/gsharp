@@ -4137,13 +4137,13 @@ partial class CSharpToGSharpTranslator {
             }
             return if this.TargetWillRemainNonNullableReference(slotType, slot) {
                 this.ReportStoreBridge(
-                        target,
-                        value,
-                        EnsureNonNullAssertion(value),
-                        slot,
-                        slotType,
-                        justification: InsertedNullAssertionJustification.TranslatorWidened
-                    )
+                    target,
+                    value,
+                    EnsureNonNullAssertion(value),
+                    slot,
+                    slotType,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
+                )
             } else {
                 value
             }

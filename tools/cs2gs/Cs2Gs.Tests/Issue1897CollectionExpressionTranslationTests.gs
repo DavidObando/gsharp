@@ -1023,7 +1023,9 @@ Printed:
             Assert.DoesNotContain(
                 context.Diagnostics,
                 // Nullable inputs forgiven into non-null slots are reported (#6702).
-                (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
                     d.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
             return GSharpPrinter.Print(unit)

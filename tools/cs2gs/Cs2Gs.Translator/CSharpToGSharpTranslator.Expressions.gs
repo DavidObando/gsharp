@@ -14262,7 +14262,10 @@ partial class CSharpToGSharpTranslator {
         ) ||
             (
                 this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} argParam} &&
-                    TranslationContext.GetRawCSharpParameterType(argParam, RawRoslynTypeReason.SyntaxDispatch) is {} parameterType &&
+                    TranslationContext.GetRawCSharpParameterType(
+                        argParam,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    ) is {} parameterType &&
                     (
                         NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
                             parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T ||
@@ -14288,16 +14291,24 @@ partial class CSharpToGSharpTranslator {
                     read = parenthesized
                 }
                 let accepted = switch read.Parent {
-                    case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax: assignment.Left == read &&
+                    case assignment is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AssignmentExpressionSyntax: assignment.Left == read &&
                         assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression)
                     case argument is ArgumentSyntax: argument.RefKindKeyword.IsKind(
                         Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
                     ) &&
                         this.ArgumentAcceptsNullable(argument)
-                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax: (
-                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
-                            binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression)
-                    ) &&
+                    case binary is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .BinaryExpressionSyntax: (
+                            binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
+                                binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression)
+                        ) &&
                         (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) ||
                         binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
                         binary.Left == read
