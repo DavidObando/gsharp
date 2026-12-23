@@ -69,6 +69,7 @@ open class ProjectState {
     private var gsAnalyzerLoadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic] = ImmutableArray[
         GSharp.Core.CodeAnalysis.Diagnostic
     ].Empty
+    private var gsAnalyzerSeverityOptions DiagnosticSeverityOptions = DiagnosticSeverityOptions.Default
 
     /// Initializes a new instance of the (cref:ProjectState) class.
     /// @param projectFilePath Absolute path to the `.gsproj` file.
@@ -422,6 +423,7 @@ open class ProjectState {
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+            gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             syntaxTrees.Clear()
             isDirty = true
@@ -554,6 +556,7 @@ open class ProjectState {
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+            gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             isDirty = true
             Volatile.Write(&hasBoundStateHint, 0)
@@ -846,7 +849,17 @@ open class ProjectState {
     /// @returns The loaded analyzers, possibly empty.
     func GetGsAnalyzers(out loadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic]) ImmutableArray[
         GSharpDiagnosticAnalyzer
-    ] {
+    ] -> GetGsAnalyzers(out loadDiagnostics, out _)
+
+    /// Gets the project's G# analyzer set as (cref:GetGsAnalyzers) does, with the severity options of the
+    /// same `.rsp`, so the editor applies the build's severity policy (ADR-0239).
+    /// @param loadDiagnostics GS9301/GS9303 diagnostics produced while loading the current set.
+    /// @param severityOptions The `/gsdiag`, `/nowarn` and `/warnaserror` options of the rsp.
+    /// @returns The loaded analyzers, possibly empty.
+    func GetGsAnalyzers(
+        out loadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic],
+        out severityOptions DiagnosticSeverityOptions
+    ) ImmutableArray[GSharpDiagnosticAnalyzer] {
         lock compilationLock {
             let rspPath = referenceSourcePath
             if string.IsNullOrEmpty(rspPath) || !File.Exists(rspPath) {
@@ -855,7 +868,9 @@ open class ProjectState {
                 cachedCodeFixRegistry = nil
                 gsAnalyzerSourceMtimeUtc = DateTime.MinValue
                 UpdateBoundStateHint_NoLock()
+                gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
                 loadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+                severityOptions = gsAnalyzerSeverityOptions
                 return ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             }
             var mtime DateTime
@@ -863,11 +878,17 @@ open class ProjectState {
                 mtime = File.GetLastWriteTimeUtc(rspPath)
             } catch (IOException) {
                 loadDiagnostics = gsAnalyzerLoadDiagnostics
+                severityOptions = gsAnalyzerSeverityOptions
                 return cachedGsAnalyzers
             }
             if mtime != gsAnalyzerSourceMtimeUtc {
                 let paths = ProjectDiscovery.ParseGsAnalyzersFromResponseFile(rspPath)
                 cachedGsAnalyzers = GSharpAnalyzerHost.Load(paths, out var analyzerDiagnostics)
+                // ADR-0239: the same /gsdiag (lowered editorconfig), /nowarn and /warnaserror the build reads.
+                gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
+                try {
+                    gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.FromResponseFile(rspPath)
+                } catch (IOException) { }
                 // A rejected code-fix provider is reported with the load diagnostics; it does not
                 // stop the analyzers or the other providers.
                 cachedCodeFixRegistry = GSharpAnalyzerHost.LoadCodeFixRegistry(paths, out var fixDiagnostics)
@@ -882,6 +903,7 @@ open class ProjectState {
                 UpdateBoundStateHint_NoLock()
             }
             loadDiagnostics = gsAnalyzerLoadDiagnostics
+            severityOptions = gsAnalyzerSeverityOptions
             return cachedGsAnalyzers
         }
     }

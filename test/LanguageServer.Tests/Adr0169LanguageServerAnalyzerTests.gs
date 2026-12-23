@@ -65,6 +65,32 @@ open class Adr0169LanguageServerAnalyzerTests {
         )
     }
 
+    // ADR-0239 (#6713): the editor applies the build's severity switches (editorconfig is lowered to
+    // /gsdiag: in the rsp) to analyzer diagnostics.
+    @Fact
+    func AnalyzerDiagnostics_UseRspSeverity() {
+        using let promoted = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/gsdiag:TESTLSA01=error"})
+        let errors = DocumentSyncHandler.ComputeDiagnostics(
+            Source,
+            skipBinding: false,
+            promoted.Project,
+            promoted.SourcePath
+        ).Diagnostics.Where((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01")
+        Assert.NotEmpty(errors)
+        Assert.All(
+            errors,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> Assert.Equal(
+                GSharp.LanguageServer.Protocol.DiagnosticSeverity.Error,
+                d.Severity
+            )
+        )
+        using let disabled = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/gsdiag:TESTLSA01=none"})
+        Assert.DoesNotContain(
+            DocumentSyncHandler.ComputeDiagnostics(Source, skipBinding: false, disabled.Project, disabled.SourcePath).Diagnostics,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01"
+        )
+    }
+
     @Fact
     func GetGsAnalyzers_CachesUntilRspChanges() {
         using let workspace = TempProject(Source, includeAnalyzer: true)
