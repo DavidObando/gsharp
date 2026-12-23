@@ -213,6 +213,312 @@ func Main() { Console.WriteLine(Use() + Natural(true) + (DefaultOnly(true) == ni
         Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
     }
 
+    @Fact
+    func CheckedCastOperand_KeepsItsOverflowContext() {
+        // PR #6740 review: a deferred default-only conditional rebinds inside
+        // the operand's own `checked` wrapper, not the cast's `unchecked`.
+        const source = `package i6740checkedcast
+import System
+
+func Use(x int32) int64 -> unchecked(cast[int64](checked(x + 1 > 0 ? default : default)))
+
+func UseBlock(x int32) int64 -> unchecked(cast[int64](checked({
+    let y = x + 1
+    default
+})))
+
+func Main() {
+    try {
+        Console.WriteLine(Use(int32.MaxValue))
+    } catch (OverflowException) {
+        Console.WriteLine("overflow")
+    }
+    try {
+        Console.WriteLine(UseBlock(int32.MaxValue))
+    } catch (OverflowException) {
+        Console.WriteLine("overflow")
+    }
+}`
+        Assert.Equal("overflow${Environment.NewLine}overflow${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func CheckedParenthesizedStackAlloc_CastsToPointer() {
+        const source = `package i6740checkedptr
+import System
+
+unsafe func Use() int32 {
+    let p = cast[*int32](checked((stackalloc [1]int32)))
+    p[0] = 42
+    return p[0]
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
+    func DelegateCastOfLambdaConditional_KeepsTheLambdaTarget() {
+        const source = `package i6740lambdacast
+import System
+
+func Use(flag bool) Func[int32, int32] -> cast[Func[int32, int32]](flag ? ((x) -> x) : ((x) -> x + 1))
+
+func Main() { Console.WriteLine(Use(false)(41)) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func AssignmentThroughRefLocal_AllocatesAtAnEmptyStack() {
+        // PR #6740 review: a ref-local destination address is pushed before the
+        // value, so the allocation is spilled ahead of the assignment.
+        const source = `package i6740reflocal
+import System
+
+unsafe func Use() int32 {
+    var p *int32 = nil
+    let ref r *int32 = p
+    r = cast[*int32](stackalloc [1]int32)
+    r[0] = 42
+    return p[0]
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        // ilverify reports StackUnexpected for any store through a ref to a pointer,
+        // with or without stackalloc; LocallocStackNotEmpty must stay reported.
+        Assert.Equal(
+            "42${Environment.NewLine}",
+            CompileAndRun(source, []string{"Unverifiable", "UnmanagedPointer", "StackByRef", "StackUnexpected"})
+        )
+    }
+
+    @Fact
+    func CheckedBinaryWithSpilledOperand_StillThrows() {
+        const source = `package i6740checkedbinary
+import System
+
+func Count() int32 -> 1
+
+func Use(n int32) int32 -> checked(n + (stackalloc [Count()]int32).Length)
+
+func Main() {
+    try {
+        Console.WriteLine(Use(int32.MaxValue))
+    } catch (OverflowException) {
+        Console.WriteLine("overflow")
+    }
+}`
+        Assert.Equal("overflow${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func MutatingCallWithSpilledArgument_UpdatesTheReceiverStorage() {
+        // PR #6740 review: a struct receiver in a local, a field or an array
+        // element is not copied when a later argument is spilled.
+        const source = `package i6740receiver
+import System
+
+struct Counter6740 {
+    var N int32
+    func Bump(a int32, s Span[int32]) { N += a + s.Length }
+}
+
+func One() int32 -> 1
+
+class Holder6740 {
+    var C Counter6740 = Counter6740{}
+}
+
+func Use() string {
+    var c = Counter6740{}
+    c.Bump(One(), stackalloc [1]int32)
+    let h = Holder6740()
+    h.C.Bump(One(), stackalloc [2]int32)
+    let items = [1]Counter6740{}
+    items[0].Bump(One(), stackalloc [3]int32)
+    return "${c.N} ${h.C.N} ${items[0].N}"
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("2 3 4${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func MapEntryWithSpilledValue_RunsAfterEarlierEntriesAreInserted() {
+        // PR #6740 review: inserting the first key (its GetHashCode) happens
+        // before the second entry's allocation count is evaluated.
+        const source = `package i6740map
+import System
+
+class Key6740 {
+    let Id int32
+    init(id int32) { Id = id }
+    override func GetHashCode() int32 {
+        Console.Write("hash${Id};")
+        return Id
+    }
+    override func Equals(other object?) bool -> other is Key6740 k && k.Id == Id
+}
+
+func Size(n int32) int32 {
+    Console.Write("size${n};")
+    return n
+}
+
+func Use() int32 {
+    let m = map[Key6740, int32]{ Key6740(1): 1, Key6740(2): (stackalloc [Size(2)]int32).Length }
+    return m.Count
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("hash1;size2;hash2;2${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func AwaitSpills_KeepCheckedReceiverStorageAndMapOrder() {
+        // The shared spiller fixes above also apply to `await`, which had the
+        // same three defects: a wrapping `checked` sum, a mutated receiver
+        // copy, and map entries evaluated before earlier insertions.
+        const source = `package i6740await
+import System
+import System.Threading.Tasks
+
+struct Counter6740A {
+    var N int32
+    func Bump(v int32) { N += v }
+}
+
+class Holder6740A {
+    var C Counter6740A = Counter6740A{}
+}
+
+class Key6740A {
+    let Id int32
+    init(id int32) { Id = id }
+    override func GetHashCode() int32 {
+        Console.Write("hash${Id};")
+        return Id
+    }
+    override func Equals(other object?) bool -> other is Key6740A k && k.Id == Id
+}
+
+async func Get(n int32) Task[int32] {
+    await Task.Yield()
+    Console.Write("get${n};")
+    return n
+}
+
+async func Run() Task {
+    let m = map[Key6740A, int32]{ Key6740A(1): 1, Key6740A(2): await Get(2) }
+    Console.WriteLine(m.Count)
+    let n = int32.MaxValue
+    try {
+        Console.WriteLine(checked(n + await Get(1)))
+    } catch (OverflowException) {
+        Console.WriteLine("overflow")
+    }
+    var c = Counter6740A{}
+    c.Bump(await Get(2))
+    let h = Holder6740A()
+    h.C.Bump(await Get(3))
+    let items = [1]Counter6740A{}
+    items[0].Bump(await Get(4))
+    Console.WriteLine("${c.N} ${h.C.N} ${items[0].N}")
+}
+
+func Main() { Run().Wait() }`
+        let nl = Environment.NewLine
+        Assert.Equal(
+            "hash1;get2;hash2;2${nl}get1;overflow${nl}get2;get3;get4;2 3 4${nl}",
+            CompileAndRun(source, LocallocIlVerifyIgnored)
+        )
+    }
+
+    @Fact
+    func OutArgumentBesideSpilledStackAlloc_IsDefinitelyAssigned() {
+        // PR #6740 review: flow analysis reads the unspilled body, so `Fill`
+        // still assigns `n` through its `out` argument.
+        const source = `package i6740out
+import System
+
+func Fill(out n int32, s Span[int32]) { n = s.Length + 41 }
+
+func Use(out n int32) { Fill(out n, stackalloc [1]int32) }
+
+func Main() {
+    Use(out var n)
+    Console.WriteLine(n)
+}`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocInHandlerOrFilter_IsRejected() {
+        // ECMA-335 III.3.47: no `localloc` in a filter, catch or finally block
+        // (C# CS0255). A lambda declared in a handler is its own frame.
+        const source = `func Use(n int32) int32 {
+    try {
+        throw InvalidOperationException()
+    } catch (InvalidOperationException) when (stackalloc [n]int32).Length > 0 {
+        let inLambda = () -> (stackalloc [1]int32).Length
+        return (stackalloc [1]int32).Length + inLambda()
+    } finally {
+        let s = stackalloc [1]int32
+    }
+}`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocHandler6740", executable: false)
+        Assert.Equal(1, code)
+        for location in []string{"(4,47,", "(6,17,", "(8,17,"} {
+            Assert.Contains(location, output, StringComparison.Ordinal)
+        }
+        Assert.Equal(3, output.Split("error GS0701:").Length - 1)
+    }
+
+    @Fact
+    func HandlerHoleStackAlloc_RunsInsideTheGuardedAppendOrder() {
+        // PR #6740 review: a hole's allocation spills after handler lowering,
+        // so `shouldAppend = false` skips it and holes keep their order.
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`using System.Runtime.CompilerServices;
+namespace HandlerLibrary6740;
+public static class Trace {
+    public static string Log = "";
+    public static int Size(int n) { Log += "S" + n + ";"; return n; }
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    public Handler(int literalLength, int formattedCount, bool enabled, out bool shouldAppend) {
+        shouldAppend = enabled;
+        Trace.Log += "C" + enabled + ";";
+    }
+    public void AppendLiteral(string value) { Trace.Log += "L" + value + ";"; }
+    public void AppendFormatted<T>(T value) { Trace.Log += "F" + value + ";"; }
+}
+public static class Api {
+    public static void Write(bool enabled, [InterpolatedStringHandlerArgument("enabled")] Handler handler) {
+        Trace.Log += "W;";
+    }
+}`, "HandlerLibrary6740")
+        let program = fixture.Compile(`import System
+import HandlerLibrary6740
+
+func Use() {
+    Api.Write(false, "a${(stackalloc [Trace.Size(1)]int32).Length}")
+    Api.Write(true, "a${Trace.Size(5)}b${(stackalloc [Trace.Size(2)]int32).Length}")
+}
+
+Use()
+Console.Write(Trace.Log)`, "HandlerConsumer6740", executable: true, "/r:" + library)
+        Assert.Equal("CFalse;W;CTrue;La;S5;F5;Lb;S2;F2;W;", fixture.Run(program))
+        IlVerifier.Verify(
+            program,
+            []string{library},
+            ignoredErrorCodes: LocallocIlVerifyIgnored,
+            ignoredErrorScope: "<Program>\\.Use$$"
+        )
+    }
+
     shared {
         // Only the inherent `localloc` Unverifiable is tolerated. LocallocStackNotEmpty
         // is deliberately NOT ignored so this gate still catches the original bug.

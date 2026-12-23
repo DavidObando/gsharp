@@ -5222,6 +5222,32 @@ internal partial class ExpressionBinder {
     /// [`targetType`](paramref) is an unmanaged pointer `*T` (only
     /// spellable inside an `unsafe` context, ADR-0122) whose pointee
     /// matches `T`, the raw `T*` pointer is produced instead. An
+    /// Whether [`syntax`](paramref) runs in a `catch` filter or a `catch` or
+    /// `finally` body of its own function (GS0701). A `defer` statement's
+    /// arguments run eagerly (ADR-0030), so they are not handler code.
+    private func IsInExceptionHandler(syntax SyntaxNode) bool {
+        var child = syntax
+        var current = syntax.Parent
+        while current is {} node {
+            if node is FunctionDeclarationSyntax || node is FunctionLiteralExpressionSyntax ||
+                node is LambdaExpressionSyntax || node is ConstructorDeclarationSyntax ||
+                node is PropertyAccessorSyntax || node is EventAccessorSyntax ||
+                node is DeinitDeclarationSyntax || node is StaticInitializerBlockSyntax {
+                return false
+            }
+            if node is FinallyClauseSyntax {
+                return true
+            }
+            if node is CatchClauseSyntax catchClause &&
+                (object.ReferenceEquals(child, catchClause.Body) || object.ReferenceEquals(child, catchClause.Filter)) {
+                return true
+            }
+            child = node
+            current = node.Parent
+        }
+        return false
+    }
+
     /// optional initializer (`stackalloc [n]T{a, b, …}` or the
     /// count-inferred `stackalloc []T{a, b, …}`) supplies the element
     /// values; each must be convertible to `T` and the buffer length is
@@ -5242,6 +5268,10 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         if elementType == TypeSymbol.Error {
+            return BoundErrorExpression(nil)
+        }
+        if IsInExceptionHandler(syntax) {
+            Diagnostics.ReportStackAllocInExceptionHandler(syntax.StackAllocKeyword.Location)
             return BoundErrorExpression(nil)
         }
         // The element type must be unmanaged: the buffer is raw, contiguous,

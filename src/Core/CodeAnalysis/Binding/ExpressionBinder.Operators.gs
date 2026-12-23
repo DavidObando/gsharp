@@ -1745,38 +1745,66 @@ internal partial class ExpressionBinder {
     )
 
     private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
-        var operand = syntax
-        while operand is ParenthesizedExpressionSyntax parenthesized {
-            operand = parenthesized.Expression
+        // A lambda operand of a delegate cast keeps the contextual lambda path,
+        // which gives untyped lambda parameters the delegate's parameter types.
+        if conversions.ContainsNestedLambdaSyntax(syntax) &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _) {
+            return conversions.BindConversion(syntax, targetType, allowExplicit: true)
         }
-        if operand is BlockExpressionSyntax block {
+        return conversions.BindConversion(
+            syntax.Location,
+            BindContextualCastOperand(syntax, targetType),
+            targetType,
+            allowExplicit: true
+        )
+    }
+
+    /// Issue #6721: binds the operand of an explicit cast so that a
+    /// context-dependent operand receives the cast's target the same way a
+    /// call argument receives its parameter type. Parentheses and
+    /// `checked`/`unchecked` wrappers are looked through with their overflow
+    /// context in force, so the operand binds in its own context while the
+    /// cast's explicit conversion stays in the outer one. A pointer
+    /// `stackalloc` binds in pointer form, and a branchy operand keeps its
+    /// natural type when it has one and is only target-typed when its arms
+    /// share no type.
+    /// @param syntax The operand syntax.
+    /// @param targetType The cast's target type.
+    /// @returns The bound operand, before the cast's explicit conversion.
+    private func BindContextualCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+        if syntax is ParenthesizedExpressionSyntax parenthesized {
+            return BindContextualCastOperand(parenthesized.Expression, targetType)
+        }
+        if syntax is CheckedExpressionSyntax checkedExpr {
+            using let scope_ = binderCtx.PushCheckedContext(checkedExpr.IsChecked)
+            return BindContextualCastOperand(checkedExpr.Expression, targetType)
+        }
+        if syntax is BlockExpressionSyntax block {
             return BindBlockExpressionValue(
                 block,
                 bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(tail, targetType)
             )
         }
-        // Issue #6721: a context-dependent operand receives the cast's target
-        // the same way a call argument receives its parameter type. A pointer
-        // stackalloc binds in pointer form, and a branchy operand keeps its
-        // natural type when it has one and is only target-typed when its arms
-        // share no type. The explicit conversion then applies unchanged.
-        if operand is StackAllocExpressionSyntax stackAlloc && targetType is PointerTypeSymbol {
-            return conversions.BindConversion(
-                syntax.Location,
-                BindStackAllocExpression(stackAlloc, targetType),
-                targetType,
-                allowExplicit: true
-            )
+        if syntax is StackAllocExpressionSyntax stackAlloc && targetType is PointerTypeSymbol {
+            return BindStackAllocExpression(stackAlloc, targetType)
         }
-        if IsTargetTypedBranchyArgumentSyntax(operand) {
-            return conversions.BindConversion(
-                syntax.Location,
-                BindArgumentDeferringBranchy(syntax),
-                targetType,
-                allowExplicit: true
-            )
+        if IsTargetTypedBranchyArgumentSyntax(syntax) {
+            let bound = BindArgumentDeferringBranchy(syntax)
+            // The deferred operand rebinds here, inside its own overflow
+            // context, rather than in the cast's.
+            return if IsDeferredBranchyArgumentPlaceholder(bound, out _) {
+                BindExpression(syntax, targetType)
+            } else {
+                bound
+            }
         }
-        return conversions.BindConversion(syntax, targetType, allowExplicit: true)
+        // A bare `default` and an interpolated string take their form from the
+        // target; neither conversion can overflow.
+        if (syntax is DefaultExpressionSyntax defaultExpr && defaultExpr.TypeClause == nil) ||
+            syntax is InterpolatedStringExpressionSyntax {
+            return conversions.BindConversion(syntax, targetType, allowExplicit: true)
+        }
+        return BindExpression(syntax)
     }
 
     private func BindBlockExpressionParts(

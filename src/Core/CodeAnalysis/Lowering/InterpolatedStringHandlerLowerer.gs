@@ -766,12 +766,17 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 let newBody = cast[BoundBlockStatement](lowerer.RewriteStatement(pair.Value))
                 if !object.ReferenceEquals(newBody, pair.Value) {
                     functions ??= program.Functions.ToBuilder()
-                    functions[pair.Key] = newBody
+                    functions[pair.Key] = SpillSequenceSpiller.RewriteNestedStackAllocs(newBody)
                     changed = true
                 }
             }
-            let statement = cast[BoundBlockStatement](lowerer.RewriteStatement(program.Statement))
-            changed |= !object.ReferenceEquals(statement, program.Statement)
+            var statement = cast[BoundBlockStatement](lowerer.RewriteStatement(program.Statement))
+            if !object.ReferenceEquals(statement, program.Statement) {
+                // Issue #6711: a hole's stackalloc spills only now, after the
+                // handler has fixed the hole order and the append guards.
+                statement = SpillSequenceSpiller.RewriteNestedStackAllocs(statement)
+                changed = true
+            }
             var initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Initializers(program) {

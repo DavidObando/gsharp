@@ -2738,6 +2738,13 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Required member '{0}' must be set in the object initializer or by a constructor marked 'SetsRequiredMembers'."
     )
+    // ECMA-335 III.3.47: `localloc` is not valid in a filter, catch, finally
+    // or fault block (C# spells the same rule CS0255).
+    internal let StackAllocInExceptionHandler DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0701",
+        DiagnosticSeverity.Error,
+        "'stackalloc' cannot be used in a 'catch' filter, a 'catch' body or a 'finally' body. Move the allocation out of the handler."
+    )
     internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0699",
         DiagnosticSeverity.Error,
