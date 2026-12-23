@@ -2317,14 +2317,16 @@ internal partial class OverloadResolver {
         // cycles `{A > B > C > A}` never eliminate tied candidates and falsely
         // promote an incomparable bystander `D` (#6388, #6466).
         let argTypes = [boundArguments.Count]TypeSymbol?
+        let anonymousFunctionArgs = [boundArguments.Count]bool
         for var i = 0; i < boundArguments.Count; i++ {
             argTypes[i] = boundArguments[i]?.Type
+            anonymousFunctionArgs[i] = boundArguments[i] is BoundFunctionLiteralExpression
         }
         let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
-            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes) {
+            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
                 return true
             }
-            if !AreUserCandidateConversionsTied(w, o, argTypes) {
+            if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs) {
                 return false
             }
             let tieCmp = CompareTiedUserCandidates(w, o)
@@ -3362,7 +3364,8 @@ internal partial class OverloadResolver {
         private func IsUserCandidateAtLeastAsGoodAs(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes []TypeSymbol?
+            argTypes []TypeSymbol?,
+            anonymousFunctionArgs []bool
         ) bool {
             var hasStrictlyBetter = false
             for var i = 0; i < a.Kinds.Length; i++ {
@@ -3373,7 +3376,8 @@ internal partial class OverloadResolver {
                     b.Kinds[i],
                     b.ParamTypes[i],
                     b.IsTailSlot[i],
-                    argTypes[i]
+                    argTypes[i],
+                    anonymousFunctionArgs[i]
                 )
                 if cmp > 0 {
                     return false
@@ -3444,7 +3448,8 @@ internal partial class OverloadResolver {
         private func AreUserCandidateConversionsTied(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes []TypeSymbol?
+            argTypes []TypeSymbol?,
+            anonymousFunctionArgs []bool
         ) bool {
             for var i = 0; i < a.Kinds.Length; i++ {
                 if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
@@ -3455,7 +3460,8 @@ internal partial class OverloadResolver {
                         b.Kinds[i],
                         b.ParamTypes[i],
                         b.IsTailSlot[i],
-                        argTypes[i]
+                        argTypes[i],
+                        anonymousFunctionArgs[i]
                     ) != 0 {
                     return false
                 }
@@ -3540,7 +3546,8 @@ internal partial class OverloadResolver {
             kb ClrOverloadResolution.ImplicitConversionKind,
             paramB TypeSymbol?,
             tailB bool,
-            source TypeSymbol?
+            source TypeSymbol?,
+            sourceIsAnonymousFunction bool = false
         ) int32 {
             // ADR-0186 §3's tie-break, stated here because it cannot fall out of
             // the ranking below. A `T!` argument is applicable to a `T` parameter
@@ -3565,6 +3572,15 @@ internal partial class OverloadResolver {
             let platformTieBreak = ComparePlatformArgumentTargets(source, paramA, paramB)
             if platformTieBreak != 0 {
                 return platformTieBreak
+            }
+            // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
+            if CallBindingHandleQueries.CompareFunctionArgumentTargets(
+                source,
+                sourceIsAnonymousFunction,
+                paramA,
+                paramB
+            ) is {} functionTarget {
+                return functionTarget
             }
             // Issue #1631 (B1'): per C# §7.5.3.2, "non-expanded form preferred
             // over expanded form" is a LATE tie-break applied only when per-arg
