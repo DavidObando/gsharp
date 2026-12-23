@@ -61,8 +61,9 @@ partial class CSharpToGSharpTranslator {
         /// @param projection The asserted synthesized member path, or null for the source value.
         /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
         /// @param forwardedNullableConversionResult Whether the captured converted value can be null.
-        /// @param justification Why the insertion site asserted a value other than [`value`](paramref)
-        /// itself (a tuple leaf), or null to classify [`value`](paramref).
+        /// @param justification Why the insertion site asserted the value, when the site knows better than
+        /// [`value`](paramref)'s own flow state: a tuple leaf, a sequence element, or a value the site's
+        /// gate found translator-widened. Null classifies [`value`](paramref).
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,

@@ -27773,7 +27773,8 @@ partial class CSharpToGSharpTranslator {
                             keyElement,
                             RawRoslynTypeReason.SyntaxDispatch
                         ),
-                        projection: ".Item${i + 1}"
+                        projection: ".Item${i + 1}",
+                        justification: this.ClassifyInsertedTupleLeafAssertion(argument.Expression, List[int32]{i})
                     )
                     anyAsserted = true
                 }

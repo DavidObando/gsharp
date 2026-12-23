@@ -4175,7 +4175,14 @@ partial class CSharpToGSharpTranslator {
                 // omission is a compile error that gsc reports.
                 return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) &&
                     !acceptsNil {
-                    this.ReportStoreBridge(target, value, EnsureNonNullAssertion(value), slot, slotType)
+                    this.ReportStoreBridge(
+                        target,
+                        value,
+                        EnsureNonNullAssertion(value),
+                        slot,
+                        slotType,
+                        justification: InsertedNullAssertionJustification.TranslatorWidened
+                    )
                 } else {
                     value
                 }
@@ -4195,14 +4202,22 @@ partial class CSharpToGSharpTranslator {
                                 access.Expression,
                                 RawRoslynTypeReason.SyntaxDispatch
                             ) as IArrayTypeSymbol,
-                        slotType
+                        slotType,
+                        justification: InsertedNullAssertionJustification.TranslatorWidened
                     )
                 } else {
                     value
                 }
             }
             return if this.TargetWillRemainNonNullableReference(slotType, slot) {
-                this.ReportStoreBridge(target, value, EnsureNonNullAssertion(value), slot, slotType)
+                this.ReportStoreBridge(
+                        target,
+                        value,
+                        EnsureNonNullAssertion(value),
+                        slot,
+                        slotType,
+                        justification: InsertedNullAssertionJustification.TranslatorWidened
+                    )
             } else {
                 value
             }

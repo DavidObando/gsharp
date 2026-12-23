@@ -1855,7 +1855,8 @@ partial class CSharpToGSharpTranslator {
                     itemIdent,
                     EnsureNonNullAssertion(itemIdent),
                     targetParameter,
-                    knownSlotType: elementType
+                    knownSlotType: elementType,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
                 )
             )
             let enumerableReceiver = this.StaticQualifierReceiver(enumerableType, argument.GetLocation())
