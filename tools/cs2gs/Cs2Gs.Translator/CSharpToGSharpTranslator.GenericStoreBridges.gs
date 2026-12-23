@@ -42,7 +42,10 @@ enum InsertedNullAssertionJustification {
     /// cs2gs widened the value's source storage to `T?`.
     TranslatorWidened,
     /// C# flow says maybe-null, or, without a flow state, the declaration or an authored null branch does.
-    DeclaredOrBranchMaybeNull
+    DeclaredOrBranchMaybeNull,
+    /// C# runs no flow analysis, and no nullable declaration, authored null branch or null producer
+    /// reaches the value.
+    NoNullEvidence
 }
 
 partial class CSharpToGSharpTranslator {
@@ -58,6 +61,8 @@ partial class CSharpToGSharpTranslator {
         /// @param projection The asserted synthesized member path, or null for the source value.
         /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
         /// @param forwardedNullableConversionResult Whether the captured converted value can be null.
+        /// @param justification Why the insertion site asserted a value other than [`value`](paramref)
+        /// itself (a tuple leaf), or null to classify [`value`](paramref).
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,
@@ -67,7 +72,8 @@ partial class CSharpToGSharpTranslator {
             knownSlotType ITypeSymbol? = nil,
             projection string? = nil,
             targetIsForwardedParameter bool = false,
-            forwardedNullableConversionResult bool = false
+            forwardedNullableConversionResult bool = false,
+            justification InsertedNullAssertionJustification? = nil
         ) GExpression? {
             var targetSymbol = targetSymbol
             var knownSlotType = knownSlotType
@@ -113,10 +119,11 @@ partial class CSharpToGSharpTranslator {
             this.ReportInsertedNullAssertion(
                 value,
                 targetSymbol,
-                this.ClassifyInsertedNullAssertion(
-                    value,
-                    nullableConversionResult || (!operatorInput && this.UserDefinedConversionResultMayBeNull(value))
-                )
+                justification ??
+                    this.ClassifyInsertedNullAssertion(
+                        value,
+                        nullableConversionResult || (!operatorInput && this.UserDefinedConversionResultMayBeNull(value))
+                    )
             )
             if projection == nil && targetSymbol is IParameterSymbol parameter {
                 this.ReportImportedNonNullBridge(
@@ -185,13 +192,14 @@ partial class CSharpToGSharpTranslator {
         /// throw. gsc also erases `!!` in an expression tree.
         private func InsertedNullAssertionIsReportable(justification InsertedNullAssertionJustification) bool ->
         justification != InsertedNullAssertionJustification.FlowProvenNonNull &&
-            justification != InsertedNullAssertionJustification.AnalyzerOperandOnly
+            justification != InsertedNullAssertionJustification.AnalyzerOperandOnly &&
+            justification != InsertedNullAssertionJustification.NoNullEvidence
 
         /// Issue #6702: why cs2gs inserts a `!!` on [`value`](paramref), decided once at insertion.
         /// [`assertsNullableConversionResult`](paramref) says the assertion guards a user-defined
         /// conversion's nullable result rather than [`value`](paramref) itself. Without a C# flow
-        /// state (nullable warnings disabled), declared nullability and authored null branches
-        /// decide, and an unproven value is reported (fail-closed).
+        /// state (nullable warnings disabled), a nullable declaration, an authored null branch or a
+        /// null producer that reaches the value (oblivious taint) decides.
         private func ClassifyInsertedNullAssertion(
             value ExpressionSyntax,
             assertsNullableConversionResult bool
@@ -216,11 +224,39 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
             }
-            if this.IsNullablePromotedValue(value) {
+            if ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(value, this.context.SemanticModel) {
                 return InsertedNullAssertionJustification.TranslatorWidened
             }
             return if this.IsGSharpNullableAnalyzerExpression(value) {
                 InsertedNullAssertionJustification.AnalyzerOperandOnly
+            } else {
+                InsertedNullAssertionJustification.NoNullEvidence
+            }
+        }
+
+        /// Issue #6702: why cs2gs asserts the tuple leaf at [`path`](paramref) of [`value`](paramref).
+        /// A leaf written in a tuple literal is classified as its own expression; any other leaf by its
+        /// projected C# element type, or by the translator's widening of that element.
+        private func ClassifyInsertedTupleLeafAssertion(
+            value ExpressionSyntax,
+            path List[int32]
+        ) InsertedNullAssertionJustification {
+            var leaf ExpressionSyntax? = value
+            for index in path {
+                leaf = if Unparenthesize(leaf) is TupleExpressionSyntax tuple && index < tuple.Arguments.Count {
+                    tuple.Arguments[index].Expression
+                } else {
+                    nil
+                }
+            }
+            if leaf != nil {
+                return this.ClassifyInsertedNullAssertion(leaf, this.UserDefinedConversionResultMayBeNull(leaf))
+            }
+            if this.SourceTupleElementIsAnnotatedNullable(value, path) {
+                return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
+            }
+            return if this.TupleElementYieldsNilableBeyondItsCSharpType(value, path) {
+                InsertedNullAssertionJustification.TranslatorWidened
             } else {
                 InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
             }

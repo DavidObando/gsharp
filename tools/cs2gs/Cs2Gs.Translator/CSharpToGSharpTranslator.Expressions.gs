@@ -12728,7 +12728,7 @@ partial class CSharpToGSharpTranslator {
                             )
                         } else {
                             // Assert the converted result, never its null-accepting input.
-                            this.InsertStoreNullAssertion(value, conversion, targetSymbol)
+                            this.InsertStoreNullAssertion(value, conversion, targetSymbol, operatorInput: false)
                         }
                         this.state.MaterializedConversionResults[converted!!] = conversionOperator
                         return converted
@@ -12939,7 +12939,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 translated
             }
-            return this.InsertStoreNullAssertion(value, operand, targetSymbol)
+            return this.InsertStoreNullAssertion(value, operand, targetSymbol, operatorInput)
         }
 
         private func TryBridgeTupleValue(
@@ -13263,7 +13263,8 @@ partial class CSharpToGSharpTranslator {
                         NonNullAssertionExpression(bridgedElement),
                         parameter,
                         TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
-                        projection: projection
+                        projection: projection,
+                        justification: this.ClassifyInsertedTupleLeafAssertion(value, path)
                     )!!
                 }
                 let (effectiveTargetSymbol, targetPath) = this.GetTargetTupleElementContract(targetSymbol, value, path)
@@ -13299,7 +13300,8 @@ partial class CSharpToGSharpTranslator {
                             converted,
                             targetSymbol,
                             elementType,
-                            projection: projection
+                            projection: projection,
+                            justification: InsertedNullAssertionJustification.NullableConversionResult
                         )!!
                     }
                 }
@@ -13311,7 +13313,8 @@ partial class CSharpToGSharpTranslator {
                 NonNullAssertionExpression(elementAccess),
                 targetSymbol,
                 elementType,
-                projection: projection
+                projection: projection,
+                justification: this.ClassifyInsertedTupleLeafAssertion(value, path)
             )!!
         }
 
@@ -13624,7 +13627,8 @@ partial class CSharpToGSharpTranslator {
 
         /// Issue #6702: the one decision that drops a `!!` the C# lacks at a store. The assertion is
         /// unnecessary when the value is non-null on every branch (gsc would call it redundant), or
-        /// when the store initializes a local whose G# type is inferred from the value.
+        /// when the store initializes a local whose G# type is inferred from the value and every read
+        /// of that local accepts the value's nullable type.
         private func InsertedStoreAssertionIsUnnecessary(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             targetSymbol ISymbol?
@@ -13632,17 +13636,23 @@ partial class CSharpToGSharpTranslator {
 
         /// Issue #6702: a C# value with no `!` reaches non-null G# storage. The inserted `!!` keeps
         /// the emitted contract (ADR-0115) and is reported so that every such site is visible.
+        /// [`operatorInput`](paramref) says the assertion guards a conversion operator's input, so the
+        /// operator's result does not classify it.
         private func InsertStoreNullAssertion(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             operand GExpression?,
-            targetSymbol ISymbol?
+            targetSymbol ISymbol?,
+            operatorInput bool
         ) GExpression? {
             let asserted = EnsureNonNullAssertion(operand)
             if value != nil && !object.ReferenceEquals(asserted, operand) {
                 this.ReportInsertedNullAssertion(
                     value,
                     targetSymbol,
-                    this.ClassifyInsertedNullAssertion(value, this.UserDefinedConversionResultMayBeNull(value))
+                    this.ClassifyInsertedNullAssertion(
+                        value,
+                        !operatorInput && this.UserDefinedConversionResultMayBeNull(value)
+                    )
                 )
             }
             return asserted
@@ -13712,7 +13722,8 @@ partial class CSharpToGSharpTranslator {
                 (
                     !this.IsUsedAsNullable(local, this.GetNullabilityScope(local)) &&
                         !this.IsPassedToNullableParameter(local)
-                ) {
+                ) ||
+                !this.EveryLocalReadAcceptsNullable(local) {
                 return false
             }
             // Issue #6702: an explicitly typed C# local whose G# declaration drops the type clause
@@ -14340,28 +14351,63 @@ partial class CSharpToGSharpTranslator {
                     .OfType[ArgumentSyntax]()
                     .Any(
                         (argument ArgumentSyntax) -> this.BindsTo(argument.Expression, local) &&
-                            (
-                                this.IsXunitNullAssertionArgument(argument) ||
-                                    (
-                                        this
-                                            .context
-                                            .SemanticModel
-                                            .GetOperation(argument) is IArgumentOperation{Parameter: {} argParam} &&
-                                            TranslationContext.GetRawCSharpParameterType(
-                                                argParam,
-                                                RawRoslynTypeReason.SyntaxDispatch
-                                            ) is {} parameterType &&
-                                            (
-                                                NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
-                                                    parameterType
-                                                        .OriginalDefinition
-                                                        ?.SpecialType == SpecialType.System_Nullable_T ||
-                                                    // Issue #6702: a parameter the translation widens to `T?`.
-                                                this.ShouldPromoteToNullableReference(argParam)
-                                            )
-                                    )
-                            )
+                            this.ArgumentAcceptsNullable(argument)
                     )
+        }
+
+        private func ArgumentAcceptsNullable(argument ArgumentSyntax) bool -> this.IsXunitNullAssertionArgument(
+            argument
+        ) ||
+            (
+                this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} argParam} &&
+                    TranslationContext.GetRawCSharpParameterType(argParam, RawRoslynTypeReason.SyntaxDispatch) is {} parameterType &&
+                    (
+                        NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
+                            parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T ||
+                            // Issue #6702: a parameter the translation widens to `T?`.
+                        this.ShouldPromoteToNullableReference(argParam)
+                    )
+            )
+
+        /// Issue #6702: whether every read of [`local`](paramref) accepts a `T?` value in G#. C# flow
+        /// can prove a read non-null (after `Assert.NotNull`) where G# flow cannot, so only a read that
+        /// is a nullable argument, a null test, a `?.` receiver or a `??` left operand qualifies.
+        private func EveryLocalReadAcceptsNullable(local ILocalSymbol) bool {
+            let scope_ Microsoft.CodeAnalysis.SyntaxNode? = this.GetNullabilityScope(local)
+            if scope_ == nil {
+                return false
+            }
+            for identifier in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if identifier.Identifier.ValueText != local.Name || !this.BindsTo(identifier, local) {
+                    continue
+                }
+                var read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = identifier
+                while read.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    read = parenthesized
+                }
+                let accepted = switch read.Parent {
+                    case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax: assignment.Left == read &&
+                        assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression)
+                    case argument is ArgumentSyntax: argument.RefKindKeyword.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+                    ) &&
+                        this.ArgumentAcceptsNullable(argument)
+                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax: (
+                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
+                            binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression)
+                    ) &&
+                        (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) ||
+                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                        binary.Left == read
+                    case pattern is IsPatternExpressionSyntax: pattern.Expression == read
+                    case access is ConditionalAccessExpressionSyntax: access.Expression == read
+                    default: false
+                }
+                if !accepted {
+                    return false
+                }
+            }
+            return true
         }
 
         private func AssertFlowNarrowedNullableReference(

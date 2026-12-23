@@ -1160,6 +1160,52 @@ public static class C
         Assert.Equal("23:57", Position(Assert.Single(sites)))
     }
 
+    /// Issue #6702: the input of a nullable-result user-defined conversion is classified by its own
+    /// flow state, not by the conversion result; only the converted `Box?` assertion is reported.
+    @Fact
+    func InsertedNullAssertion_GuardedConversionInput_ReportsOnlyTheResult() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    public static implicit operator Box?(string value) => null;
+}
+
+public static class C
+{
+    private static bool Present([NotNullWhen(true)] string? value) => value is not null;
+
+    public static int Run(List<Box> list, string? value)
+    {
+        if (!Present(value))
+            return 0;
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("list.Add(Box?(value!!)!!)", printed, StringComparison.Ordinal)
+        Assert.Equal("17:18", Position(Assert.Single(sites)))
+    }
+
+    /// Issue #6702: a tuple leaf is classified by its own nullability, so the `Item1` of a
+    /// `(string?, int)` stored into a `(string, int)` slot is reported.
+    @Fact
+    func InsertedNullAssertion_NullableTupleLeaf_IsReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+    public static int Run(List<(string, int)> list, (string?, int) pair)
+    {
+        list.Add(pair);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("(tupleValue.Item1!!, tupleValue.Item2)", printed, StringComparison.Ordinal)
+        Assert.Equal("7:18", Position(Assert.Single(sites)))
+    }
+
     @Fact
     func DelegateInvoke_IsReported() {
         let (printed, sites) = Translate(`using System;
