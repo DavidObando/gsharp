@@ -338,9 +338,7 @@ open partial class Parser {
                     )
                 }
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
         // Consume the aggregate keyword and the identifier, then optional type
         // parameters: `class Name[TParams]?`.

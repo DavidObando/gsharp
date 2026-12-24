@@ -1826,7 +1826,8 @@ partial class CSharpToGSharpTranslator {
                     let elements = if arrayCreation.Initializer == nil {
                         List[GExpression]()
                     } else {
-                        arrayCreation.Initializer!!
+                        arrayCreation
+                            .Initializer!!
                             .Expressions
                             .Select(
                                 (element Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
@@ -5233,9 +5234,7 @@ partial class CSharpToGSharpTranslator {
                             statements.Add(RawStatement(if text.Length == 0 { "//" } else { "// $text" }))
                         }
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
             }
         }
@@ -5867,9 +5866,7 @@ partial class CSharpToGSharpTranslator {
                                 ((if lines == nil { (lines = List[string]()) } else { lines })!!).AddRange(converted)
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 if lines == nil {

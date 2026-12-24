@@ -2122,14 +2122,18 @@ partial class CSharpToGSharpTranslator {
                     ) &&
                         p.ExpressionBody == nil &&
                         p.AccessorList != nil &&
-                        p.AccessorList!!.Accessors.All(
-                            (a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil
-                        ) &&
-                        p.AccessorList!!.Accessors.Any(
-                            (a AccessorDeclarationSyntax) -> a.IsKind(
-                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                        p
+                            .AccessorList!!
+                            .Accessors
+                            .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
+                        p
+                            .AccessorList!!
+                            .Accessors
+                            .Any(
+                                (a AccessorDeclarationSyntax) -> a.IsKind(
+                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                )
                             )
-                        )
                 )
                 .ToList()
             if eligible.Count == 0 {
@@ -2846,9 +2850,7 @@ partial class CSharpToGSharpTranslator {
                                 return true
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
@@ -2899,9 +2901,7 @@ partial class CSharpToGSharpTranslator {
                         case SymbolKind.Method, SymbolKind.Property, SymbolKind.Event {
                             return true
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
@@ -2978,14 +2978,18 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             p.ExpressionBody == nil &&
                             p.AccessorList != nil &&
-                            p.AccessorList!!.Accessors.All(
-                                (a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil
-                            ) &&
-                            p.AccessorList!!.Accessors.Any(
-                                (a AccessorDeclarationSyntax) -> a.IsKind(
-                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                            p
+                                .AccessorList!!
+                                .Accessors
+                                .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
+                            p
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (a AccessorDeclarationSyntax) -> a.IsKind(
+                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                    )
                                 )
-                            )
                     )
             }
 
@@ -3058,9 +3062,10 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             (
                                 c.Initializer == nil ||
-                                    c.Initializer!!.ThisOrBaseKeyword.IsKind(
-                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.BaseKeyword
-                                    )
+                                    c
+                                        .Initializer!!
+                                        .ThisOrBaseKeyword
+                                        .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.BaseKeyword)
                             )
                     )
             }
