@@ -406,9 +406,7 @@ internal class HotReloadDeltaBuilder {
                         typeName = reader.GetString(typeDef.Name)
                         typeNamespace = reader.GetString(typeDef.Namespace)
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
                 if typeName == "SuspendingAttribute" && typeNamespace == "Gsharp.Concurrency" {
                     return true
@@ -929,9 +927,7 @@ internal class HotReloadDeltaBuilder {
                             )
                             result.Add("g:" + ToKey(reader.GetBlobBytes(signature.Signature)))
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
             )
@@ -998,9 +994,7 @@ internal class HotReloadDeltaBuilder {
                                 mappedSignature
                             )
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
             )
