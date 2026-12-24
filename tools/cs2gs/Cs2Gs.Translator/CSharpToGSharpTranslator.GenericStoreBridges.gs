@@ -427,8 +427,7 @@ partial class CSharpToGSharpTranslator {
             let elementInitializer ExpressionSyntax = if complex { initializer } else { top }
             let ordinal = if complex { initializer.Expressions.IndexOf(top) } else { 0 }
             if this.context.SemanticModel.GetCollectionInitializerSymbolInfo(elementInitializer).Symbol is not
-                IMethodSymbol add ||
-                add.Parameters.IsEmpty {
+            IMethodSymbol add || add.Parameters.IsEmpty {
                 return nil
             }
             if ordinal < 0 ||
