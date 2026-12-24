@@ -503,8 +503,10 @@ func Log(n int32) int32 {
 
 func Use() int32 {
     var s Span[int32] = default(Span[int32])
-    Console.WriteLine("before")
-    let used = s = stackalloc [Log(2)]int32
+    let used = {
+        Console.WriteLine("before")
+        s = stackalloc [Log(2)]int32
+    }
     return used.Length
 }
 
