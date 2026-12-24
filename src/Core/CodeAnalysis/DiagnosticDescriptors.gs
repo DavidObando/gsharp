@@ -2741,7 +2741,7 @@ internal shared class DiagnosticDescriptors {
     internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0699",
         DiagnosticSeverity.Error,
-        "Interface event '{0}' must not have an explicit interface qualifier and must have both add and remove bodies, or no accessor list."
+        "Interface event '{0}' must not have an explicit interface qualifier, and an accessor list must contain exactly one 'add' and one 'remove', each with a body."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
