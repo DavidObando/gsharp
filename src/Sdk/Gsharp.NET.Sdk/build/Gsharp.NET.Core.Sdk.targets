@@ -16,6 +16,26 @@
     <EnableAotAnalyzer Condition=" '$(EnableAotAnalyzer)' == '' and ('$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableAotAnalyzer>
     <EnableSingleFileAnalyzer Condition=" '$(EnableSingleFileAnalyzer)' == '' and ('$(PublishSingleFile)' == 'true' or '$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableSingleFileAnalyzer>
 
+    <!-- Issue #6818: Microsoft.NET.Sdk.Analyzers.targets computes
+         EffectiveAnalysisLevel only for C# and VB, and ILLink derives its
+         default ILLinkWarningLevel from it. Without it, a trimmed G# publish
+         passes `warn 0` and hides every IL2xxx warning. Compute it the same way
+         here, without the C#-only WarningLevel and NetAnalyzers parts. The
+         SDK's latest analysis level tracks its newest .NETCoreApp TFM. -->
+    <_GsharpLatestAnalysisLevel>$(_LatestAnalysisLevel)</_GsharpLatestAnalysisLevel>
+    <_GsharpLatestAnalysisLevel Condition=" '$(_GsharpLatestAnalysisLevel)' == '' ">$(NETCoreAppMaximumVersion)</_GsharpLatestAnalysisLevel>
+    <_GsharpPreviewAnalysisLevel>$(_PreviewAnalysisLevel)</_GsharpPreviewAnalysisLevel>
+    <_GsharpPreviewAnalysisLevel Condition=" '$(_GsharpPreviewAnalysisLevel)' == '' and '$(_GsharpLatestAnalysisLevel)' != '' ">$([MSBuild]::Add($([System.Version]::Parse('$(_GsharpLatestAnalysisLevel)').Major), 1)).0</_GsharpPreviewAnalysisLevel>
+    <AnalysisLevel Condition=" '$(AnalysisLevel)' == '' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(_GsharpLatestAnalysisLevel)' != '' and $([MSBuild]::VersionEquals('$(_TargetFrameworkVersionWithoutV)', '$(_GsharpLatestAnalysisLevel)')) ">latest</AnalysisLevel>
+    <AnalysisLevel Condition=" '$(AnalysisLevel)' == '' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals('$(_TargetFrameworkVersionWithoutV)', '5.0')) ">$(_TargetFrameworkVersionWithoutV)</AnalysisLevel>
+    <AnalysisLevelPrefix Condition=" '$(AnalysisLevelPrefix)' == '' and $(AnalysisLevel.Contains('-')) ">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevel), '-(.)*', ''))</AnalysisLevelPrefix>
+    <AnalysisLevelSuffix Condition=" '$(AnalysisLevelSuffix)' == '' and '$(AnalysisLevelPrefix)' != '' ">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevel), '$(AnalysisLevelPrefix)-', ''))</AnalysisLevelSuffix>
+    <EffectiveAnalysisLevel Condition=" '$(EffectiveAnalysisLevel)' == '' and ('$(AnalysisLevel)' == 'none' or '$(AnalysisLevelPrefix)' == 'none') ">4.0</EffectiveAnalysisLevel>
+    <EffectiveAnalysisLevel Condition=" '$(EffectiveAnalysisLevel)' == '' and ('$(AnalysisLevel)' == 'latest' or '$(AnalysisLevelPrefix)' == 'latest') ">$(_GsharpLatestAnalysisLevel)</EffectiveAnalysisLevel>
+    <EffectiveAnalysisLevel Condition=" '$(EffectiveAnalysisLevel)' == '' and ('$(AnalysisLevel)' == 'preview' or '$(AnalysisLevelPrefix)' == 'preview') ">$(_GsharpPreviewAnalysisLevel)</EffectiveAnalysisLevel>
+    <EffectiveAnalysisLevel Condition=" '$(EffectiveAnalysisLevel)' == '' and '$(AnalysisLevelPrefix)' != '' ">$(AnalysisLevelPrefix)</EffectiveAnalysisLevel>
+    <EffectiveAnalysisLevel Condition=" '$(EffectiveAnalysisLevel)' == '' and '$(AnalysisLevel)' != '' ">$(AnalysisLevel)</EffectiveAnalysisLevel>
+
     <CoreCompileDependsOn>_ComputeNonExistentFileProperty;_GsharpWriteHotReloadManifest</CoreCompileDependsOn>
     <!-- Avalonia's CompileAvaloniaXaml target hooks AfterCompile, a standard
          Microsoft.Managed.Core target that the G# language SDK does not import. -->
