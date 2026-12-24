@@ -1659,13 +1659,16 @@ partial class CSharpToGSharpTranslator {
                         )
                         let named = String.Join(
                             ",",
-                            data.NamedArguments.OrderBy(
-                                (argument KeyValuePair[string, TypedConstant]) -> argument.Key,
-                                StringComparer.Ordinal
-                            ).Select(
-                                (argument KeyValuePair[string, TypedConstant]) ->
-                                argument.Key + "=" + argument.Value.ToCSharpString()
-                            )
+                            data
+                                .NamedArguments
+                                .OrderBy(
+                                    (argument KeyValuePair[string, TypedConstant]) -> argument.Key,
+                                    StringComparer.Ordinal
+                                )
+                                .Select(
+                                    (argument KeyValuePair[string, TypedConstant]) ->
+                                    argument.Key + "=" + argument.Value.ToCSharpString()
+                                )
                         )
                         return "${data.AttributeClass?.ToDisplayString()}|${data.AttributeConstructor?.ToDisplayString()}|${positional}|${named}"
                     }
