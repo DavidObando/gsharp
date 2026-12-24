@@ -658,20 +658,49 @@ internal shared class IlVerifier {
         for handle in reader.AssemblyReferences {
             let reference = reader.GetAssemblyReference(handle)
             let name = reader.GetString(reference.Name)
-            if (
-                name.StartsWith("System.", StringComparison.Ordinal) ||
-                    string.Equals(name, "System", StringComparison.Ordinal) ||
-                    string.Equals(name, "mscorlib", StringComparison.Ordinal)
-            ) &&
-                reference.Version.Major > major {
+            if FrameworkIdentityAssemblies.Contains(name) && reference.Version.Major > major {
                 major = reference.Version.Major
             }
         }
         return major
     }
 
-    /// Locates the reference assemblies of the `Microsoft.NETCore.App` targeting pack for
-    /// [`major`](paramref), falling back to the installed shared framework of that version.
+    /// The assemblies whose reference version identifies the framework an assembly was built against.
+    /// Any other `System.*` name can come from a NuGet package with an unrelated assembly version, which
+    /// would send (cref:ResolveTargetRuntimeReferences) looking for a framework that does not exist.
+    private let FrameworkIdentityAssemblies HashSet[string] = HashSet[string](StringComparer.Ordinal){
+        "System.Runtime",
+        "System.Private.CoreLib",
+        "mscorlib"
+    }
+
+    /// Orders the framework/pack directories in [`directories`](paramref) from newest to oldest by their
+    /// parsed version, so `11.0.10` sorts above `11.0.9` (an ordinal sort puts it below). A directory
+    /// whose leaf is not a version is dropped; a release sorts above a prerelease of the same version,
+    /// and equal versions fall back to an ordinal path compare so the choice is deterministic.
+    /// @param directories The candidate directories.
+    /// @returns The directories, newest first.
+    internal func ByDescendingFrameworkVersion(directories IEnumerable[string]) IReadOnlyList[string] {
+        let parsed = List[(Path string, Version Version, IsRelease bool)]()
+        for directory in directories {
+            let leaf = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            let dash = leaf.IndexOf('-')
+            let numeric = if dash < 0 { leaf } else { leaf.Substring(0, dash) }
+            if Version.TryParse(numeric, out var version) {
+                parsed.Add((directory, version, dash < 0))
+            }
+        }
+        return parsed
+            .OrderByDescending((entry(Path string, Version Version, IsRelease bool)) -> entry.Version)
+            .ThenByDescending((entry(Path string, Version Version, IsRelease bool)) -> entry.IsRelease)
+            .ThenBy((entry(Path string, Version Version, IsRelease bool)) -> entry.Path, StringComparer.Ordinal)
+            .Select((entry(Path string, Version Version, IsRelease bool)) -> entry.Path)
+            .ToList()
+    }
+
+    /// Locates the reference assemblies for [`major`](paramref): the installed shared framework of that
+    /// version first, then the `Microsoft.NETCore.App.Ref` targeting pack, under each candidate dotnet
+    /// root in turn. Within a root the newest matching version wins.
     /// @param major The major runtime version to resolve.
     /// @returns The reference assemblies, sorted by ordinal path.
     private func ResolveTargetRuntimeReferences(major int32) IReadOnlyList[string] {
@@ -695,16 +724,13 @@ internal shared class IlVerifier {
         for root in roots {
             let sharedRoot = Path.Combine(root, "shared", "Microsoft.NETCore.App")
             if Directory.Exists(sharedRoot) {
-                for framework in Directory
-                    .GetDirectories(sharedRoot, "${major}.*")
-                    .Order(StringComparer.Ordinal)
-                    .Reverse() {
+                for framework in ByDescendingFrameworkVersion(Directory.GetDirectories(sharedRoot, "${major}.*")) {
                     return HostRuntime.ManagedAssembliesIn(framework)
                 }
             }
             let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
             if Directory.Exists(packRoot) {
-                for pack in Directory.GetDirectories(packRoot, "${major}.*").Order(StringComparer.Ordinal).Reverse() {
+                for pack in ByDescendingFrameworkVersion(Directory.GetDirectories(packRoot, "${major}.*")) {
                     let refDir = Path.Combine(pack, "ref", "net${major}.0")
                     if Directory.Exists(refDir) {
                         return HostRuntime.ManagedAssembliesIn(refDir)
