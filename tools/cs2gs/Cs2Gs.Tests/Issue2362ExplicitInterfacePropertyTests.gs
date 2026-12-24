@@ -722,6 +722,48 @@ public static class Demo
         Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
     }
 
+    /// Issue #6839: with partial parts kept, ONE part carries every part's moved get-only
+    /// initializers in C# order: the part with the constructor, or the first part, which
+    /// synthesizes `init()`. No two parts synthesize clashing `init()` constructors (GS0264).
+    @Theory
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A => 1; public P() { Log.Add(\"ctor\", 0); } }",
+        "Vctor:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A { get; } = Log.Add(\"A\", 1); }",
+        "VA:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A { get; } = Log.Add(\"A\", 1); public P() { Log.Add(\"ctor\", 0); } }",
+        "VActor:21"
+    )
+    @InlineData(
+        "public partial class P : IR { public int B { get; } = Log.Add(\"B\", 3); public int V => 2; int IR.V => V; } public partial class P { public int A { get; } = Log.Add(\"A\", 1); }",
+        "BA:21"
+    )
+    func Issue6839_PartialParts_CarryMovedInitializersInOnePart(parts string, expected string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public static class Log
+{
+    public static string Text = "";
+    public static int Add(string s, int value) { Text += s; return value; }
+}
+` + parts + `
+public static class Demo
+{
+    public static string Run()
+    {
+        var o = new P();
+        IR r = o;
+        return Log.Text + ":" + r.V + o.A;
+    }
+}
+`, strictIl: true, expectedOutput: expected)
+    }
+
     /// Issue #6839: two interfaces with the same property name, and two
     /// constructions of one generic interface, give distinct deterministic
     /// backing-field names; a `field`-keyword explicit property shares the

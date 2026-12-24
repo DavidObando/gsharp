@@ -776,6 +776,39 @@ partial class CSharpToGSharpTranslator {
                 !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol, includeInitializedExplicitImplementation: false)
         }
 
+        /// Issue #6839: the members whose moved get-only auto-property initializers this part's
+        /// constructors carry. With partial parts kept, ONE part carries every part's moved
+        /// initializers, in C# order (parts in declaration order, members in source order): each
+        /// part that declares a designated instance constructor, or, when no part does, the first
+        /// part, which synthesizes `init()`. Every other part carries none, so two parts never
+        /// synthesize clashing `init()` constructors.
+        private func ConstructorMovedInitializerMembers(
+            node TypeDeclarationSyntax,
+            symbol INamedTypeSymbol?,
+            mergedMembers IReadOnlyList[MemberDeclarationSyntax]
+        ) IReadOnlyList[MemberDeclarationSyntax] {
+            if !this.preservePartialParts ||
+                symbol == nil ||
+                !this.partialTypeParts.TryGetValue(symbol, out var parts) ||
+                parts.Count < 2 {
+                return mergedMembers
+            }
+            let declarationOrder = symbol
+                .DeclaringSyntaxReferences
+                .Select((reference SyntaxReference) -> reference.GetSyntax())
+                .ToList()
+            let allMembers = parts
+                .OrderBy((part TypeDeclarationSyntax) -> declarationOrder.IndexOf(part))
+                .SelectMany((part TypeDeclarationSyntax) -> part.Members)
+                .ToList()
+            let carries = if HasDesignatedInstanceConstructor(allMembers) {
+                HasDesignatedInstanceConstructor(mergedMembers)
+            } else {
+                parts[0].SyntaxTree == node.SyntaxTree && parts[0].Span == node.Span
+            }
+            return if carries { allMembers } else { List[MemberDeclarationSyntax]() }
+        }
+
         /// Collects the inline initializers of get-only/get+init auto-properties
         /// (`public List<T> Items { get; } = new();`,
         /// `public string Text { get; init; } = "empty";`). G# has no property
@@ -1314,7 +1347,7 @@ partial class CSharpToGSharpTranslator {
             // the constructor body — G# has no property member initializer.
             let propertyCtorInits = if !lift.DropConstructor &&
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
-                this.CollectGetOnlyAutoPropertyInitializers(mergedMembers)
+                this.CollectGetOnlyAutoPropertyInitializers(this.ConstructorMovedInitializerMembers(node, symbol, mergedMembers))
             } else {
                 List[GStatement]()
             }
