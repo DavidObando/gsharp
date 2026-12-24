@@ -204,6 +204,7 @@ internal class MethodBodyPlanner {
         switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)],
         channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)],
         receiverSpillSlots Dictionary[BoundExpression, int32],
+        stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32],
         indexAssignmentValueSlots Dictionary[BoundExpression, int32],
         liftedBinarySlots Dictionary[BoundExpression, LiftedBinarySlots],
         nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32],
@@ -334,15 +335,17 @@ internal class MethodBodyPlanner {
         // (count * sizeof(T) feeding `localloc`) and, for the safe Span<T> form,
         // the `Span<T>(void*, int)` length argument (the pointer produced by
         // `localloc` must sit beneath the length on the stack, and CIL has no
-        // swap). Reuse receiverSpillSlots — keyed by the stackalloc node it
-        // cannot collide with any receiver/assignment spill.
+        // swap). Issue #6843: the count slot has its own map. It used to share
+        // receiverSpillSlots, but a stackalloc can itself be a spilled receiver
+        // (`(stackalloc [n]T).Length`), and the receiver spill then reused the
+        // int32 count slot for the Span, reading garbage.
         for sa in scratch.StackAllocs {
-            if receiverSpillSlots.ContainsKey(sa) {
+            if stackAllocCountSlots.ContainsKey(sa) {
                 continue
             }
             let slot = localTypes.Count
             localTypes.Add(TypeSymbol.Int32)
-            receiverSpillSlots[sa] = slot
+            stackAllocCountSlots[sa] = slot
         }
         // Issue #1522: a `stackalloc` used as a sub-expression (method/ctor
         // argument, or any operand evaluated with a non-empty stack) must be
