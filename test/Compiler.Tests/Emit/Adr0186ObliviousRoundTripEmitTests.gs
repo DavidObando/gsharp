@@ -724,7 +724,6 @@ stderr:
                 Directory.Delete(directory, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup.
-
             } catch (UnauthorizedAccessException) { }
         }
     }

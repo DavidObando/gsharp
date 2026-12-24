@@ -13039,7 +13039,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: constraintType
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -14755,7 +14756,6 @@ internal partial class ExpressionBinder {
                     }
                 } catch (AmbiguousMatchException) {
                     // Fall back to the erased element type below.
-
                 }
             }
             // Symbolic receivers were projected above. Preserve the remaining closed signature's array surface and modifiers.

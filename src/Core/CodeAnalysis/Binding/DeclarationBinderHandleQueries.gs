@@ -2620,7 +2620,6 @@ internal shared class DeclarationBinderHandleQueries {
                 }
             } catch (Exception) {
                 // Skip tokenless synthetic members.
-
             }
         }
         return false
@@ -2652,7 +2651,6 @@ internal shared class DeclarationBinderHandleQueries {
                 }
             } catch (Exception) {
                 // Skip tokenless synthetic members.
-
             }
         }
         return false

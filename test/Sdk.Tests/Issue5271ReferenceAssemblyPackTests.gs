@@ -275,7 +275,6 @@ class Issue5271ReferenceAssemblyPackTests : IDisposable {
                     Assert.True(holder.WaitForExit(5000), "The owned pipe holder survived cleanup.")
                 } catch (ArgumentException) {
                     // The precisely identified fixture child already exited.
-
                 }
             }
             try {

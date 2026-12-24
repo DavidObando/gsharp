@@ -463,7 +463,6 @@ stderr:
             File.AppendAllText(Path.Combine(context.ArtifactDir, "test-parity.log"), message + Environment.NewLine)
         } catch (IOException) {
             // A best-effort diagnostic log; never fail the stage on a log write.
-
         }
     }
 

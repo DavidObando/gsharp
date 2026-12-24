@@ -190,7 +190,6 @@ partial class Foo {
         let refPackPaths = RefPackReferencePaths()
         if refPackPaths.Count == 0 {
             return // Targeting pack not available in this environment; skip defensively.
-
         }
         let generatorDll = GeneratorDllFactory.Value
         let outDir = Path.Combine(this.workDir, "gen")
@@ -270,7 +269,6 @@ partial class Foo {
         Assert.Contains("error GS9200", output)
         Assert.Matches("^gsgen\\(1,1\\): error GS9200:", output.Trim())
         Assert.DoesNotContain("   at ", output) // no stack-trace frames
-
     }
 
     @Fact

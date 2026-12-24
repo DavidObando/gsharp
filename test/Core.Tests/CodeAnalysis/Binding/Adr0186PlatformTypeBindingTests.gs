@@ -189,7 +189,6 @@ partial class Adr0186PlatformTypeBindingTests {
         // are pinned at the classifier instead, in
         // `Adr0186PlatformTypeConversionTests`, where both constructed types
         // can be built directly.
-
     }
 
     /// ADR-0186 §6: a guarded access yields a plain `U?`, never
@@ -1673,7 +1672,6 @@ func G(s string?, tag string = "") string {
                 Directory.Delete(this.directory, recursive: true)
             } catch (IOException) {
                 // A locked assembly on a test host is not a test failure.
-
             } catch (UnauthorizedAccessException) { }
         }
 

@@ -1492,19 +1492,23 @@ public static class ConsumerB
                         "src/Lib/Lib.csproj",
                         libProj,
                         TargetKind.Library,
-                        relativeProjectPath: Path.Combine("src", "Lib", "Lib.csproj")
+                        relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("src", "Lib", "Lib.csproj"))
                     ),
                     CorpusApp(
                         "src/ConsumerA/ConsumerA.csproj",
                         consumerAProj,
                         TargetKind.Library,
-                        relativeProjectPath: Path.Combine("src", "ConsumerA", "ConsumerA.csproj")
+                        relativeProjectPath: RepositoryPaths.PathOf(
+                            Path.Combine("src", "ConsumerA", "ConsumerA.csproj")
+                        )
                     ),
                     CorpusApp(
                         "src/ConsumerB/ConsumerB.csproj",
                         consumerBProj,
                         TargetKind.Library,
-                        relativeProjectPath: Path.Combine("src", "ConsumerB", "ConsumerB.csproj")
+                        relativeProjectPath: RepositoryPaths.PathOf(
+                            Path.Combine("src", "ConsumerB", "ConsumerB.csproj")
+                        )
                     )
                 }
             )
