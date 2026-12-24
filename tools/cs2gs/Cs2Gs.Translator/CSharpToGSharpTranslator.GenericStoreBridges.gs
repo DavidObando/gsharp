@@ -484,7 +484,9 @@ partial class CSharpToGSharpTranslator {
         private func AddSlotMentionsTypeParameter(type ITypeSymbol?) bool -> switch type {
             case _ is ITypeParameterSymbol: true
             case array is IArrayTypeSymbol: this.AddSlotMentionsTypeParameter(array.ElementType)
-            case named is INamedTypeSymbol: named.TypeArguments.Any((t ITypeSymbol) -> this.AddSlotMentionsTypeParameter(t)) ||
+            case named is INamedTypeSymbol: named.TypeArguments.Any(
+                (t ITypeSymbol) -> this.AddSlotMentionsTypeParameter(t)
+            ) ||
                 this.AddSlotMentionsTypeParameter(named.ContainingType)
             case pointer is IPointerTypeSymbol: this.AddSlotMentionsTypeParameter(pointer.PointedAtType)
             default: false
