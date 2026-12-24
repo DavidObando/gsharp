@@ -6,8 +6,8 @@ package GSharp.InternalAnalyzers.Tests
 
 import GSharp.CodeAnalysis.Analyzers.Testing
 import GSharp.Core.CodeAnalysis
-import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -37,7 +37,10 @@ internal shared class AnalyzerTestHelper {
             .Select((unit string, index int32) -> SyntaxTree.Parse(SourceText.From(unit, "test$index.gs")))
             .ToArray()
         using let compilation = Compilation(references, trees)
-        let errors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).Select((d Diagnostic) -> d.ToString())
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.IsError)
+            .Select((d Diagnostic) -> d.ToString())
         Assert.Empty(errors)
         return GSharpAnalyzerDriver
             .Run(compilation, ImmutableArray.Create(analyzer))
