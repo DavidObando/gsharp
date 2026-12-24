@@ -12949,16 +12949,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ComputeDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
-            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
             if this.IsWithinExpressionTreeLambda(invocation) ||
-                invocation
-                    .DescendantNodes(
-                        descendIntoChildren: (
-                            node Microsoft.CodeAnalysis.SyntaxNode
-                        ) -> node is not AnonymousFunctionExpressionSyntax
-                    )
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax]()
-                    .Any() ||
                 this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
                 op.TargetMethod.IsStatic ||
                 op.TargetMethod.IsExtensionMethod ||
@@ -12984,6 +12975,137 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             return true
+        }
+
+        /// Issue #6016: C# evaluates an asserted instance receiver, then the
+        /// index operands and stored value, and only then throws when the
+        /// store, accessor or element access dereferences a null receiver.
+        /// Returns the operands to evaluate before the receiver check, or
+        /// `nil` when the access keeps its inline form.
+        private func DeferredReceiverCheckOperands(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            assignment Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax?
+        ) List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]? {
+            let receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch access {
+                case member is MemberAccessExpressionSyntax when assignment != nil: member.Expression
+                case element is ElementAccessExpressionSyntax: element.Expression
+                default: nil
+            }
+            if receiver == nil ||
+                receiver is ThisExpressionSyntax or BaseExpressionSyntax ||
+                this.IsWithinExpressionTreeLambda(access) ||
+                this.context.GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)?.IsReferenceType != true {
+                return nil
+            }
+            let instanceAccess = switch this.context.SemanticModel.GetOperation(access) {
+                case field is IFieldReferenceOperation: !field.Field.IsStatic
+                case property is IPropertyReferenceOperation: !property.Property.IsStatic &&
+                    !property.Property.ReturnsByRef &&
+                    !property.Property.ReturnsByRefReadonly
+                case _ is IArrayElementReferenceOperation: true
+                default: false
+            }
+            if !instanceAccess {
+                return nil
+            }
+            let operands = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            if access is ElementAccessExpressionSyntax elementAccess {
+                for argument in elementAccess.ArgumentList.Arguments {
+                    if argument.RefKindKeyword.RawKind != 0 ||
+                        argument.NameColon != nil ||
+                        argument.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.RangeExpressionSyntax ||
+                        argument.Expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IndexExpression) {
+                        return nil
+                    }
+                    operands.Add(argument.Expression)
+                }
+            }
+            if assignment != nil {
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
+                    return nil
+                }
+                // A compound assignment reads through the receiver first, so
+                // its value is evaluated after the check, as in C#.
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                    if assignment.Right is RefExpressionSyntax {
+                        return nil
+                    }
+                    operands.Add(assignment.Right)
+                }
+            }
+            let effectful = operands
+                .Where(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.context.SemanticModel.GetOperation(operand) is not IOperation op || !this.ArgumentIsInert(op)
+                )
+                .ToList()
+            if effectful.Count == 0 ||
+                effectful.Any(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.context.GetRawCSharpExpressionType(operand, RawRoslynTypeReason.SyntaxDispatch) == nil
+                ) {
+                return nil
+            }
+            let unwrappedReceiver = Unparenthesize(receiver)
+            let suppressedReceiver = unwrappedReceiver is PostfixUnaryExpressionSyntax postfix &&
+                postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)
+            return if suppressedReceiver || this.ReceiverRequiresNonNullAssertion(receiver) { effectful } else { nil }
+        }
+
+        /// Issue #6016: captures the receiver without its assertion, then the
+        /// effectful operands in evaluation order, so the access built by
+        /// [`translate`](paramref) checks the receiver after them, as C# does.
+        private func TranslateWithDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            operands List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax],
+            statements List[GStatement],
+            translate() -> GExpression?
+        ) GExpression? {
+            let receiver = if access is MemberAccessExpressionSyntax member {
+                member.Expression
+            } else {
+                cast[ElementAccessExpressionSyntax](access).Expression
+            }
+            let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
+            this.state.PendingSpillPrologue = statements
+            let replacements = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            var receiverRegistered = false
+            try {
+                let rawReceiver = this.TranslateExpression(receiver)
+                let capturedReceiver = WithoutNonNullAssertion(rawReceiver)
+                let receiverName = this.NewSpillName()
+                statements.Add(
+                    LocalDeclarationStatement(
+                        BindingKind.Let,
+                        receiverName,
+                        type: nil,
+                        initializer: capturedReceiver
+                    )
+                )
+                this
+                    .state
+                    .HoistedHandlerReceivers[receiver] = (
+                        IdentifierExpression(receiverName),
+                        !object.ReferenceEquals(rawReceiver, capturedReceiver)
+                    )
+                receiverRegistered = true
+                for operand in operands {
+                    let value = this.TranslateExpression(operand)
+                    let temp = this.NewSpillName()
+                    statements.Add(LocalDeclarationStatement(BindingKind.Let, temp, type: nil, initializer: value))
+                    this.state.HoistedExpressionValues[operand] = IdentifierExpression(temp)
+                    replacements.Add(operand)
+                }
+                return translate()
+            } finally {
+                if receiverRegistered {
+                    this.state.HoistedHandlerReceivers.Remove(receiver)
+                }
+                for replacement in replacements {
+                    this.state.HoistedExpressionValues.Remove(replacement)
+                }
+                this.state.PendingSpillPrologue = outerSpillPrologue
+            }
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {

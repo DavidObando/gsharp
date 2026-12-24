@@ -248,6 +248,73 @@ public static class Demo {
         Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
     }
 
+    // Issue #6016: a store, setter, indexer or array element evaluates its index
+    // operands and value before the null receiver throws, as in C#. A getter
+    // read by a compound assignment throws before the value.
+    @Fact
+    func NullableStoreAndElementReceiver_OperandEffectsPrecedeTheNullFailure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node {
+    public int F;
+    public int P { get; set; }
+    public int this[int i] { get { Demo.Trace += "g"; return 1; } set { Demo.Trace += "s"; } }
+}
+public static class Demo {
+    public static string Trace = "";
+    static int Mark() { Trace += "a"; return 1; }
+    static Node? Missing() { Trace += "r"; return null; }
+    public static void Inert(Node? node) { node.P = 1; }
+    public static string Run() {
+        Node? node = null;
+        int[]? arr = null;
+        try { node!.P = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { node.F = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Missing()!.P = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Trace += node![Mark()]; } catch (NullReferenceException) { Trace += "!"; }
+        try { node[Mark()] = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { arr![Mark()] = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Trace += arr[Mark()]; } catch (NullReferenceException) { Trace += "!"; }
+        try { int x = (node!.P = Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { node![Mark()] += Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { node!.P += Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        var live = new Node();
+        live.P = Mark();
+        live[Mark()] = Mark();
+        return Trace + live.P;
+    }
+}
+`, strictIl: true, expectedOutput: "a!a!ra!a!aa!aa!a!a!a!!aaas1")
+        Assert.Contains("node!!.P = 1", printed, StringComparison.Ordinal)
+    }
+
+    // Issue #6016: an awaited argument or stored value also runs before the
+    // null receiver throws.
+    @Fact
+    func NullableReceiver_AwaitedOperandEffectsPrecedeTheNullFailure() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+using System.Threading.Tasks;
+public class Node { public int P { get; set; } public void Touch(int value) { } }
+public static class Demo {
+    static string trace = "";
+    static async Task<int> MarkAsync() { trace += "a"; await Task.Yield(); return 1; }
+    static async Task<string> RunAsync() {
+        Node? node = null;
+        try { node!.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "!"; }
+        try { node.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "!"; }
+        try { node!.P = await MarkAsync(); } catch (NullReferenceException) { trace += "!"; }
+        return trace;
+    }
+    public static string Run() => RunAsync().GetAwaiter().GetResult();
+}
+`, strictIl: true, expectedOutput: "a!a!a!")
+    }
+
     @Fact
     func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
