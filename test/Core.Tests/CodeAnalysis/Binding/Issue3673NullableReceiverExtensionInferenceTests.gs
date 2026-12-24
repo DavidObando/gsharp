@@ -61,11 +61,11 @@ func Run() {
         AssertBindsWithoutErrors(source)
     }
 
+    /// Issue #6743: like C# (CS1929), an extension over the underlying value type does
+    /// not apply to a nullable-value receiver. The old binding unwrapped the receiver
+    /// and threw at run time on nil.
     @Fact
-    func UnderlyingTypedExtension_OnNullableReceiver_StillBinds() {
-        // The lifted retry runs only after the unlifted receiver shape has
-        // already failed, so an extension declared over the underlying value
-        // type keeps binding exactly as it did before issue #3673.
+    func UnderlyingTypedExtension_OnNullableReceiver_IsRejected() {
         const source = `package Probe
 import GSharp.Core.Tests.Fixtures
 
@@ -73,7 +73,51 @@ func Run() {
     let v int32? = 7
     let doubled = v.Double3673()
 }`
-        AssertBindsWithoutErrors(source)
+        AssertRejected(source, "GS0159")
+    }
+
+    /// Issue #6743: a source extension over the underlying value type is rejected too; its
+    /// receiver conversion reports the missing cast.
+    @Fact
+    func UnderlyingTypedSourceExtension_OnNullableReceiver_IsRejected() {
+        const source = `package Probe
+
+func (self int32) Twice6743() int32 -> self * 2
+
+func Run() {
+    let v int32? = 7
+    let doubled = v.Twice6743()
+}`
+        AssertRejected(source, "GS0156")
+    }
+
+    /// Issue #6743: the explicit spellings still bind: `?.` lifts the call and `!!`
+    /// unwraps the receiver where the author asks for it.
+    @Theory
+    @InlineData("let doubled int32? = v?.Double3673()")
+    @InlineData("let doubled int32 = v!!.Double3673()")
+    @InlineData("let doubled int32? = v?.Twice6743()")
+    @InlineData("let doubled int32 = v!!.Twice6743()")
+    func ExplicitLiftOrUnwrap_OnNullableReceiver_Binds(statement string) {
+        AssertBindsWithoutErrors(
+            "package Probe\nimport GSharp.Core.Tests.Fixtures\n\nfunc (self int32) Twice6743() int32 -> self * 2\n\n" +
+                "func Run() {\n    let v int32? = 7\n    " +
+                statement +
+                "\n}"
+        )
+    }
+
+    /// Issue #6743: receivers that C# reaches from `int?` still apply: boxing to
+    /// `object`, and an unconstrained `T` inferred as `int32?`.
+    @Theory
+    @InlineData("let text string = v.Describe6743()")
+    @InlineData("let same int32? = v.Echo6743()")
+    func BoxingOrGenericReceiver_OnNullableReceiver_Binds(statement string) {
+        AssertBindsWithoutErrors(
+            "package Probe\nimport GSharp.Core.Tests.Fixtures\n\nfunc Run() {\n    let v int32? = 7\n    " +
+                statement +
+                "\n}"
+        )
     }
 
     @Fact
@@ -89,6 +133,14 @@ func Run() {
     }
 
     shared {
+        private func AssertRejected(source string, id string) {
+            let diagnostics = BindDiagnostics(source)
+            Assert.True(
+                diagnostics.Any((d Diagnostic) -> d.IsError && d.Id == id),
+                string.Join("\n", diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+            )
+        }
+
         private func AssertBindsWithoutErrors(source string) -> Assert.DoesNotContain(
             BindDiagnostics(source),
             (d Diagnostic) -> d.IsError

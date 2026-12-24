@@ -109,6 +109,8 @@ func (value int32) Abs() int32 {
 }
 ```
 
+As in C#, an extension's receiver accepts only an identity, implicit reference, or boxing conversion. An extension declared on a value type `T` does not apply to a `T?` receiver; write `v?.Abs()` to lift the call, or `v!!.Abs()` to assert a value.
+
 Generic functions use bracketed type parameters and bracketed type arguments.
 
 Parameters may carry a ref-kind modifier (`ref`, `out`, `in`, or `scoped`) and may declare a compile-time-constant default value to become optional. Two functions sharing a name are overloads when they differ by parameter types, arity, or ref-kinds; differing by return type alone is not a distinguishing signature. See the [feature matrix](../ref/feature-matrix.md) for the full capability table.
