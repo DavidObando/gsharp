@@ -9606,17 +9606,20 @@ internal shared class ClrOverloadResolution {
         if candidateIsParameter || otherIsParameter {
             return if candidateIsParameter == otherIsParameter { 0 } else if otherIsParameter { 1 } else { -1 }
         }
-        if candidateKind != otherKind ||
-            candidateKind == SpecificityKind.Leaf ||
-            !object.Equals(candidateKey, otherKey) {
+        if candidateKind != otherKind || candidateKind == SpecificityKind.Leaf {
             return 0
         }
         if candidateKind == SpecificityKind.Tuple {
-            return if candidateComponents.Length == otherComponents.Length {
-                CompareTupleSpecificity(candidateComponents, otherComponents, 0)
-            } else {
+            return CompareTupleSpecificity(
+                candidateComponents,
+                candidateKey != nil,
+                otherComponents,
+                otherKey != nil,
                 0
-            }
+            )
+        }
+        if !object.Equals(candidateKey, otherKey) {
+            return 0
         }
         return CompareAllOpenTypeSpecificity(candidateComponents, otherComponents)
     }
@@ -9624,19 +9627,28 @@ internal shared class ClrOverloadResolution {
     /// Compares flat tuple elements in Roslyn's `ValueTuple` nesting: seven
     /// direct elements, then the `Rest` tuple as ONE component, so a Rest
     /// whose elements disagree is neither rather than a vote either way.
+    /// An opaque side (see (cref:TryGetOpaqueRestTupleShape)) ends in a
+    /// non-tuple `Rest` that stands for the whole Rest component.
     private func CompareTupleSpecificity(
         candidate ImmutableArray[TypeSymbol],
+        candidateOpaque bool,
         other ImmutableArray[TypeSymbol],
+        otherOpaque bool,
         start int32
     ) int32 {
-        let count = candidate.Length - start
-        let direct = if count > 7 { 7 } else { count }
+        let candidateCount = candidate.Length - start
+        let otherCount = other.Length - start
+        let hasRest = candidateCount > 7
+        if hasRest != (otherCount > 7) || !hasRest && candidateCount != otherCount {
+            return 0
+        }
+        let direct = if hasRest { 7 } else { candidateCount }
         var result = 0
         for var i = 0; i <= direct; i++ {
             let comparison = if i < direct {
                 CompareOpenTypeSpecificity(candidate[start + i], other[start + i])
-            } else if count > 7 {
-                CompareTupleSpecificity(candidate, other, start + 7)
+            } else if hasRest {
+                CompareTupleRestSpecificity(candidate, candidateOpaque, other, otherOpaque, start + 7)
             } else {
                 0
             }
@@ -9650,6 +9662,61 @@ internal shared class ClrOverloadResolution {
             }
         }
         return result
+    }
+
+    private func CompareTupleRestSpecificity(
+        candidate ImmutableArray[TypeSymbol],
+        candidateOpaque bool,
+        other ImmutableArray[TypeSymbol],
+        otherOpaque bool,
+        start int32
+    ) int32 {
+        let candidateRest = candidateOpaque && start == candidate.Length - 1
+        let otherRest = otherOpaque && start == other.Length - 1
+        if candidateRest && otherRest {
+            return CompareOpenTypeSpecificity(candidate[start], other[start])
+        }
+        // A concrete Rest tuple is more specific than an open `TRest`; any
+        // other opaque Rest has no modelled order (fail closed).
+        if candidateRest {
+            return if IsSpecificityTypeParameter(candidate[start]) { -1 } else { 0 }
+        }
+        if otherRest {
+            return if IsSpecificityTypeParameter(other[start]) { 1 } else { 0 }
+        }
+        return CompareTupleSpecificity(candidate, candidateOpaque, other, otherOpaque, start)
+    }
+
+    private func IsSpecificityTypeParameter(
+        type TypeSymbol
+    ) bool -> GetSpecificityShape(type, out _, out _) == SpecificityKind.TypeParameter
+
+    /// A long `ValueTuple` whose `Rest` chain ends in a non-tuple (an open
+    /// `TRest`) cannot flatten; its shape is the direct elements followed by
+    /// that `Rest`, which (cref:CompareTupleRestSpecificity) compares as
+    /// Roslyn's single Rest component.
+    private func TryGetOpaqueRestTupleShape(type TypeSymbol, out elements ImmutableArray[TypeSymbol]) bool {
+        elements = ImmutableArray[TypeSymbol].Empty
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
+        var current = type
+        while (current is ImportedTypeSymbol || current is ConstructedMetadataTypeSymbol) &&
+            MetadataTypeSymbolQueries.TryGetConstructedGenericShape(current, out var name, out var arguments) &&
+            name == "System.ValueTuple`8" &&
+            arguments.Length == 8 {
+            for var i = 0; i < 7; i++ {
+                builder.Add(arguments[i])
+            }
+            current = StripSpecificityWrappers(arguments[7])
+            if TupleTypeSymbol.TryGetTupleShape(current, out _) {
+                return false
+            }
+        }
+        if builder.Count == 0 {
+            return false
+        }
+        builder.Add(current)
+        elements = builder.ToImmutable()
+        return true
     }
 
     /// Aggregates component comparisons as Roslyn does: one direction wins only
@@ -9688,7 +9755,9 @@ internal shared class ClrOverloadResolution {
     /// - source tuples and `ValueTuple`s, including the nested `TRest`
     ///   chain of long tuples, go through (cref:TupleTypeSymbol.TryGetTupleShape)
     ///   and become one flat element list, which (cref:CompareTupleSpecificity)
-    ///   regroups into Roslyn's 7 + `Rest` nesting;
+    ///   regroups into Roslyn's 7 + `Rest` nesting; a chain ending in an open
+    ///   `TRest` keeps that `Rest` as its last component
+    ///   ((cref:TryGetOpaqueRestTupleShape));
     /// - metadata generics are keyed by definition full name
     ///   ((cref:MetadataTypeSymbolQueries.TryGetConstructedGenericShape)),
     ///   and G#'s structural aliases (`func`, `map`, `seq`, `chan`) by the
@@ -9720,6 +9789,11 @@ internal shared class ClrOverloadResolution {
         }
         if TupleTypeSymbol.TryGetTupleShape(type, out var tupleElements) {
             components = tupleElements
+            return SpecificityKind.Tuple
+        }
+        if TryGetOpaqueRestTupleShape(type, out var opaqueElements) {
+            key = OpaqueTupleRestKey
+            components = opaqueElements
             return SpecificityKind.Tuple
         }
         if type is PointerTypeSymbol pointer {
@@ -9766,6 +9840,9 @@ internal shared class ClrOverloadResolution {
         }
         return SpecificityKind.Leaf
     }
+
+    /// Marks a tuple shape whose last component is an opaque `Rest`.
+    private let OpaqueTupleRestKey object = "ValueTuple.Rest"
 
     /// The one array key: `0` for a vector (SZARRAY), otherwise the CLR rank,
     /// so arrays of different shapes never compare their elements.

@@ -130,6 +130,8 @@ Console.WriteLine(F((x int32) -> x))
 Console.WriteLine(C((1, 1), 1))
 Console.WriteLine(L(List[int32](), 1))
 Console.WriteLine(Spec.X((1, 2, 3, 4, 5, 6, 7, 8), 1))
+Console.WriteLine(Spec.R1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1))
+Console.WriteLine(Spec.R2((1, 2, 3, 4, 5, 6, 7, 8), 1))
 Console.WriteLine(X((1, 2, 3, 4, 5, 6, 7, 8), 1))
 Console.WriteLine(MQ(map[string, int32]{}, 1))
 Console.WriteLine(FX(f))
@@ -156,7 +158,7 @@ func FX[T](f func(T) T) string -> "fx-T"
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\nl2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\nl2\nx-int\nx-int\nmq-int\nfx-int\n"
+                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\nl2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\nl2\nx-int\nr-closed\nr-closed\nx-int\nmq-int\nfx-int\n"
                 ),
                 fixture.Run()
             )
@@ -181,6 +183,7 @@ func FX[T](f func(T) T) string -> "fx-T"
     @InlineData("", "B([][]string{}, \"s\")", "GS0266")
     @InlineData("import Probe", "Spec.T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
     @InlineData("import Probe", "Spec.T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0160")
+    @InlineData("import Probe", "Spec.R3[(int32, int32), int32]((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
     @InlineData("import Probe", "Spec.Q[int32]([]int32{}, 1)", "GS0160")
     @InlineData("", "T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0266")
     @InlineData("", "T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0266")
@@ -364,6 +367,12 @@ namespace Probe {
    public static string T2<T>((T, int, int, int, int, int, int, int) a, int b) => "t2b";
    public static string X<T>((int, int, int, int, int, int, int, int) a, T b) => "x-int";
    public static string X<T>((T, int, int, int, int, int, int, int) a, T b) => "x-T";
+   public static string R1<T, TRest>(ValueTuple<int, int, int, int, int, int, int, TRest> a, T b) where TRest : struct => "r-open";
+   public static string R1<T>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, T b) => "r-closed";
+   public static string R2<T, TRest>(ValueTuple<int, int, int, int, int, int, int, TRest> a, T b) where TRest : struct => "r-open";
+   public static string R2<T>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int>> a, T b) => "r-closed";
+   public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, T> a, int b) where T : struct => "r-open";
+   public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, U b) => "r-closed";
    public static string Q<T>(System.Collections.Generic.IEnumerable<int> a, T b) => "qa";
    public static string Q<T>(System.Collections.Generic.IEnumerable<T> a, int b) => "qb";
  }
