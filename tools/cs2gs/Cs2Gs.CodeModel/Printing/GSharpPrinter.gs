@@ -368,9 +368,7 @@ shared class GSharpPrinter {
             case Variance.In {
                 sb.Append("in ")
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
         sb.Append(typeParameter.Name)
         if !string.IsNullOrEmpty(typeParameter.LegacyConstraint) {

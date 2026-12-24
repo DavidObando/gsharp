@@ -58,7 +58,8 @@ open class Issue6037ReturnContractScalingTests {
             )
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
             let m0 = compilation.GetTypeByMetadataName("Chain")!!.GetMembers("M0").OfType[IMethodSymbol]().Single()
-            let control = compilation.GetTypeByMetadataName("Chain")!!
+            let control = compilation
+                .GetTypeByMetadataName("Chain")!!
                 .GetMembers("Control")
                 .OfType[IMethodSymbol]()
                 .Single()
@@ -158,7 +159,8 @@ namespace Library
                 )
             )
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
-            let leaf = compilation.GetTypeByMetadataName("C$length")!!
+            let leaf = compilation
+                .GetTypeByMetadataName("C$length")!!
                 .GetMembers("Read")
                 .OfType[IMethodSymbol]()
                 .Single()
@@ -957,11 +959,13 @@ public static class App
                             let model = comp.GetSemanticModel(tree)
                             let context = TranslationContext(comp, model, tree.FilePath, catalog, catalog)
                             using let scope_ = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
-                            let entry = comp.GetTypeByMetadataName("P$i")!!
+                            let entry = comp
+                                .GetTypeByMetadataName("P$i")!!
                                 .GetMembers("Entry")
                                 .OfType[IMethodSymbol]()
                                 .Single()
-                            let helper = comp.GetTypeByMetadataName("P$i")!!
+                            let helper = comp
+                                .GetTypeByMetadataName("P$i")!!
                                 .GetMembers("Helper0")
                                 .OfType[IMethodSymbol]()
                                 .Single()

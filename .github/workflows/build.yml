@@ -56,6 +56,13 @@ jobs:
         run: python3 build/test-artifact-manifest.py
       - name: Test .NET major isolation helper
         run: python3 build/test-isolate-dotnet-major.py
+      - name: Test the Roslyn analyzer rule inventory
+        run: python3 build/test-roslyn-rule-inventory.py
+      - name: Check the Roslyn analyzer rule pages are current
+        # Issue #6712: docs/roslyn-analyzer-rules.md and its website page are generated
+        # from build/roslyn-rule-inventory.json. The select job always runs, so edits
+        # that touch only these files are checked too.
+        run: python3 build/roslyn-rule-inventory.py --check
       - name: Select affected components
         id: select
         run: python3 build/ci-selection.py

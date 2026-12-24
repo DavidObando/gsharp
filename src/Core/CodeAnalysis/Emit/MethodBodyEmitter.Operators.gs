@@ -591,9 +591,7 @@ internal partial class MethodBodyEmitter {
                     this.il.OpCode(ILOpCode.Ceq)
                     return
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
         }
         // Phase 7.4 / ADR-0033: inline structs compare their single field directly.
@@ -1016,9 +1014,7 @@ internal partial class MethodBodyEmitter {
             BoundBinaryOperatorKind.BitClear {
                 EmitSubI4Truncation(resultType)
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
     }
 

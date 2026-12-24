@@ -4789,7 +4789,6 @@ partial class Binder {
             // there was an arity match; skip the single-identifier generic
             // construction branch below by falling straight through to the
             // array-suffix path at the end of this method.
-
         } else {
             // Issue #1051: resolve by (name, arity) so that a same-named type
             // and a generic of different arity coexist. With a type-argument
@@ -11038,9 +11037,9 @@ partial class Binder {
             function FunctionSymbol,
             parentScope BoundScope
         ) bool -> function.Declaration is {Type: nil, Body: {Statements: {Length: 1}}} declaration &&
-            declaration.Body!!.Statements[0] is ReturnStatementSyntax{
-                Expression: AnonymousClassExpressionSyntax anonymous
-            } &&
+            declaration
+                .Body!!
+                .Statements[0] is ReturnStatementSyntax{Expression: AnonymousClassExpressionSyntax anonymous} &&
             parentScope.GetRichAnonymousClassMap().ContainsKey(anonymous)
 
         private func GetDeclaredBodyFunctions(globalScope BoundGlobalScope) List[
@@ -14739,7 +14738,6 @@ partial class Binder {
                 awaitFound = true
                 // Await operands may themselves contain returns/awaits that
                 // belong to the entry point — fall through to recurse.
-
             }
             if node is AwaitForRangeStatementSyntax || node is AwaitUsingStatementSyntax {
                 // Issue #3214: the statement-level await forms (`await for … { }`
@@ -16341,7 +16339,6 @@ partial class Binder {
                 // The CLR-level inference path (ClrOverloadResolution.UnifyForInference)
                 // handles this differently because both map to CLR T[], but at the
                 // GSharp semantic level they are distinct types.
-
             } else if parameterType is RectangularArrayTypeSymbol pr &&
                 argumentType is RectangularArrayTypeSymbol ar &&
                 pr.Rank == ar.Rank {
@@ -17042,6 +17039,13 @@ partial class Binder {
                     return type
                 }
                 let substitutedArgs = newArgs.MoveToImmutable()
+                // Issue #6801: primitive TypeSymbols carry the host runtime's
+                // CLR type, but with explicit references `it.OpenDefinition`
+                // comes from a MetadataLoadContext. Without a caller-supplied
+                // projection, MakeGenericType rejected the mix and the nested
+                // closure fell back to an `object`-erased CLR type, so
+                // `List[List[T]]` over `T = int32` became `List[List[object]]`.
+                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17087,16 +17091,16 @@ partial class Binder {
                             allClr = false
                             break
                         }
-                        clrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
+                        clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
                     if allClr {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
-                            if it.OpenDefinition!!.FullName?.StartsWith(
-                                "System.Tuple`",
-                                StringComparison.Ordinal
-                            ) == true ||
+                            if it
+                                .OpenDefinition!!
+                                .FullName
+                                ?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
                                 substitutedArgs.Any(
                                     (a TypeSymbol) -> TypeSymbol.ContainsTupleType(a) ||
                                         TypeSymbol.ContainsSourceArrayShape(a)
@@ -17116,6 +17120,12 @@ partial class Binder {
                             // rather than crash.
                             let assertMessage = "Binder.SubstituteType: MakeGenericType failed for '${it.OpenDefinition}' with args [${FormatClrTypes(clrArgs)}] even after mapClrType projection."
                             Debug.WriteLine(assertMessage)
+                            // Issue #6801: a load-context mismatch is not a constraint
+                            // violation. The erased form below would silently stand
+                            // `object` in for these concrete arguments, so fail closed.
+                            if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
+                                throw UnprojectableArgument(assertMessage, clrArgs)
+                            }
                         }
                     }
                 }
@@ -17127,7 +17137,7 @@ partial class Binder {
                             allErased = false
                             break
                         }
-                        erasedArgs[i] = if mapClrType != nil { mapClrType(erased) } else { erased }
+                        erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
                     if allErased {
                         try {
@@ -17150,6 +17160,37 @@ partial class Binder {
                 )
             }
             return type
+        }
+
+        // Issue #6801: project through the reference set that loaded the open
+        // definition (the #1926 projector), so host types outside CoreLib
+        // (`map`'s `Dictionary<,>`, `chan`'s `Channel<T>`) and constructed
+        // generics land in its context too. A type the set cannot name stays a
+        // host type; SubstituteType then fails closed on the context mismatch.
+        private func DefaultClrProjection(openDefinition Type?)((Type) -> Type)? {
+            if openDefinition == nil || !ClrTypeUtilities.IsMetadataLoadContextMember(openDefinition) {
+                return nil
+            }
+            let project = MapTypeSymbol.GetReferenceProjector(openDefinition.Assembly)
+            let contextObject = TupleTypeSymbol.FindLoadContextObject(openDefinition)
+            if project == nil && contextObject == nil {
+                return nil
+            }
+            return (clr Type) -> project?(clr) ?? ClrTypeUtilities.RemapHostCoreTypeToContext(clr, contextObject) ?? clr
+        }
+
+        // Tagged like ReferenceResolver's own projection failure, so overload
+        // resolution reports the missing reference instead of an internal error.
+        private func UnprojectableArgument(message string, clrArgs []Type) InvalidOperationException {
+            let ex = InvalidOperationException(message)
+            for arg in clrArgs {
+                if arg.IsRuntimeProvidedType() {
+                    ex.Data[ReferenceResolver.UnprojectableTypeNameKey] = arg.FullName ?? arg.Name
+                    ex.Data[ReferenceResolver.UnprojectableAssemblyNameKey] = arg.Assembly.GetName().FullName
+                    break
+                }
+            }
+            return ex
         }
 
         private func FormatClrTypes(types []Type) string {
@@ -19081,7 +19122,6 @@ partial class Binder {
                 // (it was never indexed either), but is left in place because
                 // it is still the correct — and only — path for every NON-merged
                 // declaration this same method is called for.
-
             }
             let docText string? = syntax?.SyntaxTree?.GetDocumentation(syntax!!)
             if docText == nil {

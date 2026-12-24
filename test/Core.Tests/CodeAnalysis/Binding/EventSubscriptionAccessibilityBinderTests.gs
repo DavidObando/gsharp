@@ -355,7 +355,6 @@ namespace EventAccess.Library
                     Directory.Delete(directory, recursive: true)
                 } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
                     // Best-effort cleanup: a handle released late must not fail the test.
-
                 }
             }
         }

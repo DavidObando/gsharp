@@ -135,16 +135,15 @@ func Run() int32 {
                 Assert.Equal(symbols, pdb.ToArray())
             }
             let assembly = EmittedFixture.Load(pe.ToArray())
-            let method = assembly.GetType("ParallelEmit.<Program>", true)!!.GetMethod(
-                "Run",
-                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-            )!!
+            let method = assembly
+                .GetType("ParallelEmit.<Program>", true)!!
+                .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
             Assert.Equal(32, method.Invoke(nil, nil))
             let stream = cast[IAsyncEnumerable[int32]](
-                assembly.GetType("ParallelEmit.<Program>", true)!!.GetMethod(
-                    "AsyncValues",
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                )!!.Invoke(nil, nil)
+                assembly
+                    .GetType("ParallelEmit.<Program>", true)!!
+                    .GetMethod("AsyncValues", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+                    .Invoke(nil, nil)
             )
             let enumerator = stream.GetAsyncEnumerator()
             let values = List[int32]()

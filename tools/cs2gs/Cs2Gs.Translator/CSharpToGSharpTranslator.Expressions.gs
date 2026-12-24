@@ -1648,7 +1648,6 @@ partial class CSharpToGSharpTranslator {
                 // `receiver.Method(args)` call syntax as the C# source (exactly
                 // like a classic `this T x` extension method), so it falls
                 // through to the generic member-access translation below.
-
             }
             // Member access on a bare-identifier element access (`values[i].M`)
             // previously hit a G# parser ambiguity (#942); that gap is now fixed,
@@ -3073,7 +3072,9 @@ partial class CSharpToGSharpTranslator {
                     IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
                 ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
                 case parenthesized is ParenthesizedLambdaExpressionSyntax: parenthesized.ParameterList.Parameters
-                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous.ParameterList!!.Parameters
+                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous
+                    .ParameterList!!
+                    .Parameters
                 default: cast[IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                     Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
                 )
@@ -4059,7 +4060,8 @@ partial class CSharpToGSharpTranslator {
                     .CodeAnalysis
                     .CSharp
                     .Syntax
-                    .ReturnStatementSyntax when node!!.Parent!!
+                    .ReturnStatementSyntax when node!!
+                    .Parent!!
                     .FirstAncestorOrSelf[Microsoft.CodeAnalysis.SyntaxNode](
                         (n Microsoft.CodeAnalysis.SyntaxNode) -> n is AnonymousFunctionExpressionSyntax ||
                             n is BaseMethodDeclarationSyntax ||
@@ -26347,7 +26349,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 for clause in tryStatement.Catches {
                     if clause.Filter != nil &&
-                        clause.Filter!!
+                        clause
+                            .Filter!!
                             .FilterExpression
                             .DescendantNodesAndSelf(OutsideNested)
                             .Any(

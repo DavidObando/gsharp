@@ -1227,9 +1227,10 @@ class TranslationContext {
 
         internal func GetEffectiveDeclaredSymbol(model SemanticModel, node SyntaxNode) ISymbol? {
             if ActiveSpeculativeBody() is {} overlay && object.ReferenceEquals(model, overlay.Model) {
-                let owner = overlay.Model.ParentModel!!.GetEnclosingSymbol(
-                    overlay.Model.OriginalPositionForSpeculation
-                ) as IMethodSymbol
+                let owner = overlay
+                    .Model
+                    .ParentModel!!
+                    .GetEnclosingSymbol(overlay.Model.OriginalPositionForSpeculation) as IMethodSymbol
                 if object.ReferenceEquals(node, overlay.Replacement) {
                     return owner
                 }
