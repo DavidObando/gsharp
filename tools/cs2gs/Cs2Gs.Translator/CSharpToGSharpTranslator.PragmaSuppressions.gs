@@ -1787,6 +1787,14 @@ partial class CSharpToGSharpTranslator {
                 case _ is IListPatternOperation: true
                 case _ is ISlicePatternOperation: true
                 case _ is IPropertySubpatternOperation: true
+                // Element operators and conversions are not exposed.
+                case _ is ITupleBinaryOperation: true
+                // A user-defined `&&`/`||` also calls `operator false`/`true`.
+                case binary is IBinaryOperation: binary.OperatorMethod != nil &&
+                    (
+                        binary.OperatorKind == BinaryOperatorKind.ConditionalAnd ||
+                            binary.OperatorKind == BinaryOperatorKind.ConditionalOr
+                    )
                 case conversion is IConversionOperation: conversion.OperatorMethod != nil
                 case compound is ICompoundAssignmentOperation: compound.InConversion.IsUserDefined ||
                     compound.OutConversion.IsUserDefined
@@ -1846,6 +1854,7 @@ partial class CSharpToGSharpTranslator {
                 node is AttributeSyntax ||
                 node is PrimaryConstructorBaseTypeSyntax ||
                 node is CompilationUnitSyntax ||
+                node.Parent is GlobalStatementSyntax ||
                 node is TypeDeclarationSyntax typeWithParameters &&
                 typeWithParameters.ParameterList != nil
 

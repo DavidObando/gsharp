@@ -1834,6 +1834,100 @@ public class C {
         Assert.True(diagnostics.Count == 0, output)
     }
 
+    // Issue #6665: tuple equality selects an element operator that the
+    // operation does not expose.
+    @Fact
+    func TupleEqualityElementOperator_MakesTheMemberIneligibleForFallback() {
+        AssertMemberFallbackDropped(`
+using System;
+public class W {
+    [Obsolete("eq", true, DiagnosticId = "CS0618")] public static bool operator ==(W a, W b) => true;
+    [Obsolete("ne", true, DiagnosticId = "CS0618")] public static bool operator !=(W a, W b) => false;
+    public override bool Equals(object o) => true;
+    public override int GetHashCode() => 0;
+}
+public class C {
+    [Obsolete("warn", DiagnosticId = "CS0618")] public static int Warn() => 1;
+    public static bool Use(W a, W b) {
+        var x =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+        return (a, x) == (b, 1);
+    }
+}
+`)
+    }
+
+    // Issue #6665: a user-defined `&&` or `||` also calls `operator false` or
+    // `operator true`, which the operation does not expose.
+    @Theory
+    @InlineData("&&")
+    @InlineData("||")
+    func UserDefinedConditionalOperator_MakesTheMemberIneligibleForFallback(op string) {
+        AssertMemberFallbackDropped(`
+using System;
+public class B {
+    public static B operator &(B a, B b) => a;
+    public static B operator |(B a, B b) => a;
+    [Obsolete("t", true, DiagnosticId = "CS0618")] public static bool operator true(B b) => true;
+    [Obsolete("f", true, DiagnosticId = "CS0618")] public static bool operator false(B b) => false;
+}
+public class C {
+    [Obsolete("warn", DiagnosticId = "CS0618")] public static int Warn() => 1;
+    public static B Use(B a, B b) {
+        var x =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+        return a OP b;
+    }
+}
+`.Replace("OP", op))
+    }
+
+    // Issue #6665: a condition on a type with `operator true` calls it.
+    @Fact
+    func UserDefinedTrueOperatorCondition_MakesTheMemberIneligibleForFallback() {
+        AssertMemberFallbackDropped(`
+using System;
+public class B {
+    [Obsolete("t", true, DiagnosticId = "CS0618")] public static bool operator true(B b) => true;
+    [Obsolete("f", true, DiagnosticId = "CS0618")] public static bool operator false(B b) => false;
+}
+public class C {
+    [Obsolete("warn", DiagnosticId = "CS0618")] public static int Warn() => 1;
+    public static int Use(B b) {
+        var x =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+        if (b) { return x; }
+        return 0;
+    }
+}
+`)
+    }
+
+    // Issue #6665: top-level statements have no member to annotate, so they
+    // are never eligible for member-wide fallback; a region there is dropped.
+    @Fact
+    func TopLevelStatements_AreInventoried() {
+        AssertMemberFallbackDropped(`
+using System;
+using System.Diagnostics.CodeAnalysis;
+#pragma warning disable IL2026
+Console.WriteLine(Api.Marked());
+#pragma warning restore IL2026
+public static class Api {
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+}
+`)
+    }
+
     private func AssertMemberFallbackDropped(source string) {
         let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
         Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
