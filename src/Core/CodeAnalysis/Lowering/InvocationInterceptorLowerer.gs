@@ -255,13 +255,34 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             return nil
         }
 
-        func Lower(
+        /// #6631: replaces the mapped calls in the initializer trees the type symbols hold, on the
+        /// emit path only, the way (cref:ConstantConversionFolder) rewrites the same trees. The
+        /// shared (cref:Lower) pass has already validated and reported these call sites, so this
+        /// one is silent.
+        /// @param program The program being emitted.
+        /// @param globalFunctions The global scope's functions.
+        func LowerSymbolInitializers(program BoundProgram, globalFunctions ImmutableArray[FunctionSymbol]) {
+            let rewriter = Collect(program, globalFunctions, report: false)
+            if rewriter.targets.Count == 0 {
+                return
+            }
+            BoundProgramOrder.RewriteSymbolInitializers(program, rewriter.RewriteExpression, rewriter.RewriteStatement)
+        }
+
+        /// Builds the rewriter's location-to-interceptor map. The map is read in
+        /// (cref:SymbolSourceOrderComparer) order so a duplicate location reports against the same
+        /// attribute in every build.
+        /// @param program The program.
+        /// @param globalFunctions The global scope's functions.
+        /// @param report Whether a malformed or unusable interceptor attribute reports GS0650. Only
+        /// the shared validation pass reports; the emit-local initializer pass repeats this map.
+        /// @returns The prepared rewriter.
+        private func Collect(
             program BoundProgram,
             globalFunctions ImmutableArray[FunctionSymbol],
-            prefixBind bool = false
-        ) BoundProgram {
+            report bool
+        ) InvocationInterceptorLowerer {
             let rewriter = InvocationInterceptorLowerer()
-            rewriter.prefixBind = prefixBind
             let declared = HashSet[FunctionSymbol](globalFunctions)
             // #6696: diagnostics queries run this too, so collection must not force the ordered function view.
             declared.UnionWith(program.Functions.Keys)
@@ -289,23 +310,39 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                         version != 1 ||
                         args[1].Value is not string key ||
                         !key.StartsWith("gsharp-v1:", StringComparison.Ordinal) {
-                        rewriter.Error(
-                            attribute,
-                            "Unsupported interceptor location. Generate this source with gsgen for the current G# inputs."
-                        )
+                        if report {
+                            rewriter.Error(
+                                attribute,
+                                "Unsupported interceptor location. Generate this source with gsgen for the current G# inputs."
+                            )
+                        }
                         continue
                     }
                     if !program.Functions.ContainsKey(function) {
-                        rewriter.Error(attribute, "An interceptor must have a supported method body.")
+                        if report {
+                            rewriter.Error(attribute, "An interceptor must have a supported method body.")
+                        }
                         continue
                     }
                     if !rewriter.targets.TryAdd(key, function) {
-                        rewriter.Error(attribute, "More than one interceptor targets the same source location.")
+                        if report {
+                            rewriter.Error(attribute, "More than one interceptor targets the same source location.")
+                        }
                     } else {
                         rewriter.attributes.Add(key, attribute)
                     }
                 }
             }
+            return rewriter
+        }
+
+        func Lower(
+            program BoundProgram,
+            globalFunctions ImmutableArray[FunctionSymbol],
+            prefixBind bool = false
+        ) BoundProgram {
+            let rewriter = Collect(program, globalFunctions, report: true)
+            rewriter.prefixBind = prefixBind
             if rewriter.targets.Count == 0 && rewriter.diagnostics.Count == 0 {
                 return program
             }
@@ -314,6 +351,31 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 functions[pair.Key] = cast[BoundBlockStatement](rewriter.RewriteStatement(pair.Value))
             }
             let statement = cast[BoundBlockStatement](rewriter.RewriteStatement(program.Statement))
+            // #6631: field initializers, static field initializers, static initializer blocks and
+            // base-constructor arguments all live in the initialization plans, so rewriting them
+            // here covers every initializer kind and keeps the stale-location check below honest.
+            var initializers = program.Initializers
+            for pair in BoundProgramOrder.Initializers(program) {
+                let rewritten = pair.Value.Rewrite(rewriter.RewriteExpression, rewriter.RewriteStatement)
+                if !object.ReferenceEquals(rewritten, pair.Value) {
+                    initializers = initializers.SetItem(pair.Key, rewritten)
+                }
+            }
+            // #6631: the type symbols hold the other initializer trees, and the emitter reads them
+            // directly. Visiting them here validates and records their call sites, so a located call
+            // in an initializer is never reported stale; (cref:LowerSymbolInitializers) performs the
+            // emit-local replacement.
+            BoundProgramOrder.RewriteSymbolInitializers(
+                program,
+                (node BoundExpression) -> {
+                    rewriter.RewriteExpression(node)
+                    return node
+                },
+                (node BoundStatement) -> {
+                    rewriter.RewriteStatement(node)
+                    return node
+                }
+            )
             for pair in rewriter.targets.OrderBy(
                 (pair KeyValuePair[string, FunctionSymbol]) -> pair.Key,
                 StringComparer.Ordinal
@@ -339,7 +401,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 program.Globals,
                 program.Delegates
             ){
-                Initializers = program.Initializers,
+                Initializers = initializers,
                 Imports = program.Imports,
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,

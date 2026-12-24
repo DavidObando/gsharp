@@ -111,6 +111,117 @@ shared class Program {
     }
 
     @Theory
+    @InlineData("instance-field", false, false)
+    @InlineData("instance-field", true, false)
+    @InlineData("instance-field", false, true)
+    @InlineData("static-field", false, false)
+    @InlineData("static-field", true, false)
+    @InlineData("static-block", false, false)
+    @InlineData("static-block", true, false)
+    @InlineData("base-constructor-argument", false, false)
+    @InlineData("base-constructor-argument", true, false)
+    @InlineData("base-constructor-argument", false, true)
+    @InlineData("primary-constructor-field", false, false)
+    @InlineData("primary-constructor-field", true, false)
+    @InlineData("lambda-in-initializer", false, false)
+    @InlineData("lambda-in-initializer", true, false)
+    func InitializerCalls_AreProjectedAndIntercepted(shape string, handles bool, stale bool) {
+        // #6631: every initializer kind lives in the program's initialization plans, so the one
+        // bound-root enumeration the projection and the interceptor pass share must reach it.
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        let body = switch shape {
+            case "instance-field": `class Holder {
+    public let Value string = string.Concat("a", "b")
+}
+shared class Program { public func Run() string -> Holder().Value }`
+            case "static-field": `class Holder {
+    shared {
+        public let Value string = string.Concat("a", "b")
+    }
+}
+shared class Program { public func Run() string -> Holder.Value }`
+            case "static-block": `class Holder {
+    shared {
+        public var Value string = ""
+        init {
+            Value = string.Concat("a", "b")
+        }
+    }
+}
+shared class Program { public func Run() string -> Holder.Value }`
+            case "base-constructor-argument": `open class Base {
+    public let Value string
+    init(value string) {
+        Value = value
+    }
+}
+class Derived : Base {
+    init() : base(string.Concat("a", "b")) {
+    }
+}
+shared class Program { public func Run() string -> Derived().Value }`
+            case "primary-constructor-field": `class Holder(suffix string) {
+    public let Value string = string.Concat("a", "b")
+    public func Read() string -> Value + suffix
+}
+shared class Program { public func Run() string -> Holder("").Read() }`
+            default: `class Holder {
+    public let Make Func[string] = () -> string.Concat("a", "b")
+}
+shared class Program { public func Run() string -> Holder().Make() }`
+        }
+        let source = "package App\nimport System\n" + body
+        let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        using let input = GsCompilation(references, user){IsLibrary = true}
+        let result = GeneratorHostRunner.Run(
+            input,
+            CSharpProjectLoader.RuntimeReferences(),
+            []IIncrementalGenerator{ProbeGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        // The witness only exists when the initializer's call was projected, so an unprojected
+        // initializer kind fails here rather than silently running the original call.
+        Assert.NotEmpty(result.GeneratedGsFiles)
+        let generated = result.GeneratedGsFiles.Select(
+            (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
+                SourceText.From(file.GSharpSource, file.HintName)
+            )
+        )
+        let finalUser = if stale { GsSyntaxTree.Parse(SourceText.From("\n" + source, "Input.gs")) } else { user }
+        using let combined = GsCompilation(references, []GsSyntaxTree{finalUser}.Concat(generated).ToArray()){
+            IsLibrary = true
+        }
+        using let image = MemoryStream()
+        let emitted = combined.Emit(image)
+        if stale {
+            let diagnostic = Assert.Single(
+                emitted.Diagnostics.Where(
+                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0650" && item.IsError
+                )
+            )
+            Assert.Contains(
+                "InterceptsLocation",
+                diagnostic.Location.Text!!.ToString(diagnostic.Location.Span),
+                StringComparison.Ordinal
+            )
+            Assert.Equal(0, image.Length)
+            return
+        }
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        VerifyIl(image.ToArray())
+        let context = AssemblyLoadContext("interceptor-initializer-test", isCollectible: true)
+        try {
+            image.Position = 0
+            let assembly = context.LoadFromStream(image)
+            Assert.Equal("ba", assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
+    @Theory
     @InlineData(false, false)
     @InlineData(false, true)
     @InlineData(true, false)
