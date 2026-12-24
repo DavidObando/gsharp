@@ -73,10 +73,10 @@ Seven jobs, one per destination (ADR-0218). The only retry tool is "Re-run faile
 
 | Job | What it does |
 |---|---|
-| `publish-verify` | `release-publish.py verify`: the package inventory (6 RID compiler packages, 7 other packages, 5 symbol packages), each `.nupkg`'s embedded nuspec identity against its filename, one version, tag against version, both VSIX versions and the pre-release marker, the template SDK pins. Fails before the first push. |
+| `publish-verify` | `release-publish.py verify`: the package inventory (5 RID compiler packages, 7 other packages, 5 symbol packages), each `.nupkg`'s embedded nuspec identity against its filename, one version, tag against version, both VSIX versions and the pre-release marker, the template SDK pins. Fails before the first push. |
 | `publish-github-release` | Creates the release as a **draft** (`--prerelease` for a prerelease tag) and uploads every `.nupkg`, `.snupkg` and both `.vsix` with `--clobber`. |
-| `publish-nuget-compiler` | Pushes the six `Gsharp.NET.Sdk.Compiler.<rid>` packages with `--skip-duplicate`, then waits up to 30 minutes for them on the flat container. |
-| `publish-nuget-sdk` | Needs the previous job. Checks the six RID packages are on the feed, pushes `Gsharp.NET.Sdk` and the remaining packages, each `.nupkg` (with `--no-symbols`) then its `.snupkg`, so each symbol package is pushed once, then checks the SDK is on the feed. |
+| `publish-nuget-compiler` | Pushes the five `Gsharp.NET.Sdk.Compiler.<rid>` packages with `--skip-duplicate`, then waits up to 30 minutes for them on the flat container. |
+| `publish-nuget-sdk` | Needs the previous job. Checks the five RID packages are on the feed, pushes `Gsharp.NET.Sdk` and the remaining packages, each `.nupkg` (with `--no-symbols`) then its `.snupkg`, so each symbol package is pushed once, then checks the SDK is on the feed. |
 | `publish-vscode-marketplace` | Needs `publish-nuget-sdk`. Skips when the version is already published; otherwise `vsce@3.9.2 publish --skip-duplicate`, then asks the marketplace again. |
 | `publish-visual-studio-marketplace` | Needs `publish-nuget-sdk`. Skipped on any prerelease tag. Skips when the version is published; otherwise `VsixPublisher.exe publish`, then asks again. |
 | `publish-finalize` | Runs after a failure too. When every destination has the version it writes the "Publication notes" section of the release body (unverified platforms; no Visual Studio publication for a prerelease) and un-drafts the release. Otherwise it fails and names what is missing. |
@@ -199,7 +199,7 @@ Every publish job is safe to re-run with the same artifacts and unchanged bytes.
 |---|---|---|
 | `publish-verify` | Nothing was published. Read which step failed. | The `Verify the artifacts against the tag` step failed: the artifacts or the tag are wrong by construction; fix on `main` and push a new tag. A checkout or artifact download step failed: re-run failed jobs. |
 | `publish-github-release` | A draft release with some assets. The NuGet chain and the extensions go on. | Re-run failed jobs: upload uses `--clobber`. |
-| `publish-nuget-compiler` | Zero to six RID packages on nuget.org. The SDK and the extension jobs are skipped; `publish-finalize` runs and fails, naming the skipped jobs and the missing packages. | Re-run failed jobs: `--skip-duplicate` pushes only what is missing. |
+| `publish-nuget-compiler` | Zero to five RID packages on nuget.org. The SDK and the extension jobs are skipped; `publish-finalize` runs and fails, naming the skipped jobs and the missing packages. | Re-run failed jobs: `--skip-duplicate` pushes only what is missing. |
 | `publish-nuget-sdk` | RID packages, and part of the SDK and tools, are on nuget.org. The extension jobs are skipped; `publish-finalize` runs and fails. | Re-run failed jobs. |
 | `publish-vscode-marketplace` | Everything else publishes. A timeout after the upload does not matter: the re-run finds the version and succeeds. | Re-run failed jobs. The Visual Studio job needs no re-run. |
 | `publish-visual-studio-marketplace` | Everything else is published. | Re-run failed jobs. |
@@ -229,7 +229,7 @@ If a re-run fails on a `.snupkg` push, read the failure log before any further a
 
 1. Check the whole inventory. `python3 build/check-rid-packages.py --packages
    <dir> --require-sdk` (with the `nuget-packages` artifact in `<dir>`) covers
-   the SDK and the six RID packages. For the other five ids, query
+   the SDK and the five RID packages. For the other five ids, query
    `https://api.nuget.org/v3-flatcontainer/<id-lowercase>/index.json` for the
    version.
 2. Push each missing `.nupkg` by hand from the artifact, in the order above:
@@ -290,7 +290,7 @@ gh release view "v$V" --repo DavidObando/gsharp --json assets --jq '.assets[].na
 
 - **NuGet:** expect all six ids to print `ok`. Indexing can take several
   minutes after "Your package was pushed".
-- **GitHub release:** expect 19 assets: 12 `.nupkg` (the six `Gsharp.NET.Sdk.Compiler.<rid>` packages included), 5 `.snupkg`,
+- **GitHub release:** expect 18 assets: 11 `.nupkg` (the five `Gsharp.NET.Sdk.Compiler.<rid>` packages included), 5 `.snupkg`,
   `vscode-gsharp.vsix` and `GSharp.VisualStudio.vsix`. `publish-finalize` has checked this and un-drafted the release.
 - **From a clean machine with only nuget.org:**
   - `dotnet new install Gsharp.Templates::$V --debug:custom-hive <tmp>`;
