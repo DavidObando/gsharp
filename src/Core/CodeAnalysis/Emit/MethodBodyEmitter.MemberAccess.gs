@@ -1551,7 +1551,8 @@ internal partial class MethodBodyEmitter {
     /// @returns `true` when the receiver was handled via the cache (planned slot found); `false` when no
     /// slot was planned and the caller should fall back to its own emission.
     private func TryEmitCachedReceiver(receiver BoundExpression, needAddress bool) bool {
-        if this.receiverSpillSlots.Count == 0 || !this.receiverSpillSlots.TryGet(SpillSlotPurpose.Receiver, receiver, out var slot) {
+        if this.receiverSpillSlots.Count == 0 ||
+            !this.receiverSpillSlots.TryGet(SpillSlotPurpose.Receiver, receiver, out var slot) {
             return false
         }
         if this.spilledCompoundReceivers.Add(receiver) {

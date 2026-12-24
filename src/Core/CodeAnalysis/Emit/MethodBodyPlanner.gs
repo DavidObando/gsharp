@@ -427,7 +427,12 @@ internal class MethodBodyPlanner {
         // NullableTypeSymbol, which `EncodeTypeSymbol` lowers to
         // `System.Nullable<T>` in the local-sig blob.
         for unwrap in scratch.NullableUnwraps {
-            receiverSpillSlots.Reserve(SpillSlotPurpose.NullableOperand, unwrap.Operand, localTypes, unwrap.Operand.Type)
+            receiverSpillSlots.Reserve(
+                SpillSlotPurpose.NullableOperand,
+                unwrap.Operand,
+                localTypes,
+                unwrap.Operand.Type
+            )
         }
         // Issue #519 / #752 / ADR-0084 L3: `??` whose LHS is a value-type
         // `Nullable<T>` lowers at emit time to a HasValue/GetValueOrDefault
@@ -448,7 +453,13 @@ internal class MethodBodyPlanner {
         // received the wrong receiver address.
         for coalesce in scratch.NullableCoalesces {
             if nullableCoalesceSpillSlots.TryGetValue(coalesce, out var existingCoalesce) {
-                SpillSlotMap.RequireSlotType(localTypes, existingCoalesce, coalesce.Left.Type, "nullable coalesce", coalesce)
+                SpillSlotMap.RequireSlotType(
+                    localTypes,
+                    existingCoalesce,
+                    coalesce.Left.Type,
+                    "nullable coalesce",
+                    coalesce
+                )
                 continue
             }
             let slot = localTypes.Count
@@ -471,7 +482,13 @@ internal class MethodBodyPlanner {
         for lifted in scratch.LiftedBinaryOperators {
             let (liftedLeft, liftedRight, liftedType) = DecomposeLiftedBinary(lifted)
             if liftedBinarySlots.TryGetValue(lifted, out var existingLifted) {
-                SpillSlotMap.RequireSlotType(localTypes, existingLifted.LhsSlot, liftedLeft.Type, "lifted binary operand", lifted)
+                SpillSlotMap.RequireSlotType(
+                    localTypes,
+                    existingLifted.LhsSlot,
+                    liftedLeft.Type,
+                    "lifted binary operand",
+                    lifted
+                )
                 continue
             }
             let lhsSlot = localTypes.Count
