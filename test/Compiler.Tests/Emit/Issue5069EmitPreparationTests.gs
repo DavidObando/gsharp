@@ -90,10 +90,9 @@ func Run() string {
                 .ToArray()
         )
         let assembly = EmittedFixture.Load(fileBytes)
-        let method = assembly.GetType("EmitPreparation.<Program>", throwOnError: true)!!.GetMethod(
-            "Run",
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-        )!!
+        let method = assembly
+            .GetType("EmitPreparation.<Program>", throwOnError: true)!!
+            .GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
         Assert.Equal("18:4", method.Invoke(nil, nil))
     }
 

@@ -588,10 +588,9 @@ public static partial class Env
         let assembly = CompileInProcess(printed)
         if RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX) {
             let env = assembly.GetTypes().Single((type Type) -> type.Name == "Env")
-            let length object? = env.GetMethod("Len", BindingFlags.Public | BindingFlags.Static)!!.Invoke(
-                nil,
-                []object? {"hello"}
-            )
+            let length object? = env
+                .GetMethod("Len", BindingFlags.Public | BindingFlags.Static)!!
+                .Invoke(nil, []object? {"hello"})
             Assert.Equal(nint(5), nint(length))
         }
     }
