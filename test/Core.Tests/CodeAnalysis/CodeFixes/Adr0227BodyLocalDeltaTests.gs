@@ -218,8 +218,8 @@ open class Adr0227BodyLocalDeltaTests {
 
     @Fact
     func EditInAFileWithAnInterceptedCall_AfterAForkOfAnotherFile_FallsBack() {
-        // #6696: a fork copy does not carry the interceptor symbols of its base, so the body-local path
-        // must treat the default (unknown) set as evidence of nothing.
+        // #6765: a fork carries the interceptor set of its base, so the fallback is the declared-interceptor
+        // one, not the unknown-set one.
         let trees = Parse(
             ImmutableArray.Create(
                 "package P\n\nshared class Origin {\n    public func Original(value int32) int32 -> value\n}\n\nfunc Run() int32 -> Origin.Original(1)\n\nfunc F() int32 {\n    return 1\n}\n",
@@ -247,8 +247,29 @@ open class Adr0227BodyLocalDeltaTests {
         let (full, local) = BothOn(forked, trees[0], "    return 1\n", "    return 2\n")
         Assert.Contains(full.Added, (d Diagnostic) -> d.Id == "GS0650")
         Assert.False(local.BodyLocal)
-        Assert.Equal("the compilation's interceptor set is unknown", local.BodyLocalFallbackReason)
+        Assert.Equal("the compilation declares interceptors", local.BodyLocalFallbackReason)
         AssertSameDelta(full, local, "forked interception key")
+    }
+
+    @Fact
+    func EditAfterAForkOfAnotherFile_WithoutAnyInterceptor_IsBodyLocal() {
+        // #6765: a fork left the interceptor set default, so every edit after any fork took the full
+        // rebind even with no interceptor anywhere. The set a bind established must survive the fork.
+        let trees = Parse(
+            ImmutableArray.Create(
+                "package P\n\nshared class Origin {\n    public func Original(value int32) int32 -> value\n}\n\nfunc Run() int32 -> Origin.Original(1)\n\nfunc F() int32 {\n    return 1\n}\n",
+                "package U\n\nfunc Unrelated() int32 {\n    return 10\n}\n"
+            )
+        )
+        let compilation = Compilation(trees.ToArray())
+        let editedUnrelated = SyntaxTree.Parse(
+            SourceText.From("package U\n\nfunc Unrelated() int32 {\n    return 11\n}\n", "f2.gs")
+        )
+        let forked = compilation.Fork(trees[1], editedUnrelated)
+        Assert.Empty(forked.GetDiagnostics())
+        let (full, local) = BothOn(forked, trees[0], "    return 1\n", "    return 2\n")
+        Assert.True(local.BodyLocal, local.BodyLocalFallbackReason)
+        AssertSameDelta(full, local, "forked without interceptors")
     }
 
     @Fact

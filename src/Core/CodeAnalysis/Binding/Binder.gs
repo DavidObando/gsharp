@@ -10600,13 +10600,16 @@ partial class Binder {
                     globalScope.Variables
                 )
             if globalScope.InterceptorFunctions.IsDefault {
-                parentScope
-                    .GetBindingServices()
-                    .SetInterceptors(
-                        InvocationInterceptorLowerer.CandidateFunctions(
-                            parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
-                        )
+                let services = parentScope.GetBindingServices()
+                services.SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(
+                        services.AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
                     )
+                )
+                // #6765: a rediscovered set is a bound fact of this scope, so record it. `IsDefault`
+                // then means "never bound" rather than "forked", which the body-local gate relies on.
+                globalScope.InterceptorFunctions = services.AttributeUseSiteInterceptors
+                globalScope.InterceptorIndex = services.InterceptorIndex
             } else {
                 let services = parentScope.GetBindingServices()
                 services.AttributeUseSiteInterceptors = globalScope.InterceptorFunctions

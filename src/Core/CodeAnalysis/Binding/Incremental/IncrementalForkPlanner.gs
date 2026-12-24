@@ -749,6 +749,43 @@ internal shared class IncrementalForkPlanner {
         }
     }
 
+    // #6765: a member-level fork can add, replace or remove an interceptor, so it recomputes the set
+    // from its own declarations instead of carrying the base's. A default result keeps the meaning
+    // "unknown", which only a scope that was never bound can have.
+    private func ForkInterceptors(
+        baseScope BoundGlobalScope,
+        topLevelFunctions ImmutableArray[FunctionSymbol],
+        structMethodOverlays Dictionary[StructSymbol, StructMethodOverlay],
+        removed HashSet[FunctionSymbol]
+    ) ImmutableArray[FunctionSymbol] {
+        if baseScope.InterceptorFunctions.IsDefault {
+            return default(ImmutableArray[FunctionSymbol])
+        }
+        let visible = List[FunctionSymbol](topLevelFunctions)
+        for type in baseScope.Structs {
+            if structMethodOverlays.TryGetValue(type, out var overlay) {
+                visible.AddRange(overlay.InstanceMethods)
+                visible.AddRange(overlay.StaticMethods)
+            } else {
+                visible.AddRange(type.GetDeclaredInstanceMethods())
+                visible.AddRange(type.StaticMethods)
+            }
+            for constructor in type.ExplicitConstructors {
+                visible.Add(constructor.Function)
+            }
+        }
+        for type in baseScope.Interfaces {
+            visible.AddRange(type.Methods)
+            visible.AddRange(type.StaticMethods)
+            visible.AddRange(type.PrivateMethods)
+            visible.AddRange(type.StaticPrivateMethods)
+        }
+        return InvocationInterceptorLowerer
+            .CandidateFunctions(visible.Where((function FunctionSymbol) -> !removed.Contains(function)))
+            .OrderBy((function FunctionSymbol) -> function, SymbolSourceOrderComparer.Instance)
+            .ToImmutableArray()
+    }
+
     // ---- Path 2: Non-mutating member-level reuse (#6270) ----
     private func BuildMemberLevelPlan(
         baseCompilation CompilationType,
@@ -1173,7 +1210,8 @@ internal shared class IncrementalForkPlanner {
             updatedTopLevelFunctions,
             combinedFailedCalls,
             updatedDelegates,
-            forkRefDelegateCache
+            forkRefDelegateCache,
+            ForkInterceptors(baseScope, updatedTopLevelFunctions, structMethodOverlays, removedFunctionSymbols)
         )
         let dirtyMembers = if dirtyMembersBuilder.Count == 0 {
             ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)
