@@ -61,9 +61,7 @@ open class Issue6675UseSiteWorkTests {
             )
         }
         using let events = CompilerEventRecorder("imported-use-sites")
-        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source.ToString(), "Uses.gs"))){
-            IsLibrary = true
-        }
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source.ToString(), "Uses.gs"))){IsLibrary = true}
         let errors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToList()
         Assert.True(errors.Count == 0, string.Join("\n", errors))
         return events.UseSiteReads.Values.Sum()

@@ -38,14 +38,12 @@ open class Issue6696InterceptorPrefixQueryTests {
     }
 
     private func AssertStaleLocationIsNotFinal(result PrefixBindResult) ClassifiedDiagnostic {
-        let stale = result
-            .Diagnostics
-            .Single((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0650")
+        let stale = result.Diagnostics.Single((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0650")
         Assert.Equal(DiagnosticFinality.FutureDependent, stale.Finality)
         return stale
     }
 
-    private func Intercepted() (Comp Compilation, Tree SyntaxTree, Cut int32) {
+    private func Intercepted()(Comp Compilation, Tree SyntaxTree, Cut int32) {
         const source = `package P
 
 shared class Origin {
@@ -69,19 +67,14 @@ func Use(value int32) {
             .DescendantNodesAndSelf()
             .OfType[CallExpressionSyntax]()
             .Single((c CallExpressionSyntax) -> c.Identifier.Text == "Original")
-        let attribute = SyntaxTree.Parse(
-            SourceText.From(
-                `package System.Runtime.CompilerServices
+        let attribute = SyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
 
 import System
 
 class InterceptsLocationAttribute : Attribute {
     init(version int32, data string) { }
 }
-`,
-                "Attribute.gs"
-            )
-        )
+`, "Attribute.gs"))
         let interceptor = SyntaxTree.Parse(
             SourceText.From(
                 "package G\n\nshared class Interceptor {\n    @System.Runtime.CompilerServices.InterceptsLocation(1, \"${InvocationInterception.Key(call)}\")\n    public func Replace(value int32) int32 -> value + 1\n}\n",

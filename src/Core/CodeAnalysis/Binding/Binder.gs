@@ -7414,7 +7414,7 @@ partial class Binder {
             return type
         }
         if type is not ImportedTypeSymbol && type is not MetadataTypeSymbol && type is not
-            ConstructedMetadataTypeSymbol {
+        ConstructedMetadataTypeSymbol {
             return nil
         }
         if type.ClrType is not{} clrType {
