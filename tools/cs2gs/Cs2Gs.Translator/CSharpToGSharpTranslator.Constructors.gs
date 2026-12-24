@@ -1661,7 +1661,7 @@ partial class CSharpToGSharpTranslator {
                             ",",
                             data.NamedArguments.Select(
                                 (argument KeyValuePair[string, TypedConstant]) ->
-                                    argument.Key + "=" + argument.Value.ToCSharpString()
+                                argument.Key + "=" + argument.Value.ToCSharpString()
                             )
                         )
                         return "${data.AttributeClass?.ToDisplayString()}|${data.AttributeConstructor?.ToDisplayString()}|${positional}|${named}"
