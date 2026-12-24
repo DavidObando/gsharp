@@ -7325,11 +7325,42 @@ internal shared class ObliviousNullabilityAnalyzer {
         return parameter
     }
 
-    private func IsDirectReadInitializer(value ExpressionSyntax) bool -> switch value {
-        case parenthesized is ParenthesizedExpressionSyntax: IsDirectReadInitializer(parenthesized.Expression)
-        case _ is IdentifierNameSyntax: true
-        case access is MemberAccessExpressionSyntax: access.IsKind(SyntaxKind.SimpleMemberAccessExpression)
-        default: false
+    // A `var` alias reads a parameter of an enclosing method or lambda, or a local declared
+    // earlier in an enclosing block. A bare member read (`var item = Item`) is not an alias.
+    private func IsDirectReadInitializer(local ILocalSymbol, value ExpressionSyntax) bool {
+        switch value {
+            case parenthesized is ParenthesizedExpressionSyntax {
+                return IsDirectReadInitializer(local, parenthesized.Expression)
+            }
+            case identifier is IdentifierNameSyntax {
+                let name = identifier.Identifier.ValueText
+                var owner ISymbol? = local.ContainingSymbol
+                while owner is IMethodSymbol method {
+                    if method.Parameters.Any((parameter IParameterSymbol) -> parameter.Name == name) {
+                        return true
+                    }
+                    owner = method.ContainingSymbol
+                }
+                var node SyntaxNode? = value.FirstAncestorOrSelf[StatementSyntax]()
+                while node != nil {
+                    if node.Parent is BlockSyntax block {
+                        for statement in block.Statements.TakeWhile((candidate StatementSyntax) -> candidate != node) {
+                            if statement is LocalDeclarationStatementSyntax declaration &&
+                                declaration.Declaration.Variables.Any(
+                                    (variable VariableDeclaratorSyntax) -> variable.Identifier.ValueText == name
+                                ) {
+                                return true
+                            }
+                        }
+                    }
+                    node = node.Parent
+                }
+                return false
+            }
+            default {
+                return false
+            }
+        }
     }
 
     // Input slots can be widened as a hierarchy component; output members
@@ -7338,8 +7369,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol is ILocalSymbol local {
             // An explicit initializer can take part only when the closure discovers its producer.
             // C# annotates every `var` local, so its storage is the unannotated inferred type. A
-            // `var` local takes part only when its initializer is a direct read, whose G# type
-            // the local infers as is; a composite initializer (`switch`, `?:`) keeps C#'s type.
+            // `var` local takes part only when its initializer reads a parameter or local, whose
+            // G# type the local infers as is. A member read stays asserted at its hand-off (#5561);
+            // a composite initializer (`switch`, `?:`) keeps C#'s type. Deconstruction and
+            // pattern locals have no declarator and never take part.
             return local.RefKind == RefKind.None && local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
             is VariableDeclaratorSyntax{
                 Initializer: {} initializer,
@@ -7348,7 +7381,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     Parent: LocalDeclarationStatementSyntax{UsingKeyword: {RawKind: 0}}
                 }
             } &&
-                (!declaredType.IsVar || IsDirectReadInitializer(initializer.Value)) &&
+                (!declaredType.IsVar || IsDirectReadInitializer(local, initializer.Value)) &&
                 TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
                 (
                     IsRepaintableReference(type) ||
