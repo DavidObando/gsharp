@@ -5306,8 +5306,7 @@ internal class MemberLookup {
             if !IsEventArgsType(eventArgsType, eventArgsClr) {
                 return handlerType
             }
-            if eventArgsClr != nil &&
-                ClrTypeUtilities.AreSame(eventArgsClr, typeof(EventArgs)) {
+            if eventArgsClr != nil && ClrTypeUtilities.AreSame(eventArgsClr, typeof(EventArgs)) {
                 return TypeSymbol.FromClrTypeWithoutNullability(typeof(EventHandler), NullabilityFreeReason.TypeLiteral)
             }
             let closedEventHandler = if eventArgsClr == nil {

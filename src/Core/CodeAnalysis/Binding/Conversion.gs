@@ -1956,8 +1956,7 @@ class Conversion {
                     !(to is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}}) &&
                     MetadataTypeSymbolQueries.TryGetLegacyClrType(sliceSrc.ElementType, out var sourceElement) {
                     let targetElement Type? = targetArray.GetElementType()
-                    if targetElement != nil &&
-                        ClrTypeUtilities.AreSame(targetElement, sourceElement) {
+                    if targetElement != nil && ClrTypeUtilities.AreSame(targetElement, sourceElement) {
                         return Conversion.Implicit
                     }
                 }
