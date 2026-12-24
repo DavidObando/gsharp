@@ -152,7 +152,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             return if elementType != nil &&
                 (
                     elementType == targetClrType ||
-                        (!elementType.IsGenericParameter && elementType.FullName == targetClrType.FullName)
+                        (!elementType.IsGenericParameter && ClrTypeUtilities.AreSame(elementType, targetClrType))
                 ) {
                 if BaseType is ImportedTypeSymbol{TypeArguments: {Length: 1} symbolicArrayArgs} {
                     NullableFlagsBuilder.MergeDeclarationNullability(
@@ -193,8 +193,8 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         var ambiguous = false
         for var i = 0; i < args.Length; i++ {
             let arg = args[i]
-            // Compare by FullName so MetadataLoadContext types match runtime types.
-            if arg == targetClrType || (!arg.IsGenericParameter && arg.FullName == targetClrType.FullName) {
+            // Compare by runtime identity so MetadataLoadContext types match runtime types.
+            if arg == targetClrType || (!arg.IsGenericParameter && ClrTypeUtilities.AreSame(arg, targetClrType)) {
                 if matchIndex >= 0 {
                     ambiguous = true
                 } else {

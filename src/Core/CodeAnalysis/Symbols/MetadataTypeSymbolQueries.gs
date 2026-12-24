@@ -2520,27 +2520,7 @@ internal shared class MetadataTypeSymbolQueries {
     internal func MetadataDefinitionMatchesReflectionType(
         definition MetadataTypeSymbol,
         reflectionDefinition Type
-    ) bool {
-        if !string.Equals(definition.FullName, reflectionDefinition.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let defMvid = TryGetModuleMvid(definition.Module)
-        let refMvid = TryGetReflectionTypeMvid(reflectionDefinition)
-        if defMvid != Guid.Empty && refMvid != Guid.Empty {
-            if defMvid == refMvid {
-                return true
-            }
-            return definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(reflectionDefinition.Assembly)
-        }
-        if definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(reflectionDefinition.Assembly) {
-            return true
-        }
-        return string.Equals(
-            definition.Module.Identity.Name,
-            reflectionDefinition.Assembly.GetName().Name,
-            StringComparison.OrdinalIgnoreCase
-        )
-    }
+    ) bool -> AreSameDefinition(definition, reflectionDefinition)
 
     internal func TryGetModuleMvid(module MetadataModule) Guid {
         let handle = module.Reader.GetModuleDefinition().Mvid
@@ -2550,14 +2530,6 @@ internal shared class MetadataTypeSymbolQueries {
     internal func TryGetAssemblyMvid(assembly Assembly) Guid {
         try {
             return assembly.ManifestModule.ModuleVersionId
-        } catch (Exception) {
-            return Guid.Empty
-        }
-    }
-
-    private func TryGetReflectionTypeMvid(type Type) Guid {
-        try {
-            return type.Module.ModuleVersionId
         } catch (Exception) {
             return Guid.Empty
         }

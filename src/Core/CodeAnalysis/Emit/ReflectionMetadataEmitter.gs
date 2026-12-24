@@ -7784,61 +7784,18 @@ internal class ReflectionMetadataEmitter {
         }
 
         internal func MetadataDefinitionMatchesReflectionDefinition(md MetadataTypeSymbol, clrDef Type) bool {
+            if MetadataTypeSymbolQueries.AreSameDefinition(md, clrDef) {
+                return true
+            }
             if !string.Equals(clrDef.FullName, md.FullName, StringComparison.Ordinal) {
                 return false
             }
+            // A reflection type that still names a forwarding facade resolves through the image set to its destination.
             let clrAsmName = clrDef.Assembly.GetName().Name
-            if string.IsNullOrEmpty(clrAsmName) {
-                return false
-            }
-            if string.Equals(clrAsmName, md.Module.Identity.Name, StringComparison.OrdinalIgnoreCase) {
-                return true
-            }
-            // Resolve type-forwarding facades (including System.Runtime <-> System.Private.CoreLib
-            // and user facade assemblies) against the metadata image set.
-            if md.Module.Set.TryResolveNameInAssembly(clrAsmName, md.FullName) is {} forwarded &&
+            return !string.IsNullOrEmpty(clrAsmName) &&
+                md.Module.Set.TryResolveNameInAssembly(clrAsmName, md.FullName) is {} forwarded &&
                 md.Module.Set.GetTypeSymbol(forwarded) is {} forwardedDef &&
-                object.ReferenceEquals(forwardedDef, md) {
-                return true
-            }
-            if md.Module.IsCoreLibrary && IsCoreLibraryAssemblyName(clrAsmName) {
-                return true
-            }
-            // Runtime CoreLib hosts types declared in split .NET reference-pack assemblies
-            // (e.g. System.Collections!System.Collections.Generic.List`1 <-> System.Private.CoreLib).
-            if IsCoreLibraryAssemblyName(clrAsmName) && IsFrameworkBclAssembly(md.Module.Identity) {
-                return true
-            }
-            if md.Module.IsCoreLibrary && IsFrameworkBclPublicKeyToken(clrDef.Assembly.GetName().GetPublicKeyToken()) {
-                return true
-            }
-            return false
-        }
-
-        private func IsFrameworkBclAssembly(identity AssemblyIdentity) bool -> (
-            identity.Name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
-                IsCoreLibraryAssemblyName(identity.Name)
-        ) &&
-            IsFrameworkBclPublicKeyToken(identity.PublicKeyToken)
-
-        private func IsFrameworkBclPublicKeyToken(token ImmutableArray[uint8]) bool -> !token.IsDefault &&
-            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
-
-        private func IsFrameworkBclPublicKeyToken(token([]uint8)?) bool -> token != nil &&
-            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
-
-        private func IsFrameworkBclPublicKeyTokenSpan(token ReadOnlySpan[uint8]) bool {
-            if token.Length != 8 {
-                return false
-            }
-            // Microsoft / .NET BCL public key tokens:
-            // 7cec85d7bea7798e (CoreLib), b03f5f7f11d50a3a (System.Runtime / System.Collections),
-            // cc7b13ffcd2ddd51 (System.* contracts), b77a5c561934e089 (ECMA/netfx).
-            let hex = Convert.ToHexString(token)
-            return string.Equals(hex, "7CEC85D7BEA7798E", StringComparison.Ordinal) ||
-                string.Equals(hex, "B03F5F7F11D50A3A", StringComparison.Ordinal) ||
-                string.Equals(hex, "CC7B13FFCD2DDD51", StringComparison.Ordinal) ||
-                string.Equals(hex, "B77A5C561934E089", StringComparison.Ordinal)
+                object.ReferenceEquals(forwardedDef, md)
         }
 
         private func IsCoreLibraryAssemblyName(name string?) bool -> string.Equals(

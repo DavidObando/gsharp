@@ -24,6 +24,8 @@ open class Issue6411AssemblyIdentityTests {
 namespace Lib` + letter + ` { public static class F` + letter + ` {
     public static N.Item Make() => new N.Item();
     public static string Take(N.Item x) => x.Who;
+    public static string TakeArr(N.Item[] x) => x[0].Who;
+    public static System.Collections.Generic.List<N.Item> MakeList() => new() { new N.Item() };
 } }`
 
     private func Evaluate(source string, references []string, runtime bool) EmittedOracleResult -> EmittedOracle
@@ -49,11 +51,38 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
     @InlineData("func Same[T](a T, b T) T -> a\nSame(FA.Make(), FB.Make()).Who", "GS0154", true)
     @InlineData("var x = FA.Make()\nx = FB.Make()\nx.Who", "GS0155", false)
     @InlineData("var x = FA.Make()\nx = FB.Make()\nx.Who", "GS0155", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0159", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0159", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FB.Make())\nx[0].Who", "GS0155", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FB.Make())\nx[0].Who", "GS0155", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nfunc take(x []N.Item) string -> x[0].Who\ntake(wrap(FB.Make()))", "GS0154", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nfunc take(x []N.Item) string -> x[0].Who\ntake(wrap(FB.Make()))", "GS0154", true)
+    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0159", false)
+    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0159", true)
+    @InlineData("let t []N.Item = FB.MakeList().ToArray()\nt[0].Who", "GS0155", false)
+    @InlineData("let t []N.Item = FB.MakeList().ToArray()\nt[0].Who", "GS0155", true)
     func HomonymTypesFromDistinctAssemblies_DoNotUnify(body string, expectedId string, runtime bool) {
         using let a = CSharpFixture(Library("A"), assemblyName: "Issue6411A")
         using let b = CSharpFixture(Library("B"), assemblyName: "Issue6411B")
         let result = Evaluate("import LibA\nimport LibB\n" + body, []string{a.AssemblyPath, b.AssemblyPath}, runtime)
         Assert.Contains(expectedId, result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id))
+    }
+
+    @Theory
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFA.TakeArr(wrap(FA.Make()))", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFA.TakeArr(wrap(FA.Make()))", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FA.Make())\nx[0].Who", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FA.Make())\nx[0].Who", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nfunc take(x []N.Item) string -> x[0].Who\ntake(wrap(FA.Make()))", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nfunc take(x []N.Item) string -> x[0].Who\ntake(wrap(FA.Make()))", true)
+    @InlineData("FB.TakeArr(FB.MakeList().ToArray())", false)
+    @InlineData("FB.TakeArr(FB.MakeList().ToArray())", true)
+    func SlicesOfTheSameAssemblyType_StillConvert(body string, runtime bool) {
+        using let a = CSharpFixture(Library("A"), assemblyName: "Issue6411A")
+        using let b = CSharpFixture(Library("B"), assemblyName: "Issue6411B")
+        let result = Evaluate("import LibA\nimport LibB\n" + body, []string{a.AssemblyPath, b.AssemblyPath}, runtime)
+        Assert.Empty(result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity == GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error))
+        Assert.Equal(if body.Contains("FB.MakeList") { "B" } else { "A" }, result.Value)
     }
 
     @Fact

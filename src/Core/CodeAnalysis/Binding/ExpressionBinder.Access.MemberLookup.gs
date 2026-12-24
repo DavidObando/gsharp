@@ -14464,11 +14464,7 @@ internal partial class ExpressionBinder {
                     right.GetGenericTypeDefinition() is {} rightDefinition &&
                     (
                         leftDefinition == rightDefinition ||
-                            (
-                                leftDefinition.FullName != nil &&
-                                    leftDefinition.FullName == rightDefinition.FullName &&
-                                    leftDefinition.Assembly.GetName().Name == rightDefinition.Assembly.GetName().Name
-                            )
+                            ClrTypeUtilities.AreSameDefinition(leftDefinition, rightDefinition)
                     ) &&
                     leftArguments
                         .Zip(rightArguments)

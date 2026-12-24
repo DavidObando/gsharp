@@ -1929,8 +1929,9 @@ class Conversion {
             // already classified above; this branch documents and enforces the
             // forward direction (`[]T → T[]`) explicitly so it survives any
             // future refactor of the generic #521 reference upcast below.
-            // Element-type identity is required (matched by CLR full name to
-            // bridge live ↔ MetadataLoadContext types), preserving slice
+            // Element-type identity is required (runtime identity through
+            // `ClrTypeUtilities.AreSame`, which bridges live ↔ MetadataLoadContext
+            // types but keeps homonyms from distinct assemblies apart, #6411), preserving slice
             // invariance: `[]string` does NOT convert to `object[]` even though
             // the CLR allows array reference covariance, because G# slices are
             // invariant in their element type. The IL is a no-op since the
@@ -1956,7 +1957,7 @@ class Conversion {
                     MetadataTypeSymbolQueries.TryGetLegacyClrType(sliceSrc.ElementType, out var sourceElement) {
                     let targetElement Type? = targetArray.GetElementType()
                     if targetElement != nil &&
-                        string.Equals(targetElement.FullName, sourceElement.FullName, StringComparison.Ordinal) {
+                        ClrTypeUtilities.AreSame(targetElement, sourceElement) {
                         return Conversion.Implicit
                     }
                 }

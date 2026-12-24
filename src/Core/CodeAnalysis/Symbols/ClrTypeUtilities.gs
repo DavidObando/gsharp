@@ -1763,7 +1763,9 @@ shared class ClrTypeUtilities {
 
     // Issue #6411: a definition is its full name in its defining assembly. The assembly rule is
     // AssemblyIdentity.DefineSameRuntimeTypes, which handle-backed definitions use too.
-    private func AreSameDefinition(self Type, other Type) bool {
+    /// Tells whether two type definitions (or non-generic types) are the same runtime type: equal full names and
+    /// defining assemblies that (cref:AssemblyIdentity.DefineSameRuntimeTypes(Assembly,Assembly)) unifies.
+    internal func AreSameDefinition(self Type, other Type) bool {
         let selfFullName = self.FullName
         return selfFullName != nil &&
             string.Equals(selfFullName, other.FullName, StringComparison.Ordinal) &&

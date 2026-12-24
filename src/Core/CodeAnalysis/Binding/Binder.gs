@@ -17504,7 +17504,7 @@ partial class Binder {
                 }
                 if TryFindMatchingClrRelationship(
                     implemented,
-                    openDefinition.FullName ?? openDefinition.Name,
+                    openDefinition,
                     requireBaseOnly: false,
                     expected,
                     tp,
@@ -17748,7 +17748,7 @@ partial class Binder {
             }
             return TryFindMatchingClrRelationship(
                 candidate,
-                constraintClr.GetGenericTypeDefinition().FullName,
+                constraintClr.GetGenericTypeDefinition(),
                 requireBaseOnly: true,
                 constraintPositions,
                 tp: nil,
@@ -17758,15 +17758,12 @@ partial class Binder {
 
         private func TryFindMatchingClrRelationship(
             root TypeSymbol,
-            openTargetDefName string?,
+            openTargetDef Type,
             requireBaseOnly bool,
             expectedPositions ImmutableArray[TypeSymbol],
             tp TypeParameterSymbol?,
             typeArgument TypeSymbol?
         ) bool {
-            if string.IsNullOrEmpty(openTargetDefName) {
-                return false
-            }
             let pending = Queue[(Signature TypeSymbol, Depth int32)]()
             let seen = HashSet[(Type, string)]()
             let seenMeta = HashSet[(MetadataTypeSymbol, string)]()
@@ -17789,11 +17786,7 @@ partial class Binder {
                 }
                 if TryGetImportedGenericDefinitionAndArguments(current, out var currentOpen, out _) &&
                     currentOpen != nil &&
-                    string.Equals(
-                        currentOpen.FullName ?? currentOpen.Name,
-                        openTargetDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    ClrTypeUtilities.AreSameDefinition(currentOpen, openTargetDef) {
                     let alignedActual = GetClrSlotAlignedArguments(current)
                     if alignedActual.Length == expectedPositions.Length {
                         let openParameters = currentOpen.GetGenericArguments()
@@ -18641,24 +18634,24 @@ partial class Binder {
             }
             if !constraintClr.IsGenericType {
                 // Non-generic interface constraint (e.g. `[T IDisposable]`).
-                if string.Equals(typeArgClr.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                if ClrTypeUtilities.AreSame(typeArgClr, constraintClr) {
                     return true
                 }
                 for interfaceType in typeArgClr.GetInterfaces() {
-                    if string.Equals(interfaceType.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                    if ClrTypeUtilities.AreSame(interfaceType, constraintClr) {
                         return true
                     }
                 }
                 return false
             }
-            let openDefName = constraintClr.GetGenericTypeDefinition().FullName
+            let openDef = constraintClr.GetGenericTypeDefinition()
             let constraintPositions = GetClrSlotAlignedArguments(constraint)
             if !constraintPositions.IsDefaultOrEmpty &&
                 !typeArgClr.IsSZArray &&
                 MemberLookup.GetProjectionReceiverImportedType(typeArgument) != nil {
                 return TryFindMatchingClrRelationship(
                     typeArgument,
-                    openDefName,
+                    openDef,
                     requireBaseOnly: false,
                     constraintPositions,
                     tp,
@@ -18671,11 +18664,7 @@ partial class Binder {
                     let openTypeArgClr = typeArgClr.GetGenericTypeDefinition()
                     for openCandidate in EnumerateSelfAndInterfaces(openTypeArgClr) {
                         if !openCandidate.IsGenericType ||
-                            !string.Equals(
-                                openCandidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(openCandidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openCandidateArgs = openCandidate.GetGenericArguments()
@@ -18709,11 +18698,7 @@ partial class Binder {
                     constraintPositions.Length == 1 {
                     for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                         if !candidate.IsGenericType ||
-                            !string.Equals(
-                                candidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openParameters = candidate.GetGenericTypeDefinition().GetGenericArguments()
@@ -18741,11 +18726,7 @@ partial class Binder {
             let constraintClrArgs = constraintClr.GetGenericArguments()
             for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                 if !candidate.IsGenericType ||
-                    !string.Equals(
-                        candidate.GetGenericTypeDefinition().FullName,
-                        openDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                     continue
                 }
                 if GenericConstraintArgumentsMatch(
