@@ -17127,7 +17127,7 @@ partial class Binder {
                             // violation. The erased form below would silently stand
                             // `object` in for these concrete arguments, so fail closed.
                             if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
-                                throw InvalidOperationException(assertMessage)
+                                throw UnprojectableArgument(assertMessage, clrArgs)
                             }
                         }
                     }
@@ -17165,13 +17165,35 @@ partial class Binder {
             return type
         }
 
+        // Issue #6801: project through the reference set that loaded the open
+        // definition (the #1926 projector), so host types outside CoreLib
+        // (`map`'s `Dictionary<,>`, `chan`'s `Channel<T>`) and constructed
+        // generics land in its context too. A type the set cannot name stays a
+        // host type; SubstituteType then fails closed on the context mismatch.
         private func DefaultClrProjection(openDefinition Type?)((Type) -> Type)? {
-            if openDefinition != nil &&
-                ClrTypeUtilities.IsMetadataLoadContextMember(openDefinition) &&
-                TupleTypeSymbol.FindLoadContextObject(openDefinition) is {} contextObject {
-                return (clr Type) -> ClrTypeUtilities.RemapHostCoreTypeToContext(clr, contextObject) ?? clr
+            if openDefinition == nil || !ClrTypeUtilities.IsMetadataLoadContextMember(openDefinition) {
+                return nil
             }
-            return nil
+            let project = MapTypeSymbol.GetReferenceProjector(openDefinition.Assembly)
+            let contextObject = TupleTypeSymbol.FindLoadContextObject(openDefinition)
+            if project == nil && contextObject == nil {
+                return nil
+            }
+            return (clr Type) -> project?(clr) ?? ClrTypeUtilities.RemapHostCoreTypeToContext(clr, contextObject) ?? clr
+        }
+
+        // Tagged like ReferenceResolver's own projection failure, so overload
+        // resolution reports the missing reference instead of an internal error.
+        private func UnprojectableArgument(message string, clrArgs []Type) InvalidOperationException {
+            let ex = InvalidOperationException(message)
+            for arg in clrArgs {
+                if arg.IsRuntimeProvidedType() {
+                    ex.Data[ReferenceResolver.UnprojectableTypeNameKey] = arg.FullName ?? arg.Name
+                    ex.Data[ReferenceResolver.UnprojectableAssemblyNameKey] = arg.Assembly.GetName().FullName
+                    break
+                }
+            }
+            return ex
         }
 
         private func FormatClrTypes(types []Type) string {

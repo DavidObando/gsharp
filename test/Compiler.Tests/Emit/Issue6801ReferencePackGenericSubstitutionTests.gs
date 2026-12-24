@@ -65,6 +65,58 @@ func M(a object) string -> "m-object"
         })
     }
 
+    /// Composite G# types as generic arguments of reference-pack generics,
+    /// through inference, LINQ and channels, must compile and run.
+    @Fact
+    func CompositeArguments_CompileAndRun_WithReferencePack() {
+        ForEachMode(`import System
+import System.Collections.Generic
+import System.Linq
+import System.Threading.Channels
+func F[T](a List[T]) int32 -> a.Count
+func G[K, V](d Dictionary[K, List[V]]) int32 -> d.Count
+func H[T](xs IEnumerable[T]) int32 -> xs.Count()
+let lm = List[map[string, int32]]()
+lm.Add(map[string, int32]{"a": 1})
+let lc = List[chan[int32]]()
+lc.Add(chan[int32](1))
+let ls = List[[]int32]()
+ls.Add([]int32{1, 2})
+let d = Dictionary[string, List[map[string, int32]]]()
+d["x"] = lm
+let ch = Channel.CreateUnbounded[map[string, int32]]()
+Console.WriteLine(string.Join(" ", F(lm), F(lc), F(ls), G(d), H(lc), ls.SelectMany((s []int32) -> s).Count(), ch.Writer.TryWrite(lm[0])))
+`, (
+            mode MetadataModelMode,
+            appPath string,
+            log string
+        ) -> {
+            Assert.DoesNotContain(
+                "GS9998",
+                log,
+                StringComparison.Ordinal
+            )
+            Assert.True(
+                File.Exists(appPath),
+                "$mode must compile. Log:\n$log"
+            )
+            IlVerifier.Verify(
+                appPath
+            )
+            let (exit, output) = RunDotnet(
+                appPath
+            )
+            Assert.True(
+                exit == 0,
+                "$mode must run. Exit $exit:\n$output"
+            )
+            Assert.Equal(
+                "1 1 1 1 1 2 True",
+                output.Trim()
+            )
+        })
+    }
+
     /// Roslyn reports CS0121 for this call; the nested candidate must stay applicable.
     @Fact
     func NestedGenericCandidate_StaysApplicable_WithReferencePack() {
@@ -95,6 +147,48 @@ func A[T, U](a List[List[T]]?, b U) string -> "a2"
         })
     }
 
+    /// G# composite types carry host CLR types from outside CoreLib's reference
+    /// facade (`map` is `Dictionary<,>` from System.Collections, `chan` is
+    /// `Channel<T>` from System.Threading.Channels). Closing a reference-pack
+    /// `List[T]` over them must project through the reference set, not throw.
+    @Theory
+    @InlineData("map")
+    @InlineData("chan")
+    @InlineData("slice")
+    @InlineData("nested")
+    func CompositeArgument_ProjectsThroughReferenceSet(shape string) {
+        using let resolver = ReferenceResolver.WithReferences(ReferenceClosure.RefPackAssemblies())
+        Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var listOpen))
+        Assert.True(resolver.TryResolveType("System.Collections.Generic.Dictionary`2", out var dictionaryOpen))
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let openList = ImportedTypeSymbol.GetConstructed(listOpen, listOpen, ImmutableArray.Create[TypeSymbol](tp))
+        let mapType = MapTypeSymbol.Get(TypeSymbol.String, TypeSymbol.Int32)
+        var substitution = Dictionary[TypeParameterSymbol, TypeSymbol]{
+            [tp] = switch shape {
+                case "map": mapType
+                case "chan": ChannelTypeSymbol.Get(TypeSymbol.Int32)
+                case "slice": SliceTypeSymbol.Get(TypeSymbol.Int32)
+                default: mapType
+            }
+        }
+        var target TypeSymbol = openList
+        if shape == "nested" {
+            let tk = TypeParameterSymbol("K", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+            let tv = TypeParameterSymbol("V", 1, TypeParameterConstraint.Any, TypeParameterVariance.None)
+            let listOfMap = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(openList, substitution)
+            target = ImportedTypeSymbol.GetConstructed(
+                dictionaryOpen,
+                dictionaryOpen,
+                ImmutableArray.Create[TypeSymbol](tk, tv)
+            )
+            substitution = Dictionary[TypeParameterSymbol, TypeSymbol]{[tk] = TypeSymbol.String, [tv] = listOfMap}
+        }
+        let result = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(target, substitution)
+        let clr = GSharp.Core.CodeAnalysis.Binding.MemberLookupHandleQueries.GetReflectionTypeOrNull(result)
+        Assert.NotNull(clr)
+        Assert.DoesNotContain("System.Object", clr?.ToString() ?? "", StringComparison.Ordinal)
+    }
+
     /// A host type outside CoreLib is not remapped into the reference context,
     /// so closing an MLC `List[T]` over it is rejected. Substitution must fail
     /// closed instead of returning a `List<object>` stand-in.
@@ -118,6 +212,8 @@ func A[T, U](a List[List[T]]?, b U) string -> "a2"
             }
         )
         Assert.Contains("MakeGenericType failed", ex.Message, StringComparison.Ordinal)
+        Assert.True(ReferenceResolver.TryGetUnprojectableClrType(ex, out var info))
+        Assert.Equal("System.Text.RegularExpressions.Regex", info.TypeName)
     }
 
     /// Serializes tests that temporarily redirect process-wide console output.
