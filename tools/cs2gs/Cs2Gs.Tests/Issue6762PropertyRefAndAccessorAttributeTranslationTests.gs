@@ -145,6 +145,71 @@ for name in []string{"get_Item", "set_Item"} {
         Assert.Equal("get_Item:12\nset_Item:12", output.Trim().ReplaceLineEndings("\n"))
     }
 
+    // `1` and `1L` print alike; only the common `Int64` occurrence is shared, so the setter keeps `Int64` values
+    // and the getter's `Int32` occurrence is reported.
+    @Fact
+    func AccessorAttributeConstantsOfDifferentTypes_AreDifferentAttributes() {
+        let printed = TranslateUnit(`
+using System;
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class NamedTag : Attribute { public object N { get; set; } }
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class PosTag : Attribute { public PosTag(object v) { V = v; } public object V { get; } }
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class ArrTag : Attribute { public ArrTag(object[] vs) { Vs = vs; } public object[] Vs { get; } }
+public class C {
+    public int this[int i] {
+        [NamedTag(N = 1)][NamedTag(N = 1L)][PosTag(1)][PosTag(1L)][ArrTag(new object[] { 1 })][ArrTag(new object[] { 1L })]
+        get => i;
+        [NamedTag(N = 1L)][PosTag(1L)][ArrTag(new object[] { 1L })]
+        set {}
+    }
+}
+`, out var context)
+        Assert.Equal(
+            3,
+            context.Diagnostics.Count(
+                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            )
+        )
+        let output = CompileAndRun(printed, `import System.Collections.Generic
+for name in []string{"get_Item", "set_Item"} {
+    let parts = List[string]()
+    for attribute in typeof(C).GetMethod(name)!!.GetCustomAttributes(false) {
+        if attribute is NamedTag named {
+            parts.Add("N:${named.N?.GetType()?.Name}")
+        }
+        if attribute is PosTag positional {
+            parts.Add("P:${positional.V?.GetType()?.Name}")
+        }
+        if attribute is ArrTag array {
+            parts.Add("A:${array.Vs?[0]?.GetType()?.Name}")
+        }
+    }
+    parts.Sort(StringComparer.Ordinal)
+    Console.WriteLine("${name}:${String.Join(",", parts)}")
+}
+`)
+        Assert.Equal(
+            "get_Item:A:Int64,N:Int64,P:Int64\nset_Item:A:Int64,N:Int64,P:Int64",
+            output.Trim().ReplaceLineEndings("\n")
+        )
+    }
+
+    // Issue #6762: a field write through an unqualified static ref getter stores through the reference.
+    @Fact
+    func StaticRefPropertyReceiver_FieldWrite_StoresThroughProperty() {
+        let printed = TranslateUnit(`
+public struct S { public int X; }
+public class C {
+    private static S s_value;
+    public static ref S P { get => ref s_value; }
+    public static int Use() { P.X = 5; return s_value.X; }
+}
+`, out _)
+        Assert.Equal("5", CompileAndRun(printed, "Console.WriteLine(C.Use())").Trim())
+    }
+
     @Fact
     func ExpressionBodiedPropertyAndIndexer_WithAttributes_Translate() {
         let printed = TranslateUnit(`

@@ -1655,7 +1655,7 @@ partial class CSharpToGSharpTranslator {
                         reference.Span == attribute.Span {
                         let positional = String.Join(
                             ",",
-                            data.ConstructorArguments.Select((argument TypedConstant) -> argument.ToCSharpString())
+                            data.ConstructorArguments.Select((argument TypedConstant) -> TypedConstantKey(argument))
                         )
                         let named = String.Join(
                             ",",
@@ -1667,7 +1667,7 @@ partial class CSharpToGSharpTranslator {
                                 )
                                 .Select(
                                     (argument KeyValuePair[string, TypedConstant]) ->
-                                    argument.Key + "=" + argument.Value.ToCSharpString()
+                                    argument.Key + "=" + TypedConstantKey(argument.Value)
                                 )
                         )
                         return "${data.AttributeClass?.ToDisplayString()}|${data.AttributeConstructor?.ToDisplayString()}|${positional}|${named}"
@@ -1675,6 +1675,18 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return attribute.ToString()
+        }
+
+        // `1`, `1L` and `(short)1` print alike, so the key carries each constant's type, through array elements.
+        private func TypedConstantKey(constant TypedConstant) string {
+            let type = constant.Type?.ToDisplayString() ?? "null"
+            if constant.Kind != TypedConstantKind.Array {
+                return "${type}:${constant.ToCSharpString()}"
+            }
+            if constant.IsNull {
+                return "${type}:null"
+            }
+            return "${type}[${String.Join(",", constant.Values.Select((element TypedConstant) -> TypedConstantKey(element)))}]"
         }
 
         private func MapRelocatedAttributes(
