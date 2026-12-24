@@ -6416,9 +6416,11 @@ internal class ConversionClassifier {
             if usesPrimaryZero &&
                 slot.Source == nil &&
                 explicitNames?.Contains(slot.Name) != true &&
-                resolvedPlan.Construction.UserType!!.PrimaryConstructorParameters.FirstOrDefault(
-                    (parameter ParameterSymbol) -> parameter.Name == slot.Name
-                ) is {} parameter {
+                resolvedPlan
+                    .Construction
+                    .UserType!!
+                    .PrimaryConstructorParameters
+                    .FirstOrDefault((parameter ParameterSymbol) -> parameter.Name == slot.Name) is {} parameter {
                 let owner = resolvedPlan.Construction.UserType!!
                 let zero = MagicCollectionZeroValue.TrySynthesizePrimaryArgument(
                     constructionSyntax ?? expression.Syntax,

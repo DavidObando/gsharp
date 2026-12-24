@@ -398,45 +398,60 @@ shared class ProjectDiscovery {
         )
     }
 
-    private func ParseSwitchValuesFromResponseFile(rspPath string, switchNames ...string) IReadOnlyList[string] {
+    /// Reads the severity switches (/gsdiag, /nowarn, /warnaserror) of an MSBuild-emitted response
+    /// file with the same reader and exception policy as the other response-file switches: an
+    /// unreadable file yields the default options.
+    /// @param rspPath Path to the `.rsp` file.
+    /// @returns The severity configuration recorded in the response file.
+    internal func ParseSeverityOptionsFromResponseFile(
+        rspPath string
+    ) DiagnosticSeverityOptions -> DiagnosticSeverityOptions.FromCommandLineArguments(ReadResponseFileTokens(rspPath))
+
+    private func ReadResponseFileTokens(rspPath string) List[string] {
+        let tokens = List[string]()
         var lines []string
         try {
             lines = File.ReadAllLines(rspPath)
         } catch (IOException) {
-            return Array.Empty[string]()
+            return tokens
         } catch (UnauthorizedAccessException) {
-            return Array.Empty[string]()
+            return tokens
         }
-        let refs = List[string](lines.Length)
         for raw in lines {
             let trimmed = raw?.Trim()
             if string.IsNullOrEmpty(trimmed) || trimmed[0] == '#' {
                 continue
             }
-            for token in TokenizeResponseFileLine(trimmed) {
-                if token.Length == 0 || !(token[0] == '/' || token[0] == '-') {
-                    continue
-                }
-                var body = token.Substring(1)
-                if token[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
-                    body = body.Substring(1)
-                }
-                let colon = body.IndexOf(':')
-                let equals = body.IndexOf('=')
-                let separator = if colon < 0 { equals } else if equals < 0 { colon } else { Math.Min(colon, equals) }
-                if separator < 0 {
-                    continue
-                }
-                let name = body.Substring(0, separator)
-                if !switchNames.Any(
-                    (switchName string) -> string.Equals(name, switchName, StringComparison.OrdinalIgnoreCase)
-                ) {
-                    continue
-                }
-                let value = body.Substring(separator + 1)
-                if value.Length > 0 {
-                    refs.Add(value)
-                }
+            tokens.AddRange(TokenizeResponseFileLine(trimmed))
+        }
+        return tokens
+    }
+
+    private func ParseSwitchValuesFromResponseFile(rspPath string, switchNames ...string) IReadOnlyList[string] {
+        let refs = List[string]()
+        for token in ReadResponseFileTokens(rspPath) {
+            if token.Length == 0 || !(token[0] == '/' || token[0] == '-') {
+                continue
+            }
+            var body = token.Substring(1)
+            if token[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
+                body = body.Substring(1)
+            }
+            let colon = body.IndexOf(':')
+            let equals = body.IndexOf('=')
+            let separator = if colon < 0 { equals } else if equals < 0 { colon } else { Math.Min(colon, equals) }
+            if separator < 0 {
+                continue
+            }
+            let name = body.Substring(0, separator)
+            if !switchNames.Any(
+                (switchName string) -> string.Equals(name, switchName, StringComparison.OrdinalIgnoreCase)
+            ) {
+                continue
+            }
+            let value = body.Substring(separator + 1)
+            if value.Length > 0 {
+                refs.Add(value)
             }
         }
         return refs

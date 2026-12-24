@@ -439,9 +439,10 @@ public static class Classifier
     public static string Accept(string value) => value;
 }`
 
-        private func Invoke(assembly Assembly, method string) object? -> assembly.GetType(
-            "Issue4770.Probe"
-        )!!.GetMethod(method)!!.Invoke(nil, nil)
+        private func Invoke(assembly Assembly, method string) object? -> assembly
+            .GetType("Issue4770.Probe")!!
+            .GetMethod(method)!!
+            .Invoke(nil, nil)
 
         private func ExtractClassifier(root string) string {
             let directory = Path.Combine(root, "tools", "cs2gs", "Cs2Gs.Translator")

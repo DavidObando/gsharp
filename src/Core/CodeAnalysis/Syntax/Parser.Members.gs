@@ -2250,9 +2250,7 @@ open partial class Parser {
                         return false
                     }
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
             if closeParenAhead >= 0 {
                 break
