@@ -214,7 +214,8 @@ public static class Demo {
     }
 
     /// #5524: the issue's own example. A call through the base passes `null!`, so the base
-    /// parameter and the override's parameter widen together.
+    /// parameter and the override's parameter widen together, and the direct-read `var`
+    /// aliases read them as nullable.
     @Fact
     func Issue5524_WalkerExample_WidensTheHierarchy() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -222,10 +223,10 @@ public static class Demo {
 using System;
 public class Node { }
 public class Walker {
-    public virtual int Depth(Node parent) => parent == null ? 0 : 1;
+    public virtual int Depth(Node parent) { var p = parent; return p == null ? 0 : 1; }
     public int Go() => Depth(null!);
 }
-public class Deep : Walker { public override int Depth(Node child) => child == null ? 10 : 11; }
+public class Deep : Walker { public override int Depth(Node child) { var c = child; return c == null ? 10 : 11; } }
 public static class Demo { public static string Run() => new Walker().Go() + "|" + new Deep().Go(); }
 `, strictIl: true, expectedOutput: "0|10")
         Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
