@@ -149,12 +149,12 @@ internal shared class StructLayoutBinder {
                 continue
             }
             let leftIsReference = IsReferenceFieldType(left.Type)
-            if leftIsReference && IsMisalignedReference(leftOffset) {
+            if leftIsReference && TryGetMisalignedTarget(leftOffset, out var leftPointerSize) {
                 diagnostics.ReportExplicitLayoutReferenceStorageInvalid(
                     FieldIdentifierLocation(structSymbol, left),
                     structSymbol.Name,
                     left.Name,
-                    "its offset $leftOffset is not aligned to pointer size ${nint.Size}"
+                    "its offset $leftOffset is not aligned to pointer size $leftPointerSize"
                 )
                 continue
             }
@@ -164,19 +164,15 @@ internal shared class StructLayoutBinder {
                     continue
                 }
                 let rightIsReference = IsReferenceFieldType(right.Type)
-                if (rightIsReference && IsMisalignedReference(rightOffset)) || leftIsReference == rightIsReference {
+                if (rightIsReference && TryGetMisalignedTarget(rightOffset, out var _)) ||
+                    leftIsReference == rightIsReference {
                     continue
                 }
                 let reference = if leftIsReference { left } else { right }
                 let referenceOffset = if leftIsReference { leftOffset } else { rightOffset }
                 let nonReference = if leftIsReference { right } else { left }
                 let nonReferenceOffset = if leftIsReference { rightOffset } else { leftOffset }
-                if !TryGetStorageSize(nonReference.Type, out var nonReferenceSize) {
-                    continue
-                }
-                let referenceEnd = int64(referenceOffset) + int64(nint.Size)
-                let nonReferenceEnd = int64(nonReferenceOffset) + int64(nonReferenceSize)
-                if int64(referenceOffset) < nonReferenceEnd && int64(nonReferenceOffset) < referenceEnd {
+                if OverlapsOnAnyTarget(referenceOffset, nonReferenceOffset, nonReference.Type) {
                     diagnostics.ReportExplicitLayoutReferenceStorageInvalid(
                         FieldIdentifierLocation(structSymbol, nonReference),
                         structSymbol.Name,
@@ -188,7 +184,42 @@ internal shared class StructLayoutBinder {
         }
     }
 
-    private func IsMisalignedReference(offset int32) bool -> offset % nint.Size != 0
+    /// Finds a target pointer size that [`offset`](paramref) misaligns a reference for (issue #6786). gsc
+    /// emits AnyCPU images, so a layout must hold for every target pointer size, not for the pointers of
+    /// the compiler process: a layout that only 32-bit rejects would otherwise fail at type load there.
+    /// @param offset The explicit offset of the reference field.
+    /// @param pointerSize The smallest rejecting target pointer size on success.
+    /// @returns True when a target rejects the offset.
+    private func TryGetMisalignedTarget(offset int32, out pointerSize int32) bool {
+        for target in LayoutPointerSize.Targets {
+            if offset % target != 0 {
+                pointerSize = target
+                return true
+            }
+        }
+        pointerSize = 0
+        return false
+    }
+
+    /// True when the reference field at [`referenceOffset`](paramref) overlaps the non-reference field at
+    /// [`nonReferenceOffset`](paramref) at any target pointer size (issue #6786).
+    private func OverlapsOnAnyTarget(
+        referenceOffset int32,
+        nonReferenceOffset int32,
+        nonReferenceType TypeSymbol
+    ) bool {
+        for pointerSize in LayoutPointerSize.Targets {
+            if !TryGetStorageSize(nonReferenceType, out var nonReferenceSize, pointerSize) {
+                continue
+            }
+            let referenceEnd = int64(referenceOffset) + int64(pointerSize)
+            let nonReferenceEnd = int64(nonReferenceOffset) + int64(nonReferenceSize)
+            if int64(referenceOffset) < nonReferenceEnd && int64(nonReferenceOffset) < referenceEnd {
+                return true
+            }
+        }
+        return false
+    }
 
     private func IsReferenceFieldType(type TypeSymbol) bool {
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
@@ -197,28 +228,34 @@ internal shared class StructLayoutBinder {
         return type == TypeSymbol.Object || Binder.IsReferenceTypeForConstraint(type)
     }
 
-    internal func TryGetStorageSize(type TypeSymbol, out size int32) bool {
+    /// Reads the storage size of [`type`](paramref) in bytes.
+    /// @param type The field type to measure.
+    /// @param size The storage size on success.
+    /// @param pointerSize Target pointer size in bytes (`4` or `8`; `0` measures with the host's pointers,
+    /// which only a comparison against host reflection may ask for).
+    internal func TryGetStorageSize(type TypeSymbol, out size int32, pointerSize int32 = 0) bool {
         size = 0
+        let effectivePointerSize = if pointerSize == 0 { LayoutPointerSize.Host } else { pointerSize }
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return TryGetStorageSize(annotatedBase, out size)
+            return TryGetStorageSize(annotatedBase, out size, effectivePointerSize)
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return TryGetStorageSize(platformUnderlying, out size)
+            return TryGetStorageSize(platformUnderlying, out size, effectivePointerSize)
         }
         if type.IsStatedNullable {
             return TryGetClrStorageSize(LayoutHostTypes.TryResolveHostType(type), out size)
         }
         if type is EnumSymbol enumType {
-            return TryGetStorageSize(enumType.UnderlyingType, out size)
+            return TryGetStorageSize(enumType.UnderlyingType, out size, effectivePointerSize)
         }
         if type is PointerTypeSymbol ||
             type is ByRefTypeSymbol ||
             type is FunctionPointerTypeSymbol ||
             type is MetadataFunctionPointerTypeSymbol {
-            size = nint.Size
+            size = effectivePointerSize
             return true
         }
-        if LayoutHostTypes.TryGetBuiltInStorageSize(type, out size) {
+        if LayoutHostTypes.TryGetBuiltInStorageSize(type, out size, effectivePointerSize) {
             return true
         }
         if type is StructSymbol structType {

@@ -6,9 +6,13 @@ package GSharp.Compiler.Tests
 
 import GSharp.Tests
 import System
+import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
+import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import System.Text
 import System.Threading.Tasks
 import SystemObject = System.Object
@@ -86,6 +90,10 @@ internal shared class IlVerifier {
     private let RuntimeReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
         BuildDefaultRuntimeReferences
     )
+    private let targetRuntimeReferences ConcurrentDictionary[int32, IReadOnlyList[string]] = ConcurrentDictionary[
+        int32,
+        IReadOnlyList[string]
+    ]()
     private var cachedToolCommand string?
     private var cachedToolArgs IReadOnlyList[string]?
 
@@ -612,7 +620,7 @@ internal shared class IlVerifier {
                 ordered.Add(path)
             }
         }
-        for r in RuntimeReferences.Value {
+        for r in RuntimeReferencesFor(TargetRuntimeMajor(assemblyPath)) {
             Add(r)
         }
         if additionalReferences != nil {
@@ -621,6 +629,94 @@ internal shared class IlVerifier {
             }
         }
         return ordered
+    }
+
+    /// The runtime references an assembly targeting [`major`](paramref) needs (issue #6628). A test that
+    /// emits for a framework newer than the test host must not be verified against the host's assemblies:
+    /// ilverify then reports missing members for every type the newer framework added.
+    /// @param major The major runtime version the assembly references, or 0 when it is unknown.
+    /// @returns The reference set, sorted by ordinal path for a stable command line.
+    private func RuntimeReferencesFor(major int32) IReadOnlyList[string] {
+        if major <= 0 || major <= Environment.Version.Major {
+            return RuntimeReferences.Value
+        }
+        return targetRuntimeReferences.GetOrAdd(major, ResolveTargetRuntimeReferences)
+    }
+
+    /// The major runtime version the assembly at [`assemblyPath`](paramref) was built against, read from
+    /// the versions of its framework assembly references.
+    /// @param assemblyPath The assembly to read.
+    /// @returns The major version, or 0 when the assembly carries no framework reference.
+    private func TargetRuntimeMajor(assemblyPath string) int32 {
+        using let stream = File.OpenRead(assemblyPath)
+        using let pe = PEReader(stream)
+        if !pe.HasMetadata {
+            return 0
+        }
+        let reader = pe.GetMetadataReader()
+        var major = 0
+        for handle in reader.AssemblyReferences {
+            let reference = reader.GetAssemblyReference(handle)
+            let name = reader.GetString(reference.Name)
+            if (
+                name.StartsWith("System.", StringComparison.Ordinal) ||
+                    string.Equals(name, "System", StringComparison.Ordinal) ||
+                    string.Equals(name, "mscorlib", StringComparison.Ordinal)
+            ) &&
+                reference.Version.Major > major {
+                major = reference.Version.Major
+            }
+        }
+        return major
+    }
+
+    /// Locates the reference assemblies of the `Microsoft.NETCore.App` targeting pack for
+    /// [`major`](paramref), falling back to the installed shared framework of that version.
+    /// @param major The major runtime version to resolve.
+    /// @returns The reference assemblies, sorted by ordinal path.
+    private func ResolveTargetRuntimeReferences(major int32) IReadOnlyList[string] {
+        let roots = List[string]()
+        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+        if !string.IsNullOrEmpty(dotnetRoot) {
+            roots.Add(dotnetRoot)
+        }
+        let processPath = Environment.ProcessPath
+        if !string.IsNullOrEmpty(processPath) &&
+            string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase) {
+            let processDir = Path.GetDirectoryName(processPath)
+            if !string.IsNullOrEmpty(processDir) {
+                roots.Add(processDir)
+            }
+        }
+        roots.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"))
+        roots.Add("/usr/local/share/dotnet")
+        roots.Add("/usr/share/dotnet")
+        roots.Add(Path.Combine("C:\\", "Program Files", "dotnet"))
+        for root in roots {
+            let sharedRoot = Path.Combine(root, "shared", "Microsoft.NETCore.App")
+            if Directory.Exists(sharedRoot) {
+                for framework in Directory
+                    .GetDirectories(sharedRoot, "${major}.*")
+                    .Order(StringComparer.Ordinal)
+                    .Reverse() {
+                    return HostRuntime.ManagedAssembliesIn(framework)
+                }
+            }
+            let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
+            if Directory.Exists(packRoot) {
+                for pack in Directory.GetDirectories(packRoot, "${major}.*").Order(StringComparer.Ordinal).Reverse() {
+                    let refDir = Path.Combine(pack, "ref", "net${major}.0")
+                    if Directory.Exists(refDir) {
+                        return HostRuntime.ManagedAssembliesIn(refDir)
+                    }
+                }
+            }
+        }
+        throw XunitException(
+            "ilverify: the assembly targets .NET ${major}, but no Microsoft.NETCore.App targeting pack or " +
+                "shared framework of that version was found; install it, or set $SkipEnvVar=1 to skip " +
+                "verification locally."
+        )
     }
 
     private func BuildDefaultRuntimeReferences() IReadOnlyList[string] {
