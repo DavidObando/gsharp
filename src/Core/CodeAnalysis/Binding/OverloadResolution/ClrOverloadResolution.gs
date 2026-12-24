@@ -6750,7 +6750,13 @@ internal shared class ClrOverloadResolution {
                     if TryCloseOverUserValueTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
                         paramTypeRewrite = RewriteUserValueTypePlaceholder
                     } else if !TryCloseOverUserReferenceTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
-                        RejectConstraintFailureOrThrowCompilerInvariant(mi, typeArgs, recoveredSymbols, ex, missingArgHierarchy)
+                        RejectConstraintFailureOrThrowCompilerInvariant(
+                            mi,
+                            typeArgs,
+                            recoveredSymbols,
+                            ex,
+                            missingArgHierarchy
+                        )
                         return
                     }
                 }
@@ -7357,7 +7363,13 @@ internal shared class ClrOverloadResolution {
                 if TryCloseOverUserValueTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
                     paramTypeRewrite = RewriteUserValueTypePlaceholder
                 } else if !TryCloseOverUserReferenceTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
-                    RejectConstraintFailureOrThrowCompilerInvariant(mi, typeArgs, recoveredSymbols, ex, missingArgHierarchy)
+                    RejectConstraintFailureOrThrowCompilerInvariant(
+                        mi,
+                        typeArgs,
+                        recoveredSymbols,
+                        ex,
+                        missingArgHierarchy
+                    )
                     return
                 }
             }

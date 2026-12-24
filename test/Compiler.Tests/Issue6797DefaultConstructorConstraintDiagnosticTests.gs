@@ -13,11 +13,21 @@ class Issue6797DefaultConstructorConstraintDiagnosticTests {
     @InlineData(MetadataModelMode.Mlc, "let _ = NoCtor(1).Echo()", "(4,23,4,27)", "N6797.NoCtor")
     @InlineData(MetadataModelMode.Handles, "let _ = NoCtor(1).Echo()", "(4,23,4,27)", "N6797.NoCtor")
     @InlineData(MetadataModelMode.Mlc, "let _ = NoCtor(1).Echo[NoCtor]()", "(4,27,4,35)", "N6797.NoCtor")
-    @InlineData(MetadataModelMode.Mlc, "let _ = NoCtor(1).EchoMany(NoCtor(2), NoCtor(3))", "(4,23,4,31)", "N6797.NoCtor")
+    @InlineData(
+        MetadataModelMode.Mlc,
+        "let _ = NoCtor(1).EchoMany(NoCtor(2), NoCtor(3))",
+        "(4,23,4,31)",
+        "N6797.NoCtor"
+    )
     @InlineData(MetadataModelMode.Mlc, "let _ = Factory[int32].Create[NoCtor]()", "(4,34,4,42)", "N6797.NoCtor")
     @InlineData(MetadataModelMode.Handles, "let _ = Factory[int32].Create[NoCtor]()", "(4,34,4,42)", "N6797.NoCtor")
     @InlineData(MetadataModelMode.Mlc, "let _ = Factory[int32]().Make(NoCtor(1))", "(4,30,4,34)", "N6797.NoCtor")
-    @InlineData(MetadataModelMode.Mlc, "let _ = Factory[int32]().Make[NoCtor](NoCtor(1))", "(4,34,4,42)", "N6797.NoCtor")
+    @InlineData(
+        MetadataModelMode.Mlc,
+        "let _ = Factory[int32]().Make[NoCtor](NoCtor(1))",
+        "(4,34,4,42)",
+        "N6797.NoCtor"
+    )
     @InlineData(MetadataModelMode.Mlc, "let _ = Factory.Create[string]()", "(4,27,4,35)", "string")
     @InlineData(MetadataModelMode.Handles, "let _ = Factory.Create[string]()", "(4,27,4,35)", "string")
     @InlineData(MetadataModelMode.Mlc, "let _ = \"s\".Echo()", "(4,17,4,21)", "string")

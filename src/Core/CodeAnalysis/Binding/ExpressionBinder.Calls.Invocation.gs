@@ -5207,17 +5207,17 @@ internal partial class ExpressionBinder {
                 )
             } else if !TryReportDefaultConstructorConstraintFailure(nil, ce) &&
                 !TryReportValueNullableByRefArgument(
-                ce,
-                arguments,
-                CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
-                    receiver?.Type,
-                    $scope.References,
-                    allowSymbolicErasure: true
-                ),
-                methodName,
-                effectiveReceiverType,
-                typeArgSymbols
-            ) {
+                    ce,
+                    arguments,
+                    CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                        receiver?.Type,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ),
+                    methodName,
+                    effectiveReceiverType,
+                    typeArgSymbols
+                ) {
                 Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
             }
             return BoundErrorExpression(nil)
