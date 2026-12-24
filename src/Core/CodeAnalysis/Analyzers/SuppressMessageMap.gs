@@ -28,7 +28,7 @@ import System.Threading
 /// that contains it. The category is not read. Scope `namespace` suppresses only diagnostics on a
 /// namespace symbol, which G# analyzers do not report, so it matches nothing; scope `resource` and an
 /// unknown scope match nothing.
-class SuppressMessageMap {
+internal class SuppressMessageMap {
     private let compilation Compilation?
     private let global ImmutableArray[BoundAttribute]
 
