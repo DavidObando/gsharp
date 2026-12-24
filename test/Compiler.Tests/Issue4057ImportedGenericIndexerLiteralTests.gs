@@ -201,16 +201,8 @@ Console.WriteLine(byteSetter.Last)`
         literal string,
         access string
     ) {
-        let operation = if access == "read" {
-            "return values[$literal]"
-        } else {
-            "values[$literal] = \"value\""
-        }
-        let returnType = if access == "read" {
-            " string"
-        } else {
-            string.Empty
-        }
+        let operation = if access == "read" { "return values[$literal]" } else { "values[$literal] = \"value\"" }
+        let returnType = if access == "read" { " string" } else { string.Empty }
         let source = (`package P
 import System.Collections.Generic
 
@@ -241,16 +233,8 @@ func Probe() {
     @InlineData("read")
     @InlineData("write")
     func EquallyApplicableImportedIndexerOverloads_ReportAmbiguous_NotNotIndexable(access string) {
-        let operation = if access == "read" {
-            "return values[key]"
-        } else {
-            "values[key] = \"value\""
-        }
-        let returnType = if access == "read" {
-            " string"
-        } else {
-            string.Empty
-        }
+        let operation = if access == "read" { "return values[key]" } else { "values[key] = \"value\"" }
+        let returnType = if access == "read" { " string" } else { string.Empty }
         let source = (`package P
 import HelperLib4057
 

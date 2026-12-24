@@ -91,11 +91,7 @@ shared class GsgenProgram {
             let grantText = Environment.GetEnvironmentVariable("GSHARP_WORKER_GRANT")
             CompilationMeasurements.Count(
                 "generator.worker_grant",
-                if int32.TryParse(grantText, out var grant) && grant > 0 {
-                    grant
-                } else {
-                    1
-                }
+                if int32.TryParse(grantText, out var grant) && grant > 0 { grant } else { 1 }
             )
             // The .NET runtime does NOT auto-expand @response files for arbitrary
             // console apps, so — like gsc — gsgen expands them itself. The SDK
@@ -331,7 +327,6 @@ shared class GsgenProgram {
                     File.Delete(existing)
                 } catch (IOException) {
                     // A locked orphan is not fatal; the next clean build removes it.
-
                 } catch (UnauthorizedAccessException) { }
             }
         }
@@ -394,11 +389,7 @@ shared class GsgenProgram {
             stdout.WriteLine(FormatRoslynDiagnostic(diagnostic))
         }
         for failure in result.Failures {
-            let detail = if failure.Exception == nil {
-                string.Empty
-            } else {
-                ": ${Flatten(failure.Exception)}"
-            }
+            let detail = if failure.Exception == nil { string.Empty } else { ": ${Flatten(failure.Exception)}" }
             stdout.WriteLine("${GsgenDiagnostics.SyntheticAnchor}: warning GS9203: ${failure.Source} failed$detail")
         }
         for fallback in result.StubFallbacks {
@@ -414,11 +405,7 @@ shared class GsgenProgram {
 
     private func FormatHostDiagnostic(diagnostic GeneratorHostDiagnostic) string {
         let message = diagnostic.Message.Replace("\r", " ").Replace("\n", " ")
-        let severity = if diagnostic.Severity == DiagnosticSeverity.Error {
-            "error"
-        } else {
-            "info"
-        }
+        let severity = if diagnostic.Severity == DiagnosticSeverity.Error { "error" } else { "info" }
         var location = diagnostic.Location
         if string.IsNullOrEmpty(location.FileName) {
             return "${GsgenDiagnostics.SyntheticAnchor}: $severity ${diagnostic.Id}: $message"
@@ -442,11 +429,7 @@ shared class GsgenProgram {
             return "${GsgenDiagnostics.SyntheticAnchor}: $severity ${diagnostic.Id}: $message"
         }
         let span = diagnostic.Location.GetLineSpan()
-        let file = if string.IsNullOrEmpty(span.Path) {
-            "gsgen"
-        } else {
-            span.Path
-        }
+        let file = if string.IsNullOrEmpty(span.Path) { "gsgen" } else { span.Path }
         let line = span.StartLinePosition.Line + 1
         let col = span.StartLinePosition.Character + 1
         let endLine = span.EndLinePosition.Line + 1

@@ -359,7 +359,6 @@ stderr:
                 Directory.Delete(dir, recursive: true)
             } catch {
                 // ignored
-
             }
         }
     }

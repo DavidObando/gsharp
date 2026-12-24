@@ -464,11 +464,7 @@ class Conversion {
                     (!invariant || !FunctionTypeSymbol.ContainsOptionalContract(source))
             }
             for var i = 0; i < targetElements.Length; i++ {
-                let variance = if invariant {
-                    TypeParameterVariance.None
-                } else {
-                    GetPositionVariance(targetShape, i)
-                }
+                let variance = if invariant { TypeParameterVariance.None } else { GetPositionVariance(targetShape, i) }
                 let compatible = if variance == TypeParameterVariance.In {
                     HaveCompatibleOptionalContracts(targetElements[i], sourceElements[i])
                 } else {
@@ -603,11 +599,7 @@ class Conversion {
                 return TypeParameterVariance.None
             }
             if NativeSliceTypes.TryGetElement(target, out _, out var isReadOnly) {
-                return if isReadOnly {
-                    TypeParameterVariance.Out
-                } else {
-                    TypeParameterVariance.None
-                }
+                return if isReadOnly { TypeParameterVariance.Out } else { TypeParameterVariance.None }
             }
             if target is StructSymbol {
                 return TypeParameterVariance.None
@@ -624,11 +616,7 @@ class Conversion {
             }
             if target is DelegateTypeSymbol targetDelegate {
                 let parameters = (targetDelegate.Definition ?? targetDelegate).TypeParameters
-                return if index < parameters.Length {
-                    parameters[index].Variance
-                } else {
-                    TypeParameterVariance.None
-                }
+                return if index < parameters.Length { parameters[index].Variance } else { TypeParameterVariance.None }
             }
             if ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out var metaDefinition, out _) {
                 return ConversionMetadataHelpers.GetMetadataTypeParameterVariance(metaDefinition, index)
@@ -1100,11 +1088,7 @@ class Conversion {
                 if from is PointerTypeSymbol && to is PointerTypeSymbol {
                     return Conversion.Explicit
                 }
-                let nativeIntPartner TypeSymbol? = if to is PointerTypeSymbol {
-                    from
-                } else {
-                    to
-                }
+                let nativeIntPartner TypeSymbol? = if to is PointerTypeSymbol { from } else { to }
                 if nativeIntPartner != nil &&
                     (
                         nativeIntPartner == TypeSymbol.NInt ||
@@ -1376,11 +1360,7 @@ class Conversion {
                         ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(toNullableUnderlying, out _) {
                         let liftedUnderlying = Classify(fromNullableUnderlying, toNullableUnderlying)
                         if liftedUnderlying.Exists && !liftedUnderlying.IsIdentity {
-                            return if liftedUnderlying.IsImplicit {
-                                Conversion.Implicit
-                            } else {
-                                Conversion.Explicit
-                            }
+                            return if liftedUnderlying.IsImplicit { Conversion.Implicit } else { Conversion.Explicit }
                         }
                     }
                     if toIsMetaValueNullable &&
@@ -1393,11 +1373,7 @@ class Conversion {
                             allowExplicitReference
                         )
                         if liftedValueConv.Exists && !liftedValueConv.IsIdentity {
-                            return if liftedValueConv.IsImplicit {
-                                Conversion.Implicit
-                            } else {
-                                Conversion.Explicit
-                            }
+                            return if liftedValueConv.IsImplicit { Conversion.Implicit } else { Conversion.Explicit }
                         }
                     }
                     let fromUnderlying = fromNullableUnderlying
@@ -2093,11 +2069,7 @@ class Conversion {
                 // Answer it from the symbols instead: identical element, differing
                 // declared length, one CLR array type underneath.
                 if sameElement && to is ArrayTypeSymbol {
-                    return if allowExplicitReference {
-                        Conversion.Explicit
-                    } else {
-                        Conversion.None
-                    }
+                    return if allowExplicitReference { Conversion.Explicit } else { Conversion.None }
                 }
                 // Everything else — a different element, or a rectangular target —
                 // is explicit-only, the same disposition slice covariance already
@@ -2165,11 +2137,7 @@ class Conversion {
                 } else {
                     HasCheckedReferenceConversion(from, to) || IsCovariantArrayUpcast(from, to)
                 }
-                return if canExplicitCast {
-                    Conversion.Explicit
-                } else {
-                    Conversion.None
-                }
+                return if canExplicitCast { Conversion.Explicit } else { Conversion.None }
             }
             if from is RectangularArrayTypeSymbol rectangularSource &&
                 to is RectangularArrayTypeSymbol rectangularTarget {
@@ -3073,11 +3041,7 @@ class Conversion {
             }
             let erasedFn = FunctionTypeSymbol.Get(
                 erased.MoveToImmutable(),
-                if isVoid {
-                    TypeSymbol.Void
-                } else {
-                    TypeSymbol.Object
-                }
+                if isVoid { TypeSymbol.Void } else { TypeSymbol.Object }
             )
             let natural Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(function, out var fnClr) {
                 fnClr
@@ -3091,11 +3055,7 @@ class Conversion {
             } else {
                 natural
             }
-            arguments = if isVoid {
-                function.ParameterTypes
-            } else {
-                function.ParameterTypes.Add(function.ReturnType)
-            }
+            arguments = if isVoid { function.ParameterTypes } else { function.ParameterTypes.Add(function.ReturnType) }
             return definition != nil
         }
 
@@ -3474,11 +3434,7 @@ class Conversion {
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(contractFrom, out var fromClr) &&
                 toClr.IsGenericType &&
                 fromClr.IsGenericType {
-                let openToClr = if toClr.IsGenericTypeDefinition {
-                    toClr
-                } else {
-                    toClr.GetGenericTypeDefinition()
-                }
+                let openToClr = if toClr.IsGenericTypeDefinition { toClr } else { toClr.GetGenericTypeDefinition() }
                 let openFromClr = if fromClr.IsGenericTypeDefinition {
                     fromClr
                 } else {
@@ -3536,11 +3492,7 @@ class Conversion {
                     return TypeParameterVariance.None
                 }
             }
-            return if sawAny {
-                combined
-            } else {
-                TypeParameterVariance.None
-            }
+            return if sawAny { combined } else { TypeParameterVariance.None }
         }
 
         private func GetOpenSymbolSlotTargetVariance(
@@ -3577,11 +3529,7 @@ class Conversion {
                     return TypeParameterVariance.None
                 }
             }
-            return if sawAny {
-                combined
-            } else {
-                defaultWhenFixed
-            }
+            return if sawAny { combined } else { defaultWhenFixed }
         }
 
         private func GetOpenClrSlotTargetVariance(
@@ -3637,11 +3585,7 @@ class Conversion {
                         return TypeParameterVariance.None
                     }
                 }
-                return if sawAny {
-                    combined
-                } else {
-                    defaultWhenFixed
-                }
+                return if sawAny { combined } else { defaultWhenFixed }
             }
             return TypeParameterVariance.None
         }
@@ -5199,11 +5143,7 @@ class Conversion {
             }
             if to.IsStatedNullable {
                 let nilable = ClassifyCore(underlying, to, allowStructuralProjection, allowExplicitReference)
-                return if nilable.Exists && nilable.IsIdentity {
-                    Conversion.Implicit
-                } else {
-                    nilable
-                }
+                return if nilable.Exists && nilable.IsIdentity { Conversion.Implicit } else { nilable }
             }
             let classified = ClassifyCore(underlying, to, allowStructuralProjection, allowExplicitReference)
             if !classified.Exists || !IsNonNullReferenceDestination(to) {
@@ -5425,11 +5365,7 @@ class Conversion {
                     arrayRanks.Add(0)
                     arrayIsSz.Add(false)
                 }
-                let childCount = if children.IsDefaultOrEmpty {
-                    0
-                } else {
-                    children.Length
-                }
+                let childCount = if children.IsDefaultOrEmpty { 0 } else { children.Length }
                 if childCount == 0 {
                     childStarts.Add(0)
                     childCounts.Add(0)
@@ -5774,16 +5710,8 @@ class Conversion {
                 return RelatePlatformArguments(aValueUnderlying, bValueUnderlying)
             }
             if aIsValueNullable != bIsValueNullable {
-                let unwrappedA = if aIsValueNullable {
-                    aValueUnderlying
-                } else {
-                    UnwrapPlatformAndNullable(a)
-                }
-                let unwrappedB = if bIsValueNullable {
-                    bValueUnderlying
-                } else {
-                    UnwrapPlatformAndNullable(b)
-                }
+                let unwrappedA = if aIsValueNullable { aValueUnderlying } else { UnwrapPlatformAndNullable(a) }
+                let unwrappedB = if bIsValueNullable { bValueUnderlying } else { UnwrapPlatformAndNullable(b) }
                 return if TryGetPlatformArgumentPairs(unwrappedA, unwrappedB, out _, out _) ||
                     AreTypeArgumentsEquivalent(unwrappedA, unwrappedB) {
                     PlatformArgumentRelation.Incompatible
@@ -5880,16 +5808,8 @@ class Conversion {
                 }
             }
             return RelateNestedPlatformArguments(
-                if hasSourcePlatform {
-                    sourcePlatformUnderlying!!
-                } else {
-                    a
-                },
-                if hasTargetPlatform {
-                    targetPlatformUnderlying!!
-                } else {
-                    b
-                }
+                if hasSourcePlatform { sourcePlatformUnderlying!! } else { a },
+                if hasTargetPlatform { targetPlatformUnderlying!! } else { b }
             )
         }
 
@@ -5973,11 +5893,7 @@ class Conversion {
             if hasIllegalToPlatform {
                 return PlatformArgumentRelation.IllegalToPlatform
             }
-            return if widens {
-                PlatformArgumentRelation.Widening
-            } else {
-                PlatformArgumentRelation.Same
-            }
+            return if widens { PlatformArgumentRelation.Widening } else { PlatformArgumentRelation.Same }
         }
 
         private func IsIllegalPlatformArgumentRelation(
@@ -6602,16 +6518,8 @@ class Conversion {
             source TypeSymbol,
             target TypeSymbol
         ) bool {
-            let from = if variance == TypeParameterVariance.In {
-                target
-            } else {
-                source
-            }
-            let to = if variance == TypeParameterVariance.In {
-                source
-            } else {
-                target
-            }
+            let from = if variance == TypeParameterVariance.In { target } else { source }
+            let to = if variance == TypeParameterVariance.In { source } else { target }
             return TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) &&
                 TupleTypeSymbol.TryGetTupleShape(to, out var toElements) &&
                 IsRepresentationPreservingTupleWidening(fromElements, toElements)
@@ -6664,16 +6572,8 @@ class Conversion {
                     if IsRejectedFixedArrayShapeMismatch(source, target) {
                         return PlatformArgumentRelation.Incompatible
                     }
-                    let from = if variance == TypeParameterVariance.In {
-                        target
-                    } else {
-                        source
-                    }
-                    let to = if variance == TypeParameterVariance.In {
-                        source
-                    } else {
-                        target
-                    }
+                    let from = if variance == TypeParameterVariance.In { target } else { source }
+                    let to = if variance == TypeParameterVariance.In { source } else { target }
                     // Symbolic tuple positions can erase a known CLR family. Prove the actual reference view first.
                     if !ContainsOpenElement(from) && !ContainsOpenElement(to) {
                         if (
@@ -7098,13 +6998,7 @@ class Conversion {
                 let count = annotatedClr.GetGenericArguments().Length
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol](count)
                 for var i = 0; i < count; i++ {
-                    builder.Add(
-                        if type.TryGetAnnotatedTypeArgument(i, out var arg) {
-                            arg
-                        } else {
-                            TypeSymbol.Error
-                        }
-                    )
+                    builder.Add(if type.TryGetAnnotatedTypeArgument(i, out var arg) { arg } else { TypeSymbol.Error })
                 }
                 arguments = builder.MoveToImmutable()
                 return true
@@ -7528,7 +7422,6 @@ class Conversion {
                     }
                 } catch (NotSupportedException) {
                     // TypeBuilderInstantiation — fall through with openDef null.
-
                 }
                 let openInvoke MethodInfo? = openDef?.GetMethodSafe("Invoke")
                 if openInvoke != nil {
@@ -7781,7 +7674,6 @@ class Conversion {
             } catch (NotSupportedException) {
                 // delegateType is a TypeBuilderInstantiation; fall through to the
                 // open-definition resolution below.
-
             }
             if !delegateType.IsGenericType || delegateType.IsGenericTypeDefinition {
                 return false

@@ -34,11 +34,7 @@ func F() int32 {
     @InlineData(false)
     @InlineData(true)
     func Hover_OnInitializerLocalInThenBranch_ShowsTheLocal(expressionForm bool) {
-        let source = if expressionForm {
-            ExpressionSource
-        } else {
-            StatementSource
-        }
+        let source = if expressionForm { ExpressionSource } else { StatementSource }
         let content = LanguageServerTestHelpers.Content(source)
         // `v } else {` starts at the use of `v` in the then-branch.
         let hover Hover? = HoverComputer.ComputeHover(
@@ -53,11 +49,7 @@ func F() int32 {
     @InlineData(false)
     @InlineData(true)
     func Definition_OfConditionUse_PointsAtTheInitializer(expressionForm bool) {
-        let source = if expressionForm {
-            ExpressionSource
-        } else {
-            StatementSource
-        }
+        let source = if expressionForm { ExpressionSource } else { StatementSource }
         let content = LanguageServerTestHelpers.Content(source)
         let uri = DocumentUri.From("file:///issue4962.gs")!!
         let use = LanguageServerTestHelpers.PositionOf(source, "v > 3", 0)

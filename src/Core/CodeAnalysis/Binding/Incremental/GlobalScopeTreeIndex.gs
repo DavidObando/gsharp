@@ -322,20 +322,12 @@ internal sealed class GlobalScopeTreeIndex {
     }
 
     internal func TryGetTreeDocCache(tree SyntaxTree, warnOnMissingDocs bool, out entry TreeDocCacheEntry?) bool {
-        let cache = if warnOnMissingDocs {
-            docCacheWarnTrue
-        } else {
-            docCacheWarnFalse
-        }
+        let cache = if warnOnMissingDocs { docCacheWarnTrue } else { docCacheWarnFalse }
         return cache.TryGetValue(tree, out entry)
     }
 
     internal func StoreTreeDocCache(tree SyntaxTree, warnOnMissingDocs bool, entry TreeDocCacheEntry) {
-        let cache = if warnOnMissingDocs {
-            docCacheWarnTrue
-        } else {
-            docCacheWarnFalse
-        }
+        let cache = if warnOnMissingDocs { docCacheWarnTrue } else { docCacheWarnFalse }
         cache.AddOrUpdate(tree, entry)
     }
 

@@ -152,7 +152,6 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
             let path = copy + ".cs"
             if !File.Exists(path) && !File.Exists(copy + ".gs") {
                 continue // policy-excluded from self-migration (see SharedTestCopy_NamesTheSameSolutionFiles)
-
             }
             // A migrated .gs has no #nullable directive: only the C# source is checked.
             if File.Exists(path) {
@@ -170,13 +169,7 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
 
         private func SourceOf(withoutExtension string) string {
             let cs = withoutExtension + ".cs"
-            return File.ReadAllText(
-                if File.Exists(cs) {
-                    cs
-                } else {
-                    withoutExtension + ".gs"
-                }
-            )
+            return File.ReadAllText(if File.Exists(cs) { cs } else { withoutExtension + ".gs" })
         }
 
         private func LocateRepoRoot() string {

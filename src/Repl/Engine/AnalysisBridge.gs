@@ -48,11 +48,7 @@ shared class AnalysisBridge {
             out var isUnqualified,
             compilation: compilation
         )
-        return if isUnqualified {
-            AddSessionCompletions(baseline, state)
-        } else {
-            baseline
-        }
+        return if isUnqualified { AddSessionCompletions(baseline, state) } else { baseline }
     }
 
     func Hover(text string, line int32, col int32, state ReplState? = nil) string? -> Safe(
@@ -101,27 +97,14 @@ shared class AnalysisBridge {
 
     private func AppendSyntaxTree(sb System.Text.StringBuilder, node SyntaxNode, indent string, isLast bool) {
         sb.Append(indent)
-        sb.Append(
-            if isLast {
-                "└──"
-            } else {
-                "├──"
-            }
-        )
+        sb.Append(if isLast { "└──" } else { "├──" })
         sb.Append(node.Kind.ToString())
         if node is SyntaxToken t && t.Value != nil {
             sb.Append(' ')
             sb.Append(t.Value)
         }
         sb.Append('\n')
-        let childIndent = indent +
-            (
-                if isLast {
-                    "   "
-                } else {
-                    "│  "
-                }
-            )
+        let childIndent = indent + (if isLast { "   " } else { "│  " })
         let children = node.GetChildren().ToList()
         for var i = 0; i < children.Count; i++ {
             AppendSyntaxTree(sb, children[i], childIndent, i == children.Count - 1)
@@ -263,11 +246,7 @@ shared class AnalysisBridge {
         var character = 0
         for var i = 0; i + 4 < data.Length; i += 5 {
             line += data[i]
-            character = if data[i] == 0 {
-                character + data[i + 1]
-            } else {
-                data[i + 1]
-            }
+            character = if data[i] == 0 { character + data[i + 1] } else { data[i + 1] }
             tokens.Add(EditorToken(line, character, data[i + 2], data[i + 3]))
         }
         return tokens
@@ -298,11 +277,7 @@ shared class AnalysisBridge {
         kind CompletionItemKind
     ) {
         for symbol in symbols {
-            let written = if SyntaxFacts.IsReservedIdentifier(symbol.Name) {
-                "$$" + symbol.Name
-            } else {
-                symbol.Name
-            }
+            let written = if SyntaxFacts.IsReservedIdentifier(symbol.Name) { "$$" + symbol.Name } else { symbol.Name }
             if !seen.Add(written) {
                 continue
             }

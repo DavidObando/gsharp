@@ -67,11 +67,7 @@ public class Types {
     @InlineData(false)
     @InlineData(true)
     func ConstructedGenericDelegateTupleContracts_SynchronizeNominalMappingPaths(nullBearing bool) {
-        let body = if nullBearing {
-            "return (text, 1);"
-        } else {
-            "return (\"present\", 2);"
-        }
+        let body = if nullBearing { "return (text, 1);" } else { "return (\"present\", 2);" }
         let printed = Translate((`public delegate T Factory<T>();
 public static class Obj {
     public static Factory<(string Text, int Code)> Field = Missing;
@@ -111,11 +107,7 @@ public static class Obj {
         mappedEnvelope string,
         nullBearing bool
     ) {
-        let body = if nullBearing {
-            "yield return (text, 1);"
-        } else {
-            "if (text != null) { yield return (text, 1); }"
-        }
+        let body = if nullBearing { "yield return (text, 1);" } else { "if (text != null) { yield return (text, 1); }" }
         let printed = Translate((`using System.Collections.Generic;
 public delegate ` + "$envelope" + `<T> Factory<T>();
 public static class Obj {
@@ -182,11 +174,7 @@ public static class Obj {
         guarded bool
     ) {
         let yielded = "yield return choose ? ((choose ? text : \"x\", \"keep\"), 1) : ((\"x\", \"keep\"), 2);"
-        let row = if envelope.EndsWith("Enumerator", StringComparison.Ordinal) {
-            "rows.Current"
-        } else {
-            "row"
-        }
+        let row = if envelope.EndsWith("Enumerator", StringComparison.Ordinal) { "rows.Current" } else { "row" }
         let read = if guarded {
             "result += $row.Names.Text.Length;"
         } else {
@@ -198,11 +186,7 @@ public static class Obj {
             case "IAsyncEnumerable": "await foreach (var row in source.Rows(choose)) { $read }"
             default: "var rows = source.Rows(choose); while (await rows.MoveNextAsync()) { $read }"
         }
-        let returnType = if modifier.Length == 0 {
-            "int"
-        } else {
-            "System.Threading.Tasks.Task<int>"
-        }
+        let returnType = if modifier.Length == 0 { "int" } else { "System.Threading.Tasks.Task<int>" }
         let contract = if interfaceContract {
             (`public interface IRows {
     ` + "$envelope" + `<((string Text, string Keep) Names, int Code)> Rows(bool choose);
@@ -212,16 +196,8 @@ public static class Obj {
     public abstract ` + "$envelope" + `<((string Text, string Keep) Names, int Code)> Rows(bool choose);
 }`)
         }
-        let contractType = if interfaceContract {
-            "IRows"
-        } else {
-            "RowsBase"
-        }
-        let implementationModifier = if interfaceContract {
-            modifier
-        } else {
-            "override " + modifier
-        }
+        let contractType = if interfaceContract { "IRows" } else { "RowsBase" }
+        let implementationModifier = if interfaceContract { modifier } else { "override " + modifier }
         let printed = Translate((`using System.Collections.Generic;
 ` + "$contract" + `
 public sealed class MissingRows : ` + "$contractType" + ` {
@@ -248,11 +224,7 @@ public static class Consumer {
             .Where((line string) -> line.Contains("func Rows(", StringComparison.Ordinal))
             .ToArray()
         Assert.Equal(3, signatures.Length)
-        let textType = if guarded {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if guarded { "string" } else { "string?" }
         Assert.All(
             signatures,
             (signature string) -> Assert.Contains("(Names (Text $textType, Keep string), Code int32)", signature)
@@ -462,16 +434,8 @@ public sealed class Producer : RowsBase {
         } else {
             "public abstract class RowsBase { public abstract $envelope<(string Text, T Value)> Rows<T>(T value, bool choose); }"
         }
-        let owner = if interfaceContract {
-            "IRows"
-        } else {
-            "RowsBase"
-        }
-        let implementationModifier = if interfaceContract {
-            modifier
-        } else {
-            "override " + modifier
-        }
+        let owner = if interfaceContract { "IRows" } else { "RowsBase" }
+        let implementationModifier = if interfaceContract { modifier } else { "override " + modifier }
         let printed = Translate((`using System.Collections.Generic;
 ` + "$contract" + `
 public sealed class MissingRows : ` + "$owner" + ` {
@@ -511,11 +475,7 @@ public static class Obj {
     }
     private static void Reset(ref string value) { value = null; }
 }`))
-        let textType = if nullable {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if nullable { "string?" } else { "string" }
         Assert.Contains("func Rows(choose bool) sequence[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -539,7 +499,6 @@ public static class Obj {
 }`))
         Assert.Contains("func Rows(choose bool) sequence[(Text string?, Code int32)]", printed)
         // #4726 tracks the independent ref-alias storage/smart-cast bind failure.
-
     }
 
     @Theory
@@ -570,16 +529,8 @@ public static class Obj {
     @InlineData("text!", true)
     @InlineData("(text!)", true)
     func WrappedRefStorage_UsesCentralWriteProof(target string, readOnly bool) {
-        let modifier = if readOnly {
-            "readonly "
-        } else {
-            string.Empty
-        }
-        let mutation = if readOnly {
-            "_ = alias;"
-        } else {
-            "alias = null;"
-        }
+        let modifier = if readOnly { "readonly " } else { string.Empty }
+        let mutation = if readOnly { "_ = alias;" } else { "alias = null;" }
         let loaded = CSharpProjectLoader.LoadInMemory([](string, string){("Wrapped.cs", (`using System.Collections.Generic;
 public static class Obj {
     public static IEnumerable<(string Text, int Code)> Rows(bool choose) {
@@ -599,11 +550,7 @@ public static class Obj {
             context.Diagnostics,
             (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
         )
-        let textType = if readOnly {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if readOnly { "string" } else { "string?" }
         Assert.Contains("func Rows(choose bool) sequence[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -675,16 +622,8 @@ public static class Obj {
     @InlineData("IEnumerator", true, false)
     @InlineData("IEnumerator", true, true)
     func IteratorGetters_CollectOwnTupleYields(envelope string, indexer bool, guarded bool) {
-        let member = if indexer {
-            "this[bool choose]"
-        } else {
-            "Rows"
-        }
-        let choose = if indexer {
-            "choose"
-        } else {
-            "Choose"
-        }
+        let member = if indexer { "this[bool choose]" } else { "Rows" }
+        let choose = if indexer { "choose" } else { "Choose" }
         let initializer = "$choose ? null : \"x\""
         let yieldStmt = if guarded {
             "if (text != null) { yield return (text, 1); }"
@@ -701,11 +640,7 @@ public sealed class Obj {
         }
     }
 }`))
-        let textType = if guarded {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if guarded { "string" } else { "string?" }
         Assert.Contains("$envelope[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -716,26 +651,14 @@ public sealed class Obj {
     @InlineData(true, true)
     @InlineData(false, true)
     func IteratorGetterContracts_SynchronizeNullableTupleSlots(interfaceContract bool, indexer bool) {
-        let member = if indexer {
-            "this[bool choose]"
-        } else {
-            "Rows"
-        }
+        let member = if indexer { "this[bool choose]" } else { "Rows" }
         let contract = if interfaceContract {
             "public interface IRows { IEnumerable<(string Text, int Code)> $member { get; } }"
         } else {
             "public abstract class RowsBase { public abstract IEnumerable<(string Text, int Code)> $member { get; } }"
         }
-        let owner = if interfaceContract {
-            "IRows"
-        } else {
-            "RowsBase"
-        }
-        let modifier = if interfaceContract {
-            string.Empty
-        } else {
-            "override "
-        }
+        let owner = if interfaceContract { "IRows" } else { "RowsBase" }
+        let modifier = if interfaceContract { string.Empty } else { "override " }
         let printed = Translate((`using System.Collections.Generic;
 ` + "$contract" + `
 public sealed class MissingRows : ` + "$owner" + ` {
@@ -756,16 +679,8 @@ public sealed class PresentRows : ` + "$owner" + ` {
     @InlineData(false)
     @InlineData(true)
     func LocalIteratorGoto_InvalidatesOnlyItsOwnGuard(ownJump bool) {
-        let iteratorJump = if ownJump {
-            "if (++count < 2) { goto Again; }"
-        } else {
-            string.Empty
-        }
-        let unrelatedJump = if ownJump {
-            string.Empty
-        } else {
-            "goto Done; Done: return 0;"
-        }
+        let iteratorJump = if ownJump { "if (++count < 2) { goto Again; }" } else { string.Empty }
+        let unrelatedJump = if ownJump { string.Empty } else { "goto Done; Done: return 0;" }
         let printed = Translate((`using System.Collections.Generic;
 Obj.Rows(false);
 public static class Obj {
@@ -784,11 +699,7 @@ public static class Obj {
         return Inner();
     }
 }`), outputKind: OutputKind.ConsoleApplication)
-        let textType = if ownJump {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if ownJump { "string?" } else { "string" }
         Assert.Contains("func Rows(choose bool) IEnumerable[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -826,16 +737,8 @@ public sealed class Obj {
     @InlineData(false)
     @InlineData(true)
     func CapturedIteratorStorage_AccountsForEnclosingWritesAcrossResumption(mutates bool) {
-        let mutation = if mutates {
-            "text = null;"
-        } else {
-            string.Empty
-        }
-        let result = if mutates {
-            "rows.Current.Text == null ? 1 : -2"
-        } else {
-            "rows.Current.Text.Length"
-        }
+        let mutation = if mutates { "text = null;" } else { string.Empty }
+        let result = if mutates { "rows.Current.Text == null ? 1 : -2" } else { "rows.Current.Text.Length" }
         let printed = Translate((`using System.Collections.Generic;
 public static class Obj {
     public static int Run(bool choose) {
@@ -853,11 +756,7 @@ public static class Obj {
         return ` + "$result" + `;
     }
 }`))
-        let textType = if mutates {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if mutates { "string?" } else { "string" }
         Assert.Contains("IEnumerable[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
         let execution = EmittedOracle.Evaluate(printed + Environment.NewLine + "Obj.Run(false)")
@@ -873,11 +772,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func NestedConstructedIteratorContracts_MapOwnArgumentsSeparately(guarded bool) {
-        let body = if guarded {
-            "if (text != null) { yield return (text, 1); }"
-        } else {
-            "yield return (text, 1);"
-        }
+        let body = if guarded { "if (text != null) { yield return (text, 1); }" } else { "yield return (text, 1);" }
         let source = (`using System.Collections.Generic;
 public class Outer<T> {
     public interface IRows<U> { IEnumerable<U> Rows(); }
@@ -903,11 +798,7 @@ public static class Consumer {
         Assert.Single(nested.TypeArguments)
         Assert.Single(nested.ContainingType.TypeArguments)
         let printed = Translate(source)
-        let textType = if guarded {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if guarded { "string" } else { "string?" }
         Assert.Equal(3, printed.Split("Outer[int32].IRows[(Text $textType, Code int32)]").Length - 1)
         Assert.Contains("sequence[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
@@ -924,11 +815,7 @@ public static class Consumer {
         } else {
             "public abstract class IAlias<X> : IRows<(X Value, int Code)> { public abstract IEnumerable<(X Value, int Code)> Rows(); }"
         }
-        let modifier = if interfaceContract {
-            string.Empty
-        } else {
-            "override "
-        }
+        let modifier = if interfaceContract { string.Empty } else { "override " }
         let body = if guarded {
             "if (text != null) { yield return ((text, 1), 2); }"
         } else {
@@ -949,11 +836,7 @@ public static class Consumer {
         return source.Rows();
     }
 }`))
-        let textType = if guarded {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if guarded { "string" } else { "string?" }
         Assert.Equal(2, printed.Split("IAlias[(Text $textType, Id int32)]").Length - 1)
         Assert.Contains("IRows[(Value X, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
@@ -970,11 +853,7 @@ public static class Consumer {
         } else {
             "public abstract class IRows<T> { public abstract IEnumerable<T> Rows(); }"
         }
-        let modifier = if interfaceContract {
-            string.Empty
-        } else {
-            "override "
-        }
+        let modifier = if interfaceContract { string.Empty } else { "override " }
         let yieldStmt = if guarded {
             "if (text != null) { yield return (text, 1); }"
         } else {
@@ -1009,11 +888,7 @@ public static class Consumer {
     }
     private static T Identity<T>(T value) { return value; }
 }`))
-        let textType = if guarded {
-            "string"
-        } else {
-            "string?"
-        }
+        let textType = if guarded { "string" } else { "string?" }
         Assert.Equal(6, printed.Split("IRows[(Text $textType, Code int32)]").Length - 1)
         Assert.Equal(2, printed.Split("IRows[(Label $textType, Number int32)]").Length - 1)
         Assert.Contains("IRows[(Text string, Code int64)]", printed)
@@ -1031,11 +906,7 @@ public static class Consumer {
         } else {
             "public abstract class IAlias<X, Y> : IRows<Y, X> { public abstract IEnumerable<(X Value, int Code)> Rows(); }"
         }
-        let modifier = if interfaceContract {
-            string.Empty
-        } else {
-            "override "
-        }
+        let modifier = if interfaceContract { string.Empty } else { "override " }
         let printed = Translate((`using System.Collections.Generic;
 public interface IRows<A, T> { IEnumerable<(T Value, int Code)> Rows(); }
 ` + "$declaration" + `
@@ -1074,11 +945,7 @@ public sealed class MissingRows : IRows<(string Text, int Code)> {
         using let image = MemoryStream()
         let emitted = producer.Emit(image)
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
-        let ownContract = if siblingContract {
-            string.Empty
-        } else {
-            "public interface IRows<T> { }"
-        }
+        let ownContract = if siblingContract { string.Empty } else { "public interface IRows<T> { }" }
         let loaded = CSharpProjectLoader.LoadInMemory([](string, string){("Consumer.cs", ("" + "$ownContract" + `
 public static class Consumer {
     public static IRows<(string Label, int Number)> Carry(IRows<(string Label, int Number)> value) {
@@ -1093,11 +960,7 @@ public static class Consumer {
                     .Compilation
                     .Options
                     .WithNullableContextOptions(
-                        if nullableConsumer {
-                            NullableContextOptions.Enable
-                        } else {
-                            NullableContextOptions.Disable
-                        }
+                        if nullableConsumer { NullableContextOptions.Enable } else { NullableContextOptions.Disable }
                     )
             )
         let printed = List[string]()
@@ -1121,21 +984,13 @@ public static class Consumer {
             printed.Add(GSharpPrinter.Print(unit))
         }
         // Enabled callers own a fixed non-null construction, not the producer's oblivious tuple argument.
-        let textType = if siblingContract && !nullableConsumer {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if siblingContract && !nullableConsumer { "string?" } else { "string" }
         Assert.True(
             printed[1].Split("IRows[(Label $textType, Number int32)]").Length - 1 == 2,
             string.Join(Environment.NewLine, printed)
         )
         TranslationTestValidation.AssertBinds(
-            if siblingContract {
-                string.Join(Environment.NewLine, printed)
-            } else {
-                printed[1]
-            }
+            if siblingContract { string.Join(Environment.NewLine, printed) } else { printed[1] }
         )
     }
 
@@ -1145,21 +1000,9 @@ public static class Consumer {
     @InlineData(true, false)
     @InlineData(true, true)
     func PositionalRecordTupleContracts_UsePrimaryParameterEvidence(envelope bool, nullable bool) {
-        let valueType = if envelope {
-            "IEnumerable<(string Text, int Code)>"
-        } else {
-            "(string Text, int Code)"
-        }
-        let initializer = if nullable {
-            "null"
-        } else {
-            "\"x\""
-        }
-        let argument = if envelope {
-            "Rows()"
-        } else {
-            "(text, 1)"
-        }
+        let valueType = if envelope { "IEnumerable<(string Text, int Code)>" } else { "(string Text, int Code)" }
+        let initializer = if nullable { "null" } else { "\"x\"" }
+        let argument = if envelope { "Rows()" } else { "(text, 1)" }
         let printed = Translate((`using System.Collections.Generic;
 public interface IRow { ` + "$valueType" + ` Value { get; } }
 public record Row(` + "$valueType" + ` Value) : IRow;
@@ -1181,11 +1024,7 @@ public static class Obj {
             )
             .ToArray()
         Assert.Equal(2, declarations.Length)
-        let textType = if nullable {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if nullable { "string?" } else { "string" }
         Assert.All(declarations, (declaration string) -> Assert.Contains("(Text $textType, Code int32)", declaration))
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -1209,11 +1048,7 @@ public static class Obj {
         }
     }
 }`))
-        let textType = if nullable {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if nullable { "string?" } else { "string" }
         Assert.Contains("func Rows(choose bool) sequence[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -1252,11 +1087,7 @@ IEnumerable<(string Text, int Code)> Rows() {
     }
 }
 foreach (var row in Rows()) { }`), outputKind: OutputKind.ConsoleApplication)
-        let textType = if nullable {
-            "string?"
-        } else {
-            "string"
-        }
+        let textType = if nullable { "string?" } else { "string" }
         Assert.Contains("let Rows = func () IEnumerable[(Text $textType, Code int32)]", printed)
         TranslationTestValidation.AssertBinds(printed)
     }

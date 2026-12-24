@@ -201,20 +201,8 @@ stderr:
             "type " +
                 type.Name +
                 " " +
-                (
-                    if type.IsSealed {
-                        "sealed"
-                    } else {
-                        "open"
-                    }
-                ) +
-                (
-                    if type.IsValueType {
-                        " struct"
-                    } else {
-                        " class"
-                    }
-                )
+                (if type.IsSealed { "sealed" } else { "open" }) +
+                (if type.IsValueType { " struct" } else { " class" })
         )
         for iface in type.GetInterfaces().Select(DescribeType).OrderBy((n string) -> n, StringComparer.Ordinal) {
             lines.Add("  interface " + iface)
@@ -254,13 +242,7 @@ stderr:
                             if method.IsPrivate {
                                 "private"
                             } else {
-                                (
-                                    if method.IsAssembly {
-                                        "internal"
-                                    } else {
-                                        "other"
-                                    }
-                                )
+                                (if method.IsAssembly { "internal" } else { "other" })
                             }
                         )
                     }
@@ -289,11 +271,7 @@ stderr:
     }
 
     private func Describe(method MethodBase) string {
-        let ret = if method is MethodInfo mi {
-            DescribeType(mi.ReturnType)
-        } else {
-            "void"
-        }
+        let ret = if method is MethodInfo mi { DescribeType(mi.ReturnType) } else { "void" }
         let parameters = string.Join(
             ", ",
             method.GetParameters().Select((p ParameterInfo) -> DescribeType(p.ParameterType) + " " + p.Name)

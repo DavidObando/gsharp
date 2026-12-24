@@ -338,11 +338,7 @@ func ValidateAndChecksumParkedSink(sink []int64) int64 {
 @MethodImpl(MethodImplOptions.NoInlining)
 async func ParkAsyncD1(ch in chan[int32], sink []int64, idx int32) ValueTask {
     let (v, ok) = <-ch
-    sink[idx] = if ok {
-        int64(v)
-    } else {
-        int64(idx) + 1
-    }
+    sink[idx] = if ok { int64(v) } else { int64(idx) + 1 }
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
@@ -407,11 +403,7 @@ class ParkCounter {
 suspend func ParkSuspendD1(ch in chan[int32], sink []int64, idx int32, counter ParkCounter) {
     Interlocked.Increment(&counter.Entered)
     let (v, ok) = <-ch
-    sink[idx] = if ok {
-        int64(v)
-    } else {
-        int64(idx) + 1
-    }
+    sink[idx] = if ok { int64(v) } else { int64(idx) + 1 }
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)

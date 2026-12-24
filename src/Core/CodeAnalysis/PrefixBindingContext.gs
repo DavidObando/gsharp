@@ -244,11 +244,7 @@ internal sealed class PrefixCut {
             return nil
         }
         lock provisionalGate {
-            return if provisionalTrees.TryGetValue(text, out var tree) {
-                tree
-            } else {
-                default(SyntaxTree?)
-            }
+            return if provisionalTrees.TryGetValue(text, out var tree) { tree } else { default(SyntaxTree?) }
         }
     }
 
@@ -566,11 +562,7 @@ internal sealed class PrefixCut {
     /// @returns `true` when a later statement of the open member can declare a name that the location sees.
     internal func IsInDeferredBodyOfOpenMember(location TextLocation) bool {
         // When nothing follows the cut, any member before the cut can be the open one.
-        let memberStart = if Remainder == PrefixRemainder.Nothing {
-            0
-        } else {
-            OpenMemberStart
-        }
+        let memberStart = if Remainder == PrefixRemainder.Nothing { 0 } else { OpenMemberStart }
         return IsInDeferredBodyAfter(memberStart, location)
     }
 
@@ -701,11 +693,7 @@ internal shared class PrefixBindingContext {
         // partial type, or a receiver function (`func (v T) Name()`), that a later declaration adds.
         if kind == PrefixLookupKind.Member {
             // The kept declarations hold every member and receiver function after the cut.
-            return if cut.Remainder == PrefixRemainder.Nothing {
-                PrefixPremise.LaterMember
-            } else {
-                nil
-            }
+            return if cut.Remainder == PrefixRemainder.Nothing { PrefixPremise.LaterMember } else { nil }
         }
         if cut.LaterDeclarationsPossible {
             return PrefixPremise.LaterDeclaration
@@ -1506,11 +1494,7 @@ internal shared class PrefixBindingContext {
                 return nil
             }
             if parent is CallExpressionSyntax call {
-                return if object.ReferenceEquals(call.Callee, current) {
-                    default(SyntaxNode?)
-                } else {
-                    call
-                }
+                return if object.ReferenceEquals(call.Callee, current) { default(SyntaxNode?) } else { call }
             }
             if parent is BaseInterfaceCallExpressionSyntax {
                 return parent
@@ -1590,11 +1574,7 @@ internal shared class PrefixBindingContext {
             }
         }
         for entry in earlier {
-            var candidate SyntaxNode = if entry is GlobalStatementSyntax global {
-                global.Statement
-            } else {
-                entry
-            }
+            var candidate SyntaxNode = if entry is GlobalStatementSyntax global { global.Statement } else { entry }
             while candidate is LabeledStatementSyntax labeled {
                 candidate = labeled.Statement
             }
@@ -1914,11 +1894,7 @@ internal shared class PrefixBindingContext {
             parent is NameExpressionSyntax || parent is CallExpressionSyntax || parent is GenericNameExpressionSyntax
         ) &&
             !IsMemberName(parent)
-        return if declared {
-            parent is not ExpressionSyntax
-        } else {
-            read
-        }
+        return if declared { parent is not ExpressionSyntax } else { read }
     }
 
     // Whether [`child`](paramref) is a statement that belongs to [`parent`](paramref)'s header rather than
@@ -2042,11 +2018,7 @@ internal shared class PrefixBindingContext {
             !function.HasStaticModifier {
             enclosingThisType = enclosingStruct
         }
-        let bodyRoot SyntaxNode = if function != nil && function.Body is {} fnBody {
-            fnBody
-        } else {
-            tree.Root
-        }
+        let bodyRoot SyntaxNode = if function != nil && function.Body is {} fnBody { fnBody } else { tree.Root }
         let context = LaterTypeContext(
             cut,
             tree,
@@ -2704,11 +2676,7 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             let resultShape = ResolveMemberChain(leftShape, accessor.RightPart, statement, context, depth, visited)
-            return if accessor.IsNullConditional {
-                ApplyNullableWrapper(resultShape)
-            } else {
-                resultShape
-            }
+            return if accessor.IsNullConditional { ApplyNullableWrapper(resultShape) } else { resultShape }
         }
         if expr is CallExpressionSyntax call {
             if call.Identifier.ValueText == "cast" &&
@@ -3692,11 +3660,7 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             let resultShape = ResolveMemberChain(midShape, nested.RightPart, statement, context, depth, visited)
-            return if nested.IsNullConditional {
-                ApplyNullableWrapper(resultShape)
-            } else {
-                resultShape
-            }
+            return if nested.IsNullConditional { ApplyNullableWrapper(resultShape) } else { resultShape }
         }
         if rightPart is NameExpressionSyntax memberName {
             if receiverShape.Kind == LaterTypeKind.SourceStruct &&
@@ -5482,11 +5446,7 @@ internal shared class PrefixBindingContext {
         if clause.IsArray {
             // An array/slice of a Keyword type is Keyword; keep arrays of SourceStruct conservative so
             // element accesses cannot bypass source-member checks.
-            return if inner.Kind == LaterTypeKind.Keyword {
-                LaterTypeShape.Keyword
-            } else {
-                LaterTypeShape.Dependent
-            }
+            return if inner.Kind == LaterTypeKind.Keyword { LaterTypeShape.Keyword } else { LaterTypeShape.Dependent }
         }
         if IsEffectivelyNullable(clause) {
             return ApplyNullableWrapper(inner)
@@ -6148,11 +6108,7 @@ internal shared class PrefixBindingContext {
             return false
         }
         let tree = tp.SyntaxTree
-        let owner = if tree.GetParent(tp) is {} tpList {
-            tree.GetParent(tpList)
-        } else {
-            default(SyntaxNode?)
-        }
+        let owner = if tree.GetParent(tp) is {} tpList { tree.GetParent(tpList) } else { default(SyntaxNode?) }
         if owner == nil {
             return false
         }
@@ -7290,22 +7246,14 @@ internal sealed class LaterTypeIndex {
                 return
             }
             let segment = FormatSegment(name, arity)
-            let nominalPath = if string.IsNullOrEmpty(nominalPrefix) {
-                segment
-            } else {
-                nominalPrefix + "+" + segment
-            }
+            let nominalPath = if string.IsNullOrEmpty(nominalPrefix) { segment } else { nominalPrefix + "+" + segment }
             let key = (packageName, nominalPath)
             if !typesByNominalKey.TryGetValue(key, out var list) {
                 list = List[MemberSyntax]()
                 typesByNominalKey[key] = list
             }
             list.Add(member)
-            let fullName = if string.IsNullOrEmpty(qualifiedPrefix) {
-                name
-            } else {
-                qualifiedPrefix + "." + name
-            }
+            let fullName = if string.IsNullOrEmpty(qualifiedPrefix) { name } else { qualifiedPrefix + "." + name }
             qualifiedNames.Add(fullName)
             if member is StructDeclarationSyntax structDecl {
                 for nested in structDecl.NestedTypes {

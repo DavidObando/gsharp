@@ -183,11 +183,7 @@ func Build() Reader {
 }`)
         let global = GSharp.Core.CodeAnalysis.Binding.Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
         Assert.Empty(global.Diagnostics)
-        let cache = if useBodyCache {
-            BoundBodyCache()
-        } else {
-            default(BoundBodyCache?)
-        }
+        let cache = if useBodyCache { BoundBodyCache() } else { default(BoundBodyCache?) }
         for var i = 0; i < 3; i++ {
             let program = GSharp.Core.CodeAnalysis.Binding.Binder.BindProgram(global, references: nil, cache)
             Assert.Equal(2, program.Diagnostics.Length)
@@ -233,11 +229,7 @@ public func Run() int32 {
 }`)
         let global = GSharp.Core.CodeAnalysis.Binding.Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
         Assert.Empty(global.Diagnostics)
-        let cache = if useBodyCache {
-            BoundBodyCache()
-        } else {
-            default(BoundBodyCache?)
-        }
+        let cache = if useBodyCache { BoundBodyCache() } else { default(BoundBodyCache?) }
         var previousBytes = Array.Empty[uint8]()
         for var i = 0; i < 3; i++ {
             let program = GSharp.Core.CodeAnalysis.Binding.Binder.BindProgram(global, references: nil, cache)
@@ -247,11 +239,12 @@ public func Run() int32 {
                 .Where((type StructSymbol) -> type.Name.StartsWith("<>Adapter", StringComparison.Ordinal))
                 .ToArray()
             Assert.Equal(2, adapters.Length)
-            let methods = adapters.SelectMany(
-                func(type StructSymbol) IEnumerable[FunctionSymbol] {
-                    return type.Methods
-                }
-            )
+            let methods = adapters
+                .SelectMany(
+                    func(type StructSymbol) IEnumerable[FunctionSymbol] {
+                        return type.Methods
+                    }
+                )
                 .ToArray()
             Assert.Equal(2, methods.Length)
             for method in methods {

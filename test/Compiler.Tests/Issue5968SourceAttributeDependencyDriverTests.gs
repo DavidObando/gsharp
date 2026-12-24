@@ -43,11 +43,7 @@ func Main() {
 }`
         let dependency = Path.Combine(fixture.Directory, "contract.gs")
         File.WriteAllText(dependency, declaration)
-        let source = if crossFile {
-            consumer
-        } else {
-            declaration + "\n" + consumer.Replace("import System\n", "")
-        }
+        let source = if crossFile { consumer } else { declaration + "\n" + consumer.Replace("import System\n", "") }
         let extra = if crossFile {
             []string{dependency, "/deterministic+", "/debug:none"}
         } else {
@@ -156,18 +152,10 @@ class TagAttribute : Attribute {}`
             "namespace Contracts { public class NeedsCtor<T> where T : new() {} }",
             "constructor-contracts"
         )
-        let item = if privateConstructor {
-            "class Item { private init() {} }"
-        } else {
-            "class Item(Value int32) {}"
-        }
+        let item = if privateConstructor { "class Item { private init() {} }" } else { "class Item(Value int32) {}" }
         const wrapper = "class Wrapper : NeedsCtor[Item] {}"
         for reverse in[]bool{false, true} {
-            let source = "import Contracts\n" + if reverse {
-                wrapper + "\n" + item
-            } else {
-                item + "\n" + wrapper
-            }
+            let source = "import Contracts\n" + if reverse { wrapper + "\n" + item } else { item + "\n" + wrapper }
             let sourcePath = Path.Combine(fixture.Directory, "constructor.gs")
             let response = Path.Combine(fixture.Directory, "constructor.rsp")
             let dll = Path.Combine(fixture.Directory, "constructor-" + reverse.ToString() + ".dll")
@@ -181,23 +169,7 @@ class TagAttribute : Attribute {}`
             Assert.True(code == 1, output)
             Assert.Equal(
                 []string{
-                    "GS0152@" +
-                        (
-                            if reverse {
-                                "2"
-                            } else {
-                                "3"
-                            }
-                        ) +
-                        ",17," +
-                        (
-                            if reverse {
-                                "2"
-                            } else {
-                                "3"
-                            }
-                        ) +
-                        ",26"
+                    "GS0152@" + (if reverse { "2" } else { "3" }) + ",17," + (if reverse { "2" } else { "3" }) + ",26"
                 },
                 DiagnosticLocations(output)
             )
@@ -249,11 +221,7 @@ class Holder {
         let declarations = []string{
             "struct Payload { var Text string }",
             "unsafe open class GenericBase[T] {}",
-            "unsafe class Derived : GenericBase[[]*" + if importedWrapper {
-                "Box[Payload]"
-            } else {
-                "Payload"
-            } + "] {}"
+            "unsafe class Derived : GenericBase[[]*" + if importedWrapper { "Box[Payload]" } else { "Payload" } + "] {}"
         }
         for reverse in[]bool{false, true} {
             let sourcePath = Path.Combine(fixture.Directory, "pointer-contract.gs")
@@ -261,15 +229,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "pointer-contract-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                "import Contracts\n" +
-                    string.Join(
-                        "\n",
-                        if reverse {
-                            declarations.Reverse()
-                        } else {
-                            declarations
-                        }
-                    )
+                "import Contracts\n" + string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             File.WriteAllText(response, "/reference:\"" + library + "\"\n\"" + sourcePath + "\"")
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
@@ -278,16 +238,8 @@ class Holder {
                 driver
             )
             Assert.True(code == 1, output)
-            let line = if reverse {
-                "2"
-            } else {
-                "4"
-            }
-            let endColumn = if importedWrapper {
-                "51"
-            } else {
-                "46"
-            }
+            let line = if reverse { "2" } else { "4" }
+            let endColumn = if importedWrapper { "51" } else { "46" }
             Assert.Equal([]string{"GS0398@" + line + ",39," + line + "," + endColumn}, DiagnosticLocations(output))
             Assert.False(File.Exists(dll))
             File.WriteAllText(sourcePath, File.ReadAllText(sourcePath).Replace("var Text string", "var Number int32"))
@@ -354,11 +306,7 @@ class Holder {
             } else {
                 "open class G[T] : Root {}"
             },
-            if kind == "closed-signature" {
-                "class A : G[int32] {}"
-            } else {
-                "class A : G[" + argumentName + "] {}"
-            },
+            if kind == "closed-signature" { "class A : G[int32] {}" } else { "class A : G[" + argumentName + "] {}" },
             if kind == "self" ||
                 kind == "constraint" ||
                 kind == "closed-signature" ||
@@ -374,14 +322,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "base-identity-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -440,14 +381,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "self-nested-constraint-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -483,11 +417,7 @@ class Holder {
     func NamedConstraintSequenceElements_ValidateAfterBounds(asynchronous bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let driver = CompileBoundedStackDriver(fixture)
-        let sequenceKind = if asynchronous {
-            "async sequence"
-        } else {
-            "sequence"
-        }
+        let sequenceKind = if asynchronous { "async sequence" } else { "sequence" }
         let declarations = []string{
             "open class Animal {}",
             "open class Box[U] {}",
@@ -498,14 +428,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "sequence-bound-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -543,16 +466,8 @@ class Holder {
             driver
         )
         Assert.True(invalidCode == 1, invalidOutput)
-        let endColumn = if asynchronous {
-            "41"
-        } else {
-            "35"
-        }
-        let questionColumn = if asynchronous {
-            "40"
-        } else {
-            "34"
-        }
+        let endColumn = if asynchronous { "41" } else { "35" }
+        let questionColumn = if asynchronous { "40" } else { "34" }
         Assert.Equal([]string{"GS0641@3," + questionColumn + ",3," + endColumn}, DiagnosticLocations(invalidOutput))
         Assert.False(File.Exists(invalidDll))
     }
@@ -573,25 +488,14 @@ class Holder {
                 "open class G[T] : Root[int32] {}"
             },
             "open class Root[U] { public open class Nested {} }",
-            if homonym {
-                "open class Nested {}"
-            } else {
-                ""
-            }
+            if homonym { "open class Nested {}" } else { "" }
         }
         for reverse in[]bool{false, true} {
             let sourcePath = Path.Combine(fixture.Directory, "lexical-inherited.gs")
             let dll = Path.Combine(fixture.Directory, "lexical-inherited-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -625,14 +529,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "nominal-inherited-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -663,11 +560,7 @@ class Holder {
     func DirectNestedQualifierChains_DoNotRequireChildHeaders(generic bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let driver = CompileBoundedStackDriver(fixture)
-        let self = if generic {
-            "A[T]"
-        } else {
-            "A"
-        }
+        let self = if generic { "A[T]" } else { "A" }
         let declarations = []string{
             "open class G[U] { public open class Inherited {} }",
             "class " +
@@ -681,14 +574,7 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "direct-nested-chain-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -698,13 +584,7 @@ class Holder {
             Assert.True(code == 0, output)
             IlVerifier.Verify(dll)
             let types = EmittedFixture.Load(dll).GetTypes()
-            var a = types.Single(
-                (type Type) -> type.Name == if generic {
-                    "A`1"
-                } else {
-                    "A"
-                }
-            )
+            var a = types.Single((type Type) -> type.Name == if generic { "A`1" } else { "A" })
             var nested = types.Single((type Type) -> type.Name == "Nested")
             var target = types.Single((type Type) -> type.Name == "Target")
             if generic {
@@ -761,14 +641,7 @@ open class B[T] : A[B[T]] {}`
             File.WriteAllText(
                 sourcePath,
                 "import Parent = Outer.Inner\n" +
-                    string.Join(
-                        "\n",
-                        if reverse {
-                            declarations.Reverse()
-                        } else {
-                            declarations
-                        }
-                    )
+                    string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -800,11 +673,7 @@ open class B[T] : A[B[T]] {}`
         let declarations = []string{
             "class Derived : Outer.Token {}",
             "open class Outer : Mid {}",
-            "open class Mid : Root { " + if sharedMember {
-                "shared { " + member + " }"
-            } else {
-                member
-            } + " }",
+            "open class Mid : Root { " + if sharedMember { "shared { " + member + " }" } else { member } + " }",
             "open class Root { public open class Token {} }"
         }
         for reverse in[]bool{false, true} {
@@ -812,14 +681,7 @@ open class B[T] : A[B[T]] {}`
             let dll = Path.Combine(fixture.Directory, "hiding-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -827,11 +689,7 @@ open class B[T] : A[B[T]] {}`
                 driver
             )
             Assert.True(code == 1, output)
-            let line = if reverse {
-                "4"
-            } else {
-                "1"
-            }
+            let line = if reverse { "4" } else { "1" }
             Assert.Equal([]string{"GS0113@" + line + ",17," + line + ",22"}, DiagnosticLocations(output))
             Assert.False(File.Exists(dll))
         }
@@ -902,38 +760,14 @@ class BAttribute : Attribute {}`
     @InlineData(true, true)
     func BaseAttributeApplications_SeePublishedOverrideMembers(property bool, memberApplication bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let baseMember = if property {
-            "open prop Value int32 -> 1"
-        } else {
-            "open func Value() int32 -> 1"
-        }
-        let derivedMember = if property {
-            "override prop Value int32 -> 2"
-        } else {
-            "override func Value() int32 -> 2"
-        }
-        let access = if property {
-            "value.Value"
-        } else {
-            "value.Value()"
-        }
+        let baseMember = if property { "open prop Value int32 -> 1" } else { "open func Value() int32 -> 1" }
+        let derivedMember = if property { "override prop Value int32 -> 2" } else { "override func Value() int32 -> 2" }
+        let access = if property { "value.Value" } else { "value.Value()" }
         const annotation = "@Derived(code: 7)\n"
         let source = "import System\n" +
-            (
-                if memberApplication {
-                    ""
-                } else {
-                    annotation
-                }
-            ) +
+            (if memberApplication { "" } else { annotation }) +
             "open class BaseAttribute : Attribute {\n" +
-            (
-                if memberApplication {
-                    annotation
-                } else {
-                    ""
-                }
-            ) +
+            (if memberApplication { annotation } else { "" }) +
             baseMember +
             "\n}\nclass DerivedAttribute : BaseAttribute {\ninit(code int32) {}\n" +
             derivedMember +
@@ -961,13 +795,7 @@ class BAttribute : Attribute {}`
         Assert.Equal("DerivedAttribute", application.AttributeType.Name)
         Assert.Equal(7, Assert.Single(application.ConstructorArguments).Value)
         let derivedType = assembly.GetTypes().Single((t Type) -> t.Name == "DerivedAttribute")
-        let method = derivedType.GetMethod(
-            if property {
-                "get_Value"
-            } else {
-                "Value"
-            }
-        )!!
+        let method = derivedType.GetMethod(if property { "get_Value" } else { "Value" })!!
         Assert.Equal(baseType, method.GetBaseDefinition().DeclaringType)
         Assert.Equal(Encoding.UTF8.GetBytes("2"), fixture.RunBytes(dll))
     }
@@ -979,40 +807,18 @@ class BAttribute : Attribute {}`
     @InlineData(true, true)
     func ConstructedAttributes_ReadDefinitionContractsWithoutLosingTypeArguments(sugar bool, nested bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let name = if nested {
-            "Container.Tag"
-        } else {
-            "Tag"
-        }
+        let name = if nested { "Container.Tag" } else { "Tag" }
         let attribute = "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\n" +
-            (
-                if sugar {
-                    "@Attribute\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if sugar { "@Attribute\n" } else { "" }) +
             "public class TagAttribute[T](Code int32)" +
-            (
-                if sugar {
-                    ""
-                } else {
-                    " : Attribute"
-                }
-            ) +
+            (if sugar { "" } else { " : Attribute" }) +
             " {}"
         let source = "import System\n@" +
             name +
             "[int32](7)\n@" +
             name +
             "[int32](9)\ndelegate Reader() int32;\n" +
-            (
-                if nested {
-                    "class Container {\n" + attribute + "\n}"
-                } else {
-                    attribute
-                }
-            )
+            (if nested { "class Container {\n" + attribute + "\n}" } else { attribute })
         let dll = fixture.Compile(source, "constructed5968", false)
         IlVerifier.Verify(dll)
         let reader = EmittedFixture.Load(dll).GetTypes().Single((t Type) -> t.Name == "Reader")
@@ -1065,21 +871,11 @@ class BAttribute : Attribute {}`
             } else {
                 source
             }
-            return wrapped + if unrelatedNested {
-                "\nclass Unrelated { public class Distractor {} }\n"
-            } else {
-                ""
-            }
+            return wrapped + if unrelatedNested { "\nclass Unrelated { public class Distractor {} }\n" } else { "" }
         }
         File.WriteAllText(
             sourceFile,
-            wrapSource(
-                if inheritance {
-                    AttributeInheritanceChain(8)
-                } else {
-                    AttributeChain(8)
-                }
-            )
+            wrapSource(if inheritance { AttributeInheritanceChain(8) } else { AttributeChain(8) })
         )
         let (controlCode, controlOutput) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
             sourceFile,
@@ -1088,13 +884,7 @@ class BAttribute : Attribute {}`
         )
         Assert.True(controlCode == 0, controlOutput)
         File.Delete(outputFile)
-        let source = wrapSource(
-            if inheritance {
-                AttributeInheritanceChain(8192)
-            } else {
-                AttributeChain(8192)
-            }
-        )
+        let source = wrapSource(if inheritance { AttributeInheritanceChain(8192) } else { AttributeChain(8192) })
         File.WriteAllText(sourceFile, source)
         let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
             sourceFile,
@@ -1178,13 +968,7 @@ class BAttribute : Attribute {}`
                 ""
             } else {
                 "@" +
-                    (
-                        if even {
-                            "Right"
-                        } else {
-                            "Left"
-                        }
-                    ) +
+                    (if even { "Right" } else { "Left" }) +
                     ".A" +
                     (index + 1).ToString() +
                     "(Code: " +
@@ -1195,21 +979,9 @@ class BAttribute : Attribute {}`
                 "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\nclass A" +
                 index.ToString() +
                 "(Code int32) : " +
-                (
-                    if even {
-                        "System.Attribute"
-                    } else {
-                        "Base"
-                    }
-                ) +
+                (if even { "System.Attribute" } else { "Base" }) +
                 " {}"
-            (
-                if even {
-                    left
-                } else {
-                    right
-                }
-            ).Add(declaration)
+            (if even { left } else { right }).Add(declaration)
         }
         let leftPath = Path.Combine(fixture.Directory, "left.gs")
         let rightPath = Path.Combine(fixture.Directory, "right.gs")
@@ -1220,33 +992,15 @@ class BAttribute : Attribute {}`
                 leftPath,
                 "package Left\nimport System\nimport Base = System.Exception\n" +
                     "@Right.A1(Code: 17)\nclass Probe[T] { shared { func Identity(value T) T -> value } }\n" +
-                    string.Join(
-                        "\n",
-                        if reverseDeclarations {
-                            left.AsEnumerable().Reverse()
-                        } else {
-                            left
-                        }
-                    )
+                    string.Join("\n", if reverseDeclarations { left.AsEnumerable().Reverse() } else { left })
             )
             File.WriteAllText(
                 rightPath,
                 "package Right\nimport System\nimport Base = System.Attribute\n" +
-                    string.Join(
-                        "\n",
-                        if reverseDeclarations {
-                            right.AsEnumerable().Reverse()
-                        } else {
-                            right
-                        }
-                    )
+                    string.Join("\n", if reverseDeclarations { right.AsEnumerable().Reverse() } else { right })
             )
             for reverseFiles in[]bool{false, true} {
-                let paths = if reverseFiles {
-                    []string{rightPath, leftPath}
-                } else {
-                    []string{leftPath, rightPath}
-                }
+                let paths = if reverseFiles { []string{rightPath, leftPath} } else { []string{leftPath, rightPath} }
                 File.WriteAllText(
                     response,
                     "/deterministic+\n/debug:none\n" +
@@ -1332,22 +1086,14 @@ class BAttribute : Attribute {}`
                 "public class NeedsEquality<T> where T : System.IEquatable<T> {} }",
             "header-contracts"
         )
-        let marker = if data {
-            "data class Marker(Code int32) {}"
-        } else {
-            "class Marker : IMarker {}"
-        }
+        let marker = if data { "data class Marker(Code int32) {}" } else { "class Marker : IMarker {}" }
         let wrapper = if data {
             "class Wrapper : NeedsEquality[Marker] {}"
         } else {
             "class Wrapper[T Marker] : NeedsMarker[T] {}"
         }
         for reverse in[]bool{false, true} {
-            let source = "import Contracts\n" + if reverse {
-                wrapper + "\n" + marker
-            } else {
-                marker + "\n" + wrapper
-            }
+            let source = "import Contracts\n" + if reverse { wrapper + "\n" + marker } else { marker + "\n" + wrapper }
             let sourcePath = Path.Combine(fixture.Directory, "interfaces.gs")
             let response = Path.Combine(fixture.Directory, "interfaces.rsp")
             let dll = Path.Combine(fixture.Directory, "interfaces-" + reverse.ToString() + ".dll")
@@ -1362,13 +1108,7 @@ class BAttribute : Attribute {}`
             IlVerifier.Verify(dll, []string{library})
             let types = EmittedFixture.Load(dll).GetTypes()
             let markerType = types.Single((type Type) -> type.Name == "Marker")
-            var wrapperType = types.Single(
-                (type Type) -> type.Name == if data {
-                    "Wrapper"
-                } else {
-                    "Wrapper`1"
-                }
-            )
+            var wrapperType = types.Single((type Type) -> type.Name == if data { "Wrapper" } else { "Wrapper`1" })
             if data {
                 let equality = Assert.Single(
                     markerType.GetInterfaces(),
@@ -1416,11 +1156,7 @@ class BAttribute : Attribute {}`
                 "public class Implementation : Contract { public func Read(value Root.Nested) {} }"
         }
         for reverse in[]bool{false, true} {
-            let siblings = if reverse {
-                consumer + "\n" + container
-            } else {
-                container + "\n" + consumer
-            }
+            let siblings = if reverse { consumer + "\n" + container } else { container + "\n" + consumer }
             let declarations = if kind == "segmented" {
                 []string{
                     root,
@@ -1431,11 +1167,7 @@ class BAttribute : Attribute {}`
             } else {
                 []string{
                     root,
-                    if kind == "constraint" {
-                        "open class Container[T] {}"
-                    } else {
-                        ""
-                    },
+                    if kind == "constraint" { "open class Container[T] {}" } else { "" },
                     "class Envelope {\n" + siblings + "\n}"
                 }
             }
@@ -1443,14 +1175,7 @@ class BAttribute : Attribute {}`
             let dll = Path.Combine(fixture.Directory, "qualifiers-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -1461,11 +1186,7 @@ class BAttribute : Attribute {}`
             IlVerifier.Verify(dll)
             let types = EmittedFixture.Load(dll).GetTypes()
             let nested = types.Single(
-                (type Type) -> type.Name == if kind == "escaped" {
-                    "interface"
-                } else {
-                    "Nested"
-                }
+                (type Type) -> type.Name == if kind == "escaped" { "interface" } else { "Nested" }
             )
             if kind == "interface" {
                 let contract = types.Single((type Type) -> type.Name == "Contract")
@@ -1475,11 +1196,7 @@ class BAttribute : Attribute {}`
                 read.Invoke(Activator.CreateInstance(implementation), []object? {Activator.CreateInstance(nested)!!})
             } else {
                 let result = types.Single(
-                    (type Type) -> type.Name == if kind == "constraint" {
-                        "Consumer`1"
-                    } else {
-                        "Consumer"
-                    }
+                    (type Type) -> type.Name == if kind == "constraint" { "Consumer`1" } else { "Consumer" }
                 )
                 if kind == "constraint" {
                     Assert.Equal(
@@ -1512,14 +1229,7 @@ class BAttribute : Attribute {}`
             "open class Root { public class Nested {} }"
         }
         for reverse in[]bool{false, true} {
-            let source = string.Join(
-                "\n",
-                if reverse {
-                    declarations.Reverse()
-                } else {
-                    declarations
-                }
-            )
+            let source = string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             let sourcePath = Path.Combine(fixture.Directory, "constraints.gs")
             let dll = Path.Combine(fixture.Directory, "constraints-" + reverse.ToString() + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -1551,14 +1261,7 @@ class BAttribute : Attribute {}`
             "unsafe class Outer[T unmanaged] { public open class Base { public var Pointer *T } }"
         }
         for reverse in[]bool{false, true} {
-            let source = string.Join(
-                "\n",
-                if reverse {
-                    declarations.Reverse()
-                } else {
-                    declarations
-                }
-            )
+            let source = string.Join("\n", if reverse { declarations.Reverse() } else { declarations })
             let sourcePath = Path.Combine(fixture.Directory, "enclosing.gs")
             let dll = Path.Combine(fixture.Directory, "enclosing-" + reverse.ToString() + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -1617,21 +1320,9 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
         let self = kind == "self"
         let derived = kind == "derived"
         const usage = "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\n"
-        let first = (
-            if self {
-                "@A(11)\n@A(12)\n"
-            } else {
-                "@B(21)\n@B(22)\n"
-            }
-        ) +
+        let first = (if self { "@A(11)\n@A(12)\n" } else { "@B(21)\n@B(22)\n" }) +
             usage +
-            (
-                if derived {
-                    "open "
-                } else {
-                    ""
-                }
-            ) +
+            (if derived { "open " } else { "" }) +
             "class AAttribute(Code int32) : Attribute {}"
         let second = "@A(11)\n@A(12)\n" +
             usage +
@@ -1644,23 +1335,12 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
             )
         const target = "@A(31)\n@A(32)\nclass Target {}"
         for reverse in[]bool{false, true} {
-            var declarations = if self {
-                []string{first, target}
-            } else {
-                []string{first, second, target}
-            }
+            var declarations = if self { []string{first, target} } else { []string{first, second, target} }
             if reverse {
                 declarations = declarations.Reverse().ToArray()
             }
             let body = string.Join("\n", declarations)
-            let source = "import System\n" +
-                (
-                    if nested {
-                        "class Envelope {\n" + body + "\n}"
-                    } else {
-                        body
-                    }
-                )
+            let source = "import System\n" + (if nested { "class Envelope {\n" + body + "\n}" } else { body })
             let name = "cycle-instances-" + reverse.ToString()
             let sourcePath = Path.Combine(fixture.Directory, name + ".gs")
             let dll = Path.Combine(fixture.Directory, name + ".dll")
@@ -1677,16 +1357,8 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
             let owner = types.Single((t Type) -> t.Name == "Target")
             AssertCycleApplications(
                 a,
-                if self {
-                    "AAttribute"
-                } else {
-                    "BAttribute"
-                },
-                if self {
-                    []int32{11, 12}
-                } else {
-                    []int32{21, 22}
-                }
+                if self { "AAttribute" } else { "BAttribute" },
+                if self { []int32{11, 12} } else { []int32{21, 22} }
             )
             AssertCycleApplications(owner, "AAttribute", []int32{31, 32})
             if !self {
@@ -1694,11 +1366,7 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
             }
             for attribute in types.Where((t Type) -> t.Name == "AAttribute" || t.Name == "BAttribute") {
                 Assert.Equal(
-                    if derived && attribute.Name == "BAttribute" {
-                        a
-                    } else {
-                        typeof(Attribute)
-                    },
+                    if derived && attribute.Name == "BAttribute" { a } else { typeof(Attribute) },
                     attribute.BaseType
                 )
                 let contract = Assert.Single(
@@ -1795,13 +1463,7 @@ public static class Driver {
                     .Append("open class A")
                     .Append(index)
                     .Append(" : ")
-                    .Append(
-                        if index + 1 == count {
-                            "Attribute"
-                        } else {
-                            "A" + (index + 1).ToString()
-                        }
-                    )
+                    .Append(if index + 1 == count { "Attribute" } else { "A" + (index + 1).ToString() })
                     .AppendLine(" {}")
             }
             return source.ToString()

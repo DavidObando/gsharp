@@ -367,11 +367,7 @@ partial class CSharpToGSharpTranslator {
             if type!!.IsNullable {
                 return type
             }
-            return if this.ShouldPromoteToNullableReference(symbol) {
-                MakeNullable(type)
-            } else {
-                type
-            }
+            return if this.ShouldPromoteToNullableReference(symbol) { MakeNullable(type) } else { type }
         }
 
         // Issue #3888: a `params T[]` declaration has two distinct nullable
@@ -451,11 +447,7 @@ partial class CSharpToGSharpTranslator {
                 return type
             }
             type = this.PromoteArrayReturnElementForNullableSelector(type, symbol)
-            return if this.ShouldPromoteToNullableReference(symbol) {
-                MakeNullable(type)
-            } else {
-                type
-            }
+            return if this.ShouldPromoteToNullableReference(symbol) { MakeNullable(type) } else { type }
         }
 
         private func PromoteArrayReturnElementForNullableSelector(
@@ -507,11 +499,7 @@ partial class CSharpToGSharpTranslator {
             if type == nil || type.IsNullable || symbol == nil {
                 return type
             }
-            return if this.AwaitedReturnIsTainted(awaitedType, symbol) {
-                MakeNullable(type)
-            } else {
-                type
-            }
+            return if this.AwaitedReturnIsTainted(awaitedType, symbol) { MakeNullable(type) } else { type }
         }
 
         // The promote/not-promote answer PromoteAwaitedReturnIfTainted applies
@@ -726,11 +714,7 @@ partial class CSharpToGSharpTranslator {
                 creationSink,
                 this.context,
                 List[int32](),
-                if objectCreation != nil {
-                    typeSymbol as INamedTypeSymbol
-                } else {
-                    default(INamedTypeSymbol?)
-                },
+                if objectCreation != nil { typeSymbol as INamedTypeSymbol } else { default(INamedTypeSymbol?) },
                 objectCreation,
                 positions
             )
@@ -844,11 +828,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         assigned
                     }
-                    return if symbol is IDiscardSymbol {
-                        default(ISymbol?)
-                    } else {
-                        symbol
-                    }
+                    return if symbol is IDiscardSymbol { default(ISymbol?) } else { symbol }
                 }
                 case argument is ArgumentSyntax {
                     return this.GetArgumentParameter(argument)
@@ -2342,11 +2322,7 @@ partial class CSharpToGSharpTranslator {
             }
             let result = ObliviousPositionSet()
             Substitute(definition, bindings, "", result)
-            return if result.IsEmpty {
-                nil
-            } else {
-                result
-            }
+            return if result.IsEmpty { nil } else { result }
         }
 
         private func GetCallableSymbolNullablePositions(symbol ISymbol) ObliviousPositionSet? {
@@ -3018,16 +2994,8 @@ partial class CSharpToGSharpTranslator {
             if object.ReferenceEquals(left, right) {
                 return
             }
-            let larger = if left.Members.Count >= right.Members.Count {
-                left
-            } else {
-                right
-            }
-            let smaller = if object.ReferenceEquals(larger, left) {
-                right
-            } else {
-                left
-            }
+            let larger = if left.Members.Count >= right.Members.Count { left } else { right }
+            let smaller = if object.ReferenceEquals(larger, left) { right } else { left }
             smaller.Parent = larger
             larger.Members.AddRange(smaller.Members)
             smaller.Members.Clear()
@@ -3826,11 +3794,7 @@ partial class CSharpToGSharpTranslator {
                 !object.ReferenceEquals(directOwner, this.context.Compilation) {
                 return directOwner
             }
-            let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm {
-                asm
-            } else {
-                symbol.ContainingAssembly
-            }
+            let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm { asm } else { symbol.ContainingAssembly }
             if assembly == nil || SymbolEqualityComparer.Default.Equals(assembly, this.context.Compilation.Assembly) {
                 return nil
             }
@@ -4627,11 +4591,7 @@ partial class CSharpToGSharpTranslator {
                     return ParameterArgumentPreventsNullableInference(
                         declaredArray.ElementType,
                         (actualType as IArrayTypeSymbol)?.ElementType,
-                        if positions == nil {
-                            default(ObliviousPositionSet?)
-                        } else {
-                            Subtree(positions, "0")
-                        },
+                        if positions == nil { default(ObliviousPositionSet?) } else { Subtree(positions, "0") },
                         target,
                         VarianceKind.None
                     )
@@ -5268,16 +5228,8 @@ partial class CSharpToGSharpTranslator {
 
             private func FormatContractSymbolName(symbol ISymbol) string {
                 let typeName = symbol.ContainingType?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
-                let memberName = if symbol is IPropertySymbol{IsIndexer: true} {
-                    "this[]"
-                } else {
-                    symbol.Name
-                }
-                return if string.IsNullOrEmpty(typeName) {
-                    memberName
-                } else {
-                    "$typeName.$memberName"
-                }
+                let memberName = if symbol is IPropertySymbol{IsIndexer: true} { "this[]" } else { symbol.Name }
+                return if string.IsNullOrEmpty(typeName) { memberName } else { "$typeName.$memberName" }
             }
 
             private func IsSuppressedNullableSyntax(syntax SyntaxNode?) bool {
@@ -5740,11 +5692,7 @@ partial class CSharpToGSharpTranslator {
             if IsIteratorBody(signatureFactsNode, this.context.Compilation) {
                 return
             }
-            let bodyNode = if node.Body != nil || node.ExpressionBody != nil {
-                node
-            } else {
-                signatureFactsNode
-            }
+            let bodyNode = if node.Body != nil || node.ExpressionBody != nil { node } else { signatureFactsNode }
             this.ReportUnsupportedCrossProjectReturnEnvelope(
                 symbol,
                 node,
@@ -8751,11 +8699,7 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let unreduced = callee.ReducedFrom ?? callee
-            let ordinal = if callee.ReducedFrom != nil {
-                parameter.Ordinal + 1
-            } else {
-                parameter.Ordinal
-            }
+            let ordinal = if callee.ReducedFrom != nil { parameter.Ordinal + 1 } else { parameter.Ordinal }
             return this.MethodMayWriteByRefParameter(unreduced, ordinal, isExactDispatch, visiting)
         }
 
@@ -8899,7 +8843,6 @@ partial class CSharpToGSharpTranslator {
                                     case assign is AssignmentExpressionSyntax when
                                     Unparenthesize(assign.Right) is RefExpressionSyntax {
                                         // Ref reassignment rebinds an alias without writing its prior target.
-
                                     }
                                     case inv is InvocationExpressionSyntax{
                                         Expression: MemberAccessExpressionSyntax member
@@ -9390,11 +9333,7 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.PrePassAnalysis
                 ) is IArrayTypeSymbol{ElementType: IArrayTypeSymbol} {
                     for elem in collection.Elements {
-                        let held = if elem is ISpreadOperation spread {
-                            spread.Operand
-                        } else {
-                            elem
-                        }
+                        let held = if elem is ISpreadOperation spread { spread.Operand } else { elem }
                         for s in EnumerateEnvelopeOperandSymbols(
                             held,
                             includeTupleElements,
@@ -11710,13 +11649,7 @@ partial class CSharpToGSharpTranslator {
                         state,
                         model
                     )
-                    return if cls > 0 {
-                        true
-                    } else if cls < 0 {
-                        false
-                    } else {
-                        current
-                    }
+                    return if cls > 0 { true } else if cls < 0 { false } else { current }
                 }
                 let value = switch store {
                     case simple is ISimpleAssignmentOperation: simple.Value
@@ -11757,11 +11690,7 @@ partial class CSharpToGSharpTranslator {
             let TransferOps = (block BasicBlock, start bool, checkExposure bool) -> {
                 var assigned = start
                 for var i = 0; i <= block.Operations.Length; i++ {
-                    let op = if i < block.Operations.Length {
-                        block.Operations[i]
-                    } else {
-                        block.BranchValue
-                    }
+                    let op = if i < block.Operations.Length { block.Operations[i] } else { block.BranchValue }
                     if op == nil {
                         continue
                     }
@@ -13048,14 +12977,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     case inv is IInvocationOperation {
                         stack.Push((cur, 1, false))
-                        VisitChildren(
-                            cur,
-                            if IsContainingTypeInstance(inv.Instance) {
-                                inv.Instance
-                            } else {
-                                nil
-                            }
-                        )
+                        VisitChildren(cur, if IsContainingTypeInstance(inv.Instance) { inv.Instance } else { nil })
                     }
                     case creation is IObjectCreationOperation {
                         stack.Push((cur, 1, false))
@@ -13215,11 +13137,7 @@ partial class CSharpToGSharpTranslator {
                             accessedProperty.OriginalDefinition,
                             setterBackedProperty?.OriginalDefinition
                         )
-                    return if writesMember && canonical.MethodKind == MethodKind.PropertySet {
-                        1
-                    } else {
-                        0
-                    }
+                    return if writesMember && canonical.MethodKind == MethodKind.PropertySet { 1 } else { 0 }
                 }
                 using let modelScope = this.context.UseSemanticModelForSymbol(accessorDecl.SyntaxTree, canonical)
                 if modelScope == nil {
@@ -13524,11 +13442,7 @@ partial class CSharpToGSharpTranslator {
                 let rhsMayBeNull = this.EvaluateDeconstructionValueForTarget(currentTarget, valueOp, model, state)
                 let rhsCutoff = state.CutoffDepth
                 state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
-                return if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
-                    1
-                } else {
-                    -1
-                }
+                return if !rhsMayBeNull && rhsCutoff == int32.MaxValue { 1 } else { -1 }
             }
             var unwrappedValue = valueOp
             while unwrappedValue is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {

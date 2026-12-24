@@ -58,6 +58,7 @@
     <Compile Include="..\..\..\test\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
     <Compile Include="..\..\..\test\Shared\CompilerEventRecorder.gs" Link="CompilerEventRecorder.cs" />
     <Compile Include="..\..\..\test\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\..\..\test\Shared\HostRuntime.gs" Link="HostRuntime.cs" />
     <Compile Include="..\..\..\test\Shared\DocumentationOptionTable.gs" Link="DocumentationOptionTable.cs" />
     <Compile Include="..\..\..\test\Core.Tests\CSharpFixture.gs" Link="CSharpFixture.cs" />
     <!-- ADR-0156 Phase 3c (#3176): the shared emitted oracle replaces the

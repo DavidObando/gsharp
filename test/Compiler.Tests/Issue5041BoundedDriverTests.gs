@@ -104,11 +104,7 @@ func Closure(x int32) int32 {
         } else {
             pure + dependent
         }
-        let receiver = if declaredTypes {
-            "Late."
-        } else {
-            string.Empty
-        }
+        let receiver = if declaredTypes { "Late." } else { string.Empty }
         let source = "package AllBodies\nimport System\n" +
             members +
             "func Main() {\nConsole.WriteLine(${receiver}Anon(41))\nConsole.WriteLine(${receiver}Closure(42))\n}\n"

@@ -171,11 +171,7 @@ object.ReferenceEquals(item, item)`)
     @InlineData(false)
     @InlineData(true)
     func ArrayArguments_IdentityPreservesRefNarrowing_WhileClearInvalidatesIt(mutate bool) {
-        let call = if mutate {
-            "System.Array.Clear(items, 0, 1)"
-        } else {
-            "object.ReferenceEquals(items, items)"
-        }
+        let call = if mutate { "System.Array.Clear(items, 0, 1)" } else { "object.ReferenceEquals(items, items)" }
         let source = `
 class Item { var Number int32 = 7 }
 func Read(ref item Item?, items []Item?) int32 {

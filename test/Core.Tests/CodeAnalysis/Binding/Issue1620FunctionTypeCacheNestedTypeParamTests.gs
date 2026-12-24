@@ -126,16 +126,8 @@ func Main() {
             let applyB = `func applyB[T](xs List[T], f (List[T]) -> int32) int32 {
     return f(xs)
 }`
-            let first = if declareApplyAFirst {
-                applyA
-            } else {
-                applyB
-            }
-            let second = if declareApplyAFirst {
-                applyB
-            } else {
-                applyA
-            }
+            let first = if declareApplyAFirst { applyA } else { applyB }
+            let second = if declareApplyAFirst { applyB } else { applyA }
             let source = (`package ` + "$$package" + `
 import System.Collections.Generic
 

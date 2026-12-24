@@ -1035,11 +1035,7 @@ class InterfaceSymbol : TypeSymbol {
                 changed |= !object.ReferenceEquals(substituted, arg)
                 builder.Add(substituted)
             }
-            return if changed {
-                builder.ToImmutable()
-            } else {
-                default(ImmutableArray[TypeSymbol])
-            }
+            return if changed { builder.ToImmutable() } else { default(ImmutableArray[TypeSymbol]) }
         }
 
         internal func SubstituteConstructionArguments(
@@ -1162,11 +1158,7 @@ class InterfaceSymbol : TypeSymbol {
                 m.Declaration,
                 m.Package,
                 m.Accessibility,
-                receiverType: if isPrivate {
-                    instance
-                } else {
-                    default(InterfaceSymbol?)
-                }
+                receiverType: if isPrivate { instance } else { default(InterfaceSymbol?) }
             )
             substMethod.ReturnRefKind = m.ReturnRefKind
             substMethod.IsAsync = m.IsAsync
@@ -1373,11 +1365,7 @@ class InterfaceSymbol : TypeSymbol {
                     } else {
                         MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(substitutedArgs[i]) ?? typeof(object)
                     }
-                    resolvedClrArgs[i] = if mapClrType != nil {
-                        mapClrType(clr)
-                    } else {
-                        clr
-                    }
+                    resolvedClrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
                 }
                 try {
                     let closed = imported.OpenDefinition!!.MakeGenericType(resolvedClrArgs)

@@ -83,11 +83,7 @@ internal partial class ExpressionBinder {
                 receiver,
                 only,
                 fnType,
-                if staticOwnerType == nil {
-                    nil
-                } else {
-                    owner
-                }
+                if staticOwnerType == nil { nil } else { owner }
             ){ForceNonVirtualDispatch = forceNonVirtualDispatch}
         }
         return BoundMethodGroupExpression(nil, receiver, methods, staticOwnerType){
@@ -662,11 +658,7 @@ internal partial class ExpressionBinder {
     }
 
     private func BindQualifiedSourceTypeRemainder(remainder ExpressionSyntax, sourceType TypeSymbol) BoundExpression {
-        let receiverSyntax = if remainder is AccessorExpressionSyntax accessor {
-            accessor.LeftPart
-        } else {
-            remainder
-        }
+        let receiverSyntax = if remainder is AccessorExpressionSyntax accessor { accessor.LeftPart } else { remainder }
         var structure StructSymbol? = sourceType as StructSymbol
         var interface_ InterfaceSymbol? = sourceType as InterfaceSymbol
         if (

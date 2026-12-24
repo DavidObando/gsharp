@@ -315,11 +315,7 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             memberName string,
             isWrite bool
         ) {
-            let verb = if isWrite {
-                "write"
-            } else {
-                "read"
-            }
+            let verb = if isWrite { "write" } else { "read" }
             Report(
                 context,
                 node,

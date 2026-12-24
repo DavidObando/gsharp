@@ -97,11 +97,7 @@ open class Issue6082LocalFunctionValueTests {
     func NestedConditionalForwardTargets_DoNotMultiplyBindingWork(capturingShadow bool) {
         let curve = List[IReadOnlyDictionary[string, int64]]()
         for limit in[]int32{4, 4, 8, 12} {
-            var body = if capturingShadow {
-                "return calls + n"
-            } else {
-                "return 0"
-            }
+            var body = if capturingShadow { "return calls + n" } else { "return 0" }
             for var depth = 0; depth < limit; depth++ {
                 if capturingShadow {
                     body = "let callback$depth = func(n int32) int32 {\n" +
@@ -127,16 +123,8 @@ open class Issue6082LocalFunctionValueTests {
                         "return callback$depth(0)"
                 }
             }
-            let prefix = if capturingShadow {
-                "var calls = 0\n"
-            } else {
-                ""
-            }
-            let expected = if capturingShadow {
-                "${limit + 1}:$limit"
-            } else {
-                limit.ToString()
-            }
+            let prefix = if capturingShadow { "var calls = 0\n" } else { "" }
+            let expected = if capturingShadow { "${limit + 1}:$limit" } else { limit.ToString() }
             let suffix = if capturingShadow {
                 "return result.ToString() + \":\" + calls.ToString()"
             } else {
@@ -199,11 +187,7 @@ public static class CallbackContract {
                     body += "let helper$index = func() string { return helper0() }\n"
                 }
                 let last = count - 1
-                body += if retried {
-                    "helper$last()"
-                } else {
-                    "return helper$last()"
-                }
+                body += if retried { "helper$last()" } else { "return helper$last()" }
                 if retried {
                     body = "return CallbackContract.Pick(() -> { return {\n$body\n} }, 1)"
                 }
@@ -283,11 +267,7 @@ shared class Probe {
         try {
             let source = Path.Combine(directory, name + ".gs")
             let assembly = Path.Combine(directory, name + ".dll")
-            let referenceImport = if reference != nil {
-                "import CallbackControl\n"
-            } else {
-                ""
-            }
+            let referenceImport = if reference != nil { "import CallbackControl\n" } else { "" }
             File.WriteAllText(source, `package Issue6082
 import System
 import System.Collections.Generic
@@ -354,11 +334,7 @@ shared class Probe {
 
     shared {
         private func Counter(counters IReadOnlyDictionary[string, int64], name string) int64 ->
-        if counters.TryGetValue(name, out var value) {
-            value
-        } else {
-            0
-        }
+        if counters.TryGetValue(name, out var value) { value } else { 0 }
 
         private func Curvature(curve List[IReadOnlyDictionary[string, int64]], name string) float64 {
             let first = Counter(curve[1], name) - Counter(curve[0], name)

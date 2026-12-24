@@ -243,16 +243,8 @@ func Main() { Consumer.Run() }
     @InlineData(9)
     func HashBoundary_KeepsFieldTypesAndOrder(count int32) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let ninth = if count == 9 {
-            ", Last T"
-        } else {
-            string.Empty
-        }
-        let lastArgument = if count == 9 {
-            ", 9"
-        } else {
-            string.Empty
-        }
+        let ninth = if count == 9 { ", Last T" } else { string.Empty }
+        let lastArgument = if count == 9 { ", 9" } else { string.Empty }
         let expectedHash = if count == 9 {
             `var h HashCode
     h.Add[int32](1)
@@ -278,15 +270,10 @@ func Main() {
     Console.WriteLine(a.Equals(b))
     Console.WriteLine(a.GetHashCode() == b.GetHashCode())
     Console.WriteLine(a.GetHashCode() == expected)
-}`.Replace(
-                "NINTH",
-                ninth,
-                StringComparison.Ordinal
-            ).Replace(
-                "LAST",
-                lastArgument,
-                StringComparison.Ordinal
-            ).Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
+}`
+            .Replace("NINTH", ninth, StringComparison.Ordinal)
+            .Replace("LAST", lastArgument, StringComparison.Ordinal)
+            .Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
         IlVerifier.Verify(dll)
         let type = EmittedFixture.Load(dll).GetType("HashBoundary.Many`1", throwOnError: true)!!.MakeGenericType(
             typeof(int32)
@@ -301,14 +288,7 @@ func Main() {
             typeof(float32),
             typeof(uint8)
         }
-        AssertTypedCalls(
-            type,
-            if count == 9 {
-                fields.Append(typeof(int32)).ToArray()
-            } else {
-                fields
-            }
-        )
+        AssertTypedCalls(type, if count == 9 { fields.Append(typeof(int32)).ToArray() } else { fields })
         AssertOutputBytes(dll, "True\nTrue\nTrue\n")
         AssertNotAnImplicitReference(fixture, "HashBoundary.Many[int32]", 29)
     }

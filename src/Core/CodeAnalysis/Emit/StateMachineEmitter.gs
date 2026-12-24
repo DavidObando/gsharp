@@ -929,11 +929,7 @@ internal class StateMachineEmitter {
                                 kickoffSmType,
                                 stateField,
                                 initialThreadField,
-                                if IteratorRewriter.ReturnsEnumerable(plan.Function.Type) {
-                                    -2
-                                } else {
-                                    0
-                                },
+                                if IteratorRewriter.ReturnsEnumerable(plan.Function.Type) { -2 } else { 0 },
                                 parameterFields,
                                 replayFields,
                                 plan.Function.Parameters,
@@ -1011,11 +1007,7 @@ internal class StateMachineEmitter {
         for parameter in parameters {
             reuse.Add(Write(parameterFields[parameter], Read(replayFields[parameter])))
         }
-        let thisValue = if replayThisField != nil {
-            Read(replayThisField)
-        } else {
-            default(BoundExpression?)
-        }
+        let thisValue = if replayThisField != nil { Read(replayThisField) } else { default(BoundExpression?) }
         if thisProxyField != nil && thisValue != nil {
             reuse.Add(Write(thisProxyField, thisValue))
         }
@@ -1583,16 +1575,8 @@ internal class StateMachineEmitter {
                     this.emitCtx.References.MapClrTypeToReferences
                 )!!
             }
-            let kickoffParamFields = if plan.IsEnumerable {
-                replayFields
-            } else {
-                parameterFields
-            }
-            let kickoffThisField = if plan.IsEnumerable {
-                replayThisField
-            } else {
-                thisProxyField
-            }
+            let kickoffParamFields = if plan.IsEnumerable { replayFields } else { parameterFields }
+            let kickoffThisField = if plan.IsEnumerable { replayThisField } else { thisProxyField }
             this.IteratorKickoffBodies[plan.Function] = Lowerer.Lower(
                 BoundBlockStatement(
                     nil,
@@ -2576,11 +2560,7 @@ internal class StateMachineEmitter {
             il.Token(thisFieldHandle)
         }
         // Copy parameters
-        let paramSlotShift = if function.IsInstanceMethod {
-            1
-        } else {
-            0
-        }
+        let paramSlotShift = if function.IsInstanceMethod { 1 } else { 0 }
         var paramIndex = 0
         for copy in plan.KickoffPlan.ParameterCopies {
             let fieldHandle = this.resolveFieldToken(kickoffSmStruct, copy.Field)
@@ -2659,13 +2639,7 @@ internal class StateMachineEmitter {
         // written as the self-instantiated GENERICINST rather than a bare
         // VALUETYPE token.
         let localsSigBlob = BlobBuilder()
-        let localsEncoder = BlobEncoder(localsSigBlob).LocalVariableSignature(
-            if awaiterClrType != nil {
-                2
-            } else {
-                1
-            }
-        )
+        let localsEncoder = BlobEncoder(localsSigBlob).LocalVariableSignature(if awaiterClrType != nil { 2 } else { 1 })
         this.encodeTypeSymbol(localsEncoder.AddVariable().Type(), kickoffSmStruct)
         if awaiterClrType != nil {
             this.encodeClrType(localsEncoder.AddVariable().Type(), awaiterClrType)
@@ -2751,7 +2725,6 @@ internal class StateMachineEmitter {
                 expression: "iteratorCtx.BuilderInfo"
             )
             smIsValueType = false // async iterator SM is a class
-
         } else if currentPlan != nil {
             builderField = currentPlan.FieldMap.BuilderField
             smStruct = currentPlan.StateMachine.MaterializeAsStructSymbol()
@@ -2792,11 +2765,7 @@ internal class StateMachineEmitter {
             expression: "node.UseCritical ? builderInfo.AwaitUnsafeOnCompletedMethod : builderInfo.AwaitOnCompletedMethod"
         )
         let openRef = this.getMethodEntityHandleForContainingType(
-            if openMethod.IsGenericMethod {
-                openMethod.GetGenericMethodDefinition()
-            } else {
-                openMethod
-            },
+            if openMethod.IsGenericMethod { openMethod.GetGenericMethodDefinition() } else { openMethod },
             builderField.Type
         )
         let sigBlob = BlobBuilder()
@@ -2847,11 +2816,7 @@ internal class StateMachineEmitter {
             // `shared` method has no receiver but still lives on the owning type.
             let owner StructSymbol? = (kickoff?.ReceiverType as StructSymbol) ??
                 (kickoff?.StaticOwnerType as StructSymbol)
-            let ownerDefinition = if owner == nil {
-                default(StructSymbol?)
-            } else {
-                owner.Definition ?? owner
-            }
+            let ownerDefinition = if owner == nil { default(StructSymbol?) } else { owner.Definition ?? owner }
             var classTPs = ownerDefinition?.TypeParameters ?? ImmutableArray[TypeParameterSymbol].Empty
             if classTPs.IsDefault {
                 classTPs = ImmutableArray[TypeParameterSymbol].Empty

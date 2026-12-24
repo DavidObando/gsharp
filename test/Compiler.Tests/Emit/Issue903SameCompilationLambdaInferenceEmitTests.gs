@@ -278,7 +278,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // Best-effort cleanup; ignore failures.
-
                 }
             }
         }

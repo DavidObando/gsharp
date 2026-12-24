@@ -1110,11 +1110,7 @@ internal shared class CompilerFeatureRequiredMetadata {
     private func FormatTypeName(type Type) string -> type.FullName ?? type.Name
 
     private func FormatConstructorName(constructor ConstructorInfo) string ->
-    if constructor.DeclaringType is {} owner {
-        FormatTypeName(owner)
-    } else {
-        constructor.Name
-    }
+    if constructor.DeclaringType is {} owner { FormatTypeName(owner) } else { constructor.Name }
 
     private func FormatMemberName(member MemberInfo) string -> if member.DeclaringType is {} owner {
         "${FormatTypeName(owner)}.${member.Name}"

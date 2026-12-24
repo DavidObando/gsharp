@@ -47,11 +47,7 @@ System.Console.Write(item.Read())
         return !flag
     }
 }`
-        let readerName = if nested {
-            "Outer.Reader"
-        } else {
-            "Reader"
-        }
+        let readerName = if nested { "Outer.Reader" } else { "Reader" }
         let source = `interface IBox[T] {
     func Echo(value T) T {
         System.Console.Write("D")
@@ -73,13 +69,7 @@ interface Forward[T] : IBox[T] {
     func Read(value T) T { return Echo(value) }
 }
 class Generic : Forward[` + type + `] { }
-` + (
-            if nested {
-                "class Outer {\n" + reader + "\n}"
-            } else {
-                reader
-            }
-        ) + `
+` + (if nested { "class Outer {\n" + reader + "\n}" } else { reader }) + `
 class Default : ` + readerName + ` { }
 class Override : ` + readerName + ` {
     func Echo(value ` + type + `) ` + type + ` {
@@ -193,11 +183,7 @@ System.Console.Write(inherited.Echo(2, ` + argument + `))
                 Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
                 IlVerifier.Verify(
                     assemblyPath,
-                    additionalReferences: if runtimeReference != nil {
-                        []string{runtimeReference}
-                    } else {
-                        []string{}
-                    }
+                    additionalReferences: if runtimeReference != nil { []string{runtimeReference} } else { []string{} }
                 )
                 let start = ProcessStartInfo("dotnet"){
                     UseShellExecute = false,

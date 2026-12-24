@@ -35,11 +35,7 @@ class BoundImportedCallExpression : BoundCallOperationExpression {
     ) : base(syntax) {
         Function = function
         _arguments = arguments
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            default(ImmutableArray[RefKind])
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { default(ImmutableArray[RefKind]) } else { argumentRefKinds }
         TypeArgumentSymbols = if typeArgumentSymbols.IsDefault {
             default(ImmutableArray[TypeSymbol?])
         } else {

@@ -1070,11 +1070,7 @@ internal partial class ExpressionBinder {
         if !TryFlattenUserTypeExpressionSegments(expr, segments) || segments.Count < 2 {
             return false
         }
-        let headArity = if segments[0].Args.IsDefaultOrEmpty {
-            -1
-        } else {
-            segments[0].Args.Length
-        }
+        let headArity = if segments[0].Args.IsDefaultOrEmpty { -1 } else { segments[0].Args.Length }
         var headDef = resolvedHeadDef
         if headDef == nil {
             if !TryLookupSourceTypeWithImportPrecedence(segments[0].Name, headArity, expr, out headDef) {
@@ -1088,11 +1084,7 @@ internal partial class ExpressionBinder {
         let inheritedDeclaringContainers = [segments.Count]StructSymbol?
         definitions[0] = headDef
         for var i = 1; i < segments.Count; i++ {
-            let arity = if segments[i].Args.IsDefaultOrEmpty {
-                -1
-            } else {
-                segments[i].Args.Length
-            }
+            let arity = if segments[i].Args.IsDefaultOrEmpty { -1 } else { segments[i].Args.Length }
             if $scope.TryLookupNestedTypeAliasInHierarchy(
                 definitions[i - 1],
                 segments[i].Name,
@@ -2826,7 +2818,6 @@ internal partial class ExpressionBinder {
         } catch (Exception) {
             // Defensive: some metadata-load-context types throw on event lookup;
             // treat as "no event" so the binder falls back to instance semantics.
-
         }
         return false
     }
@@ -2985,11 +2976,7 @@ internal partial class ExpressionBinder {
                 let importedBaseType = TypeMemberModel.GetNearestImportedBase(structSym)
                 let callExplicitArity = ce.TypeArgumentList?.Arguments.Count ?? -1
                 if importedBaseType != nil && MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBaseType) {
-                    let exactArity = if callExplicitArity >= 0 {
-                        callExplicitArity
-                    } else {
-                        0
-                    }
+                    let exactArity = if callExplicitArity >= 0 { callExplicitArity } else { 0 }
                     if TryResolveNestedTypeChainUnderReceiver(
                         structSym,
                         NameExpressionSyntax(ce.SyntaxTree, ce.Identifier),
@@ -3184,11 +3171,7 @@ internal partial class ExpressionBinder {
         } else {
             -1
         }
-        let exactProbeArity = if explicitArity >= 0 {
-            explicitArity
-        } else {
-            0
-        }
+        let exactProbeArity = if explicitArity >= 0 { explicitArity } else { 0 }
         var nestedType TypeSymbol? = nil
         var declaringContainer TypeSymbol? = nil
         // Try exact arity (including arity 0 for unannotated literals) across source and imported
@@ -3719,11 +3702,7 @@ internal partial class ExpressionBinder {
                 nil,
                 field,
                 interfaceSym,
-                if object.ReferenceEquals(fieldType, field.Type) {
-                    default(TypeSymbol?)
-                } else {
-                    fieldType
-                }
+                if object.ReferenceEquals(fieldType, field.Type) { default(TypeSymbol?) } else { fieldType }
             )
         }
         // Issue #1433: a default-bodied static (`shared`) property on the
@@ -4844,11 +4823,7 @@ internal partial class ExpressionBinder {
         } else {
             enclosingParams.CastArray[TypeSymbol]()
         }
-        let effectiveOwnArgs = if hasOwnArgs {
-            ownArgs
-        } else {
-            ownParams.CastArray[TypeSymbol]()
-        }
+        let effectiveOwnArgs = if hasOwnArgs { ownArgs } else { ownParams.CastArray[TypeSymbol]() }
         let (checkParams, checkArgs) = if !enclosingParams.IsDefaultOrEmpty && !ownParams.IsDefaultOrEmpty {
             (enclosingParams.AddRange(ownParams), effectiveEnclosingArgs.AddRange(effectiveOwnArgs))
         } else if !enclosingParams.IsDefaultOrEmpty {
@@ -5641,11 +5616,7 @@ internal partial class ExpressionBinder {
             // and pack / pass-through trailing args into a single slice
             // argument before the per-position conversion loop.
             let isVariadic = method.Parameters.Length > 0 && method.Parameters[method.Parameters.Length - 1].IsVariadic
-            let fixedParamCount = if isVariadic {
-                method.Parameters.Length - 1
-            } else {
-                method.Parameters.Length
-            }
+            let fixedParamCount = if isVariadic { method.Parameters.Length - 1 } else { method.Parameters.Length }
             let methodParameterNameAt(int32) -> string = (parameterIndex int32) -> method!!
                 .Parameters[parameterIndex]
                 .Name
@@ -5818,11 +5789,7 @@ internal partial class ExpressionBinder {
                     // for the variadic slot, infer the element type from each
                     // trailing argument. A single trailing `[]U` arg with
                     // pass-through inference still infers `T=U`.
-                    let inferenceLimit = if isVariadic {
-                        fixedParamCount
-                    } else {
-                        arguments.Length
-                    }
+                    let inferenceLimit = if isVariadic { fixedParamCount } else { arguments.Length }
                     for var i = 0; i < inferenceLimit; i++ {
                         if i >= parameterSyntax.Length || parameterSyntax[i] == nil {
                             continue

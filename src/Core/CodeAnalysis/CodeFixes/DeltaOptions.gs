@@ -39,11 +39,7 @@ class DeltaOptions {
     /// Gets or sets the analyzers that run before and after the edit. The default is none.
     prop Analyzers ImmutableArray[GSharpDiagnosticAnalyzer] {
         get -> analyzers
-        set -> analyzers = if value.IsDefault {
-            ImmutableArray[GSharpDiagnosticAnalyzer].Empty
-        } else {
-            value
-        }
+        set -> analyzers = if value.IsDefault { ImmutableArray[GSharpDiagnosticAnalyzer].Empty } else { value }
     }
 
     /// Gets or sets a value that tells whether the check stops after the parse when the edit adds a

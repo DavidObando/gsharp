@@ -56,17 +56,11 @@ KIND Box(Value int32) {
 func Main() {
     let item = Box(7)
     Console.WriteLine(item.Value)
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace(
                 "SETTER",
-                if hasSetter {
-                    "init;"
-                } else {
-                    string.Empty
-                },
+                if hasSetter { "init;" } else { string.Empty },
                 StringComparison.Ordinal
             ), "PositionalStorage", true)
         IlVerifier.Verify(dll)
@@ -106,7 +100,8 @@ KIND Box(Handle readonly managed[int32]) BASE {
     public var Items List[int32] = List[int32]()
     public func Add(value int32) { Items.Add(value) }
 }
-func Main() { let box = LITERAL }`.Replace(
+func Main() { let box = LITERAL }`
+            .Replace(
                 "PARENT",
                 if kind == "derived data class" {
                     "open class Parent(Saved readonly managed[int32])"
@@ -114,23 +109,14 @@ func Main() { let box = LITERAL }`.Replace(
                     string.Empty
                 },
                 StringComparison.Ordinal
-            ).Replace(
-                "KIND",
-                if kind == "derived data class" {
-                    "data class"
-                } else {
-                    kind
-                },
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("KIND", if kind == "derived data class" { "data class" } else { kind }, StringComparison.Ordinal)
+            .Replace(
                 "BASE",
-                if kind == "derived data class" {
-                    ": Parent(Handle)"
-                } else {
-                    string.Empty
-                },
+                if kind == "derived data class" { ": Parent(Handle)" } else { string.Empty },
                 StringComparison.Ordinal
-            ).Replace("LITERAL", literal, StringComparison.Ordinal)
+            )
+            .Replace("LITERAL", literal, StringComparison.Ordinal)
         Reject(source, literal)
     }
 
@@ -147,31 +133,15 @@ data struct BoxGENERIC(Value PARAMETER) {
     public func Read() PARAMETER -> *Reference
 }
 struct Outer { public var Inner Box }
-func Main() { DECLARATION }`.Replace(
-                "GENERIC",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "PARAMETER",
-                if generic {
-                    "T"
-                } else {
-                    "int32"
-                },
-                StringComparison.Ordinal
-            ).Replace(
+func Main() { DECLARATION }`
+            .Replace("GENERIC", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("PARAMETER", if generic { "T" } else { "int32" }, StringComparison.Ordinal)
+            .Replace(
                 "struct Outer { public var Inner Box }",
-                if generic {
-                    string.Empty
-                } else {
-                    "struct Outer { public var Inner Box }"
-                },
+                if generic { string.Empty } else { "struct Outer { public var Inner Box }" },
                 StringComparison.Ordinal
-            ).Replace("DECLARATION", declaration, StringComparison.Ordinal)
+            )
+            .Replace("DECLARATION", declaration, StringComparison.Ordinal)
         Reject(source, declaration)
     }
 
@@ -253,22 +223,15 @@ func Main() {
     DECLARATION
     Console.WriteLine(RECEIVER.Read())
     Console.WriteLine(RECEIVER.Length())
-}`.Replace(
-            "DECLARATION",
-            if nested {
-                "var outer Outer"
-            } else {
-                "var item Ordinary"
-            },
-            StringComparison.Ordinal
-        )
+}`
+            .Replace(
+                "DECLARATION",
+                if nested { "var outer Outer" } else { "var item Ordinary" },
+                StringComparison.Ordinal
+            )
             .Replace(
                 "RECEIVER",
-                if nested {
-                    "outer.Inner"
-                } else {
-                    "item"
-                },
+                if nested { "outer.Inner" } else { "item" },
                 StringComparison.Ordinal
             ), "OrdinaryRequiredHandle", true)
         IlVerifier.Verify(dll)
@@ -319,101 +282,37 @@ func Main() {
     let read Expression[Func[ChildTYPEARG, EXTRATYPE]] = (item ChildTYPEARG) -> item.Extra
     Console.WriteLine(read.Compile()(child))
     Console.WriteLine(Checks.Inspect(tree, read, typeof(DECLARING), typeof(EXTRATYPE)))
-}`.Replace(
-                "GENERIC",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "BASEARG",
-                if generic {
-                    "[string]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "BASETYPE",
-                if generic {
-                    "T"
-                } else {
-                    "string"
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "TYPEARG",
-                if generic {
-                    "[int64]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("GENERIC", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("BASEARG", if generic { "[string]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("BASETYPE", if generic { "T" } else { "string" }, StringComparison.Ordinal)
+            .Replace("TYPEARG", if generic { "[int64]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace(
                 "OWN",
                 if inherited {
                     string.Empty
                 } else {
-                    "public prop Extra " +
-                        (
-                            if generic {
-                                "T"
-                            } else {
-                                "int32"
-                            }
-                        ) +
-                        " { get; init; }"
+                    "public prop Extra " + (if generic { "T" } else { "int32" }) + " { get; init; }"
                 },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "EXTRATYPE",
-                if inherited {
-                    "string"
-                } else {
-                    (
-                        if generic {
-                            "int64"
-                        } else {
-                            "int32"
-                        }
-                    )
-                },
+                if inherited { "string" } else { (if generic { "int64" } else { "int32" }) },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "DECLARING",
                 if inherited {
-                    (
-                        if generic {
-                            "Base[string]"
-                        } else {
-                            "Base"
-                        }
-                    )
+                    (if generic { "Base[string]" } else { "Base" })
                 } else {
-                    (
-                        if generic {
-                            "Child[int64]"
-                        } else {
-                            "Child"
-                        }
-                    )
+                    (if generic { "Child[int64]" } else { "Child" })
                 },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "ASSIGNED",
-                if inherited {
-                    "\"inherited\""
-                } else {
-                    (
-                        if generic {
-                            "int64(2)"
-                        } else {
-                            "2"
-                        }
-                    )
-                },
+                if inherited { "\"inherited\"" } else { (if generic { "int64(2)" } else { "2" }) },
                 StringComparison.Ordinal
             )
         let dll = fixture.Compile(source, "PropertyTreeIdentity", true, "/r:" + contract)
@@ -455,17 +354,11 @@ func Main() {
     Console.WriteLine(tree.Compile()(Item{}))
     let read = tree.Body as MemberExpression
     Console.WriteLine(read!!.Member.DeclaringType == typeof(IValue))
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace(
                 "CONSTRAINT",
-                if inherited {
-                    "IChild"
-                } else {
-                    "IValue"
-                },
+                if inherited { "IChild" } else { "IValue" },
                 StringComparison.Ordinal
             ), "ConstrainedPropertyTree", true)
         IlVerifier.Verify(dll)
@@ -499,17 +392,11 @@ func Main() {
     let read = tree.Body as MemberExpression
     Console.WriteLine(read!!.Member.DeclaringType == typeof(IValue[int32]))
     Console.WriteLine(read!!.Type == typeof(int32))
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace(
                 "CONSTRAINT",
-                if inherited {
-                    "IChild"
-                } else {
-                    "IValue"
-                },
+                if inherited { "IChild" } else { "IValue" },
                 StringComparison.Ordinal
             ), "ConstructedConstrainedPropertyTree", true)
         IlVerifier.Verify(dll)
@@ -568,11 +455,9 @@ func Main() {
     Console.WriteLine(outer.Mark())
     Console.WriteLine(Counter.Child)
     Console.WriteLine(Counter.Parent)
-}`.Replace(
-                "VISIBILITY",
-                visibility,
-                StringComparison.Ordinal
-            ).Replace("SIBLING", sibling, StringComparison.Ordinal), "NestedRequiredZero", true)
+}`
+            .Replace("VISIBILITY", visibility, StringComparison.Ordinal)
+            .Replace("SIBLING", sibling, StringComparison.Ordinal), "NestedRequiredZero", true)
         IlVerifier.Verify(dll)
         Assert.Equal(`7
 0
@@ -605,11 +490,7 @@ func Main() { var outer Outer }`, "var outer Outer")
     @InlineData("global", false)
     @InlineData("direct", true)
     func ConstructedPropertyStorage_RejectsActualRequiredHandleZeros($scope string, ordinaryProperty bool) {
-        let declaration = if $scope == "nested" {
-            "var box Outer"
-        } else {
-            "var box Box[readonly managed[int32]]"
-        }
+        let declaration = if $scope == "nested" { "var box Outer" } else { "var box Box[readonly managed[int32]]" }
         let source = `package ConstructedRequiredZero
 data struct Box[T](PRIMARY) {
     PROPERTY
@@ -617,39 +498,15 @@ data struct Box[T](PRIMARY) {
 }
 struct Outer { public var Inner Box[readonly managed[int32]] }
 GLOBAL
-func Main() { LOCAL }`.Replace(
-                "PRIMARY",
-                if ordinaryProperty {
-                    "Value int32"
-                } else {
-                    "Handle T"
-                },
-                StringComparison.Ordinal
-            ).Replace(
+func Main() { LOCAL }`
+            .Replace("PRIMARY", if ordinaryProperty { "Value int32" } else { "Handle T" }, StringComparison.Ordinal)
+            .Replace(
                 "PROPERTY",
-                if ordinaryProperty {
-                    "public prop Handle T { get; init; }"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "GLOBAL",
-                if $scope == "global" {
-                    declaration
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "LOCAL",
-                if $scope == "global" {
-                    string.Empty
-                } else {
-                    declaration
-                },
+                if ordinaryProperty { "public prop Handle T { get; init; }" } else { string.Empty },
                 StringComparison.Ordinal
             )
+            .Replace("GLOBAL", if $scope == "global" { declaration } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("LOCAL", if $scope == "global" { string.Empty } else { declaration }, StringComparison.Ordinal)
         Reject(source, declaration)
     }
 
@@ -668,22 +525,19 @@ func Main() {
     CONSTRUCT
     Console.WriteLine(READ)
     Console.WriteLine(box.Length())
-}`.Replace(
-            "CONSTRUCT",
-            if managed {
-                "var value = 7\nlet box = Box[readonly managed[int32]]{Handle: readonly managed(value)}"
-            } else {
-                "var box Box[int32]"
-            },
-            StringComparison.Ordinal
-        )
+}`
+            .Replace(
+                "CONSTRUCT",
+                if managed {
+                    "var value = 7\nlet box = Box[readonly managed[int32]]{Handle: readonly managed(value)}"
+                } else {
+                    "var box Box[int32]"
+                },
+                StringComparison.Ordinal
+            )
             .Replace(
                 "READ",
-                if managed {
-                    "*box.Handle"
-                } else {
-                    "box.Handle"
-                },
+                if managed { "*box.Handle" } else { "box.Handle" },
                 StringComparison.Ordinal
             ), "ConstructedRequiredControl", true)
         IlVerifier.Verify(dll)
@@ -714,35 +568,14 @@ struct Inner {
     private var Items []int32
 }
 data struct OuterGENERIC(Nested PARAMETER) { private var Items []int32 }
-func Main() { DECLARATION }`.Replace(
-                "GENERIC",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "PARAMETER",
-                if generic {
-                    "T"
-                } else {
-                    "Inner"
-                },
-                StringComparison.Ordinal
-            ).Replace(
+func Main() { DECLARATION }`
+            .Replace("GENERIC", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("PARAMETER", if generic { "T" } else { "Inner" }, StringComparison.Ordinal)
+            .Replace(
                 "DECLARATION",
-                if generic {
-                    "var outer Outer[Inner]"
-                } else {
-                    "var outer Outer"
-                },
+                if generic { "var outer Outer[Inner]" } else { "var outer Outer" },
                 StringComparison.Ordinal
-            ), if generic {
-                "var outer Outer[Inner]"
-            } else {
-                "var outer Outer"
-            })
+            ), if generic { "var outer Outer[Inner]" } else { "var outer Outer" })
     }
 
     @Fact
@@ -784,15 +617,9 @@ data struct OuterGENERIC(Value int32) {
     STORAGE
     private var Items []int32
 }
-func Main() { DECLARATION }`.Replace(
-                "GENERIC",
-                if genericField {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
+func Main() { DECLARATION }`
+            .Replace("GENERIC", if genericField { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace(
                 "STORAGE",
                 if genericField {
                     "private prop Nested T { get; init; }"
@@ -800,19 +627,12 @@ func Main() { DECLARATION }`.Replace(
                     "public prop Nested Inner { get; init; }"
                 },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "DECLARATION",
-                if genericField {
-                    "var outer Outer[Inner]"
-                } else {
-                    "var outer Outer"
-                },
+                if genericField { "var outer Outer[Inner]" } else { "var outer Outer" },
                 StringComparison.Ordinal
-            ), if genericField {
-                "var outer Outer[Inner]"
-            } else {
-                "var outer Outer"
-            })
+            ), if genericField { "var outer Outer[Inner]" } else { "var outer Outer" })
     }
 
     @Theory
@@ -852,11 +672,7 @@ func Main() {
     Console.WriteLine(Counter.Count)
 }`.Replace(
             "DECLARATION",
-            if nested {
-                "var item Outer"
-            } else {
-                "var item Inner[int32]"
-            },
+            if nested { "var item Outer" } else { "var item Inner[int32]" },
             StringComparison.Ordinal
         ), "ConstructedOrdinaryZero", true)
         IlVerifier.Verify(dll)
@@ -939,15 +755,12 @@ func Main() {
     Console.WriteLine(outer.Value)
     Console.WriteLine(outer.Mark())
     Console.WriteLine(Counter.Count)
-}`.Replace(
-            "COLLECTION",
-            if privateCollection {
-                "private var Items []int32"
-            } else {
-                string.Empty
-            },
-            StringComparison.Ordinal
-        )
+}`
+            .Replace(
+                "COLLECTION",
+                if privateCollection { "private var Items []int32" } else { string.Empty },
+                StringComparison.Ordinal
+            )
             .Replace(
                 "CONSTRUCT",
                 if explicitConstruction {
@@ -1014,19 +827,11 @@ func Main() {
     @InlineData(true, true)
     func PrivateClosedGenericZero_RejectsAChildWithoutAnInTypeStore(privateCollection bool, nested bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let declaration = if nested {
-            "var outer Envelope"
-        } else {
-            "var outer Outer[Inner]"
-        }
+        let declaration = if nested { "var outer Envelope" } else { "var outer Outer[Inner]" }
         let dll = fixture.Compile(
             PrivateClosedZeroSource(privateCollection, "T", declaration).Replace(
                 "outer.Read().Items.Length",
-                if nested {
-                    "outer.Read().Read().Items.Length"
-                } else {
-                    "outer.Read().Items.Length"
-                },
+                if nested { "outer.Read().Read().Items.Length" } else { "outer.Read().Items.Length" },
                 StringComparison.Ordinal
             ),
             "PrivateClosedGenericZero",
@@ -1060,11 +865,7 @@ func Main() {
             PrivateClosedZeroSource(
                 privateCollection,
                 "Inner",
-                if explicitConstruction {
-                    "let outer = Outer[Inner]{Value: 7}"
-                } else {
-                    "var outer Outer[Inner]"
-                }
+                if explicitConstruction { "let outer = Outer[Inner]{Value: 7}" } else { "var outer Outer[Inner]" }
             ),
             "PrivateClosedZero",
             true
@@ -1095,34 +896,13 @@ func Main() {
     @InlineData(true, true)
     func OrdinaryGenericScalar_RetainsActualConstructedInitializer(nested bool, handle bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let type = if handle {
-            "readonly managed[int32]"
-        } else {
-            "int32"
-        }
+        let type = if handle { "readonly managed[int32]" } else { "int32" }
         let construction = `var value = 7
 Provider[TYPE].Value = VALUE
-var item CONTAINER[TYPE]`.Replace(
-                "TYPE",
-                type,
-                StringComparison.Ordinal
-            ).Replace(
-                "VALUE",
-                if handle {
-                    "readonly managed(value)"
-                } else {
-                    "value"
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "CONTAINER",
-                if nested {
-                    "Outer"
-                } else {
-                    "Holder"
-                },
-                StringComparison.Ordinal
-            )
+var item CONTAINER[TYPE]`
+            .Replace("TYPE", type, StringComparison.Ordinal)
+            .Replace("VALUE", if handle { "readonly managed(value)" } else { "value" }, StringComparison.Ordinal)
+            .Replace("CONTAINER", if nested { "Outer" } else { "Holder" }, StringComparison.Ordinal)
         let dll = fixture.Compile(
             OrdinaryGenericScalarSource(construction, " = Provider[T].Next()", type, handle),
             "OrdinaryGenericScalar",
@@ -1153,11 +933,7 @@ var item CONTAINER[TYPE]`.Replace(
     @InlineData(false)
     @InlineData(true)
     func OrdinaryZeroConstructor_DoesNotCreditUnwrittenRequiredProperty(nested bool) {
-        let declaration = if nested {
-            "var item Outer"
-        } else {
-            "var item Holder"
-        }
+        let declaration = if nested { "var item Outer" } else { "var item Holder" }
         Reject(OrdinaryUnwrittenPropertySource(declaration), declaration)
     }
 
@@ -1256,11 +1032,7 @@ var item CONTAINER[TYPE]`.Replace(
     @InlineData(int32(2), true)
     func OrdinaryGenericFixedArray_RetainsValueElementZeros(length int32, nested bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let declaration = if nested {
-            "var item Outer[int32]"
-        } else {
-            "var item Holder[int32]"
-        }
+        let declaration = if nested { "var item Outer[int32]" } else { "var item Holder[int32]" }
         let dll = fixture.Compile(OrdinaryGenericArraySource(length, nested, declaration), "OrdinaryGenericArray", true)
         IlVerifier.Verify(dll)
         Assert.Equal((`0
@@ -1279,13 +1051,10 @@ var item CONTAINER[TYPE]`.Replace(
 Provider[readonly managed[int32]].Value = readonly managed(value)
 var item CONTAINER[readonly managed[int32]]`.Replace(
             "CONTAINER",
-            if nested {
-                "Outer"
-            } else {
-                "Holder"
-            },
+            if nested { "Outer" } else { "Holder" },
             StringComparison.Ordinal
-        )).Replace("struct Holder[T] {", `class Provider[T] {
+        ))
+            .Replace("struct Holder[T] {", `class Provider[T] {
     shared {
         public var Value T
         public var Calls int32
@@ -1295,15 +1064,18 @@ var item CONTAINER[readonly managed[int32]]`.Replace(
         }
     }
 }
-struct Holder[T] {`, StringComparison.Ordinal).Replace(
+struct Holder[T] {`, StringComparison.Ordinal)
+            .Replace(
                 "private var Handles [$length]T",
                 "private var Handles [$length]T = [$length]T{VALUES}",
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "VALUES",
                 string.Join(", ", Enumerable.Repeat("Provider[T].Next()", length)),
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "Console.WriteLine(item.Length())",
                 "Console.WriteLine(item.Length())\nConsole.WriteLine(Provider[readonly managed[int32]].Calls)",
                 StringComparison.Ordinal
@@ -1332,29 +1104,12 @@ func Main() {
     Console.WriteLine(box.Length())
     var direct [0]readonly managed[int32]
     Console.WriteLine(direct.Length)
-}`.Replace(
-                "GENERIC",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "ELEMENT",
-                if generic {
-                    "T"
-                } else {
-                    "readonly managed[int32]"
-                },
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("GENERIC", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal)
+            .Replace("ELEMENT", if generic { "T" } else { "readonly managed[int32]" }, StringComparison.Ordinal)
+            .Replace(
                 "CONSTRUCTION",
-                if generic {
-                    "Box[readonly managed[int32]]"
-                } else {
-                    "Box"
-                },
+                if generic { "Box[readonly managed[int32]]" } else { "Box" },
                 StringComparison.Ordinal
             ), "EmptyHandleArray", true)
         IlVerifier.Verify(dll)
@@ -1477,11 +1232,7 @@ let outer = Outer[readonly managed[int32]]{Nested: supplied}`, "*"), "NestedCons
 Provider[readonly managed[int32]].Value = readonly managed(value)
 var item CONTAINER[readonly managed[int32]]`.Replace(
             "CONTAINER",
-            if nested {
-                "Envelope"
-            } else {
-                "Outer"
-            },
+            if nested { "Envelope" } else { "Outer" },
             StringComparison.Ordinal
         )
         let dll = fixture.Compile(
@@ -1505,11 +1256,7 @@ var item CONTAINER[readonly managed[int32]]`.Replace(
         Reject(
             InitializerFunctionSource(
                 "default(T)",
-                if safeFirst {
-                    safe + "\n" + invalid
-                } else {
-                    invalid + "\n" + safe
-                },
+                if safeFirst { safe + "\n" + invalid } else { invalid + "\n" + safe },
                 "Console.WriteLine(*invalid.Read())"
             ),
             invalid
@@ -1556,11 +1303,7 @@ Console.WriteLine(Provider[readonly managed[int32]].Calls)`), "InitializerFuncti
         let dll = fixture.Compile(
             OverwrittenScalarSource(
                 kind,
-                if handle {
-                    "Provider[T].Value"
-                } else {
-                    "default(T)"
-                },
+                if handle { "Provider[T].Value" } else { "default(T)" },
                 handle,
                 construction
             ),
@@ -1647,11 +1390,7 @@ func Main() {
         const handle = "let handle = Node[readonly managed[int32]]{}"
         let source = RecursiveInitializerSource(
             "Provider[T].Next()",
-            if safeFirst {
-                scalar + "\n" + handle
-            } else {
-                handle + "\n" + scalar
-            },
+            if safeFirst { scalar + "\n" + handle } else { handle + "\n" + scalar },
             `Console.WriteLine(scalar.Saved)
 Console.WriteLine(*handle.Saved)
 Console.WriteLine(scalar.Next == nil && handle.Next == nil)
@@ -1679,11 +1418,7 @@ True
         Reject(
             RecursiveInitializerSource(
                 "default(T)",
-                if safeFirst {
-                    scalar + "\n" + handle
-                } else {
-                    handle + "\n" + scalar
-                },
+                if safeFirst { scalar + "\n" + handle } else { handle + "\n" + scalar },
                 string.Empty
             ),
             "Node[readonly managed[int32]]{}",
@@ -1750,33 +1485,16 @@ func Main() { let item = Node[int32]{} }`.Replace(
     @InlineData(false)
     @InlineData(true)
     func ConstructorInitializerValidation_ReportsEachConstructionSite(generic bool) {
-        let construction = if generic {
-            "Holder[readonly managed[int32]]{}"
-        } else {
-            "Holder{}"
-        }
+        let construction = if generic { "Holder[readonly managed[int32]]{}" } else { "Holder{}" }
         let source = `package InitializerSites
 class HOLDER { private var Saved HANDLE = (func() HANDLE { return default(HANDLE) })() }
 func Main() {
     let first = CONSTRUCTION
     let second = CONSTRUCTION
-}`.Replace(
-                "HOLDER",
-                if generic {
-                    "Holder[T]"
-                } else {
-                    "Holder"
-                },
-                StringComparison.Ordinal
-            ).Replace(
-                "HANDLE",
-                if generic {
-                    "T"
-                } else {
-                    "readonly managed[int32]"
-                },
-                StringComparison.Ordinal
-            ).Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+}`
+            .Replace("HOLDER", if generic { "Holder[T]" } else { "Holder" }, StringComparison.Ordinal)
+            .Replace("HANDLE", if generic { "T" } else { "readonly managed[int32]" }, StringComparison.Ordinal)
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(source, "InitializerSites", true)
         Assert.NotEqual(0, code)
@@ -1868,15 +1586,12 @@ func Main() {
     let item = CONSTRUCTION
     Console.WriteLine(*item.First.Nested.Extra)
     Console.WriteLine(*item.Second.Nested.Extra)
-}`.Replace(
-            "SECOND",
-            if supplySecond {
-                "Outer[T]{Nested: Inner[T]{Extra: Provider[T].Value}}"
-            } else {
-                "Outer[T](0)"
-            },
-            StringComparison.Ordinal
-        )
+}`
+            .Replace(
+                "SECOND",
+                if supplySecond { "Outer[T]{Nested: Inner[T]{Extra: Provider[T].Value}}" } else { "Outer[T](0)" },
+                StringComparison.Ordinal
+            )
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
         if !supplySecond {
             Reject(source, construction)
@@ -1928,15 +1643,7 @@ func Main() {
 }`
             .Replace("INITIALIZER", initializer, StringComparison.Ordinal)
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
-            .Replace(
-                "DEREFERENCE",
-                if handle {
-                    "*"
-                } else {
-                    ""
-                },
-                StringComparison.Ordinal
-            )
+            .Replace("DEREFERENCE", if handle { "*" } else { "" }, StringComparison.Ordinal)
             .Replace("TYPE", type, StringComparison.Ordinal)
 
         private func OrdinaryUnwrittenPropertySource(construction string) string -> `package OrdinaryRequiredProperty
@@ -1988,19 +1695,14 @@ func Main() {
     Console.WriteLine(outer.Value)
     Console.WriteLine(outer.Mark())
     Console.WriteLine(Counter.Count)
-}`.Replace(
-                "FIELD_TYPE",
-                fieldType,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("FIELD_TYPE", fieldType, StringComparison.Ordinal)
+            .Replace(
                 "COLLECTION",
-                if privateCollection {
-                    "private var Items []int32"
-                } else {
-                    string.Empty
-                },
+                if privateCollection { "private var Items []int32" } else { string.Empty },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "ENVELOPE",
                 if construction == "var outer Envelope" {
                     `struct Envelope {
@@ -2011,25 +1713,16 @@ func Main() {
                     string.Empty
                 },
                 StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace(
                 "Console.WriteLine(outer.Value)",
-                if construction == "var outer Envelope" {
-                    string.Empty
-                } else {
-                    "Console.WriteLine(outer.Value)"
-                },
+                if construction == "var outer Envelope" { string.Empty } else { "Console.WriteLine(outer.Value)" },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "Console.WriteLine(outer.Mark())",
-                if construction == "var outer Envelope" {
-                    string.Empty
-                } else {
-                    "Console.WriteLine(outer.Mark())"
-                },
+                if construction == "var outer Envelope" { string.Empty } else { "Console.WriteLine(outer.Mark())" },
                 StringComparison.Ordinal
             )
 
@@ -2050,15 +1743,10 @@ func Main() {
     CONSTRUCTION
     Console.WriteLine(READ)
     Console.WriteLine(item.Length())
-}`.Replace(
-                "LENGTH",
-                length.ToString(CultureInfo.InvariantCulture),
-                StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("LENGTH", length.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace(
                 "READ",
                 if construction.Contains("readonly managed", StringComparison.Ordinal) {
                     "*item.Read()"
@@ -2066,13 +1754,10 @@ func Main() {
                     "item.Read()"
                 },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "data struct Outer[T](Value int32)",
-                if nested {
-                    "data struct Outer[T](Value int32)"
-                } else {
-                    "data struct UnusedOuter[T](Value int32)"
-                },
+                if nested { "data struct Outer[T](Value int32)" } else { "data struct UnusedOuter[T](Value int32)" },
                 StringComparison.Ordinal
             )
 
@@ -2102,11 +1787,9 @@ func Main() {
     Console.WriteLine(box.Length())
     Console.WriteLine(box.Mark())
     Console.WriteLine(Counter.Count)
-}`.Replace(
-                "LENGTH",
-                length.ToString(CultureInfo.InvariantCulture),
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("LENGTH", length.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace(
                 "ELEMENT_DECLARATION",
                 if nested {
                     "data struct Element(Handle readonly managed[int32]) { public func Read() int32 -> *Handle }"
@@ -2114,41 +1797,25 @@ func Main() {
                     string.Empty
                 },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "ELEMENT_TYPE",
-                if nested {
-                    "Element"
-                } else {
-                    "readonly managed[int32]"
-                },
+                if nested { "Element" } else { "readonly managed[int32]" },
                 StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace(
                 "ELEMENTS",
                 string.Join(
                     ", ",
                     Enumerable.Repeat(
-                        if nested {
-                            "Element{Handle: readonly managed(Value)}"
-                        } else {
-                            "readonly managed(Value)"
-                        },
+                        if nested { "Element{Handle: readonly managed(Value)}" } else { "readonly managed(Value)" },
                         length
                     )
                 ),
                 StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace(
-                "READ",
-                if nested {
-                    "Handles[0].Read()"
-                } else {
-                    "*Handles[0]"
-                },
-                StringComparison.Ordinal
             )
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace("READ", if nested { "Handles[0].Read()" } else { "*Handles[0]" }, StringComparison.Ordinal)
 
         private func NestedConstructorSource(
             kind string,
@@ -2194,30 +1861,14 @@ func Main() {
             .Replace("KIND", kind, StringComparison.Ordinal)
             .Replace(
                 "PRIMARY",
-                if kind == "data struct" {
-                    "(Value int32)"
-                } else {
-                    string.Empty
-                },
+                if kind == "data struct" { "(Value int32)" } else { string.Empty },
                 StringComparison.Ordinal
             )
             .Replace("STORAGE", storage, StringComparison.Ordinal)
-            .Replace(
-                "VISIBILITY",
-                if publicNested {
-                    "public"
-                } else {
-                    "private"
-                },
-                StringComparison.Ordinal
-            )
+            .Replace("VISIBILITY", if publicNested { "public" } else { "private" }, StringComparison.Ordinal)
             .Replace(
                 "SIBLING",
-                if publicNested {
-                    "private var Items []int32"
-                } else {
-                    string.Empty
-                },
+                if publicNested { "private var Items []int32" } else { string.Empty },
                 StringComparison.Ordinal
             )
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
@@ -2256,15 +1907,10 @@ func Main() {
     Console.WriteLine(*item.Read())
     Console.WriteLine(item.Length())
     Console.WriteLine(Provider[readonly managed[int32]].Calls)
-}`.Replace(
-                "STORAGE",
-                storage,
-                StringComparison.Ordinal
-            ).Replace(
-                "INITIALIZER",
-                initializer,
-                StringComparison.Ordinal
-            ).Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+}`
+            .Replace("STORAGE", storage, StringComparison.Ordinal)
+            .Replace("INITIALIZER", initializer, StringComparison.Ordinal)
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
 
         private func InitializerFunctionSource(value string, construction string, reads string) string -> `package InitializerFunctionCache
 import System
@@ -2287,15 +1933,10 @@ struct Holder[T] {
 func Main() {
     CONSTRUCTION
     READS
-}`.Replace(
-                "VALUE",
-                value,
-                StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace("READS", reads, StringComparison.Ordinal)
+}`
+            .Replace("VALUE", value, StringComparison.Ordinal)
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace("READS", reads, StringComparison.Ordinal)
 
         private func OverwrittenScalarSource(kind string, argument string, handle bool, construction string) string -> `package OverwrittenScalar
 import System
@@ -2319,15 +1960,10 @@ func Main() {
     Console.WriteLine(item.Value)
     Console.WriteLine(item.Marker)
     Console.WriteLine(Provider[TYPE].Calls)
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
-                "ARGUMENT",
-                argument,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace("ARGUMENT", argument, StringComparison.Ordinal)
+            .Replace(
                 "SETUP",
                 if handle {
                     `var value = 11
@@ -2337,19 +1973,9 @@ Provider[readonly managed[int32]].Callback = (handle readonly managed[int32]) ->
                     "Provider[int32].Callback = (value int32) -> value"
                 },
                 StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace(
-                "TYPE",
-                if handle {
-                    "readonly managed[int32]"
-                } else {
-                    "int32"
-                },
-                StringComparison.Ordinal
             )
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace("TYPE", if handle { "readonly managed[int32]" } else { "int32" }, StringComparison.Ordinal)
 
         private func OverwrittenArraySource(
             kind string,
@@ -2380,15 +2006,7 @@ func Main() {
     Console.WriteLine(Provider[readonly managed[int32]].Calls)
 }`
             .Replace("KIND", kind, StringComparison.Ordinal)
-            .Replace(
-                "STORAGE_TYPE",
-                if length == 0 {
-                    "[]T"
-                } else {
-                    "[$length]T"
-                },
-                StringComparison.Ordinal
-            )
+            .Replace("STORAGE_TYPE", if length == 0 { "[]T" } else { "[$length]T" }, StringComparison.Ordinal)
             .Replace(
                 "INITIALIZER",
                 if initializeElements {
@@ -2429,15 +2047,10 @@ func Main() {
     Provider[readonly managed[int32]].Value = readonly managed(value)
     CONSTRUCTION
     READS
-}`.Replace(
-                "VALUE",
-                value,
-                StringComparison.Ordinal
-            ).Replace(
-                "CONSTRUCTION",
-                construction,
-                StringComparison.Ordinal
-            ).Replace("READS", reads, StringComparison.Ordinal)
+}`
+            .Replace("VALUE", value, StringComparison.Ordinal)
+            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
+            .Replace("READS", reads, StringComparison.Ordinal)
 
         private func SharedChildInitializerSource(depth int32) string {
             let source = StringBuilder(`package SharedInitializerGraph

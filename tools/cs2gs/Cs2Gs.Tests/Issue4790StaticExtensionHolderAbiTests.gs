@@ -9,6 +9,7 @@ import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Core.Tests
+import GSharp.Tests
 import Gsharp.Concurrency
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -18,7 +19,6 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
-import System.Runtime.InteropServices
 import System.Security.Cryptography
 import System.Text.Json
 import System.Threading.Tasks
@@ -168,13 +168,14 @@ public static class NativeConsumer
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
-                let methods = images.Select(
-                    func(image Assembly) []MethodInfo {
-                        return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
-                            BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
-                        )
-                    }
-                )
+                let methods = images
+                    .Select(
+                        func(image Assembly) []MethodInfo {
+                            return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
+                                BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
+                            )
+                        }
+                    )
                     .ToArray()
                 Assert.Equal(6, methods[0].Length)
                 Assert.Equal(
@@ -202,11 +203,7 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func RefReturningOwnedExtensions_PreserveHolderAndCanonicalLiveAliases(readOnly bool) {
-        let returnKind = if readOnly {
-            "ref readonly"
-        } else {
-            "ref"
-        }
+        let returnKind = if readOnly { "ref readonly" } else { "ref" }
         let source = (`namespace Issue4790.Contracts;
 public sealed class Node { public int Value = 4; }
 public static class Holder
@@ -220,11 +217,7 @@ public static class Holder
         return alias;
     }
 }`)
-        let write = if readOnly {
-            "node.Value = 24;"
-        } else {
-            "alias = 24;"
-        }
+        let write = if readOnly { "node.Value = 24;" } else { "alias = 24;" }
         let consumerSource = (`using System;
 using Issue4790.Contracts;
 public static class NativeConsumer
@@ -289,36 +282,16 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func IteratorOwnedExtensions_PreserveLazyHolderAndCanonicalEnumeration(asyncIterator bool) {
-        let envelope = if asyncIterator {
-            "IAsyncEnumerable"
-        } else {
-            "IEnumerable"
-        }
-        let modifier = if asyncIterator {
-            "async "
-        } else {
-            string.Empty
-        }
+        let envelope = if asyncIterator { "IAsyncEnumerable" } else { "IEnumerable" }
+        let modifier = if asyncIterator { "async " } else { string.Empty }
         let awaitFirst = if asyncIterator {
             "await System.Threading.Tasks.Task.Delay(1).ConfigureAwait(false);"
         } else {
             string.Empty
         }
-        let getCursor = if asyncIterator {
-            "GetAsyncEnumerator()"
-        } else {
-            "GetEnumerator()"
-        }
-        let advance = if asyncIterator {
-            "MoveNextAsync().AsTask().GetAwaiter().GetResult()"
-        } else {
-            "MoveNext()"
-        }
-        let dispose = if asyncIterator {
-            "DisposeAsync().AsTask().GetAwaiter().GetResult()"
-        } else {
-            "Dispose()"
-        }
+        let getCursor = if asyncIterator { "GetAsyncEnumerator()" } else { "GetEnumerator()" }
+        let advance = if asyncIterator { "MoveNextAsync().AsTask().GetAwaiter().GetResult()" } else { "MoveNext()" }
+        let dispose = if asyncIterator { "DisposeAsync().AsTask().GetAwaiter().GetResult()" } else { "Dispose()" }
         let source = (`using System.Collections.Generic;
 namespace Issue4790.Contracts;
 public sealed class Node { public int Value = 4; public int Moves; }
@@ -409,16 +382,8 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func TaskEnvelopeForwarding_PreservesOriginalContinuationContext(generic bool) {
-        let envelope = if generic {
-            "Task<int>"
-        } else {
-            "Task"
-        }
-        let returned = if generic {
-            "return 23;"
-        } else {
-            string.Empty
-        }
+        let envelope = if generic { "Task<int>" } else { "Task" }
+        let returned = if generic { "return 23;" } else { string.Empty }
         let source = (`using System.Threading.Tasks;
 namespace Issue4790.Contracts;
 public sealed class Node {
@@ -479,16 +444,8 @@ public static class NativeConsumer {
     @InlineData(false)
     @InlineData(true)
     func TaskLikeForwarding_ReturnsTheOriginalEnvelope(valueTask bool) {
-        let envelope = if valueTask {
-            "ValueTask<int>"
-        } else {
-            "Task<int>"
-        }
-        let returned = if valueTask {
-            "new ValueTask<int>(node.Promise.Task)"
-        } else {
-            "node.Promise.Task"
-        }
+        let envelope = if valueTask { "ValueTask<int>" } else { "Task<int>" }
+        let returned = if valueTask { "new ValueTask<int>(node.Promise.Task)" } else { "node.Promise.Task" }
         let observed = if valueTask {
             "reduced.Equals(new ValueTask<int>(node.Promise.Task))"
         } else {
@@ -535,36 +492,16 @@ public static class NativeConsumer {
     @InlineData(false)
     @InlineData(true)
     func IteratorForwarding_PreservesReplayAndDisposal(asyncIterator bool) {
-        let envelope = if asyncIterator {
-            "IAsyncEnumerable"
-        } else {
-            "IEnumerable"
-        }
-        let modifier = if asyncIterator {
-            "async "
-        } else {
-            string.Empty
-        }
+        let envelope = if asyncIterator { "IAsyncEnumerable" } else { "IEnumerable" }
+        let modifier = if asyncIterator { "async " } else { string.Empty }
         let awaitFirst = if asyncIterator {
             "await System.Threading.Tasks.Task.Delay(1).ConfigureAwait(false);"
         } else {
             string.Empty
         }
-        let getCursor = if asyncIterator {
-            "GetAsyncEnumerator()"
-        } else {
-            "GetEnumerator()"
-        }
-        let advance = if asyncIterator {
-            "MoveNextAsync().AsTask().GetAwaiter().GetResult()"
-        } else {
-            "MoveNext()"
-        }
-        let dispose = if asyncIterator {
-            "DisposeAsync().AsTask().GetAwaiter().GetResult()"
-        } else {
-            "Dispose()"
-        }
+        let getCursor = if asyncIterator { "GetAsyncEnumerator()" } else { "GetEnumerator()" }
+        let advance = if asyncIterator { "MoveNextAsync().AsTask().GetAwaiter().GetResult()" } else { "MoveNext()" }
+        let dispose = if asyncIterator { "DisposeAsync().AsTask().GetAwaiter().GetResult()" } else { "Dispose()" }
         let source = (`using System.Collections.Generic;
 namespace Issue4790.Contracts;
 public sealed class Node { public int Value = 4; public int Starts; public int Disposals; }
@@ -620,16 +557,8 @@ public static class NativeConsumer {
     @InlineData(false)
     @InlineData(true)
     func IteratorForwarding_PreservesHostedElementPromotion(explicitNullable bool) {
-        let nullable = if explicitNullable {
-            "#nullable enable"
-        } else {
-            "#nullable disable"
-        }
-        let element = if explicitNullable {
-            "string?"
-        } else {
-            "string"
-        }
+        let nullable = if explicitNullable { "#nullable enable" } else { "#nullable disable" }
+        let element = if explicitNullable { "string?" } else { "string" }
         let source = ("" + "$nullable" + `
 using System.Collections.Generic;
 namespace Issue4790.Contracts;
@@ -706,15 +635,7 @@ public static class Holder
         [NotNullWhen(true), Stamp("receiver", 17, true)] this Node node,
         [Stamp("ordinary", 23, false)] int delta = 3) => node.Value + delta == 7;
     public static bool Reduced(Node node) => node.Try();
-}`.Replace(
-            "ACCESS",
-            if privateExtension {
-                "private"
-            } else {
-                "public"
-            },
-            StringComparison.Ordinal
-        )
+}`.Replace("ACCESS", if privateExtension { "private" } else { "public" }, StringComparison.Ordinal)
         const consumerSource = `using System;
 using System.Linq;
 using System.Reflection;
@@ -833,11 +754,7 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func SuspendingOwnedExtensions_PreserveDeclaredContextWithoutReceiverAbi(marked bool) {
-        let attribute = if marked {
-            "[Suspending]"
-        } else {
-            string.Empty
-        }
+        let attribute = if marked { "[Suspending]" } else { string.Empty }
         let source = (`using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Gsharp.Concurrency;
@@ -930,16 +847,8 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func NonGenericTaskLikeForwarding_ReturnsTheOriginalEnvelope(valueTask bool) {
-        let envelope = if valueTask {
-            "ValueTask"
-        } else {
-            "Task"
-        }
-        let returned = if valueTask {
-            "new ValueTask(node.Envelope)"
-        } else {
-            "node.Envelope"
-        }
+        let envelope = if valueTask { "ValueTask" } else { "Task" }
+        let returned = if valueTask { "new ValueTask(node.Envelope)" } else { "node.Envelope" }
         let source = (`using System.Threading.Tasks;
 namespace Issue4790.NonGeneric;
 public sealed class Node
@@ -956,11 +865,7 @@ public static class Holder
         return ` + "$returned" + `;
     }
 }`)
-        let task = if valueTask {
-            "pending.AsTask()"
-        } else {
-            "pending"
-        }
+        let task = if valueTask { "pending.AsTask()" } else { "pending" }
         let consumerSource = (`using System;
 using System.Threading.Tasks;
 using Issue4790.NonGeneric;
@@ -993,14 +898,7 @@ public static class NativeConsumer
                     BindingFlags.Public | BindingFlags.Static
                 )
                 Assert.NotNull(hosted)
-                Assert.Equal(
-                    if valueTask {
-                        typeof(ValueTask)
-                    } else {
-                        typeof(Task)
-                    },
-                    hosted!!.ReturnType
-                )
+                Assert.Equal(if valueTask { typeof(ValueTask) } else { typeof(Task) }, hosted!!.ReturnType)
             }
         )
     }
@@ -1009,11 +907,7 @@ public static class NativeConsumer
     @InlineData(false)
     @InlineData(true)
     func SuspendingOwnedExtensionWithoutContext_ReportsLocatedUnsupportedAbi(marked bool) {
-        let attribute = if marked {
-            "[Suspending]"
-        } else {
-            string.Empty
-        }
+        let attribute = if marked { "[Suspending]" } else { string.Empty }
         let source = (`using System.Threading.Tasks;
 using Gsharp.Concurrency;
 namespace Issue4790.Unrepresentable;
@@ -1117,21 +1011,25 @@ public static class NativeConsumer
             method!!.ReturnType,
             string.Join(
                 ";",
-                method!!.GetParameters().Select(
-                    (parameter ParameterInfo) -> string.Join(
-                        ":",
-                        parameter.Name,
-                        parameter.ParameterType,
-                        parameter.Attributes,
-                        if parameter.HasDefaultValue {
-                            parameter.DefaultValue
-                        } else {
-                            cast[object]("<none>")
-                        },
-                        string.Join(",", parameter.GetRequiredCustomModifiers().Select((type Type) -> type.FullName)),
-                        string.Join(",", parameter.GetOptionalCustomModifiers().Select((type Type) -> type.FullName))
+                method!!
+                    .GetParameters()
+                    .Select(
+                        (parameter ParameterInfo) -> string.Join(
+                            ":",
+                            parameter.Name,
+                            parameter.ParameterType,
+                            parameter.Attributes,
+                            if parameter.HasDefaultValue { parameter.DefaultValue } else { cast[object]("<none>") },
+                            string.Join(
+                                ",",
+                                parameter.GetRequiredCustomModifiers().Select((type Type) -> type.FullName)
+                            ),
+                            string.Join(
+                                ",",
+                                parameter.GetOptionalCustomModifiers().Select((type Type) -> type.FullName)
+                            )
+                        )
                     )
-                )
             ),
             string.Join(
                 ";",
@@ -1232,10 +1130,7 @@ public static class NativeConsumer
                     CSharpParseOptions(LanguageVersion.Latest),
                     path: "Producer.cs"
                 )
-                let references = Directory
-                    .GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")
-                    .Append(runtime)
-                    .ToArray()
+                let references = HostRuntime.Assemblies().Append(runtime).ToArray()
                 Assert.NotEmpty(references)
                 let compilation = CSharpCompilation.Create(
                     Path.GetFileNameWithoutExtension(native.AssemblyPath),

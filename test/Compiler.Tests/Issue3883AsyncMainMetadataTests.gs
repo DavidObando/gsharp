@@ -179,22 +179,14 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
             let definition = reader.GetTypeDefinition(handle)
             let ns = reader.GetString(definition.Namespace)
             let name = reader.GetString(definition.Name)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string {
             let reference = reader.GetTypeReference(handle)
             let ns = reader.GetString(reference.Namespace)
             let name = reader.GetString(reference.Name)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(
@@ -271,10 +263,8 @@ stderr:
                 Directory.Delete(this.root, recursive: true)
             } catch (IOException) {
                 // A best-effort cleanup; a locked file must not fail the test.
-
             } catch (UnauthorizedAccessException) {
                 // Same.
-
             }
         }
 

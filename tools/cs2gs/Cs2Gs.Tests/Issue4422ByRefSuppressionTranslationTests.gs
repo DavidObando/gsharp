@@ -234,14 +234,7 @@ public class Runner {
     private static void Use(ref string key, ref List<string> values) { }
     private static void Reverse(ref List<string> values, ref string key) { }
     public void Go() { CALL; }
-}`.Replace(
-            "CALL",
-            if reverse {
-                "Reverse(ref values!, ref key!)"
-            } else {
-                "Use(ref key!, ref values!)"
-            }
-        )
+}`.Replace("CALL", if reverse { "Reverse(ref values!, ref key!)" } else { "Use(ref key!, ref values!)" })
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -284,14 +277,7 @@ public class Runner {
         System.Console.Write((_ ?? "nil") + "|" + (this._ ?? "nil"));
     }
     public static void Main() { new Runner().Go(); }
-}`.Replace(
-            "LOCAL",
-            if localStorage {
-                "string? _ = null;"
-            } else {
-                ""
-            }
-        )
+}`.Replace("LOCAL", if localStorage { "string? _ = null;" } else { "" })
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -301,12 +287,97 @@ public class Runner {
         LiteralConstructionRuntimeParity.AssertMatches(
             source,
             verifyIL: true,
-            expectedOutput: if localStorage {
-                "ok|field"
-            } else {
-                "ok|ok"
-            }
+            expectedOutput: if localStorage { "ok|field" } else { "ok|ok" }
         )
+    }
+
+    /// Issue #6682: a conditional ref argument, a tuple whose labels differ from the parameter's,
+    /// and an `out` tuple whose nullable leaf only receives a non-null write all match their
+    /// parameter, so they don't block the dropped `!`'s suppression.
+    @Theory
+    @InlineData(
+        "private static void Use(ref string key, ref string value) { value += key; }",
+        "string l = \"l\"; string r = \"r\"; Use(ref key!, ref (flag ? ref l : ref r)); System.Console.Write(l + \"|\" + r);",
+        "lk|r"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref (int a, int b) pair) { pair.a += pair.b + key.Length; }",
+        "(int x, int y) pair = (1, 2); Use(ref key!, ref pair); System.Console.Write(pair.x + \"|\" + pair.y);",
+        "4|2"
+    )
+    @InlineData(
+        "private static void Use(ref string key, out (string, int) pair) { pair = (key, 1); }",
+        "(string?, int) pair = (null, 0); Use(ref key!, out pair); System.Console.Write((pair.Item1 ?? \"nil\") + \"|\" + pair.Item2);",
+        "k|1"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref (int, int)? pair) { pair = (key.Length, 2); }",
+        "(int, int)? pair = null; Use(ref key!, ref pair); System.Console.Write(pair.Value.Item1 + \"|\" + pair.Value.Item2);",
+        "1|2"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref (string, (int, int)?) pair) { pair = (key, (1, 2)); }",
+        "(string, (int, int)?) pair = (\"x\", null); Use(ref key!, ref pair); System.Console.Write(pair.Item1 + \"|\" + pair.Item2.Value.Item2);",
+        "k|2"
+    )
+    @InlineData(
+        "public class Outer<T> { public class Inner { public int V; } } private static void Use(ref string key, ref Outer<(int a, int b)>.Inner inner) { inner.V += key.Length; }",
+        "Outer<(int x, int y)>.Inner inner = new(); Use(ref key!, ref inner); System.Console.Write(inner.V);",
+        "1"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref System.Action<(int a, int b)> act) { act((key.Length, 2)); }",
+        "System.Action<(int x, int y)> act = p => System.Console.Write(p.x + \"|\" + p.y); Use(ref key!, ref act);",
+        "1|2"
+    )
+    @InlineData(
+        "public class Outer<T> { public class Inner { public int V; } } private static void Use(ref string key, ref Outer<int>.Inner inner) { inner.V += key.Length; }",
+        "Outer<int>.Inner inner = new(); Use(ref key!, ref inner); System.Console.Write(inner.V);",
+        "1"
+    )
+    func MatchingAliasAndTupleLeaves_PreserveSuppression(use string, body string, expected string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key = "k";
+    USE
+    public void Go(bool flag) { BODY }
+    public static void Main() { new Runner().Go(true); }
+}`.Replace("USE", use).Replace("BODY", body)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        LiteralConstructionRuntimeParity.AssertMatches(source, verifyIL: true, expectedOutput: expected)
+    }
+
+    /// Issue #6682: per-leaf direction still rejects a real mismatch: a conditional ref with one
+    /// nullable alias, and a `ref` tuple whose nullable leaf the callee may read as non-null.
+    @Theory
+    @InlineData(
+        "private static void Use(ref string key, ref string value) { }",
+        "string l = \"l\"; string? r = null; Use(ref key!, ref (flag ? ref l : ref r));"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref (string, int) pair) { }",
+        "(string?, int) pair = (null, 0); Use(ref key!, ref pair);"
+    )
+    func MismatchedAliasAndTupleLeaves_StillBlockSuppression(use string, body string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key = "k";
+    USE
+    public void Go(bool flag) { BODY }
+}`.Replace("USE", use).Replace("BODY", body)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
     }
 
     @Fact
@@ -403,14 +474,7 @@ public class Runner {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Equal(
-            if suppress {
-                2
-            } else {
-                0
-            },
-            CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")")
-        )
+        Assert.Equal(if suppress { 2 } else { 0 }, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
         if suppress {
             AssertCompilesWithoutGS0612(printed)
             Assert.DoesNotContain(

@@ -4,9 +4,11 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
+import System.Linq
 import System.Text.Json
 import System.Text.Json.Nodes
 import System.Text.RegularExpressions
@@ -115,11 +117,7 @@ internal shared class SdkPin {
             let existingSdk string? = root!!.Attribute(XName?("Sdk")!!)?.Value
             root!!.SetAttributeValue(
                 XName?("Sdk")!!,
-                if string.IsNullOrWhiteSpace(existingSdk) {
-                    sdkMoniker
-                } else {
-                    sdkMoniker + ";" + existingSdk
-                }
+                if string.IsNullOrWhiteSpace(existingSdk) { sdkMoniker } else { sdkMoniker + ";" + existingSdk }
             )
         }
         return declarations.Count > 0
@@ -194,18 +192,20 @@ internal shared class SdkPin {
     /// @param root The mirrored repository root.
     /// @param repositoryFiles Repository-relative file paths.
     /// @returns The nested paths.
-    internal func EnumerateNestedGlobalJson(root string?, repositoryFiles IEnumerable[string]?) IReadOnlyList[string] {
+    internal func EnumerateNestedGlobalJson(root string?, repositoryFiles IEnumerable[RelativePath]?) IReadOnlyList[
+        RelativePath
+    ] {
         let fullRoot = Path.GetFullPath(root!!)
-        let nestedPaths = List[string]()
-        for path in repositoryFiles!! {
-            let normalized = path.Replace('\\', '/')
-            if normalized.EndsWith("/" + GlobalJsonFileName, StringComparison.OrdinalIgnoreCase) &&
-                !RepositoryFileInventory.HasExcludedDirectory(normalized) &&
-                !IsTemplatePayload(Path.GetFullPath(Path.Combine(fullRoot, normalized)), fullRoot) {
-                nestedPaths.Add(path)
-            }
-        }
-        return nestedPaths
+        return repositoryFiles!!
+            .Where(
+                (path RelativePath) -> path.Value.EndsWith(
+                    "/" + GlobalJsonFileName,
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
+                    !RepositoryFileInventory.HasExcludedDirectory(path.Value) &&
+                    !IsTemplatePayload(Path.GetFullPath(path.LocationIn(fullRoot)), fullRoot)
+            )
+            .ToList()
     }
 
     /// Reads the per-project pin a migrated tree recorded: the one version
@@ -297,11 +297,7 @@ internal shared class SdkPin {
                     "."
             )
         }
-        return if versions.Count == 1 {
-            versions.Min
-        } else {
-            default(string?)
-        }
+        return if versions.Count == 1 { versions.Min } else { default(string?) }
     }
 
     /// Reads the `Gsharp.NET.Sdk` version pinned under
@@ -320,11 +316,11 @@ internal shared class SdkPin {
     internal func ReadGlobalJsonScopePin(root string?) string? {
         let rootPin string? = ReadGlobalJsonPin(root)
         for nested in EnumerateNestedGlobalJson(root, RepositoryFileInventory.Enumerate(root)) {
-            let nestedPin string? = ReadGlobalJsonPinFile(Path.Combine(root!!, nested))
+            let nestedPin string? = ReadGlobalJsonPinFile(nested.LocationIn(root!!))
             if rootPin == nil && nestedPin != nil {
                 throw InvalidOperationException(
                     "Nested global.json '" +
-                        nested +
+                        nested.Value +
                         "' pins " +
                         PackageId +
                         " to " +
@@ -335,7 +331,7 @@ internal shared class SdkPin {
             if rootPin != nil && !string.Equals(rootPin, nestedPin, StringComparison.Ordinal) {
                 throw InvalidOperationException(
                     "Nested global.json '" +
-                        nested +
+                        nested.Value +
                         "' must pin " +
                         PackageId +
                         " to the root " +
@@ -430,11 +426,7 @@ internal shared class SdkPin {
             throw ArgumentException("'" + version + "' is not a valid SDK version.", "version")
         }
         let created = !File.Exists(path)
-        let document = if created {
-            JsonObject()
-        } else {
-            ParseGlobalJson(path)
-        }
+        let document = if created { JsonObject() } else { ParseGlobalJson(path) }
         let hasExisting = document.TryGetPropertyValue(MsbuildSdksProperty, out var existing)
         var sdks JsonObject? = existing as JsonObject
         if hasExisting && sdks == nil {

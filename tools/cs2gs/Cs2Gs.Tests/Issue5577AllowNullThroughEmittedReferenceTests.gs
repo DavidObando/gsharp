@@ -146,11 +146,7 @@ namespace Demo.App
         } else {
             CompileFiles("Lib", nil, producer, consumer)
         }
-        let app = if throughReference {
-            CompileFiles("App", Emit(library), consumer)
-        } else {
-            library
-        }
+        let app = if throughReference { CompileFiles("App", Emit(library), consumer) } else { library }
         let repository = []CSharpCompilation{library, app}.Distinct().ToArray()
         let libraryPrinted = TranslateFile(library, "Lib.cs", repository)
         let appPrinted = TranslateFile(app, "Use.cs", repository)

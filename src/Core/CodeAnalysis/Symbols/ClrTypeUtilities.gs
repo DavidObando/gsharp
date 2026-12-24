@@ -156,11 +156,7 @@ shared class ClrTypeUtilities {
             return nil
         }
         let kind = member.MemberType
-        let name = if member is MethodBase {
-            string.Empty
-        } else {
-            member.Name
-        }
+        let name = if member is MethodBase { string.Empty } else { member.Name }
         let cache = Volatile.Read(&metadataDefinitions).GetValue(type, createMetadataDefinitionsBucket)
         let key = (token, flags, kind, name, safeEnumeration)
         if cache.TryGetValue(key, out var cached) && object.ReferenceEquals(cached.Module, module) {
@@ -240,11 +236,7 @@ shared class ClrTypeUtilities {
         } else {
             type.GetConstructors(flags)
         }
-        case _ is MethodInfo: if safeEnumeration {
-            SafeGetMethods(type, flags)
-        } else {
-            type.GetMethods(flags)
-        }
+        case _ is MethodInfo: if safeEnumeration { SafeGetMethods(type, flags) } else { type.GetMethods(flags) }
         default: type.GetMember(member.Name, member.MemberType, flags)
     }
 
@@ -353,7 +345,6 @@ shared class ClrTypeUtilities {
                 // upcast (e.g. MemoryStream → Stream). Fall through to the
                 // by-name walk, which is reference-context independent and only
                 // ever returns true for real inheritance / implementation.
-
             } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
                 ex is InvalidOperationException ||
                 ex is NotSupportedException {
@@ -363,7 +354,6 @@ shared class ClrTypeUtilities {
                 // a type still being defined by emit's TypeBuilders) throws from
                 // IsAssignableFrom. In both cases fall through to the reference-context-
                 // independent by-name walk below (issue #2135).
-
             }
         }
         // Cross-context fallback (#610): when the same-context fast path
@@ -1304,7 +1294,6 @@ shared class ClrTypeUtilities {
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                         // A partial graph is still useful to callers.
-
                     }
                 }
                 Visit(t)
@@ -1358,11 +1347,7 @@ shared class ClrTypeUtilities {
                 "an array CLR type has an element type",
                 expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
             )
-            return if type.IsSZArray {
-                element.MakeArrayType()
-            } else {
-                element.MakeArrayType(type.GetArrayRank())
-            }
+            return if type.IsSZArray { element.MakeArrayType() } else { element.MakeArrayType(type.GetArrayRank()) }
         }
         if type.IsConstructedGenericType &&
             object.ReferenceEquals(type.GetGenericTypeDefinition().Assembly, typeof(object).Assembly) {
@@ -1501,11 +1486,7 @@ shared class ClrTypeUtilities {
     private func SubstituteGenericTypeArguments(type Type, openTypeArguments []Type, typeArguments []Type) Type {
         if type.IsGenericParameter {
             let position = Array.IndexOf(openTypeArguments, type)
-            return if position >= 0 {
-                typeArguments[position]
-            } else {
-                type
-            }
+            return if position >= 0 { typeArguments[position] } else { type }
         }
         if type.HasElementType {
             let elementType = SubstituteGenericTypeArguments(
@@ -2401,7 +2382,6 @@ func (type Type?) GetMethodSafe(name string?) MethodInfo? {
         }
     } catch (NotSupportedException) {
         // Resolved through the open definition below.
-
     }
     if !ClrTypeUtilities.IsConstructedGenericWithTypeBuilderArgument(type) {
         return nil
@@ -2433,7 +2413,6 @@ func (type Type?) GetMethodSafe(name string?, types []?Type) MethodInfo? {
         }
     } catch (NotSupportedException) {
         // Resolved through the open definition below.
-
     }
     if !ClrTypeUtilities.IsConstructedGenericWithTypeBuilderArgument(type) {
         return nil

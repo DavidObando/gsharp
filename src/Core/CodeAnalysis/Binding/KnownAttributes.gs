@@ -232,11 +232,7 @@ internal shared class KnownAttributes {
     internal func GetUseSitePropertyAccessor(property object?, write bool) object? {
         let projected = property as PropertySymbol
         if (property as MetadataPropertySymbol ?? projected?.MetadataMember) is {} metadata {
-            let method = if write {
-                metadata.Setter
-            } else {
-                metadata.Getter
-            }
+            let method = if write { metadata.Setter } else { metadata.Getter }
             if !method.IsNil {
                 return metadata.Owner.Module.GetMethodSymbol(method)
             }
@@ -304,11 +300,7 @@ internal shared class KnownAttributes {
             }
             let separator = checkId.IndexOf(':')
             if !string.Equals(
-                if separator < 0 {
-                    checkId
-                } else {
-                    checkId.Substring(0, separator)
-                },
+                if separator < 0 { checkId } else { checkId.Substring(0, separator) },
                 diagnosticId,
                 StringComparison.OrdinalIgnoreCase
             ) {
@@ -330,11 +322,7 @@ internal shared class KnownAttributes {
             if string.IsNullOrEmpty(target) || string.IsNullOrEmpty(suppressionScope) {
                 continue
             }
-            let targetId = if target.StartsWith("~", StringComparison.Ordinal) {
-                target.Substring(1)
-            } else {
-                target
-            }
+            let targetId = if target.StartsWith("~", StringComparison.Ordinal) { target.Substring(1) } else { target }
             if string.Equals(suppressionScope, "member", StringComparison.OrdinalIgnoreCase) {
                 for context in contexts {
                     if context is not TypeSymbol &&
@@ -549,14 +537,11 @@ internal shared class KnownAttributes {
         var id string? = nil
         var message string? = nil
         var url string? = nil
-        let first = attr.GetConstructorArgument(
-            0,
-            if kind == UseSiteAttributeKind.Experimental {
-                "diagnosticId"
-            } else {
-                "message"
-            }
-        )
+        let first = attr
+            .GetConstructorArgument(
+                0,
+                if kind == UseSiteAttributeKind.Experimental { "diagnosticId" } else { "message" }
+            )
             ?.Value as string
         if kind == UseSiteAttributeKind.Experimental {
             id = first
@@ -767,11 +752,7 @@ internal shared class KnownAttributes {
 
     private func ParameterCount(
         kind UseSiteAttributeKind
-    ) int32 -> if kind == UseSiteAttributeKind.RequiresAssemblyFiles {
-        0
-    } else {
-        1
-    }
+    ) int32 -> if kind == UseSiteAttributeKind.RequiresAssemblyFiles { 0 } else { 1 }
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.CallerLineNumberAttribute).
@@ -981,15 +962,9 @@ internal shared class KnownAttributes {
             }
             for arg in attr.PositionalArguments {
                 if arg.Value is string s && !string.IsNullOrEmpty(s) {
-                    (
-                        (
-                            if builder == nil {
-                                (builder = ImmutableArray.CreateBuilder[string]())
-                            } else {
-                                builder
-                            }
-                        )!!
-                    ).Add(s)
+                    ((if builder == nil { (builder = ImmutableArray.CreateBuilder[string]()) } else { builder })!!).Add(
+                        s
+                    )
                 } else if arg.Value is Array values {
                     for value in values {
                         if value is string member && !string.IsNullOrEmpty(member) {

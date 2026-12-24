@@ -291,13 +291,7 @@ shared class HotReloadAgent {
     private let Agents ConcurrentDictionary[string, Lazy[ProjectAgent]] = ConcurrentDictionary[
         string,
         Lazy[ProjectAgent]
-    ](
-        if OperatingSystem.IsWindows() {
-            StringComparer.OrdinalIgnoreCase
-        } else {
-            StringComparer.Ordinal
-        }
-    )
+    ](if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal })
     private let ManifestPaths ConcurrentDictionary[string, string] = ConcurrentDictionary[string, string](
         StringComparer.OrdinalIgnoreCase
     )
@@ -348,17 +342,18 @@ shared class HotReloadAgent {
                 return
             }
             try {
-                let agent = Agents.GetOrAdd(
-                    manifestPath,
-                    (_ string) -> Lazy[ProjectAgent](
-                        () -> {
-                            let newAgent = ProjectAgent(assembly, manifest, processGuard)
-                            newAgent.Start()
-                            return newAgent
-                        },
-                        LazyThreadSafetyMode.ExecutionAndPublication
+                let agent = Agents
+                    .GetOrAdd(
+                        manifestPath,
+                        (_ string) -> Lazy[ProjectAgent](
+                            () -> {
+                                let newAgent = ProjectAgent(assembly, manifest, processGuard)
+                                newAgent.Start()
+                                return newAgent
+                            },
+                            LazyThreadSafetyMode.ExecutionAndPublication
+                        )
                     )
-                )
                     .Value
                 if !object.ReferenceEquals(agent.ProcessGuard, processGuard) {
                     processGuard.Dispose()

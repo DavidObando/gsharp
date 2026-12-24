@@ -30,11 +30,7 @@ open partial class CompilationUnitSyntax : SyntaxNode {
         members ImmutableArray[MemberSyntax],
         endOfFileToken SyntaxToken
     ) : base(syntaxTree) {
-        FileAttributes = if fileAttributes.IsDefault {
-            ImmutableArray[AnnotationSyntax].Empty
-        } else {
-            fileAttributes
-        }
+        FileAttributes = if fileAttributes.IsDefault { ImmutableArray[AnnotationSyntax].Empty } else { fileAttributes }
         AssemblyAttributes = FileAttributes
             .Where((attribute AnnotationSyntax) -> attribute.Target?.KindIdentifier.Text == "assembly")
             .ToImmutableArray()

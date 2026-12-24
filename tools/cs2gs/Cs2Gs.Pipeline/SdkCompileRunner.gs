@@ -385,25 +385,22 @@ class SdkCompileRunner {
         }
         let assemblyPath string? = FindEmittedAssembly(appRunDir, projectName, config, assemblyName)
         if result.ExitCode == 0 && string.IsNullOrEmpty(assemblyPath) {
-            let expectedName string? = if string.IsNullOrEmpty(assemblyName) {
-                projectName
-            } else {
-                assemblyName
-            }
-            diagnostics = diagnostics.Append(
-                GscDiagnostic(
-                    "GS9999",
-                    "Expected output assembly '$expectedName.dll' was not found after a successful SDK build.",
-                    "error",
-                    if gsFilePaths != nil && gsFilePaths.Count > 0 {
-                        Path.GetFileName(gsFilePaths[0])
-                    } else {
-                        "unknown"
-                    },
-                    1,
-                    1
+            let expectedName string? = if string.IsNullOrEmpty(assemblyName) { projectName } else { assemblyName }
+            diagnostics = diagnostics
+                .Append(
+                    GscDiagnostic(
+                        "GS9999",
+                        "Expected output assembly '$expectedName.dll' was not found after a successful SDK build.",
+                        "error",
+                        if gsFilePaths != nil && gsFilePaths.Count > 0 {
+                            Path.GetFileName(gsFilePaths[0])
+                        } else {
+                            "unknown"
+                        },
+                        1,
+                        1
+                    )
                 )
-            )
                 .ToList()
         }
         return SdkCompileResult.Completed(result.ExitCode, result.Output, diagnostics, assemblyPath)
@@ -757,11 +754,7 @@ class SdkCompileRunner {
             var additionalFiles = additionalFiles
             declaredPackageReferences ??= Array.Empty[DeclaredPackageReference]()
             additionalFiles ??= Array.Empty[string]()
-            let outputType = if target == TargetKind.Exe {
-                "Exe"
-            } else {
-                "Library"
-            }
+            let outputType = if target == TargetKind.Exe { "Exe" } else { "Library" }
             let sb = StringBuilder()
             sb.Append("<Project Sdk=\"").Append(SdkPackageId).Append('/').Append(sdkVersion).Append("\">\n")
             sb.Append('\n')
@@ -853,11 +846,7 @@ class SdkCompileRunner {
                                 StringComparison.OrdinalIgnoreCase
                             )
                         )
-                    let itemName = if isAvaloniaXaml {
-                        "AvaloniaXaml"
-                    } else {
-                        "AdditionalFiles"
-                    }
+                    let itemName = if isAvaloniaXaml { "AvaloniaXaml" } else { "AdditionalFiles" }
                     sb.Append("    <").Append(itemName).Append(" Include=\"").Append(path).Append("\" />\n")
                 }
                 sb.Append("  </ItemGroup>\n")
@@ -987,11 +976,7 @@ class SdkCompileRunner {
             if scaled < MirroredTestRunTimeout {
                 return MirroredTestRunTimeout
             }
-            return if scaled > MirroredTestRunTimeoutCeiling {
-                MirroredTestRunTimeoutCeiling
-            } else {
-                scaled
-            }
+            return if scaled > MirroredTestRunTimeoutCeiling { MirroredTestRunTimeoutCeiling } else { scaled }
         }
 
         /// Issue #4633: the directory a mirrored test run writes its TRX files to,
@@ -1026,11 +1011,7 @@ class SdkCompileRunner {
                     return nil
                 }
                 let tfm = tfmElement.GetString()
-                return if string.IsNullOrWhiteSpace(tfm) {
-                    default(string?)
-                } else {
-                    tfm.Trim()
-                }
+                return if string.IsNullOrWhiteSpace(tfm) { default(string?) } else { tfm.Trim() }
             } catch (ex Exception) when ex is JsonException || ex is IOException || ex is UnauthorizedAccessException {
                 return nil
             }
@@ -1045,11 +1026,7 @@ class SdkCompileRunner {
             if jsonStart < 0 {
                 return nil
             }
-            let jsonText = if jsonStart == 0 {
-                trimmed
-            } else {
-                trimmed.Substring(jsonStart)
-            }
+            let jsonText = if jsonStart == 0 { trimmed } else { trimmed.Substring(jsonStart) }
             try {
                 using let document = JsonDocument.Parse(jsonText)
                 if document.RootElement.ValueKind != JsonValueKind.Object ||
@@ -1441,11 +1418,7 @@ class SdkCompileRunner {
                 Path.GetRelativePath(mirrorRoot, projectDirectory)
             }
             relative = (relative ?? string.Empty).Replace('\\', '/').Trim('/')
-            return if relative.Length == 0 || relative == "." {
-                Path.GetFileName(projectDirectory)
-            } else {
-                relative
-            }
+            return if relative.Length == 0 || relative == "." { Path.GetFileName(projectDirectory) } else { relative }
         }
 
         internal func RestoreTemporaryBuildProps(temporaryBuildProps IEnumerable[(Path string, Original[]?uint8)]) {
@@ -1468,17 +1441,9 @@ class SdkCompileRunner {
             if !Directory.Exists(binDir) {
                 return nil
             }
-            let expectedName string? = if string.IsNullOrEmpty(assemblyName) {
-                projectName
-            } else {
-                assemblyName
-            }
+            let expectedName string? = if string.IsNullOrEmpty(assemblyName) { projectName } else { assemblyName }
             let expected = Path.Combine(binDir, expectedName + ".dll")
-            return if File.Exists(expected) {
-                expected
-            } else {
-                default(string?)
-            }
+            return if File.Exists(expected) { expected } else { default(string?) }
         }
 
         internal func HasDeclaredPackageReferences(packageReferences IReadOnlyList[DeclaredProjectItem]?) bool -> (
@@ -1589,11 +1554,7 @@ class SdkCompileRunner {
         internal func SharedMirroredNugetRoot(artifactDirectory string) string {
             let full = Path.GetFullPath(artifactDirectory)
             let parent string? = Path.GetDirectoryName(full)
-            return if string.IsNullOrEmpty(parent) {
-                full
-            } else {
-                parent
-            }
+            return if string.IsNullOrEmpty(parent) { full } else { parent }
         }
 
         private func ParseRelayedErrors(output string, pattern Regex) IReadOnlyList[GscDiagnostic] {
@@ -1607,21 +1568,9 @@ class SdkCompileRunner {
                 if !match.Success {
                     continue
                 }
-                let file = if match.Groups["file"].Success {
-                    match.Groups["file"].Value.Trim()
-                } else {
-                    "unknown"
-                }
-                let line = if match.Groups["line"].Success {
-                    int32.Parse(match.Groups["line"].Value)
-                } else {
-                    1
-                }
-                let column = if match.Groups["col"].Success {
-                    int32.Parse(match.Groups["col"].Value)
-                } else {
-                    1
-                }
+                let file = if match.Groups["file"].Success { match.Groups["file"].Value.Trim() } else { "unknown" }
+                let line = if match.Groups["line"].Success { int32.Parse(match.Groups["line"].Value) } else { 1 }
+                let column = if match.Groups["col"].Success { int32.Parse(match.Groups["col"].Value) } else { 1 }
                 let endLine = if match.Groups["eline"].Success {
                     int32.Parse(match.Groups["eline"].Value)
                 } else {
@@ -1715,11 +1664,7 @@ class SdkCompileRunner {
             }
             candidate = candidate.Replace("\\\\", "\\")
             return Path.GetFullPath(
-                if Path.IsPathRooted(candidate) {
-                    candidate
-                } else {
-                    Path.Combine(projectDirectory!!, candidate)
-                }
+                if Path.IsPathRooted(candidate) { candidate } else { Path.Combine(projectDirectory!!, candidate) }
             )
         }
 
@@ -1870,11 +1815,7 @@ class SdkCompileRunner {
                 return envOverride
             }
             let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-            return if string.IsNullOrEmpty(home) {
-                default(string?)
-            } else {
-                Path.Combine(home, ".nuget", "packages")
-            }
+            return if string.IsNullOrEmpty(home) { default(string?) } else { Path.Combine(home, ".nuget", "packages") }
         }
 
         private func ResolvePinnedPackageVersion(packageId string, config string, explicitVersion string?) string? {
@@ -1900,11 +1841,7 @@ class SdkCompileRunner {
             let package_ = GsharpTestProjectRunner.ResolveLocalPackage(repoRoot, packageId, config) ??
                 ResolveFallbackPackageFromLocalFeed(repoRoot, packageId)
             if package_ == nil || package_.NupkgPath == nil {
-                return if repoRoot == nil {
-                    ResolveExternalPackageVersion(packageId)
-                } else {
-                    default(string?)
-                }
+                return if repoRoot == nil { ResolveExternalPackageVersion(packageId) } else { default(string?) }
             }
             GsharpTestProjectRunner.EnsureInLocalFeed(repoRoot, package_.NupkgPath)
             return package_.Version
@@ -1941,11 +1878,7 @@ class SdkCompileRunner {
                 if markerIndex >= 0 {
                     let remainder = normalized.Substring(markerIndex + storeMarker.Length)
                     let slash = remainder.IndexOf('/')
-                    let storeVersion = if slash >= 0 {
-                        remainder.Substring(0, slash)
-                    } else {
-                        remainder
-                    }
+                    let storeVersion = if slash >= 0 { remainder.Substring(0, slash) } else { remainder }
                     if SdkPin.IsValidVersion(storeVersion) {
                         return storeVersion
                     }
@@ -1960,11 +1893,7 @@ class SdkCompileRunner {
             }
             if !string.IsNullOrEmpty(infoVersion) {
                 let plus = infoVersion.IndexOf('+')
-                let candidate = if plus >= 0 {
-                    infoVersion.Substring(0, plus)
-                } else {
-                    infoVersion
-                }
+                let candidate = if plus >= 0 { infoVersion.Substring(0, plus) } else { infoVersion }
                 if SdkPin.IsValidVersion(candidate) {
                     return candidate
                 }

@@ -235,11 +235,7 @@ partial class CSharpToGSharpTranslator {
                 return MemberAccessExpression(IdentifierExpression(captureCell.CellName), "Value")
             }
             if this.state.PatternBindings.TryGetValue(symbol, out var replacement) {
-                return if replacement is NonNullAssertionExpression asserted {
-                    asserted.Operand
-                } else {
-                    replacement
-                }
+                return if replacement is NonNullAssertionExpression asserted { asserted.Operand } else { replacement }
             }
             return IdentifierExpression(this.EmittedName(symbol, symbol.Name))
         }
@@ -347,11 +343,7 @@ partial class CSharpToGSharpTranslator {
             // nested owner name can bind the wrong homonymous type (or fail to
             // resolve at all) at the call site.
             let mapped GTypeReference? = this.typeMapper.Map(owner, this.context, location)
-            let qualifiedName = if mapped is NamedTypeReference named {
-                named.Name
-            } else {
-                owner!!.Name
-            }
+            let qualifiedName = if mapped is NamedTypeReference named { named.Name } else { owner!!.Name }
             return IdentifierExpression(qualifiedName)
         }
 
@@ -679,11 +671,7 @@ partial class CSharpToGSharpTranslator {
                     changed = true
                 }
             }
-            return if changed {
-                subNamed.ConstructedFrom.Construct(newArgs)
-            } else {
-                default(INamedTypeSymbol?)
-            }
+            return if changed { subNamed.ConstructedFrom.Construct(newArgs) } else { default(INamedTypeSymbol?) }
         }
 
         private func TryProjectErasedGenericDelegateType(
@@ -1310,16 +1298,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)
             }
-            let literal = if text.IndexOfAny([]char{'.', 'e', 'E'}) >= 0 {
-                text
-            } else {
-                text + ".0"
-            }
-            return literal + if isSingle {
-                "f"
-            } else {
-                ""
-            }
+            let literal = if text.IndexOfAny([]char{'.', 'e', 'E'}) >= 0 { text } else { text + ".0" }
+            return literal + if isSingle { "f" } else { "" }
         }
 
         /// Translates a C# anonymous object creation (`new { A = 1, B = 2 }`)
@@ -1450,21 +1430,25 @@ partial class CSharpToGSharpTranslator {
             ) as INamedTypeSymbol
             let anonymousProperties = anonymousType?.GetMembers().OfType[IPropertySymbol]().ToList() ??
                 List[IPropertySymbol]()
-            var mappedPropertyTypes = anonymousProperties.Select(
-                (property IPropertySymbol, index int32) -> this.typeMapper.Map(
-                    if index < anonymous.Initializers.Count {
-                        this
-                            .effectiveTypes
-                            .GetExpressionType(anonymous.Initializers[index].Expression)
-                            .StructuralProjectedRoslynType ??
+            var mappedPropertyTypes = anonymousProperties
+                .Select(
+                    (property IPropertySymbol, index int32) -> this.typeMapper.Map(
+                        if index < anonymous.Initializers.Count {
+                            this
+                                .effectiveTypes
+                                .GetExpressionType(anonymous.Initializers[index].Expression)
+                                .StructuralProjectedRoslynType ??
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                        } else {
                             TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
-                    } else {
-                        TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
-                    },
-                    this.context,
-                    anonymous.GetLocation()
-                )!!
-            )
+                        },
+                        this.context,
+                        anonymous.GetLocation()
+                    )!!
+                )
                 .ToList()
             let nullablePropertyFlags = mappedPropertyTypes
                 .Select(
@@ -1475,13 +1459,14 @@ partial class CSharpToGSharpTranslator {
                         )
                 )
                 .ToList()
-            mappedPropertyTypes = mappedPropertyTypes.Select(
-                (propertyType GTypeReference, index int32) -> if nullablePropertyFlags[index] {
-                    MakeNullable(propertyType)!!
-                } else {
-                    propertyType
-                }
-            )
+            mappedPropertyTypes = mappedPropertyTypes
+                .Select(
+                    (propertyType GTypeReference, index int32) -> if nullablePropertyFlags[index] {
+                        MakeNullable(propertyType)!!
+                    } else {
+                        propertyType
+                    }
+                )
                 .ToList()
             return if anonymousType != nil {
                 this.typeMapper.GetOrCreateAnonymousDataClassShape(
@@ -1663,7 +1648,6 @@ partial class CSharpToGSharpTranslator {
                 // `receiver.Method(args)` call syntax as the C# source (exactly
                 // like a classic `this T x` extension method), so it falls
                 // through to the generic member-access translation below.
-
             }
             // Member access on a bare-identifier element access (`values[i].M`)
             // previously hit a G# parser ambiguity (#942); that gap is now fixed,
@@ -2019,11 +2003,7 @@ partial class CSharpToGSharpTranslator {
                     source = Unparenthesize(alias.Initializer)
                     alias = this.GetProjectedInitializerAlias(source)
                 }
-                let terminal = if alias == nil {
-                    source
-                } else {
-                    alias.Terminal
-                }
+                let terminal = if alias == nil { source } else { alias.Terminal }
                 var distance = alias?.TerminalDistance ?? 0
                 for var i = path.Count - 1; i >= 0; i-- {
                     let entry = path[i]
@@ -4480,11 +4460,7 @@ partial class CSharpToGSharpTranslator {
             if value != nil {
                 OutermostTransparentNode(value, rawIndices)
             }
-            let suffixCount = if tuplePath == nil {
-                0
-            } else {
-                tuplePath.Count
-            }
+            let suffixCount = if tuplePath == nil { 0 } else { tuplePath.Count }
             if rawIndices.Count == 0 && suffixCount == 0 {
                 return nil
             }
@@ -4636,11 +4612,7 @@ partial class CSharpToGSharpTranslator {
                 this.ResolveValueTuplePath(value, tuplePath)
             }
             let elementSlot = this.EffectiveDeclaredSlotType(assignedArrayType.ElementType, value, tuplePath)
-            let receiverSlot = if ContainsTypeParameter(elementSlot) {
-                elementSlot
-            } else {
-                default(ITypeSymbol?)
-            }
+            let receiverSlot = if ContainsTypeParameter(elementSlot) { elementSlot } else { default(ITypeSymbol?) }
             let initialArrayDepth = if value is ImplicitArrayCreationExpressionSyntax {
                 1 + this.CountArrayDimensions(assignedArrayType.ElementType)
             } else {
@@ -5248,16 +5220,8 @@ partial class CSharpToGSharpTranslator {
             tuplePath List[int32]? = nil,
             arrayAccessDepth int32 = 0
         ) bool {
-            let basePathKey = if tuplePath == nil {
-                ""
-            } else {
-                FormatTupleProjection(tuplePath)
-            }
-            let pathKey = if arrayAccessDepth > 0 {
-                "${basePathKey}#${arrayAccessDepth}"
-            } else {
-                basePathKey
-            }
+            let basePathKey = if tuplePath == nil { "" } else { FormatTupleProjection(tuplePath) }
+            let pathKey = if arrayAccessDepth > 0 { "${basePathKey}#${arrayAccessDepth}" } else { basePathKey }
             if TryGetReceiverLocalMemo(memo, local, slotType, pathKey, out var cached) {
                 return cached
             }
@@ -5579,11 +5543,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 declaredReceiverType
             }
-            remainingArrayDepth = if arrayAccessDepth > 0 {
-                arrayAccessDepth
-            } else {
-                1
-            }
+            remainingArrayDepth = if arrayAccessDepth > 0 { arrayAccessDepth } else { 1 }
             while remainingArrayDepth > 0 && current is IArrayTypeSymbol array {
                 current = array.ElementType
                 remainingArrayDepth--
@@ -5696,11 +5656,7 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    return if changed {
-                        named.ConstructedFrom.Construct(args.ToArray())
-                    } else {
-                        slotType
-                    }
+                    return if changed { named.ConstructedFrom.Construct(args.ToArray()) } else { slotType }
                 }
                 default {
                     return slotType
@@ -6558,11 +6514,7 @@ partial class CSharpToGSharpTranslator {
             explicitArrayType IArrayTypeSymbol,
             arrayAccessDepth int32 = 1
         ) bool {
-            let effectiveDepth = if arrayAccessDepth > 0 {
-                arrayAccessDepth
-            } else {
-                1
-            }
+            let effectiveDepth = if arrayAccessDepth > 0 { arrayAccessDepth } else { 1 }
             if effectiveDepth > 1 {
                 var targetElemType ITypeSymbol? = explicitArrayType
                 for var d = 0; d < effectiveDepth; d++ {
@@ -6813,11 +6765,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
                 if unwrapped is ElementAccessExpressionSyntax elemAccess && memberSymbol == nil {
-                    let elemDepth = if this.IsRangeElementAccess(elemAccess) {
-                        0
-                    } else {
-                        1
-                    }
+                    let elemDepth = if this.IsRangeElementAccess(elemAccess) { 0 } else { 1 }
                     return elemDepth > 0 &&
                         !this.ReceiverTypeArgumentsAreDeclared(elemAccess.Expression, nil, nil, nil, elemDepth)
                 }
@@ -7165,16 +7113,8 @@ partial class CSharpToGSharpTranslator {
             let component = this.GetImplicitArrayComponent(implicitArray)
             let levels = component.Levels
             let depth = component.Depth
-            let innermostDepth = if levels.Count > 0 {
-                levels.Count - 1
-            } else {
-                0
-            }
-            let targetDepth = if arrayAccessDepth > 0 {
-                depth + arrayAccessDepth - 1
-            } else {
-                innermostDepth
-            }
+            let innermostDepth = if levels.Count > 0 { levels.Count - 1 } else { 0 }
+            let targetDepth = if arrayAccessDepth > 0 { depth + arrayAccessDepth - 1 } else { innermostDepth }
             for var d = depth; d <= targetDepth && d < innermostDepth; d++ {
                 if !this.ComponentLevelHasDeclaredNonNullSlot(levels, d, nil, implicitArray) {
                     for peer in levels[d] {
@@ -7309,11 +7249,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func GetComponentLevelContractCacheKey(depth int32, tuplePath List[int32]?) string {
-            let pathKey = if tuplePath == nil {
-                "_"
-            } else {
-                FormatTupleProjection(tuplePath)
-            }
+            let pathKey = if tuplePath == nil { "_" } else { FormatTupleProjection(tuplePath) }
             let lambdaKey = if this.checkingLambdaAsyncStack == nil || this.checkingLambdaAsyncStack!!.Count == 0 {
                 "none"
             } else if this.checkingLambdaAsyncStack!![this.checkingLambdaAsyncStack!!.Count - 1] {
@@ -7750,11 +7686,7 @@ partial class CSharpToGSharpTranslator {
             ) is not IArrayTypeSymbol assignedArrayType {
                 return true
             }
-            let accessStep = if this.IsRangeElementAccess(elementAccess) {
-                0
-            } else {
-                1
-            }
+            let accessStep = if this.IsRangeElementAccess(elementAccess) { 0 } else { 1 }
             let totalArrayDepth = accessStep + relativeDepth + 1
             if !this.ArrayTypeHasDeclaredNonNullSlotAtDepth(assignedArrayType, totalArrayDepth - 1, tuplePath) {
                 return true
@@ -7771,11 +7703,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 targetElement
             }
-            let receiverSlot = if ContainsTypeParameter(elementSlot) {
-                elementSlot
-            } else {
-                default(ITypeSymbol?)
-            }
+            let receiverSlot = if ContainsTypeParameter(elementSlot) { elementSlot } else { default(ITypeSymbol?) }
             isDeclared = elementSlot != nil &&
                 this.ReceiverTypeArgumentsAreDeclared(
                     elementAccess.Expression,
@@ -9533,11 +9461,7 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let symbol = this.context.GetSymbolInfo(unwrapped).Symbol
-            let basePathKey = if tuplePath == nil {
-                ""
-            } else {
-                FormatTupleProjection(tuplePath)
-            }
+            let basePathKey = if tuplePath == nil { "" } else { FormatTupleProjection(tuplePath) }
             let awaitPathKey = "@await:${basePathKey}#${arrayAccessDepth}"
             return switch symbol {
                 case local is ILocalSymbol: if TryGetReceiverLocalMemo(
@@ -9876,11 +9800,7 @@ partial class CSharpToGSharpTranslator {
             }
             let symbol = this.context.GetSymbolInfo(unwrapped).Symbol
             if symbol is ILocalSymbol local {
-                let basePathKey = if tuplePath == nil {
-                    ""
-                } else {
-                    FormatTupleProjection(tuplePath)
-                }
+                let basePathKey = if tuplePath == nil { "" } else { FormatTupleProjection(tuplePath) }
                 let pathKey = if awaitExpression != nil {
                     "@await-callable:${basePathKey}#${arrayAccessDepth}"
                 } else {
@@ -11342,11 +11262,7 @@ partial class CSharpToGSharpTranslator {
             }
             if unwrapped is ElementAccessExpressionSyntax elemAccess &&
                 this.context.GetSymbolInfo(elemAccess).Symbol == nil {
-                let nextIndexDepth = if this.IsRangeElementAccess(elemAccess) {
-                    indexDepth
-                } else {
-                    indexDepth + 1
-                }
+                let nextIndexDepth = if this.IsRangeElementAccess(elemAccess) { indexDepth } else { indexDepth + 1 }
                 return this.ExpressionYieldsWidenedImplicitArray(
                     elemAccess.Expression,
                     out widenedArrayType,
@@ -12029,13 +11945,7 @@ partial class CSharpToGSharpTranslator {
             let objectType ITypeSymbol = this.context.Compilation.GetSpecialType(SpecialType.System_Object)
             let elements = ImmutableArray.CreateBuilder[ITypeSymbol](tupleType.TupleElements.Length)
             for var i = 0; i < tupleType.TupleElements.Length; i++ {
-                elements.Add(
-                    if i == matchedIndex {
-                        elementPattern
-                    } else {
-                        objectType
-                    }
-                )
+                elements.Add(if i == matchedIndex { elementPattern } else { objectType })
             }
             tuplePattern = this.context.Compilation.CreateTupleTypeSymbol(elements.MoveToImmutable())
             return true
@@ -13604,11 +13514,7 @@ partial class CSharpToGSharpTranslator {
         this.AllocateScopedSynthesizedLocalName(
             "tupleValue",
             node,
-            allocationPath: if path == nil {
-                ""
-            } else {
-                string.Join(".", path)
-            }
+            allocationPath: if path == nil { "" } else { string.Join(".", path) }
         )
 
         private func FormatTupleProjection(path List[int32]) string {
@@ -15584,11 +15490,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return true
             }
-            let offset = if method.ReducedFrom != nil {
-                1
-            } else {
-                0
-            }
+            let offset = if method.ReducedFrom != nil { 1 } else { 0 }
             for argument in invocation.ArgumentList.Arguments {
                 if argument.Expression == nil {
                     continue
@@ -16134,11 +16036,7 @@ partial class CSharpToGSharpTranslator {
                         this.ArrayExpressionElementsCarryNilableOnlyAtSlotChain(extReceiver, slotChain, localMemo) {
                         return true
                     }
-                    let offset = if method.ReducedFrom != nil {
-                        1
-                    } else {
-                        0
-                    }
+                    let offset = if method.ReducedFrom != nil { 1 } else { 0 }
                     for argument in invocation.ArgumentList.Arguments {
                         if argument.Expression == nil {
                             continue
@@ -16442,11 +16340,7 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    let offset = if method.ReducedFrom != nil {
-                        1
-                    } else {
-                        0
-                    }
+                    let offset = if method.ReducedFrom != nil { 1 } else { 0 }
                     for argument in invocation.ArgumentList.Arguments {
                         if argument.Expression == nil {
                             continue
@@ -16837,11 +16731,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         default(IPropertySymbol?)
                     }
-                    let target ISymbol = if prop != nil {
-                        cast[ISymbol](prop)
-                    } else {
-                        cast[ISymbol](param)
-                    }
+                    let target ISymbol = if prop != nil { cast[ISymbol](prop) } else { cast[ISymbol](param) }
                     member = target
                     return true
                 }
@@ -18181,11 +18071,7 @@ partial class CSharpToGSharpTranslator {
             var tail Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = StripParentheses(access.WhenNotNull)
             while tail != nil {
                 let nested = tail as ConditionalAccessExpressionSyntax
-                let segment = if nested is {} nestedAccess {
-                    StripParentheses(nestedAccess.Expression)
-                } else {
-                    tail
-                }
+                let segment = if nested is {} nestedAccess { StripParentheses(nestedAccess.Expression) } else { tail }
                 let segmentMembers = List[ISymbol]()
                 var current = segment
                 while current is MemberAccessExpressionSyntax member &&
@@ -19820,11 +19706,7 @@ partial class CSharpToGSharpTranslator {
                 if node is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax binary {
                     let isExitingGuard = IsExitingIfConditionGuard(binary)
                     for var operandIndex = 0; operandIndex < 2; operandIndex++ {
-                        let operand = if operandIndex == 0 {
-                            binary.Left
-                        } else {
-                            binary.Right
-                        }
+                        let operand = if operandIndex == 0 { binary.Left } else { binary.Right }
                         if this.GuardCandidateName(operand) is not{} name {
                             continue
                         }
@@ -20903,11 +20785,7 @@ partial class CSharpToGSharpTranslator {
                         case property is IPropertySymbol when !property.IsIndexer {
                             if this.AccessorRunsUserCode(
                                 property,
-                                if property.IsStatic {
-                                    default(ITypeSymbol?)
-                                } else {
-                                    candidateType
-                                }
+                                if property.IsStatic { default(ITypeSymbol?) } else { candidateType }
                             ) ||
                                 (property.IsStatic && this.TypeDeclaresStaticInitializer(owner)) {
                                 return false
@@ -21212,11 +21090,7 @@ partial class CSharpToGSharpTranslator {
                 !this.TryAddRegionTestedTypesForSymbol(symbol, regionScope, result, includeEnclosingScope: true) {
                 return nil
             }
-            return if result.Count <= MaxRegionReceiverTypes {
-                result
-            } else {
-                default(List[ITypeSymbol]?)
-            }
+            return if result.Count <= MaxRegionReceiverTypes { result } else { default(List[ITypeSymbol]?) }
         }
 
         private func TryAddRegionTestedTypesForSymbol(
@@ -21232,11 +21106,7 @@ partial class CSharpToGSharpTranslator {
                         this.IsDroppedStatementOrLoopClause(node)
                 )
             }
-            let scanRoot = if includeEnclosingScope {
-                FindEnclosingCallableScope(regionScope)
-            } else {
-                regionScope
-            }
+            let scanRoot = if includeEnclosingScope { FindEnclosingCallableScope(regionScope) } else { regionScope }
             for node in scanRoot.DescendantNodesAndSelf(OutsideNested) {
                 let insideRegion = regionScope.Span.Contains(node.Span)
                 if !insideRegion && (!includeEnclosingScope || node.SpanStart >= regionScope.SpanStart) {
@@ -21703,11 +21573,7 @@ partial class CSharpToGSharpTranslator {
                 (named.Name == "Action" || named.Name == "Func") {
                 return nil
             }
-            return if named.IsGenericType {
-                named.OriginalDefinition
-            } else {
-                named
-            }
+            return if named.IsGenericType { named.OriginalDefinition } else { named }
         }
 
         private func ResolveMemberAccessRegionReceiverTypes(
@@ -23564,11 +23430,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func EffectStorageType(type ITypeSymbol?) ITypeSymbol? ->
-        if type == nil {
-            nil
-        } else {
-            this.SubstituteTypeParameters(type, this.effectTypeArguments)
-        }
+        if type == nil { nil } else { this.SubstituteTypeParameters(type, this.effectTypeArguments) }
 
         private func CloseEffectMethod(method IMethodSymbol) IMethodSymbol {
             var result = method.ReducedFrom ?? method
@@ -23906,11 +23768,7 @@ partial class CSharpToGSharpTranslator {
                 return this.EffectMetadataTypeName(reader, parent) + "+" + name
             }
             let ns = reader.GetString(definition.Namespace)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         private func ImportedComparersForEffects() List[INamedTypeSymbol] {
@@ -24951,11 +24809,7 @@ partial class CSharpToGSharpTranslator {
                 let equalityCallbacks = (!constructor || enumerates) &&
                     CoreStorageEffects.MayInvokeEqualityOrComparerCallback(
                         name,
-                        if constructor {
-                            "Add"
-                        } else {
-                            method.Name
-                        }
+                        if constructor { "Add" } else { method.Name }
                     )
                 let callbacks = if equalityCallbacks {
                     []string{"Equals", "GetHashCode", "CompareTo", "Compare"}
@@ -25244,11 +25098,7 @@ partial class CSharpToGSharpTranslator {
                     if !leftIsNull && !rightIsNull {
                         return false
                     }
-                    let other = if leftIsNull {
-                        binary.Right
-                    } else {
-                        binary.Left
-                    }
+                    let other = if leftIsNull { binary.Right } else { binary.Left }
                     return this.NilComparedOperandRunsUserOperatorInRegion(other, regionScope)
                 }
                 case isPattern is IsPatternExpressionSyntax {
@@ -25722,11 +25572,7 @@ partial class CSharpToGSharpTranslator {
                     return entry.Label
                 }
             }
-            return if section.Labels.Count == 1 {
-                section.Labels[0]
-            } else {
-                default(SwitchLabelSyntax?)
-            }
+            return if section.Labels.Count == 1 { section.Labels[0] } else { default(SwitchLabelSyntax?) }
         }
 
         // A semantic readonly guard can survive calls that invalidate G# member narrowing.
@@ -26415,11 +26261,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return true
             }
-            let effectiveStartEnd = if exitedLoop != nil {
-                exitedLoop.Span.End
-            } else {
-                start.Span.End
-            }
+            let effectiveStartEnd = if exitedLoop != nil { exitedLoop.Span.End } else { start.Span.End }
             for var enclosing Microsoft.CodeAnalysis.SyntaxNode? = use?.Parent;
                 enclosing != nil && enclosing != $scope;
                 enclosing = enclosing!!.Parent {
@@ -27001,13 +26843,7 @@ partial class CSharpToGSharpTranslator {
                 ) ||
                     equality.IsKind(
                         Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
-                    ): IsNullOrSuppressedNull(
-                        if equality.Left == current {
-                            equality.Right
-                        } else {
-                            equality.Left
-                        }
-                    )
+                    ): IsNullOrSuppressedNull(if equality.Left == current { equality.Right } else { equality.Left })
                 case isPattern is IsPatternExpressionSyntax: isPattern.Expression == current &&
                     IsNullConstantPattern(isPattern.Pattern)
                 case interpolation is InterpolationSyntax: interpolation.Expression == current
@@ -29551,11 +29387,7 @@ partial class CSharpToGSharpTranslator {
                                 siblings.Add(arm.Expression)
                             }
                         }
-                        return if found {
-                            (switchExpr, siblings.ToArray())
-                        } else {
-                            (nil, nil)
-                        }
+                        return if found { (switchExpr, siblings.ToArray()) } else { (nil, nil) }
                     }
                 }
                 // Stop at member boundary.
@@ -29939,11 +29771,7 @@ partial class CSharpToGSharpTranslator {
                 while expression is ParenthesizedExpression parenthesized {
                     expression = parenthesized.Inner
                 }
-                return if expression is BlockExpression block {
-                    UnwrapTranslatedValue(block.Value)
-                } else {
-                    expression
-                }
+                return if expression is BlockExpression block { UnwrapTranslatedValue(block.Value) } else { expression }
             }
 
             // `cast[T](value)` has static type T while deliberately preserving a

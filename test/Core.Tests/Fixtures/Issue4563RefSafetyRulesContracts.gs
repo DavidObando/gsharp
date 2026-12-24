@@ -146,11 +146,7 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
             let type = module.DefineType(
                 name,
                 TypeAttributes.Public | TypeAttributes.Abstract | (
-                    if isInterface {
-                        TypeAttributes.Interface
-                    } else {
-                        TypeAttributes.Class
-                    }
+                    if isInterface { TypeAttributes.Interface } else { TypeAttributes.Class }
                 )
             )
             let method = type.DefineMethod(

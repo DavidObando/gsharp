@@ -41,26 +41,10 @@ class Issue4765AbstractPropertyEmitTests {
     @InlineData(true, true, false)
     @InlineData(true, true, true)
     func TranslatedAbstractContracts_MatchRoslynMetadataDispatchAndCopy(record bool, generic bool, partial bool) {
-        let name = if partial {
-            "package"
-        } else {
-            "Value"
-        }
-        let parameterType = if generic {
-            "T"
-        } else {
-            "int"
-        }
-        let baseUse = if generic {
-            "R<int>"
-        } else {
-            "R"
-        }
-        let kind = if record {
-            "record"
-        } else {
-            "class"
-        }
+        let name = if partial { "package" } else { "Value" }
+        let parameterType = if generic { "T" } else { "int" }
+        let baseUse = if generic { "R<int>" } else { "R" }
+        let kind = if record { "record" } else { "class" }
         let source = (`namespace AbstractProperties {
     public static class Counter {
         public static int Calls;
@@ -156,28 +140,8 @@ class Issue4765AbstractPropertyEmitTests {
         Verify(baselinePath, nativeContract.AssemblyPath)
         let baseline = EmittedFixture.LoadTogether(nativeContract.AssemblyPath, baselinePath)[1]
         let actual = EmittedFixture.LoadTogether(nativeContract.AssemblyPath, dll)[1]
-        let originalBase = RequiredType(
-            baseline,
-            "AbstractProperties.R" +
-                (
-                    if generic {
-                        "`1"
-                    } else {
-                        ""
-                    }
-                )
-        )
-        let actualBase = RequiredType(
-            actual,
-            "AbstractProperties.R" +
-                (
-                    if generic {
-                        "`1"
-                    } else {
-                        ""
-                    }
-                )
-        )
+        let originalBase = RequiredType(baseline, "AbstractProperties.R" + (if generic { "`1" } else { "" }))
+        let actualBase = RequiredType(actual, "AbstractProperties.R" + (if generic { "`1" } else { "" }))
         Assert.Empty(
             actualBase.GetFields(
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
@@ -199,11 +163,7 @@ class Issue4765AbstractPropertyEmitTests {
             actualItem.GetFields(BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
             (field FieldInfo) -> field.FieldType == typeof(int32)
         )
-        let expected = if record {
-            "1,3,2,2,3"
-        } else {
-            "3,2,3"
-        }
+        let expected = if record { "1,3,2,2,3" } else { "3,2,3" }
         Assert.Equal(expected, Run(baseline))
         Assert.Equal(expected, Run(actual))
     }
@@ -395,11 +355,7 @@ public class Leaf : Middle {
         for path in[]string{dll, reference} {
             let caller = fixture.CompileCSharp(
                 consumer,
-                if path == dll {
-                    "ImplementationCaller"
-                } else {
-                    "ReferenceCaller"
-                },
+                if path == dll { "ImplementationCaller" } else { "ReferenceCaller" },
                 path,
                 contract.AssemblyPath
             )
@@ -588,11 +544,7 @@ public abstract class Base[T] {
     @InlineData("set")
     @InlineData("init")
     func NativeAbstractIndexerDefaults_MatchRoslynAndDownstreamCalls(kind string) {
-        let accessors = if kind == "get" {
-            "get;"
-        } else {
-            "get; " + kind + ";"
-        }
+        let accessors = if kind == "get" { "get;" } else { "get; " + kind + ";" }
         const contractName = "OptionalAbstractIndexers"
         let contract = (`namespace ` + "$contractName" + ` {
     public abstract class Base {
@@ -634,20 +586,12 @@ public abstract class Base {
             AssertAbstractIndexerMetadata(path, expected)
         }
         let nativeRun MethodInfo? = RequiredType(native.Load(), contractName + ".Driver").GetMethod("Run")
-        let result = if kind == "set" {
-            55
-        } else {
-            47
-        }
+        let result = if kind == "set" { 55 } else { 47 }
         Assert.Equal(result, nativeRun!!.Invoke(nil, nil))
         for path in[]string{dll, reference} {
             let caller = fixture.CompileCSharp(
                 consumer,
-                if path == dll {
-                    "ImplementationCaller"
-                } else {
-                    "ReferenceCaller"
-                },
+                if path == dll { "ImplementationCaller" } else { "ReferenceCaller" },
                 path
             )
             this.LogProduct(caller)
@@ -722,11 +666,7 @@ public abstract class Base {
                         ) == accessorName
                     )
                 )
-                let rowSequence = if accessorName == "get_Value" {
-                    0
-                } else {
-                    1
-                }
+                let rowSequence = if accessorName == "get_Value" { 0 } else { 1 }
                 let contractAttributes = accessor
                     .GetParameters()
                     .Select((handle ParameterHandle) -> metadata.GetParameter(handle))
@@ -787,13 +727,7 @@ public abstract class Base {
                         accessor.GetParameters(),
                         (handle ParameterHandle) -> metadata
                             .GetParameter(handle)
-                            .SequenceNumber == (
-                                if accessorName == "get_Item" {
-                                    0
-                                } else {
-                                    2
-                                }
-                            )
+                            .SequenceNumber == (if accessorName == "get_Item" { 0 } else { 2 })
                     )
                 )
                 Assert.Contains(
@@ -951,11 +885,7 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
                     Assert.Equal("IsExternalInit", metadata.GetString(modifier.Name))
                 }
                 Assert.Equal(
-                    if accessor!!.ReturnType == typeof(Void) {
-                        0x01
-                    } else {
-                        0x08
-                    },
+                    if accessor!!.ReturnType == typeof(Void) { 0x01 } else { 0x08 },
                     int32(signature.ReadByte())
                 )
                 for parameter in accessor!!.GetParameters() {
@@ -1010,16 +940,8 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             Assert.True(actual.IsAbstract)
             Assert.Equal(expected.PropertyType.IsGenericParameter, property.PropertyType.IsGenericParameter)
             for getter in[]bool{true, false} {
-                let accessor MethodInfo? = if getter {
-                    property.GetMethod
-                } else {
-                    property.SetMethod
-                }
-                let reference MethodInfo? = if getter {
-                    expected.GetMethod
-                } else {
-                    expected.SetMethod
-                }
+                let accessor MethodInfo? = if getter { property.GetMethod } else { property.SetMethod }
+                let reference MethodInfo? = if getter { expected.GetMethod } else { expected.SetMethod }
                 AssertAbstractAccessor(accessor, newSlot: true)
                 Assert.Equal(reference!!.Attributes, accessor!!.Attributes)
                 Assert.Equal(

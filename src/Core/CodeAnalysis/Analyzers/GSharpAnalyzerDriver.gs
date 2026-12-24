@@ -180,7 +180,7 @@ class GSharpAnalyzerDriver {
             return
         }
         var dispatchedStatement = false
-        for (function, body) in program.Functions {
+        for (function, body) in program.OrderedFunctions {
             cancellationToken.ThrowIfCancellationRequested()
             let isGenerated = if object.ReferenceEquals(body, program.Statement) {
                 IsEntirelyGenerated(program.Statement)
@@ -202,7 +202,7 @@ class GSharpAnalyzerDriver {
         if registry.BoundBodyActions.Count == 0 {
             return
         }
-        for (function, body) in program.Functions {
+        for (function, body) in program.OrderedFunctions {
             cancellationToken.ThrowIfCancellationRequested()
             DispatchBoundBody(function, body, ProvenanceTree(function, body))
         }
@@ -213,9 +213,9 @@ class GSharpAnalyzerDriver {
             // The owning field must answer ContainingType/ContainingNamespace,
             // as the symbol-action path anchors them (idempotent).
             SymbolContainment.AnchorMembers(declaredStruct)
-            for (field, initializer) in declaredStruct.StaticFieldInitializers.Concat(
-                declaredStruct.InstanceFieldInitializers
-            ) {
+            for (field, initializer) in BoundProgramOrder
+                .FieldInitializers(declaredStruct.StaticFieldInitializers)
+                .Concat(BoundProgramOrder.FieldInitializers(declaredStruct.InstanceFieldInitializers)) {
                 cancellationToken.ThrowIfCancellationRequested()
                 let tree = field.Declaration?.SyntaxTree ?? initializer.FirstAnchoredSyntax()?.SyntaxTree
                 DispatchBoundBody(field, initializer, tree)
@@ -326,13 +326,7 @@ class GSharpAnalyzerDriver {
         // known, and the body-local check falls back.
         let aligned = produced.Length == origins.Count
         for var i = 0; i < produced.Length; i++ {
-            sources.Add(
-                if aligned {
-                    origins[i]
-                } else {
-                    default(Symbol?)
-                }
-            )
+            sources.Add(if aligned { origins[i] } else { default(Symbol?) })
         }
         // Issue #6183: the time of each analyzer's callbacks, which the time budget limits.
         let times = ImmutableArray.CreateBuilder[TimeSpan](initialized.Length)
@@ -670,7 +664,7 @@ class GSharpAnalyzerDriver {
             body.FirstAnchoredSyntax()?.SyntaxTree
 
         private func EnumerateDeclaredSymbols(program BoundProgram) sequence[Symbol] {
-            for function in program.Functions.Keys {
+            for (function, _) in program.OrderedFunctions {
                 yield function
             }
             for global in program.Globals {

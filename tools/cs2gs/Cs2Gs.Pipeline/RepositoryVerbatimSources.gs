@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -48,12 +49,12 @@ internal shared class RepositoryVerbatimSources {
     /// @param sourceRoot The repository source root.
     /// @param inventory The repository inventory (root-relative paths).
     /// @param warnings Receives unresolvable-include warnings, or `null` to ignore them.
-    /// @returns The matching inventory entries, spelled as in [`inventory`](paramref), case-insensitive.
+    /// @returns The matching inventory entries.
     internal func Compute(
         sourceRoot string?,
-        inventory IReadOnlyList[string]?,
+        inventory IReadOnlyList[RelativePath]?,
         warnings ICollection[string]? = nil
-    ) ISet[string] {
+    ) ISet[RelativePath] {
         let (verbatim, _) = ComputeCore(sourceRoot, inventory, warnings)
         return verbatim
     }
@@ -61,24 +62,21 @@ internal shared class RepositoryVerbatimSources {
     /// Issue #4867: computes the `.cs` inventory entries that are only referenced
     /// as data under a condition or inside a target, so the mirror both copies the
     /// `.cs` file and translates it as an orphan if no project compiles it.
-    internal func ComputeCopyAndTranslate(sourceRoot string?, inventory IReadOnlyList[string]?) ISet[string] {
+    internal func ComputeCopyAndTranslate(sourceRoot string?, inventory IReadOnlyList[RelativePath]?) ISet[
+        RelativePath
+    ] {
         let (_, copyAndTranslate) = ComputeCore(sourceRoot, inventory, warnings: nil)
         return copyAndTranslate
     }
 
-    private func ComputeCore(sourceRoot string?, inventory IReadOnlyList[string]?, warnings ICollection[string]?)(
-        Verbatim ISet[string],
-        CopyAndTranslate ISet[string]
+    private func ComputeCore(sourceRoot string?, inventory IReadOnlyList[RelativePath]?, warnings ICollection[string]?)(
+        Verbatim ISet[RelativePath],
+        CopyAndTranslate ISet[RelativePath]
     ) {
-        let verbatim = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        let unconditional = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        let copyAndTranslate = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        let csharpFiles = List[(Normalized string, Original string)]()
-        for path in inventory!! {
-            if Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase) {
-                csharpFiles.Add((path.Replace('\\', '/'), path))
-            }
-        }
+        let verbatim = HashSet[RelativePath]()
+        let unconditional = HashSet[RelativePath]()
+        let copyAndTranslate = HashSet[RelativePath]()
+        let csharpFiles = inventory!!.Where((path RelativePath) -> path.HasExtension(".cs")).ToList()
         if csharpFiles.Count == 0 {
             return (verbatim, copyAndTranslate)
         }
@@ -87,10 +85,7 @@ internal shared class RepositoryVerbatimSources {
         // in a repository script (`build/selfhost/PeBodyMutations.cs`) must stay C#.
         for scriptPath in inventory!!.Where(IsScriptFile) {
             try {
-                let fullScript = Path.Combine(
-                    root,
-                    scriptPath.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar)
-                )
+                let fullScript = scriptPath.LocationIn(root)
                 if !File.Exists(fullScript) {
                     continue
                 }
@@ -99,44 +94,40 @@ internal shared class RepositoryVerbatimSources {
                     !text.Contains("run", StringComparison.Ordinal) {
                     continue
                 }
-                for (normalized, original) in csharpFiles {
-                    if IsReferencedByDotnetRun(scriptPath, text, normalized) {
-                        verbatim.Add(original)
-                        unconditional.Add(original)
+                for source in csharpFiles {
+                    if IsReferencedByDotnetRun(scriptPath, text, source) {
+                        verbatim.Add(source)
+                        unconditional.Add(source)
                     }
                 }
             } catch (IOException) { }
         }
-        let documents = List[(Normalized string, Original string, Document XDocument)]()
-        let sharedByPath = Dictionary[string, (Original string, Document XDocument)](StringComparer.OrdinalIgnoreCase)
-        for projectPath in inventory!!.Where(
-            (path string) -> ProjectExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)
-        ) {
+        let documents = List[(Path RelativePath, Document XDocument)]()
+        let sharedByPath = Dictionary[RelativePath, (Path RelativePath, Document XDocument)]()
+        for path in inventory!!.Where((path RelativePath) -> ProjectExtensions.Any(path.HasExtension)) {
             try {
-                let normalized = projectPath.Replace('\\', '/')
-                let loaded = XDocument.Load(Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar)))
-                documents.Add((normalized, projectPath, loaded))
-                if IsSharedFile(normalized) {
-                    sharedByPath[normalized] = (projectPath, loaded)
+                let document = XDocument.Load(path.LocationIn(root))
+                documents.Add((path, document))
+                if IsSharedFile(path) {
+                    sharedByPath[path] = (path, document)
                 }
             } catch (ex Exception) when ex is XmlException || ex is IOException {
                 continue
             }
         }
         let reportedWarnings = HashSet[string](StringComparer.Ordinal)
-        for (projectNormalized, projectOriginal, projectDocument) in documents {
-            if IsSharedFile(projectNormalized) {
+        for (projectPath, projectDocument) in documents {
+            if IsSharedFile(projectPath) {
                 continue
             }
-            let projectDirectory = DirectoryOf(projectNormalized)
-            let isGsharp = Path.GetExtension(projectNormalized).Equals(".gsproj", StringComparison.OrdinalIgnoreCase)
+            let projectDirectory = projectPath.Directory
+            let isGsharp = projectPath.HasExtension(".gsproj")
             let operations = Dictionary[string, List[ItemOperation]](StringComparer.OrdinalIgnoreCase)
-            let visiting = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            let visiting = HashSet[RelativePath]()
             if FindNearestDirectoryBuildFile(projectDirectory, "Directory.Build.props", sharedByPath) is {} dirProps {
                 CollectDocumentOperations(
                     root,
                     dirProps.Path,
-                    dirProps.Original,
                     dirProps.Document,
                     projectDirectory,
                     isGsharp,
@@ -150,8 +141,7 @@ internal shared class RepositoryVerbatimSources {
             }
             CollectDocumentOperations(
                 root,
-                projectNormalized,
-                projectOriginal,
+                projectPath,
                 projectDocument,
                 projectDirectory,
                 isGsharp,
@@ -170,7 +160,6 @@ internal shared class RepositoryVerbatimSources {
                 CollectDocumentOperations(
                     root,
                     dirTargets.Path,
-                    dirTargets.Original,
                     dirTargets.Document,
                     projectDirectory,
                     isGsharp,
@@ -183,17 +172,17 @@ internal shared class RepositoryVerbatimSources {
                 )
             }
             for list in operations.Values {
-                for (normalized, original) in csharpFiles {
+                for source in csharpFiles {
                     var isUnconditional = false
                     var isConditional = false
                     for operation in list {
-                        if !operation.Matches.Any((r Regex) -> r.IsMatch(normalized)) {
+                        if !operation.Matches.Any((r Regex) -> r.IsMatch(source.Value)) {
                             continue
                         }
                         if operation.Remove {
                             isUnconditional = false
                             isConditional = false
-                        } else if !operation.Excludes.Any((r Regex) -> r.IsMatch(normalized)) {
+                        } else if !operation.Excludes.Any((r Regex) -> r.IsMatch(source.Value)) {
                             if operation.Conditional {
                                 isConditional = true
                             } else {
@@ -202,13 +191,13 @@ internal shared class RepositoryVerbatimSources {
                         }
                     }
                     if isUnconditional {
-                        verbatim.Add(original)
-                        unconditional.Add(original)
-                        copyAndTranslate.Remove(original)
+                        verbatim.Add(source)
+                        unconditional.Add(source)
+                        copyAndTranslate.Remove(source)
                     } else if isConditional {
-                        verbatim.Add(original)
-                        if !unconditional.Contains(original) {
-                            copyAndTranslate.Add(original)
+                        verbatim.Add(source)
+                        if !unconditional.Contains(source) {
+                            copyAndTranslate.Add(source)
                         }
                     }
                 }
@@ -219,14 +208,13 @@ internal shared class RepositoryVerbatimSources {
 
     private func CollectDocumentOperations(
         sourceRoot string,
-        documentPath string,
-        originalPath string,
+        documentPath RelativePath,
         document XDocument,
-        projectDirectory string,
+        projectDirectory RelativePath,
         isGsharp bool,
         inheritedConditional bool,
-        sharedByPath Dictionary[string, (Original string, Document XDocument)],
-        visiting HashSet[string],
+        sharedByPath Dictionary[RelativePath, (Path RelativePath, Document XDocument)],
+        visiting HashSet[RelativePath],
         operations Dictionary[string, List[ItemOperation]],
         warnings ICollection[string]?,
         reportedWarnings HashSet[string]
@@ -235,9 +223,9 @@ internal shared class RepositoryVerbatimSources {
             return
         }
         try {
-            let documentDirectory = DirectoryOf(documentPath)
-            let relativeDirectories = []string{projectDirectory}
-            let anchoredDirectories = []string{documentDirectory}
+            let documentDirectory = documentPath.Directory
+            let relativeDirectories = []RelativePath{projectDirectory}
+            let anchoredDirectories = []RelativePath{documentDirectory}
             for element in document.Root!!.Descendants() {
                 if element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase) {
                     let importAttr string? = element.Attribute(XName?("Project")!!)?.Value
@@ -249,12 +237,11 @@ internal shared class RepositoryVerbatimSources {
                         projectDirectory,
                         sharedByPath
                     ) {
-                        if sharedByPath.TryGetValue(importedPath, out var sharedDoc) {
+                        if sharedByPath.TryGetValue(importedPath, out var imported) {
                             CollectDocumentOperations(
                                 sourceRoot,
-                                importedPath,
-                                sharedDoc.Original,
-                                sharedDoc.Document,
+                                imported.Path,
+                                imported.Document,
                                 projectDirectory,
                                 isGsharp,
                                 importConditional,
@@ -296,11 +283,7 @@ internal shared class RepositoryVerbatimSources {
                 if value == nil {
                     continue
                 }
-                let unresolved List[string]? = if warnings == nil {
-                    default(List[string]?)
-                } else {
-                    List[string]()
-                }
+                let unresolved List[string]? = if warnings == nil { default(List[string]?) } else { List[string]() }
                 list.Add(
                     ItemOperation(
                         false,
@@ -317,7 +300,7 @@ internal shared class RepositoryVerbatimSources {
                 )
                 if unresolved != nil {
                     for text in unresolved {
-                        let message = "'$originalPath' $itemName item '$text' uses an MSBuild expression this " +
+                        let message = "'$documentPath' $itemName item '$text' uses an MSBuild expression this " +
                             "mirror cannot resolve; if it names .cs files they will be translated, not copied."
                         if reportedWarnings.Add(message) {
                             warnings!!.Add(message)
@@ -331,35 +314,33 @@ internal shared class RepositoryVerbatimSources {
     }
 
     private func FindNearestDirectoryBuildFile(
-        projectDirectory string,
+        projectDirectory RelativePath,
         fileName string,
-        sharedByPath Dictionary[string, (Original string, Document XDocument)]
-    )(Path string, Original string, Document XDocument)? {
+        sharedByPath Dictionary[RelativePath, (Path RelativePath, Document XDocument)]
+    )(Path RelativePath, Document XDocument)? {
         var current = projectDirectory
         while true {
-            let candidate = if current.Length == 0 {
-                fileName
-            } else {
-                current + "/" + fileName
-            }
+            let isRoot = current.Value.Length == 0
+            let candidate = RepositoryPaths.PathOf(if isRoot { fileName } else { "$current/$fileName" })
             if sharedByPath.TryGetValue(candidate, out var found) {
-                return (candidate, found.Original, found.Document)
+                return found
             }
-            if current.Length == 0 {
+            if isRoot {
                 return nil
             }
-            current = DirectoryOf(current)
+            current = current.Directory
         }
     }
 
     private func ResolveImportedPaths(
         importValue string?,
         sourceRoot string,
-        documentDirectory string,
-        projectDirectory string,
-        sharedByPath Dictionary[string, (Original string, Document XDocument)]
-    ) IReadOnlyList[string] {
-        let results = List[string]()
+        documentDirectory RelativePath,
+        projectDirectory RelativePath,
+        sharedByPath Dictionary[RelativePath, (Path RelativePath, Document XDocument)]
+    ) IReadOnlyList[RelativePath] {
+        let root = RepositoryPaths.PathOf(string.Empty)
+        let results = List[RelativePath]()
         if string.IsNullOrWhiteSpace(importValue) {
             return results
         }
@@ -384,23 +365,17 @@ internal shared class RepositoryVerbatimSources {
                 if text.Contains('*', StringComparison.Ordinal) || text.Contains('?', StringComparison.Ordinal) {
                     let normalizedRoot = sourceRoot.Replace('\\', '/').TrimEnd('/')
                     if text.StartsWith(normalizedRoot + "/", StringComparison.OrdinalIgnoreCase) {
-                        resolved = Resolve(string.Empty, text.Substring(normalizedRoot.Length + 1))
+                        resolved = Resolve(root, text.Substring(normalizedRoot.Length + 1))
                     }
                 } else {
-                    let fullImported = Path.GetFullPath(trimmed)
-                    let relative = Path.GetRelativePath(sourceRoot, fullImported).Replace('\\', '/')
-                    if !Path.IsPathRooted(relative) &&
-                        !relative.Equals("..", StringComparison.Ordinal) &&
-                        !relative.StartsWith("../", StringComparison.Ordinal) {
-                        resolved = Resolve(string.Empty, relative)
+                    let fullImported = Path.GetFullPath(text)
+                    let relative = RepositoryPaths.PathBelow(sourceRoot, fullImported)
+                    if !relative.IsOutside {
+                        resolved = Resolve(root, relative.Value)
                     }
                 }
             } else {
-                let baseDir = if usesProjectDir {
-                    projectDirectory
-                } else {
-                    documentDirectory
-                }
+                let baseDir = if usesProjectDir { projectDirectory } else { documentDirectory }
                 resolved = Resolve(baseDir, text)
             }
             if resolved == nil {
@@ -410,12 +385,12 @@ internal shared class RepositoryVerbatimSources {
                 let regex = GlobToRegex(resolved)
                 for candidate in sharedByPath
                     .Keys
-                    .Where((k string) -> regex.IsMatch(k))
-                    .OrderBy((k string) -> k, StringComparer.OrdinalIgnoreCase) {
+                    .Where((k RelativePath) -> regex.IsMatch(k.Value))
+                    .OrderBy((k RelativePath) -> k.Value, StringComparer.OrdinalIgnoreCase) {
                     results.Add(candidate)
                 }
-            } else if sharedByPath.ContainsKey(resolved) {
-                results.Add(resolved)
+            } else if sharedByPath.TryGetValue(RepositoryPaths.PathOf(resolved), out var shared_) {
+                results.Add(shared_.Path)
             }
         }
         return results
@@ -424,8 +399,8 @@ internal shared class RepositoryVerbatimSources {
     private func Patterns(
         itemValue string?,
         itemName string,
-        relativeDirectories IReadOnlyList[string],
-        anchoredDirectories IReadOnlyList[string],
+        relativeDirectories IReadOnlyList[RelativePath],
+        anchoredDirectories IReadOnlyList[RelativePath],
         unresolved ICollection[string]?
     ) sequence[Regex] {
         if string.IsNullOrWhiteSpace(itemValue) {
@@ -449,11 +424,7 @@ internal shared class RepositoryVerbatimSources {
                 }
                 continue
             }
-            for baseDirectory in if anchoredToFile {
-                anchoredDirectories
-            } else {
-                relativeDirectories
-            } {
+            for baseDirectory in if anchoredToFile { anchoredDirectories } else { relativeDirectories } {
                 let resolved string? = Resolve(baseDirectory, text)
                 if resolved != nil {
                     yield GlobToRegex(resolved)
@@ -484,23 +455,18 @@ internal shared class RepositoryVerbatimSources {
             !lastSegment.Contains('.', StringComparison.Ordinal)
     }
 
-    private func IsScriptFile(path string) bool {
-        let ext = Path.GetExtension(path)
-        return ext.Equals(".py", StringComparison.OrdinalIgnoreCase) ||
-            ext.Equals(".sh", StringComparison.OrdinalIgnoreCase)
-    }
+    private func IsScriptFile(path RelativePath) bool -> path.HasExtension(".py") || path.HasExtension(".sh")
 
-    private func IsReferencedByDotnetRun(scriptPath string, scriptText string, normalizedCsPath string) bool {
-        let scriptDirectory = DirectoryOf(scriptPath.Replace('\\', '/'))
-        let scriptRelative = if scriptDirectory.Length > 0 &&
-            normalizedCsPath.StartsWith(scriptDirectory + "/", StringComparison.OrdinalIgnoreCase) {
-            normalizedCsPath.Substring(scriptDirectory.Length + 1)
+    private func IsReferencedByDotnetRun(scriptPath RelativePath, scriptText string, source RelativePath) bool {
+        let scriptDirectory = scriptPath.Directory
+        let scriptRelative = if scriptDirectory.Value.Length > 0 && source.IsUnder(scriptDirectory) {
+            source.Value.Substring(scriptDirectory.Value.Length + 1)
         } else {
             default(string?)
         }
         for match_ in DotnetRunInvocationRegex.Matches(scriptText) {
             let normalizedInvocation = QuotedPathSlashRegex.Replace(match_.Value.Replace('\\', '/'), "/")
-            if ContainsBoundaryPath(normalizedInvocation, normalizedCsPath) ||
+            if ContainsBoundaryPath(normalizedInvocation, source.Value) ||
                 (
                     scriptRelative != nil &&
                         scriptRelative.Contains('/', StringComparison.Ordinal) &&
@@ -535,8 +501,8 @@ internal shared class RepositoryVerbatimSources {
         return false
     }
 
-    private func Resolve(projectDirectory string, path string) string? {
-        let segments = List[string](projectDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries))
+    private func Resolve(directory RelativePath, path string) string? {
+        let segments = List[string](directory.Value.Split('/', StringSplitOptions.RemoveEmptyEntries))
         for segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries) {
             if segment == "." {
                 continue
@@ -559,18 +525,8 @@ internal shared class RepositoryVerbatimSources {
             let c = glob[i]
             if c == '*' && i + 1 < glob.Length && glob[i + 1] == '*' {
                 let followedBySlash = i + 2 < glob.Length && glob[i + 2] == '/'
-                pattern.Append(
-                    if followedBySlash {
-                        "(?:.*/)?"
-                    } else {
-                        ".*"
-                    }
-                )
-                i += if followedBySlash {
-                    2
-                } else {
-                    1
-                }
+                pattern.Append(if followedBySlash { "(?:.*/)?" } else { ".*" })
+                i += if followedBySlash { 2 } else { 1 }
             } else if c == '*' {
                 pattern.Append("[^/]*")
             } else if c == '?' {
@@ -587,11 +543,7 @@ internal shared class RepositoryVerbatimSources {
         directory.Equals(ancestor, StringComparison.OrdinalIgnoreCase) ||
         directory.StartsWith(ancestor + "/", StringComparison.OrdinalIgnoreCase)
 
-    private func IsSharedFile(path string) bool {
-        let extension = Path.GetExtension(path)
-        return extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".targets", StringComparison.OrdinalIgnoreCase)
-    }
+    private func IsSharedFile(path RelativePath) bool -> path.HasExtension(".props") || path.HasExtension(".targets")
 
     private func ImportedFileNames(document XDocument) HashSet[string] {
         let names = HashSet[string](StringComparer.OrdinalIgnoreCase)
@@ -627,13 +579,4 @@ internal shared class RepositoryVerbatimSources {
             (e XElement) -> e.Attribute(XName?("Condition")!!) != nil ||
                 e.Name.LocalName.Equals("Target", StringComparison.OrdinalIgnoreCase)
         )
-
-    private func DirectoryOf(relativePath string) string {
-        let separator = relativePath.LastIndexOf('/')
-        return if separator < 0 {
-            string.Empty
-        } else {
-            relativePath.Substring(0, separator)
-        }
-    }
 }

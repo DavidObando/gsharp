@@ -201,11 +201,7 @@ class GsStubRenderer {
         for pair in byPackage {
             let packageName = pair.Key
             let hasNamespace = !string.IsNullOrEmpty(packageName)
-            let indent = if hasNamespace {
-                "    "
-            } else {
-                string.Empty
-            }
+            let indent = if hasNamespace { "    " } else { string.Empty }
             if hasNamespace {
                 builder.Append("namespace ").AppendLine(packageName)
                 builder.AppendLine("{")
@@ -279,21 +275,9 @@ class GsStubRenderer {
         // `data` part from DataTypes, whatever keyword the generator
         // re-declared it with.
         if recordTypes.Contains(structSymbol) {
-            sb.Append(
-                if structSymbol.IsClass {
-                    "record "
-                } else {
-                    "record struct "
-                }
-            )
+            sb.Append(if structSymbol.IsClass { "record " } else { "record struct " })
         } else {
-            sb.Append(
-                if structSymbol.IsClass {
-                    "class "
-                } else {
-                    "struct "
-                }
-            )
+            sb.Append(if structSymbol.IsClass { "class " } else { "struct " })
         }
         sb.Append(structSymbol.Name)
         sb.Append(RenderTypeParameters(structSymbol.TypeParameters))
@@ -370,11 +354,7 @@ class GsStubRenderer {
                 default: 0
             }
             names.Add(
-                if arity > 0 {
-                    current.Name + "`" + arity.ToString(CultureInfo.InvariantCulture)
-                } else {
-                    current.Name
-                }
+                if arity > 0 { current.Name + "`" + arity.ToString(CultureInfo.InvariantCulture) } else { current.Name }
             )
         }
         names.Reverse()
@@ -532,13 +512,7 @@ class GsStubRenderer {
                 sb.Append("get => throw null!; ")
             }
             if property.HasSetter {
-                sb.Append(
-                    if property.IsInitOnly {
-                        "init { } "
-                    } else {
-                        "set { } "
-                    }
-                )
+                sb.Append(if property.IsInitOnly { "init { } " } else { "set { } " })
             }
             sb.AppendLine("}")
         }
@@ -694,13 +668,7 @@ class GsStubRenderer {
         RenderBaseInitializer(sb, baseInitializer)
         // A value struct cannot carry a body-less expression ctor; give it an
         // empty block. Classes get the elided throwing body.
-        sb.AppendLine(
-            if structSymbol.IsClass {
-                " => throw null!;"
-            } else {
-                " { }"
-            }
-        )
+        sb.AppendLine(if structSymbol.IsClass { " => throw null!;" } else { " { }" })
     }
 
     private func RenderBaseInitializer(sb StringBuilder, baseInitializer BaseConstructorInitializer?) {
@@ -825,33 +793,19 @@ class GsStubRenderer {
             sb.AppendLine(";")
             return
         }
-        sb.AppendLine(
-            if isVoid && !method.IsAsync {
-                " { }"
-            } else {
-                " => throw null!;"
-            }
-        )
+        sb.AppendLine(if isVoid && !method.IsAsync { " { }" } else { " => throw null!;" })
     }
 
     private func RenderMethodReturnType(method FunctionSymbol, isVoid bool) string {
         if !method.IsAsync {
-            return if isVoid {
-                "void"
-            } else {
-                speller.Spell(method.Type)
-            }
+            return if isVoid { "void" } else { speller.Spell(method.Type) }
         }
         let wrapper = if method.AsyncReturnsValueTask {
             "global::System.Threading.Tasks.ValueTask"
         } else {
             "global::System.Threading.Tasks.Task"
         }
-        return if isVoid {
-            wrapper
-        } else {
-            wrapper + "<" + speller.Spell(method.Type) + ">"
-        }
+        return if isVoid { wrapper } else { wrapper + "<" + speller.Spell(method.Type) + ">" }
     }
 
     internal func RenderParameters(
@@ -866,11 +820,7 @@ class GsStubRenderer {
         let parts = List[string](parameters.Length)
         for var i = 0; i < parameters.Length; i++ {
             let parameter = parameters[i]
-            let name = if parameterNames.IsDefaultOrEmpty {
-                parameter.Name
-            } else {
-                parameterNames[i].Name
-            }
+            let name = if parameterNames.IsDefaultOrEmpty { parameter.Name } else { parameterNames[i].Name }
             let builder = StringBuilder()
             switch parameter.RefKind {
                 case RefKind.Ref {
@@ -893,13 +843,7 @@ class GsStubRenderer {
             } else {
                 builder.Append(speller.Spell(parameter.Type)).Append(' ')
             }
-            builder.Append(
-                if escapeIdentifiers {
-                    EscapeCSharpIdentifier(name)
-                } else {
-                    name
-                }
-            )
+            builder.Append(if escapeIdentifiers { EscapeCSharpIdentifier(name) } else { name })
             if includeDefaults &&
                 parameter.HasExplicitDefaultValue &&
                 parameter.RefKind == RefKind.None &&
@@ -1019,11 +963,7 @@ class GsStubRenderer {
                 return "\"" + EscapeString(s) + "\""
             }
             case b is bool {
-                return if b {
-                    "true"
-                } else {
-                    "false"
-                }
+                return if b { "true" } else { "false" }
             }
             case c is char {
                 return "'" + EscapeChar(c) + "'"
@@ -1098,11 +1038,7 @@ class GsStubRenderer {
     /// Renders a one-dimensional array constant as a typed array creation.
     /// Every element must be renderable, or the whole argument is omitted.
     private func RenderArray(array Array, type TypeSymbol?) string? {
-        let arrayType TypeSymbol? = if type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
-        } else {
-            type
-        }
+        let arrayType TypeSymbol? = if type is NullableTypeSymbol nullable { nullable.UnderlyingType } else { type }
         let elementType TypeSymbol? = switch arrayType {
             case arraySymbol is ArrayTypeSymbol: arraySymbol.ElementType
             case slice is SliceTypeSymbol: slice.ElementType
@@ -1312,16 +1248,8 @@ class GsStubRenderer {
         /// must be cast to — the type itself, or the underlying type of a nullable
         /// enum — or `null` when it is not an enum.
         private func EnumTypeOf(type TypeSymbol?) TypeSymbol? {
-            let candidate TypeSymbol? = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else {
-                type
-            }
-            return if ImportedSymbolQueries.IsEnumType(candidate) {
-                candidate
-            } else {
-                default(TypeSymbol?)
-            }
+            let candidate TypeSymbol? = if type is NullableTypeSymbol nullable { nullable.UnderlyingType } else { type }
+            return if ImportedSymbolQueries.IsEnumType(candidate) { candidate } else { default(TypeSymbol?) }
         }
 
         private func SpellRuntimeType(runtimeType Type) string -> "global::" +

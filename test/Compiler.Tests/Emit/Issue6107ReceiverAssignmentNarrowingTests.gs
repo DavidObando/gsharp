@@ -48,14 +48,7 @@ class Issue6107ReceiverAssignmentNarrowingTests {
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.CompileCSharp(
-            NativeLibrary.Replace(
-                "CONDITIONAL",
-                if conditional {
-                    "[Conditional(\"ACTIVE_6107\")]"
-                } else {
-                    ""
-                }
-            ),
+            NativeLibrary.Replace("CONDITIONAL", if conditional { "[Conditional(\"ACTIVE_6107\")]" } else { "" }),
             "ReceiverLibrary6107"
         )
         let frozen = File.ReadAllBytes(library)
@@ -150,22 +143,9 @@ class Issue6107ReceiverAssignmentNarrowingTests {
         return value.Length.ToString() + ":" + CALLS.ToString() + ":" + Effects.ToString() + ":" + Arguments.ToString() + ":" + TRACE
     }
 }
-Console.WriteLine(Consumer.Run())`).Replace(
-            "CALLS",
-            if imported {
-                "Extensions.Calls"
-            } else {
-                "Calls"
-            }
-        )
-            .Replace(
-                "TRACE",
-                if imported {
-                    "Trace + Extensions.Trace"
-                } else {
-                    "Trace"
-                }
-            )
+Console.WriteLine(Consumer.Run())`)
+            .Replace("CALLS", if imported { "Extensions.Calls" } else { "Calls" })
+            .Replace("TRACE", if imported { "Trace + Extensions.Trace" } else { "Trace" })
 
         private const SourceExtensions string = `import System
 func (self string?) KeepExtension(length int32) {

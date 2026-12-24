@@ -293,11 +293,7 @@ import System.Threading.Tasks
                 exitCode = Program.Main(
                     []string{
                         "/out:" + outputPath,
-                        if library {
-                            "/target:library"
-                        } else {
-                            "/target:exe"
-                        },
+                        if library { "/target:library" } else { "/target:exe" },
                         "/targetframework:net10.0",
                         sourcePath
                     }

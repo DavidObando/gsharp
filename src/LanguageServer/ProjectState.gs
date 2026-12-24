@@ -69,6 +69,7 @@ open class ProjectState {
     private var gsAnalyzerLoadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic] = ImmutableArray[
         GSharp.Core.CodeAnalysis.Diagnostic
     ].Empty
+    private var gsAnalyzerSeverityOptions DiagnosticSeverityOptions = DiagnosticSeverityOptions.Default
 
     /// Initializes a new instance of the (cref:ProjectState) class.
     /// @param projectFilePath Absolute path to the `.gsproj` file.
@@ -422,6 +423,7 @@ open class ProjectState {
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+            gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             syntaxTrees.Clear()
             isDirty = true
@@ -464,14 +466,7 @@ open class ProjectState {
         }
         try {
             hasBoundState = !Volatile.Read(&retired) && HasBoundState_NoLock()
-            Volatile.Write(
-                &hasBoundStateHint,
-                if hasBoundState {
-                    1
-                } else {
-                    0
-                }
-            )
+            Volatile.Write(&hasBoundStateHint, if hasBoundState { 1 } else { 0 })
             return true
         } finally {
             Monitor.Exit(compilationLock)
@@ -561,6 +556,7 @@ open class ProjectState {
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+            gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             isDirty = true
             Volatile.Write(&hasBoundStateHint, 0)
@@ -806,14 +802,7 @@ open class ProjectState {
     }
 
     private func UpdateBoundStateHint_NoLock() {
-        Volatile.Write(
-            &hasBoundStateHint,
-            if HasBoundState_NoLock() {
-                1
-            } else {
-                0
-            }
-        )
+        Volatile.Write(&hasBoundStateHint, if HasBoundState_NoLock() { 1 } else { 0 })
     }
 
     private func HasLiveTrackedCompilations_NoLock() bool {
@@ -860,7 +849,17 @@ open class ProjectState {
     /// @returns The loaded analyzers, possibly empty.
     func GetGsAnalyzers(out loadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic]) ImmutableArray[
         GSharpDiagnosticAnalyzer
-    ] {
+    ] -> GetGsAnalyzers(out loadDiagnostics, out _)
+
+    /// Gets the project's G# analyzer set as (cref:GetGsAnalyzers) does, with the severity options of the
+    /// same `.rsp`, so the editor applies the build's severity policy (ADR-0239).
+    /// @param loadDiagnostics GS9301/GS9303 diagnostics produced while loading the current set.
+    /// @param severityOptions The `/gsdiag`, `/nowarn` and `/warnaserror` options of the rsp.
+    /// @returns The loaded analyzers, possibly empty.
+    func GetGsAnalyzers(
+        out loadDiagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic],
+        out severityOptions DiagnosticSeverityOptions
+    ) ImmutableArray[GSharpDiagnosticAnalyzer] {
         lock compilationLock {
             let rspPath = referenceSourcePath
             if string.IsNullOrEmpty(rspPath) || !File.Exists(rspPath) {
@@ -869,19 +868,24 @@ open class ProjectState {
                 cachedCodeFixRegistry = nil
                 gsAnalyzerSourceMtimeUtc = DateTime.MinValue
                 UpdateBoundStateHint_NoLock()
+                gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
                 loadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+                severityOptions = gsAnalyzerSeverityOptions
                 return ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             }
             var mtime DateTime
             try {
                 mtime = File.GetLastWriteTimeUtc(rspPath)
-            } catch (IOException) {
+            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
                 loadDiagnostics = gsAnalyzerLoadDiagnostics
+                severityOptions = gsAnalyzerSeverityOptions
                 return cachedGsAnalyzers
             }
             if mtime != gsAnalyzerSourceMtimeUtc {
                 let paths = ProjectDiscovery.ParseGsAnalyzersFromResponseFile(rspPath)
                 cachedGsAnalyzers = GSharpAnalyzerHost.Load(paths, out var analyzerDiagnostics)
+                // ADR-0239: the same /gsdiag (lowered editorconfig), /nowarn and /warnaserror the build reads.
+                gsAnalyzerSeverityOptions = ProjectDiscovery.ParseSeverityOptionsFromResponseFile(rspPath)
                 // A rejected code-fix provider is reported with the load diagnostics; it does not
                 // stop the analyzers or the other providers.
                 cachedCodeFixRegistry = GSharpAnalyzerHost.LoadCodeFixRegistry(paths, out var fixDiagnostics)
@@ -896,6 +900,7 @@ open class ProjectState {
                 UpdateBoundStateHint_NoLock()
             }
             loadDiagnostics = gsAnalyzerLoadDiagnostics
+            severityOptions = gsAnalyzerSeverityOptions
             return cachedGsAnalyzers
         }
     }
@@ -945,11 +950,7 @@ open class ProjectState {
         incrementalBodyReuse bool,
         trees ...SyntaxTree
     ) Compilation {
-        let created = if resolver != nil {
-            Compilation(resolver, trees)
-        } else {
-            Compilation(trees)
-        }
+        let created = if resolver != nil { Compilation(resolver, trees) } else { Compilation(trees) }
         created.PreprocessorSymbols = conditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal)
         // Before the first GlobalScope read: imported visibility is cached per consumer name (ADR-0212 S6b).
         // Successors copy the name from their predecessor, so this is the only place the server sets it.
@@ -1084,11 +1085,7 @@ open class ProjectState {
     }
 
     private func RefreshTargetingPackManifests_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
-        let activePacks = if targetingPacks.Count > 0 {
-            targetingPacks
-        } else {
-            bootstrappedTargetingPacks
-        }
+        let activePacks = if targetingPacks.Count > 0 { targetingPacks } else { bootstrappedTargetingPacks }
         let currentStamps = ComputeTargetingPackManifestStamps(activePacks)
         if !ReferenceListsEqual(targetingPackManifestStamps, currentStamps) {
             targetingPackManifestStamps = currentStamps
@@ -1234,7 +1231,6 @@ open class ProjectState {
         } catch (Exception) {
             // Defence in depth: the cache is a performance optimization only. On
             // any unexpected error leave the resolver on its eager cold path.
-
         }
     }
 

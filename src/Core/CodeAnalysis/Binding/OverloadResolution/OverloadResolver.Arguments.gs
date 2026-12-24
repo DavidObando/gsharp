@@ -79,11 +79,7 @@ internal partial class OverloadResolver {
                 return nil
             }
             let element = VariadicCarriers.GetElementType(paramType)
-            return if element != TypeSymbol.Error {
-                element
-            } else {
-                nil
-            }
+            return if element != TypeSymbol.Error { element } else { nil }
         }
         var overrideParamType TypeSymbol? = nil
         parameterTypeOverrides?.TryGetValue(paramsIndex, out overrideParamType)
@@ -813,11 +809,7 @@ internal partial class OverloadResolver {
             }
             let paddedSyntax = [parameterCount]ExpressionSyntax?
             let paddedBound = [parameterCount]BoundExpression
-            let supplied = if sourceArguments.Count < parameterCount {
-                sourceArguments.Count
-            } else {
-                parameterCount
-            }
+            let supplied = if sourceArguments.Count < parameterCount { sourceArguments.Count } else { parameterCount }
             for var i = 0; i < supplied; i++ {
                 paddedSyntax[i] = sourceArguments[i]
                 paddedBound[i] = sourceBound[i]
@@ -828,11 +820,7 @@ internal partial class OverloadResolver {
         }
         let slotSyntax = [parameterCount]ExpressionSyntax?
         let slotBound = [parameterCount]BoundExpression
-        let leadingPositional = if positionalCount < parameterCount {
-            positionalCount
-        } else {
-            parameterCount
-        }
+        let leadingPositional = if positionalCount < parameterCount { positionalCount } else { parameterCount }
         for var i = 0; i < leadingPositional; i++ {
             slotSyntax[i] = sourceArguments[i]
             slotBound[i] = sourceBound[i]
@@ -1080,11 +1068,7 @@ internal partial class OverloadResolver {
                         callLocation,
                         i + 1,
                         methodName,
-                        if rk == RefKind.Ref {
-                            "ref"
-                        } else {
-                            "out"
-                        }
+                        if rk == RefKind.Ref { "ref" } else { "out" }
                     )
                 }
             }
@@ -1092,7 +1076,6 @@ internal partial class OverloadResolver {
             // #4400: the CLR argument conversions have already rewritten a
             // plain value into a readonly reference (the lvalue's own address,
             // or a spilled temp's); the emitter has no value fallback.
-
         }
     }
 
@@ -1885,11 +1868,7 @@ internal partial class OverloadResolver {
                     // signature representation; leave it in its parameter slot.
                     // Issue #4400: an `in` nil keeps its original typed spill,
                     // since the slot needs an address, not the bare value.
-                    replacements[slot] = if implicitInSpill {
-                        parameterOrderedArguments[slot]
-                    } else {
-                        argument
-                    }
+                    replacements[slot] = if implicitInSpill { parameterOrderedArguments[slot] } else { argument }
                     sourceCaptures[sourceIndex] = replacements[slot]
                     continue
                 }

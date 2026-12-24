@@ -78,11 +78,7 @@ internal shared class NullableFlagsBuilder {
         if type is StructSymbol structSym &&
             structSym.TypeArguments.IsDefaultOrEmpty &&
             ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym).IsDefaultOrEmpty {
-            return if structSym.IsClass {
-                NotAnnotatedSingle
-            } else {
-                ImmutableArray[uint8].Empty
-            }
+            return if structSym.IsClass { NotAnnotatedSingle } else { ImmutableArray[uint8].Empty }
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             if nullableUnderlying == TypeSymbol.String || nullableUnderlying == TypeSymbol.Object {
@@ -206,11 +202,7 @@ internal shared class NullableFlagsBuilder {
                 default: MetadataTypeSymbolQueries.TryGetLegacyClrType(projected, out var projectedClr) &&
                     ClrTypeUtilities.SafeIsValueType(projectedClr)
             }
-            return if isValueType {
-                projected
-            } else {
-                ClrNullability.SymbolForState(projected, state)
-            }
+            return if isValueType { projected } else { ClrNullability.SymbolForState(projected, state) }
         }
         // Issue #3705 family 2: no short-circuit on empty flags. An absent
         // `[Nullable]` is not "no information" in G# — issue #1354 makes it
@@ -404,11 +396,7 @@ internal shared class NullableFlagsBuilder {
                 if nullable != nil {
                     merged = NullabilityImportRule.RestorePeeledNullable(merged)
                 }
-                return if ClrTypeUtilities.SafeIsValueType(layout) {
-                    merged
-                } else {
-                    ApplyRootAnnotation(merged, flag)
-                }
+                return if ClrTypeUtilities.SafeIsValueType(layout) { merged } else { ApplyRootAnnotation(merged, flag) }
             }
             let isClosedGeneric = layout.IsGenericType && !layout.IsGenericTypeDefinition
             if isClosedGeneric {
@@ -427,11 +415,7 @@ internal shared class NullableFlagsBuilder {
                         tuple.ElementNames
                     )
                     position = start + ClrNullability.CountNullabilityBytes(layout)
-                    return if nullable != nil {
-                        NullabilityImportRule.RestorePeeledNullable(merged)
-                    } else {
-                        merged
-                    }
+                    return if nullable != nil { NullabilityImportRule.RestorePeeledNullable(merged) } else { merged }
                 }
                 // The corresponding concrete ValueTuple shape is a
                 // TupleTypeSymbol, so the ImportedTypeSymbol-only recursion
@@ -538,11 +522,7 @@ internal shared class NullableFlagsBuilder {
                 if nullable != nil {
                     merged = NullabilityImportRule.RestorePeeledNullable(merged)
                 }
-                return if ClrTypeUtilities.SafeIsValueType(layout) {
-                    merged
-                } else {
-                    ApplyRootAnnotation(merged, flag)
-                }
+                return if ClrTypeUtilities.SafeIsValueType(layout) { merged } else { ApplyRootAnnotation(merged, flag) }
             }
             if !ClrTypeUtilities.SafeIsValueType(layout) {
                 return ApplyRootAnnotation(projected, declaredFlags[position++])
@@ -823,13 +803,7 @@ internal shared class NullableFlagsBuilder {
         if type is ImportedTypeSymbol imported {
             let clr Type = imported.Type
             if clr.IsGenericParameter {
-                builder.Add(
-                    if ClrNullability.IsNotNullableValueTypeParameter(clr) {
-                        Oblivious
-                    } else {
-                        NotAnnotated
-                    }
-                )
+                builder.Add(if ClrNullability.IsNotNullableValueTypeParameter(clr) { Oblivious } else { NotAnnotated })
                 return
             }
             let isValueType = ClrTypeUtilities.SafeIsValueType(clr)
@@ -904,7 +878,6 @@ internal shared class NullableFlagsBuilder {
         // Every nested position repeats the outer byte. Keep the single outer
         // one; NullableAttribute(byte) applies that scalar to the whole type
         // tree.
-
     }
 
     /// Expands raw `[Nullable]` metadata flags (absent, scalar 1-byte, or full DFS array)
@@ -927,13 +900,7 @@ internal shared class NullableFlagsBuilder {
         if rawFlags.Length == 1 {
             let scalar = rawFlags[0]
             for var i = 0; i < count; i++ {
-                expanded.Add(
-                    if slots[i] {
-                        Oblivious
-                    } else {
-                        scalar
-                    }
-                )
+                expanded.Add(if slots[i] { Oblivious } else { scalar })
             }
             return expanded.MoveToImmutable()
         }
@@ -1342,13 +1309,7 @@ internal shared class NullableFlagsBuilder {
             return
         }
         if clrType.IsGenericParameter {
-            builder.Add(
-                if ClrNullability.IsNotNullableValueTypeParameter(clrType) {
-                    Oblivious
-                } else {
-                    NotAnnotated
-                }
-            )
+            builder.Add(if ClrNullability.IsNotNullableValueTypeParameter(clrType) { Oblivious } else { NotAnnotated })
             return
         }
         if NullableLifting.GetValueTypeNullableUnderlyingClr(clrType) is {} nullableUnderlying {

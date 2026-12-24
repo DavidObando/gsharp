@@ -87,11 +87,7 @@ class DiagnosticSuppressionMap {
                 kept?.Add(diagnostic)
             }
         }
-        return if kept == nil {
-            diagnostics
-        } else {
-            kept.ToImmutable()
-        }
+        return if kept == nil { diagnostics } else { kept.ToImmutable() }
     }
 
     private struct Scope {

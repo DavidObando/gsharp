@@ -422,16 +422,8 @@ func Main() {
         valueExpression string,
         expectedOutput string
     ) {
-        let sourceType = if typeArgument == "Src" {
-            "class Src { prop N int32 -> 2 }\n"
-        } else {
-            string.Empty
-        }
-        let valueRead = if typeArgument == "Src" {
-            "value.N"
-        } else {
-            "value"
-        }
+        let sourceType = if typeArgument == "Src" { "class Src { prop N int32 -> 2 }\n" } else { string.Empty }
+        let valueRead = if typeArgument == "Src" { "value.N" } else { "value" }
         let source = (`package Issue2885Controls
 import System
 
@@ -505,11 +497,7 @@ public sealed class Box
 }`
 
         private func BuildRejectedSource(receiverShape string, typeArgument string) string {
-            let sourceType = if typeArgument == "Src" {
-                "class Src { prop N int32 -> 2 }\n"
-            } else {
-                string.Empty
-            }
+            let sourceType = if typeArgument == "Src" { "class Src { prop N int32 -> 2 }\n" } else { string.Empty }
             let body = switch receiverShape {
                 case "mutable-field": (`class Holder {
     var Mutable System.Action[` + "$typeArgument" + `]?
@@ -836,11 +824,7 @@ stderr:
                 }
                 IlVerifier.Verify(
                     assemblyPath,
-                    additionalReferences: if fixturePath == nil {
-                        default([]?string)
-                    } else {
-                        []string{fixturePath}
-                    }
+                    additionalReferences: if fixturePath == nil { default([]?string) } else { []string{fixturePath} }
                 )
                 // One context for the reference fixture and the emitted
                 // assembly that imports it.

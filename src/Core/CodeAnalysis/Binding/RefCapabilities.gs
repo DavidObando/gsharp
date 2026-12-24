@@ -1138,11 +1138,7 @@ internal shared class RefCapabilities {
                     accessor.HasUnscopedRef
             }
             case evSub is BoundEventSubscriptionExpression {
-                let accessor = if evSub.IsAdd {
-                    evSub.Event.AddMethodSymbol
-                } else {
-                    evSub.Event.RemoveMethodSymbol
-                }
+                let accessor = if evSub.IsAdd { evSub.Event.AddMethodSymbol } else { evSub.Event.RemoveMethodSymbol }
                 return accessor == nil ||
                     receiver.Type is not(StructSymbol and {IsClass: false}) ||
                     accessor.HasUnscopedRef
@@ -1236,11 +1232,7 @@ internal shared class RefCapabilities {
                 return accessor != nil && accessor.HasUnscopedRef
             }
             case evSub is BoundEventSubscriptionExpression {
-                let accessor = if evSub.IsAdd {
-                    evSub.Event.AddMethodSymbol
-                } else {
-                    evSub.Event.RemoveMethodSymbol
-                }
+                let accessor = if evSub.IsAdd { evSub.Event.AddMethodSymbol } else { evSub.Event.RemoveMethodSymbol }
                 return accessor != nil && accessor.HasUnscopedRef
             }
             case call is BoundImportedInstanceCallExpression {
@@ -1294,13 +1286,7 @@ internal shared class RefCapabilities {
     internal func DescribeReturn(kind RefKind) string -> if kind == RefKind.RefReadOnly {
         "by ref readonly"
     } else {
-        (
-            if kind == RefKind.Ref {
-                "by ref"
-            } else {
-                "by value"
-            }
-        )
+        (if kind == RefKind.Ref { "by ref" } else { "by value" })
     }
 
     internal func IsReadOnlyReference(expression BoundExpression) bool -> switch expression {
@@ -1640,27 +1626,28 @@ internal shared class RefCapabilities {
             ClrTypeUtilities.IsUnfinishedEmitType(declaringType) {
             return false
         }
-        return UnscopedRefPropertyAccessors.GetValue(
-            declaringType,
-            (owner Type) -> {
-                let accessors = HashSet[(Module Module, MetadataToken int32)]()
-                for property in ClrTypeUtilities.SafeGetProperties(
-                    owner,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
-                ) {
-                    if !HasUnscopedRefAttribute(SafeGetCustomAttributesData(property)) {
-                        continue
+        return UnscopedRefPropertyAccessors
+            .GetValue(
+                declaringType,
+                (owner Type) -> {
+                    let accessors = HashSet[(Module Module, MetadataToken int32)]()
+                    for property in ClrTypeUtilities.SafeGetProperties(
+                        owner,
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
+                    ) {
+                        if !HasUnscopedRefAttribute(SafeGetCustomAttributesData(property)) {
+                            continue
+                        }
+                        if property.GetMethod != nil {
+                            accessors.Add((property.GetMethod!!.Module, property.GetMethod!!.MetadataToken))
+                        }
+                        if property.SetMethod != nil {
+                            accessors.Add((property.SetMethod!!.Module, property.SetMethod!!.MetadataToken))
+                        }
                     }
-                    if property.GetMethod != nil {
-                        accessors.Add((property.GetMethod!!.Module, property.GetMethod!!.MetadataToken))
-                    }
-                    if property.SetMethod != nil {
-                        accessors.Add((property.SetMethod!!.Module, property.SetMethod!!.MetadataToken))
-                    }
+                    return accessors
                 }
-                return accessors
-            }
-        )
+            )
             .Contains((metadataMethod.Module, metadataMethod.MetadataToken))
     }
 
@@ -1780,11 +1767,7 @@ internal shared class RefCapabilities {
     /// @param fallbackName The name to use when metadata has no parameter name.
     /// @returns The imported parameter symbol.
     internal func CreateParameterSymbol(parameter ParameterInfo, type TypeSymbol, fallbackName string) ParameterSymbol {
-        let pointeeType = if type is ByRefTypeSymbol byRef {
-            byRef.PointeeType
-        } else {
-            type
-        }
+        let pointeeType = if type is ByRefTypeSymbol byRef { byRef.PointeeType } else { type }
         let symbol = ParameterSymbol(
             parameter.Name ?? fallbackName,
             pointeeType,
@@ -1886,11 +1869,7 @@ internal shared class RefCapabilities {
     /// @returns The type to unify against the parameter's type.
     internal func GetInferenceType(parameter ParameterSymbol, argumentType TypeSymbol) TypeSymbol {
         if parameter.RefKind != RefKind.None {
-            return if argumentType is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                argumentType
-            }
+            return if argumentType is ByRefTypeSymbol byRef { byRef.PointeeType } else { argumentType }
         }
         return GetValueArgumentInferenceType(argumentType)
     }
@@ -2134,11 +2113,7 @@ internal shared class RefCapabilities {
         }
         let refBuilder = ImmutableArray.CreateBuilder[BoundExpression]()
         let byValueBuilder = ImmutableArray.CreateBuilder[BoundExpression]()
-        let parameterCount = if parameters.IsDefault {
-            0
-        } else {
-            parameters.Length
-        }
+        let parameterCount = if parameters.IsDefault { 0 } else { parameters.Length }
         for var i = 0; i < arguments.Length; i++ {
             let arg = arguments[i]
             let paramIndex = i + paramOffset
@@ -2166,11 +2141,7 @@ internal shared class RefCapabilities {
             let isByRef = parameter.RefKind != RefKind.None ||
                 parameter.Type is ByRefTypeSymbol ||
                 arg.Type is ByRefTypeSymbol
-            let argOperand = if isByRef && arg is BoundAddressOfExpression addr {
-                addr.Operand
-            } else {
-                arg
-            }
+            let argOperand = if isByRef && arg is BoundAddressOfExpression addr { addr.Operand } else { arg }
             let argPointeeType = UnwrapByRefType(argOperand.Type)
             let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argPointeeType)
             if isByRef &&

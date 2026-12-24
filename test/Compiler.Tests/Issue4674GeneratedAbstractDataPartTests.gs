@@ -78,11 +78,7 @@ data class Child : Target { func Read() int32 { return Answer } }
                     (candidate ConstructorInfo) -> candidate.GetParameters().Length == 0
                 )
                 Assert.Equal(
-                    if generatedAbstract {
-                        MethodAttributes.Family
-                    } else {
-                        MethodAttributes.Public
-                    },
+                    if generatedAbstract { MethodAttributes.Family } else { MethodAttributes.Public },
                     constructor.Attributes & MethodAttributes.MemberAccessMask
                 )
                 Assert.Equal(target, child!!.BaseType)
@@ -140,11 +136,7 @@ public sealed class DataGenerator : IIncrementalGenerator
                     CSharpSyntaxTree.ParseText(
                         Source.Replace(
                             "GENERATE_ABSTRACT",
-                            if generatedAbstract {
-                                "abstract "
-                            } else {
-                                string.Empty
-                            },
+                            if generatedAbstract { "abstract " } else { string.Empty },
                             StringComparison.Ordinal
                         )
                     )

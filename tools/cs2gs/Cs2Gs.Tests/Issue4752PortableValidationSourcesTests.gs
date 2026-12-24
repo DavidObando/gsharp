@@ -248,14 +248,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         manifest.Hydrate(hydrated, fixture.Migrated)
         Assert.Equal(fixture.Source, manifest.SourceRoot)
         Assert.Equal("Own.csproj", manifest.SourceProjectPath)
-        Assert.Equal(
-            if sourceSet == "referenced-only" {
-                1
-            } else {
-                0
-            },
-            replay!!.Files.Count
-        )
+        Assert.Equal(if sourceSet == "referenced-only" { 1 } else { 0 }, replay!!.Files.Count)
         Assert.Equal(replay!!.Files.Count, hydrated.EmittedFiles.Count)
         Assert.True(hydrated.IsTestProject)
         Assert.Equal(0, replay!!.Facts)
@@ -297,24 +290,8 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
     async func Validate_SymlinkSpelledCorpusPreservesCapturedProjectOwnership(legacy bool, rootProject bool) {
         let fixture = this.CreateFixture(legacy: false, rootProject)
         let control Observation? = await this.Validate(fixture, fixture.Source)
-        Assert.Equal(
-            if rootProject {
-                400
-            } else {
-                403
-            },
-            control!!.Facts
-        )
-        Assert.Equal(
-            TimeSpan.FromMinutes(
-                if rootProject {
-                    15
-                } else {
-                    16
-                }
-            ),
-            control!!.Budget
-        )
+        Assert.Equal(if rootProject { 400 } else { 403 }, control!!.Facts)
+        Assert.Equal(TimeSpan.FromMinutes(if rootProject { 15 } else { 16 }), control!!.Budget)
         let alias = Path.Combine(this.root, "source-alias")
         Directory.CreateSymbolicLink(alias, fixture.Source)
         let app = RepositoryDiscovery.Discover(alias).Single((app CorpusApp) -> app.Id == fixture.AppId)
@@ -352,14 +329,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         let replay Observation? = await this.Validate(fixture, alias)
         Assert.Equal(control!!.Facts, replay!!.Facts)
         Assert.Equal(control!!.Budget, replay!!.Budget)
-        Assert.Equal(
-            if rootProject {
-                3
-            } else {
-                5
-            },
-            replay!!.Files.Count
-        )
+        Assert.Equal(if rootProject { 3 } else { 5 }, replay!!.Files.Count)
         Assert.Single(replay!!.Files, (file EmittedGsFile) -> file.IsFromReferencedProject)
         Assert.All(
             replay!!.Files,
@@ -446,8 +416,8 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         let app = apps.Single((app CorpusApp) -> app.Id == "Own.csproj")
         Assert.Equal(fixture.Source, Path.GetDirectoryName(app.ProjectPath))
         let excluded = RepositoryExcludedScope.Compute(fixture.Source, []string{app.ProjectPath})
-        Assert.False(excluded.IsExcluded("Program.cs"))
-        Assert.False(excluded.IsExcluded("src/Lib/Tests.cs"))
+        Assert.False(excluded.IsExcluded(RepositoryPaths.PathOf("Program.cs")))
+        Assert.False(excluded.IsExcluded(RepositoryPaths.PathOf("src/Lib/Tests.cs")))
         let manifest = ValidationManifest.Read(Path.GetDirectoryName(fixture.ManifestPath))!!
         Assert.NotNull(manifest)
         Assert.Equal("Own.csproj", manifest.SourceProjectPath)
@@ -586,14 +556,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             if !legacy {
                 file.RelativeCsPath = relative
             }
-            file.CsFilePath = (
-                if index % 2 == 0 {
-                    prefix.ToLowerInvariant()
-                } else {
-                    prefix
-                }
-            ) +
-                relative
+            file.CsFilePath = (if index % 2 == 0 { prefix.ToLowerInvariant() } else { prefix }) + relative
             index++
             file.Path = file.Path.Replace('/', '\\')
         }
@@ -612,21 +575,9 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
     private func CreateFixture(legacy bool, rootProject bool = false) Issue4752PortableValidationSourcesTests.Fixture {
         let source = Path.Combine(this.root, "source")
         let migrated = Path.Combine(this.root, "migrated")
-        let project = if rootProject {
-            "Own.csproj"
-        } else {
-            "test/Own/Own.csproj"
-        }
-        let ownSource = if rootProject {
-            "Program.cs"
-        } else {
-            "test/Own/Tests.cs"
-        }
-        let resource = if rootProject {
-            "Strings.resx"
-        } else {
-            "test/Own/Strings.resx"
-        }
+        let project = if rootProject { "Own.csproj" } else { "test/Own/Own.csproj" }
+        let ownSource = if rootProject { "Program.cs" } else { "test/Own/Tests.cs" }
+        let resource = if rootProject { "Strings.resx" } else { "test/Own/Strings.resx" }
         Write(
             Path.Combine(source, project),
             if rootProject {

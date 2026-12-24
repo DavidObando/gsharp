@@ -436,7 +436,6 @@ Console.WriteLine(Comparer[List[int32]].Default.GetType().Name)`, []string{"Obje
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

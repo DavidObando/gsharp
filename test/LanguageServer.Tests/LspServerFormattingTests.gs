@@ -156,11 +156,7 @@ var x = 1
             var offset = 0
             for var line = 0; line < position.Line; line++ {
                 let next = source.IndexOf('\n', offset)
-                offset = if next < 0 {
-                    source.Length
-                } else {
-                    next + 1
-                }
+                offset = if next < 0 { source.Length } else { next + 1 }
             }
             return Math.Min(source.Length, offset + position.Character)
         }

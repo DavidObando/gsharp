@@ -52,11 +52,7 @@ public class Optional<T> {
 }`, "RequiredPrimary5425", reference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         for (source, span) in[](string, string){
             ("data struct Local(Value Inner)\nlet value = Local{}", "(3,13,3,18)"),
             ("data class Local(Value Inner)\nlet value = Local{}", "(3,13,3,18)"),
@@ -131,11 +127,7 @@ public struct Outer<T> {
 `).Replace("KIND", kind, StringComparison.Ordinal), "NullableClosure5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
-            let selected = if referenceAssembly {
-                reference
-            } else {
-                contract
-            }
+            let selected = if referenceAssembly { reference } else { contract }
             let controls = fixture.Compile(`import NullableClosure5425
 System.Console.WriteLine(System.Object.ReferenceEquals(Inner{}.Items, nil))
 System.Console.WriteLine(System.Object.ReferenceEquals(Outer[int32]{}.Value.Items, nil))
@@ -164,11 +156,7 @@ public struct Outer<T> {
 `).Replace("CARRIER", carrier, StringComparison.Ordinal), "RequiredNestedShape5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
-            let selected = if referenceAssembly {
-                reference
-            } else {
-                contract
-            }
+            let selected = if referenceAssembly { reference } else { contract }
             let rejectedReference = System.IO.Path.Combine(fixture.Directory, "RequiredNestedShape.ref.dll")
             let pdb = System.IO.Path.Combine(fixture.Directory, "RequiredNestedShape.pdb")
             let (code, output) = fixture.TryCompile(
@@ -231,18 +219,12 @@ public struct Box<T> {
     public CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace(
-                    "MARKER",
-                    marker,
-                    StringComparison.Ordinal
-                ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
+`)
+                .Replace("MARKER", marker, StringComparison.Ordinal)
+                .Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
-            let selected = if referenceAssembly {
-                reference
-            } else {
-                contract
-            }
+            let selected = if referenceAssembly { reference } else { contract }
             let rejectedReference = System.IO.Path.Combine(fixture.Directory, "MarkerOmission.ref.dll")
             let pdb = System.IO.Path.Combine(fixture.Directory, "MarkerOmission.pdb")
             let (code, output) = fixture.TryCompile(
@@ -299,11 +281,7 @@ public struct Outer<T> {
 }`, "StructClosure5425", reference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         for (source, span) in[](string, string){
             ("let value = Outer[int32]{}", "(2,13,2,18)"),
             ("let value = Inner{}", "(2,13,2,18)"),
@@ -357,12 +335,7 @@ System.Console.WriteLine(rect.Items.GetLength(1))
 System.Console.WriteLine(System.Object.ReferenceEquals(Nullable{}.Items, nil))
 System.Console.WriteLine(Scalar{}.Value)
 System.Console.WriteLine(Scalar().Value)
-`, "MarkerlessControls", true, "/r:" +
-            if referenceAssembly {
-                controlsReference
-            } else {
-                controlsContract
-            })
+`, "MarkerlessControls", true, "/r:" + if referenceAssembly { controlsReference } else { controlsContract })
         VerifyPrimaryShapeIl(controls, []string{controlsContract})
         Assert.Equal("0\n0\nTrue\n0\n9\n", fixture.Run(controls))
     }
@@ -403,11 +376,7 @@ public class OwnDualCtor {
         VerifyPrimaryShapeIl(baseContract)
         VerifyPrimaryShapeIl(contract, []string{baseContract})
         VerifyPrimaryShapeIl(reference, []string{baseContract})
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let rejectedReference = System.IO.Path.Combine(fixture.Directory, "InheritedLegacy.ref.dll")
         let pdb = System.IO.Path.Combine(fixture.Directory, "InheritedLegacy.pdb")
         let (code, output) = fixture.TryCompile(
@@ -492,11 +461,7 @@ public data class Fixed[T](Items [3]T) : Base() { }`
         Assert.Equal(bytes, System.IO.File.ReadAllBytes(producer))
         Assert.Equal(referenceBytes, System.IO.File.ReadAllBytes(reference))
         Assert.Equal(pdbBytes, System.IO.File.ReadAllBytes(pdb))
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if referenceAssembly { reference } else { producer }
         using let basePe = PEReader(System.IO.File.OpenRead(baseContract))
         using let producerPe = PEReader(System.IO.File.OpenRead(selected))
         let baseMetadata = basePe.GetMetadataReader()
@@ -728,39 +693,23 @@ func Main() {
     Console.WriteLine(copied.Marker)
     Console.WriteLine(Counter.Count)
     BARE
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace(
                 "IMPORT",
-                if parameterType == "ImportedPayload" {
-                    "import DefaultContracts"
-                } else {
-                    string.Empty
-                },
+                if parameterType == "ImportedPayload" { "import DefaultContracts" } else { string.Empty },
                 StringComparison.Ordinal
-            ).Replace(
-                "PARAMETER",
-                parameterType,
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("PARAMETER", parameterType, StringComparison.Ordinal)
+            .Replace(
                 "EXPLICIT_READ",
                 read.Replace("box.", "constructed.", StringComparison.Ordinal),
                 StringComparison.Ordinal
-            ).Replace(
-                "COPY_READ",
-                read.Replace("box.", "copied.", StringComparison.Ordinal),
-                StringComparison.Ordinal
-            ).Replace(
-                "READ",
-                read,
-                StringComparison.Ordinal
-            ).Replace(
-                "SUPPLIED",
-                supplied,
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("COPY_READ", read.Replace("box.", "copied.", StringComparison.Ordinal), StringComparison.Ordinal)
+            .Replace("READ", read, StringComparison.Ordinal)
+            .Replace("SUPPLIED", supplied, StringComparison.Ordinal)
+            .Replace(
                 "BARE",
                 if kind == "data struct" {
                     `var bare Box
@@ -1152,12 +1101,7 @@ func Main() {
     Console.WriteLine(empty.Echo(9))
     let nullableEmpty Empty[string?] = Empty[string?]{}
     Console.WriteLine(nullableEmpty.Echo(nil) == nil)
-}`, "GenericLiteral", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+}`, "GenericLiteral", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal("input\nTrue\n1\nTrue\n2\n7\n3\n3\n9\nTrue\n", fixture.Run(dll))
     }
@@ -1313,12 +1257,7 @@ Console.WriteLine(overridden.Value)
 Console.WriteLine(overridden.Seen)
 let call = Box[int32](11)
 Console.WriteLine(call.Seen)
-`, "SpreadPrimary", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "SpreadPrimary", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(
             "source\nget\nconstructor\ntail\ntail-write\n7\n7\n2\nsource\nconstructor\ntail\ntail-write\n9\n9\nconstructor\n11\n",
@@ -1331,12 +1270,7 @@ let nullable = Project[string?](Source[string?](nil))
 System.Console.WriteLine(nullable.Seen == nil)
 let point = Project[Point](Source[Point](Point{X: 5}))
 System.Console.WriteLine(point.Seen.X)
-`, "GenericSpreadPrimary", true, "/r:" +
-            if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+`, "GenericSpreadPrimary", true, "/r:" + if referenceAssembly { reference } else { contract })
         IlVerifier.Verify(generic, additionalReferences: []string{contract})
         Assert.Equal("get\nconstructor\nTrue\nget\nconstructor\n5\n", fixture.Run(generic))
     }
@@ -1356,11 +1290,7 @@ public record Box<T>(T Value) {
     }
 }`, "OverloadContract5419", reference)
         IlVerifier.Verify(contract)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import OverloadContract5419
 let nullable = Box[string?]{Value: nil}
 System.Console.WriteLine(nullable.Value == nil)
@@ -1421,11 +1351,7 @@ public record Box<T>(T Value) : Base {
     public Box(int Value) : this(default(T)!) { Selected = "secondary"; }
 }`, "PropertyContract5419", reference)
         IlVerifier.Verify(contract)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import PropertyContract5419
 let value = Box[int32]{Value: 7}
 System.Console.WriteLine(value.Value)
@@ -1467,11 +1393,7 @@ public record Box<T>(T Value) : Base {
     public Box(int Value) : this(default(T)!) { Selected = "secondary"; }
 }`, "HiddenProperty5419", reference)
         IlVerifier.Verify(contract)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import HiddenProperty5419
 data struct Point(X int32)
 func Build[T](value T) Box[T] -> Box[T]{Value: value}
@@ -1511,11 +1433,7 @@ public data class Box[T](Value T) {
 }`, "QualifiedContract5419", false, "/refout:" + reference)
         }
         IlVerifier.Verify(contract)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import QualifiedContract5419
 let qualified = QualifiedContract5419.Box[int32]{Value: 7}
 System.Console.WriteLine(qualified.Value)
@@ -1588,11 +1506,7 @@ public class ProjectionBox<T> {
 }
 `, "SpreadOmission5419", reference)
         IlVerifier.Verify(contract)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let controls = fixture.Compile((`import SpreadOmission5419
 struct Source { public var Value int32 }
 let source = Source{Value: 7}
@@ -1603,15 +1517,10 @@ let nullable = NullableBox[int32]{...source}
 System.Console.WriteLine(nullable.Items == nil)
 let call = BOX[int32](7)
 System.Console.WriteLine(System.Object.ReferenceEquals(call.Items, nil))
-`).Replace(
-                "BOX",
-                box,
-                StringComparison.Ordinal
-            ).Replace(
-                "SUPPLIED",
-                supplied,
-                StringComparison.Ordinal
-            ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
+`)
+            .Replace("BOX", box, StringComparison.Ordinal)
+            .Replace("SUPPLIED", supplied, StringComparison.Ordinal)
+            .Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
         IlVerifier.Verify(controls, additionalReferences: []string{contract})
         Assert.Equal("7\n0\nTrue\nTrue\n", fixture.Run(controls))
         let negativeReference = System.IO.Path.Combine(fixture.Directory, "SpreadRejected.ref.dll")
@@ -1679,11 +1588,7 @@ public data class ArgumentBox[T](Items T)
 `, "CollectionLiteral5419", false, "/refout:" + reference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         using let context = MetadataLoadContext(
             PathAssemblyResolver(
                 (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
@@ -1769,11 +1674,7 @@ public class BodyOnly { public var Items []int32 }
         Assert.Equal(referenceBytes, System.IO.File.ReadAllBytes(reference))
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         using let context = MetadataLoadContext(
             PathAssemblyResolver(
                 (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
@@ -1848,26 +1749,16 @@ public class Box<T> {
     public readonly CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace(
-                    "MARKER",
-                    marker,
-                    StringComparison.Ordinal
-                ).Replace(
+`)
+                .Replace("MARKER", marker, StringComparison.Ordinal)
+                .Replace(
                     "CARRIER",
-                    if rectangular {
-                        "int[,]"
-                    } else {
-                        "int[]"
-                    },
+                    if rectangular { "int[,]" } else { "int[]" },
                     StringComparison.Ordinal
                 ), "Unavailable5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
-            let selected = if referenceAssembly {
-                reference
-            } else {
-                contract
-            }
+            let selected = if referenceAssembly { reference } else { contract }
             let explicitValue = fixture.Compile(
                 if rectangular {
                     `import Unavailable5425
@@ -1885,14 +1776,7 @@ System.Console.WriteLine(value.Items[0])
                 "/r:" + selected
             )
             VerifyPrimaryShapeIl(explicitValue, []string{contract})
-            Assert.Equal(
-                if rectangular {
-                    "0\n"
-                } else {
-                    "7\n"
-                },
-                fixture.Run(explicitValue)
-            )
+            Assert.Equal(if rectangular { "0\n" } else { "7\n" }, fixture.Run(explicitValue))
             let rejectedReference = System.IO.Path.Combine(fixture.Directory, "UnavailableOmission.ref.dll")
             let pdb = System.IO.Path.Combine(fixture.Directory, "UnavailableOmission.pdb")
             let (code, output) = fixture.TryCompile(
@@ -1958,11 +1842,7 @@ public data class ArgumentBox[T](Items T)
 `, "SymbolicCollection5419", false, "/refout:" + producerReference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(producerReference)
-        let selected = if inGenericFunction {
-            producerReference
-        } else {
-            contract
-        }
+        let selected = if inGenericFunction { producerReference } else { contract }
         let dll = fixture.Compile(`import SymbolicCollection5419
 struct Point { public var Value int32 }
 func Shapes[U]() {
@@ -2007,14 +1887,7 @@ System.Console.WriteLine(directFixed.Items.Length)
         )
         VerifyPrimaryShapeIl(omitted, []string{contract})
         VerifyPrimaryShapeIl(reference, []string{contract})
-        Assert.Equal(
-            if name == "GenericFixedBox" {
-                "3\n"
-            } else {
-                "0\n"
-            },
-            fixture.Run(omitted)
-        )
+        Assert.Equal(if name == "GenericFixedBox" { "3\n" } else { "0\n" }, fixture.Run(omitted))
     }
 
     @Fact
@@ -2058,11 +1931,7 @@ public data class ArgumentBox[T](Items T)
 `, "ReferenceCollection5419", false, "/refout:" + producerReference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(producerReference)
-        let selected = if inGenericFunction {
-            producerReference
-        } else {
-            contract
-        }
+        let selected = if inGenericFunction { producerReference } else { contract }
         let dll = fixture.Compile(`import ReferenceCollection5419
 struct Point { public var Value int32 }
 func Shapes[U](item U) {
@@ -2370,11 +2239,7 @@ public class Box {
 }`, "Shapes5425Alias", reference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import Shapes5425Alias
 type A = Box
 let v = Box{Value: 2}
@@ -2428,11 +2293,7 @@ public record Box<T>(T Items = default!);
 public record SpreadBox<T>(int Value, T Items = default!);`, "OptionalDefault5419", reference)
         VerifyPrimaryShapeIl(contract)
         VerifyPrimaryShapeIl(reference)
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            contract
-        }
+        let selected = if referenceAssembly { reference } else { contract }
         let dll = fixture.Compile(`import OptionalDefault5419
 struct Source { public var Value int32 }
 let source = Source{Value: 7}

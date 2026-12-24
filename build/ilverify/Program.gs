@@ -12,8 +12,4 @@ if args.Length == 2 || stdout.Contains("[ReturnPtrToStack]", StringComparison.Or
     Console.WriteLine(stdout)
     Console.Write(IlVerifyFalsePositives.Report(args[0], stdout))
 }
-return if IlVerifyFalsePositives.OnlyKnown(args[0], stdout, allowFilterInFinally: false) {
-    0
-} else {
-    1
-}
+return if IlVerifyFalsePositives.OnlyKnown(args[0], stdout, allowFilterInFinally: false) { 0 } else { 1 }

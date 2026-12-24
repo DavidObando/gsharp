@@ -388,7 +388,6 @@ internal partial class MethodBodyEmitter {
                             LocalVariableSymbol{CanInlineConstantValue: true}
                     ) {
                     break // value inlined at read sites; initializer is a side-effect-free literal
-
                 }
                 let initializer = Invariant.Required(
                     decl.Initializer,
@@ -479,13 +478,7 @@ internal partial class MethodBodyEmitter {
                 return
             }
         }
-        this.RecordSequencePoint(
-            if statement is BoundAwaitSequencePoint {
-                nil
-            } else {
-                statement.Syntax
-            }
-        )
+        this.RecordSequencePoint(if statement is BoundAwaitSequencePoint { nil } else { statement.Syntax })
     }
 
     internal func RecordVisibleSequencePoint(syntax SyntaxNode?) {
@@ -688,26 +681,12 @@ internal partial class MethodBodyEmitter {
         let crossesRegion = this.protectedRegionStack.Count > 0 && !this.protectedRegionStack.Peek().Contains(target)
         if conditional is BoundLiteralExpression{Value: bool value} {
             if value == jumpIfTrue {
-                this.il.Branch(
-                    if crossesRegion {
-                        ILOpCode.Leave
-                    } else {
-                        ILOpCode.Br
-                    },
-                    targetHandle
-                )
+                this.il.Branch(if crossesRegion { ILOpCode.Leave } else { ILOpCode.Br }, targetHandle)
             }
             return
         }
         if conditional == nil {
-            this.il.Branch(
-                if crossesRegion {
-                    ILOpCode.Leave
-                } else {
-                    ILOpCode.Br
-                },
-                targetHandle
-            )
+            this.il.Branch(if crossesRegion { ILOpCode.Leave } else { ILOpCode.Br }, targetHandle)
             return
         }
         if conditional.Type == TypeSymbol.Never {
@@ -716,14 +695,7 @@ internal partial class MethodBodyEmitter {
         }
         if !crossesRegion {
             this.EmitConditionalGotoProbe(conditional)
-            this.il.Branch(
-                if jumpIfTrue {
-                    ILOpCode.Brtrue
-                } else {
-                    ILOpCode.Brfalse
-                },
-                targetHandle
-            )
+            this.il.Branch(if jumpIfTrue { ILOpCode.Brtrue } else { ILOpCode.Brfalse }, targetHandle)
             return
         }
         // Conditional goto that crosses a protected region boundary:
@@ -731,14 +703,7 @@ internal partial class MethodBodyEmitter {
         // `leave` to the target.
         let skipLabel = this.il.DefineLabel()
         this.EmitConditionalGotoProbe(conditional)
-        this.il.Branch(
-            if jumpIfTrue {
-                ILOpCode.Brfalse
-            } else {
-                ILOpCode.Brtrue
-            },
-            skipLabel
-        )
+        this.il.Branch(if jumpIfTrue { ILOpCode.Brfalse } else { ILOpCode.Brtrue }, skipLabel)
         this.il.Branch(ILOpCode.Leave, targetHandle)
         this.il.MarkLabel(skipLabel)
     }
@@ -811,11 +776,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func ResolveNullableCtorToken(nullable TypeSymbol) EntityHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) { u } else { nullable }
         if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             if underlying is TypeParameterSymbol {
                 return this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(nullable)
@@ -845,11 +806,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func ResolveNullableTypeToken(nullable TypeSymbol) EntityHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) { u } else { nullable }
         if NullableLifting.RequiresSymbolicNullableGetValue(nullable) ||
             MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) ||
             !MethodBodyHandleQueries.IsValueType(underlying) {
@@ -869,11 +826,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func ResolveNullableHasValueToken(nullable TypeSymbol) MemberReferenceHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) { u } else { nullable }
         if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             return this.outer.memberRefs.GetNullableGetHasValueMemberRefForUserValueType(nullable)
         }
@@ -889,11 +842,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func ResolveNullableGetValueToken(nullable TypeSymbol) MemberReferenceHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) { u } else { nullable }
         if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             return this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
         }
@@ -909,11 +858,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func ResolveNullableGetValueOrDefaultToken(nullable TypeSymbol) MemberReferenceHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) { u } else { nullable }
         if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             return this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
         }
@@ -1077,11 +1022,7 @@ internal partial class MethodBodyEmitter {
             return this.outer.memberRefs.GetTupleCtorReference(tupleType, start, count)
         }
         let parent = this.ResolveHandleBackedTupleTypeSpec(tupleType, start, count)
-        let paramCount = if count > 7 {
-            8
-        } else {
-            count
-        }
+        let paramCount = if count > 7 { 8 } else { count }
         let sigBlob = BlobBuilder()
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
             paramCount,
@@ -1148,11 +1089,7 @@ internal partial class MethodBodyEmitter {
         start int32,
         count int32
     ) {
-        let arity = if count > 7 {
-            8
-        } else {
-            count
-        }
+        let arity = if count > 7 { 8 } else { count }
         let special = switch arity {
             case 1: SpecialType.ValueTuple1
             case 2: SpecialType.ValueTuple2
@@ -1502,11 +1439,7 @@ internal partial class MethodBodyEmitter {
 
         internal func ResolveChannelElementClrType(elementType TypeSymbol) Type {
             let clr Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)
-            return if clr != nil && IsRuntimeProvidedType(clr) {
-                clr
-            } else {
-                typeof(object)
-            }
+            return if clr != nil && IsRuntimeProvidedType(clr) { clr } else { typeof(object) }
         }
 
         internal func ChannelElementNeedsSymbolicType(elementType TypeSymbol) bool ->

@@ -74,14 +74,7 @@ internal shared class XmlDocMarkdownConverter {
         } catch (XmlException) {
             // Not well-formed XML (e.g. prose with a stray '<'): pass the
             // original lines through untouched — never lose author content.
-            return sourceLines.Select(
-                (line string) -> if line.Length == 0 {
-                    "///"
-                } else {
-                    "/// $line"
-                }
-            )
-                .ToList()
+            return sourceLines.Select((line string) -> if line.Length == 0 { "///" } else { "/// $line" }).ToList()
         }
         let output = List[string]()
         let sections = List[(Tag string, Element XElement)]()
@@ -165,13 +158,8 @@ internal shared class XmlDocMarkdownConverter {
                 wrapped.AddRange(WrapProseLine(line))
             }
         }
-        return wrapped.Select(
-            (line string) -> if string.IsNullOrWhiteSpace(line) {
-                "///"
-            } else {
-                "/// $line"
-            }
-        )
+        return wrapped
+            .Select((line string) -> if string.IsNullOrWhiteSpace(line) { "///" } else { "/// $line" })
             .ToList()
     }
 
@@ -247,11 +235,7 @@ internal shared class XmlDocMarkdownConverter {
             return false
         }
         let end = trimmed.IndexOf(' ')
-        let head = if end < 0 {
-            trimmed
-        } else {
-            trimmed.Substring(0, end)
-        }
+        let head = if end < 0 { trimmed } else { trimmed.Substring(0, end) }
         return !BlockTags.Contains(head, StringComparer.Ordinal)
     }
 
@@ -363,13 +347,7 @@ internal shared class XmlDocMarkdownConverter {
                                 item.Nodes()
                             }
                             let itemText = NormalizeInlineWhitespace(RenderInline(itemNodes))
-                            lines.Add(
-                                if type == "bullet" {
-                                    "- $itemText"
-                                } else {
-                                    "$ordinal. $itemText"
-                                }
-                            )
+                            lines.Add(if type == "bullet" { "- $itemText" } else { "$ordinal. $itemText" })
                             ordinal++
                         }
                     } else {
@@ -415,13 +393,7 @@ internal shared class XmlDocMarkdownConverter {
                     } else if see.Attribute(XName?("href")!!) is {} href {
                         sb
                             .Append('[')
-                            .Append(
-                                if string.IsNullOrEmpty(see.Value) {
-                                    href.Value
-                                } else {
-                                    see.Value
-                                }
-                            )
+                            .Append(if string.IsNullOrEmpty(see.Value) { href.Value } else { see.Value })
                             .Append("](")
                             .Append(href.Value)
                             .Append(')')
@@ -509,11 +481,7 @@ internal shared class XmlDocMarkdownConverter {
             .DefaultIfEmpty(0)
             .Min()
         return kept.Select(
-            (line string) -> if line.Length >= indent {
-                line.Substring(indent).TrimEnd()
-            } else {
-                line.TrimEnd()
-            }
+            (line string) -> if line.Length >= indent { line.Substring(indent).TrimEnd() } else { line.TrimEnd() }
         )
     }
 

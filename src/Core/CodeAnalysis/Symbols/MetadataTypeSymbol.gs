@@ -111,11 +111,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
                 return enclosing.ContainingNamespace
             }
             let ns = Namespace
-            return if string.IsNullOrEmpty(ns) {
-                nil
-            } else {
-                ns
-            }
+            return if string.IsNullOrEmpty(ns) { nil } else { ns }
         }
     }
 
@@ -125,11 +121,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
     internal prop EnclosingType MetadataTypeSymbol? {
         get {
             let declaring = Module.Reader.GetTypeDefinition(Handle).GetDeclaringType()
-            return if declaring.IsNil {
-                nil
-            } else {
-                Module.GetTypeSymbol(declaring)
-            }
+            return if declaring.IsNil { nil } else { Module.GetTypeSymbol(declaring) }
         }
     }
 
@@ -270,11 +262,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
 
     private func ResolveBase() ResolvedTypeReference? {
         let baseType = Module.Reader.GetTypeDefinition(Handle).BaseType
-        return if baseType.IsNil {
-            nil
-        } else {
-            Module.Set.ResolveTypeEntity(Module, baseType)
-        }
+        return if baseType.IsNil { nil } else { Module.Set.ResolveTypeEntity(Module, baseType) }
     }
 
     // One walk of the base chain answers two questions, so they cannot disagree about where the chain ends:
@@ -303,11 +291,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
             if MetadataTypeKeys.ContainsMissing(current.BaseType) {
                 complete = false
             }
-            current = if next == nil || !next.IsResolved {
-                nil
-            } else {
-                set.GetTypeSymbol(next)
-            }
+            current = if next == nil || !next.IsResolved { nil } else { set.GetTypeSymbol(next) }
         }
         return MetadataBaseChain(reachesDelegate, complete)
     }

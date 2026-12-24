@@ -37,13 +37,7 @@ class Issue5325NestedValueStoreTests {
             )
             VerifyStrict(implementation)
             VerifyStrict(reference)
-            references = []string{
-                if mode == "reference" {
-                    reference
-                } else {
-                    implementation
-                }
-            }
+            references = []string{if mode == "reference" { reference } else { implementation }}
             declarations = string.Empty
             imports = "import StoreForeign"
         }
@@ -96,15 +90,10 @@ func Main() {
     Console.WriteLine(owner.Value.Left.Item)
     Console.WriteLine(owner.Value.Right.Item)
     Console.WriteLine(*objectHeld)
-}`).Replace(
-                "IMPORTS",
-                imports,
-                StringComparison.Ordinal
-            ).Replace(
-                "DECLARATIONS",
-                declarations,
-                StringComparison.Ordinal
-            ).Replace(
+}`)
+            .Replace("IMPORTS", imports, StringComparison.Ordinal)
+            .Replace("DECLARATIONS", declarations, StringComparison.Ordinal)
+            .Replace(
                 "PAIR",
                 if mode == "canonical" {
                     "Branch[int32, Leaf[int32], Leaf[int32]]"

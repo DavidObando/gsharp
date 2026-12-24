@@ -1029,11 +1029,7 @@ public static class P {
             let arguments = constructor
                 .GetParameters()
                 .Select(
-                    (parameter ParameterInfo) -> if parameter.HasDefaultValue {
-                        parameter.DefaultValue
-                    } else {
-                        nil
-                    }
+                    (parameter ParameterInfo) -> if parameter.HasDefaultValue { parameter.DefaultValue } else { nil }
                 )
                 .ToArray()
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

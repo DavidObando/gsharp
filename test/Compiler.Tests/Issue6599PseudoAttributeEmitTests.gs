@@ -927,16 +927,8 @@ let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
     func ComImportPartialClass_RejectsManagedMembers(attributeOnFirst bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let attributes = "@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\") "
-        let first = if attributeOnFirst {
-            attributes
-        } else {
-            ""
-        }
-        let second = if attributeOnFirst {
-            ""
-        } else {
-            attributes
-        }
+        let first = if attributeOnFirst { attributes } else { "" }
+        let second = if attributeOnFirst { "" } else { attributes }
         let source = "import System.Runtime.InteropServices\n" +
             first +
             "public partial class Imported { }\n" +
@@ -1001,11 +993,7 @@ public abstract class Imported {
     @InlineData("struct Inner { var Number int32 }\nstruct Outer { var Value Inner }")
     func ComImportPlainStructField_DoesNotRequireInitialization(declaration string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let fieldType = if declaration.Contains("Outer") {
-            "Outer"
-        } else {
-            "Inner"
-        }
+        let fieldType = if declaration.Contains("Outer") { "Outer" } else { "Inner" }
         let source = "import System.Runtime.InteropServices\n" +
             declaration +
             "\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +

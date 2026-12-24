@@ -394,14 +394,7 @@ internal class AssemblyAttributeEmitter {
                                     NativeProtocolMetadata.Signature(witness.Slot, assemblyIdentity)
                                 }
                             ),
-                            (
-                                "kind",
-                                if witness.IsExtension {
-                                    "extension-value"
-                                } else {
-                                    "instance"
-                                }
-                            ),
+                            ("kind", if witness.IsExtension { "extension-value" } else { "instance" }),
                             ("authority", "public")
                         )
                     )
@@ -529,23 +522,9 @@ internal class AssemblyAttributeEmitter {
                     }
                 )
                 .ToArray()
-            let kind = if type.IsClass {
-                "class"
-            } else {
-                "struct"
-            }
-            let data = if type.IsData {
-                "1"
-            } else {
-                "0"
-            }
-            let mode = if type.IsSealedHierarchy {
-                "sealed"
-            } else if type.IsOpen {
-                "open"
-            } else {
-                "closed"
-            }
+            let kind = if type.IsClass { "class" } else { "struct" }
+            let data = if type.IsData { "1" } else { "0" }
+            let mode = if type.IsSealedHierarchy { "sealed" } else if type.IsOpen { "open" } else { "closed" }
             let payload = string.Join(
                 "|",
                 MetadataTokens.GetToken(handle).ToString(CultureInfo.InvariantCulture),

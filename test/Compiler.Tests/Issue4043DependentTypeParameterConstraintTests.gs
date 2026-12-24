@@ -631,13 +631,9 @@ Console.WriteLine(f[SchemeOptions, SchemeOptions]())`, []string{"c"}}
             const chainLength = 66
             let longChainParameters = string.Join(
                 ", ",
-                Enumerable.Range(0, chainLength).Select(
-                    (index int32) -> if index == 0 {
-                        "T0 SchemeOptions"
-                    } else {
-                        "T$index T${index - 1}"
-                    }
-                )
+                Enumerable
+                    .Range(0, chainLength)
+                    .Select((index int32) -> if index == 0 { "T0 SchemeOptions" } else { "T$index T${index - 1}" })
             )
             let longChainArguments = string.Join(", ", Enumerable.Repeat("SchemeOptions", chainLength))
             yield []object{"a-class-constraint-after-65-dependent-bound-links", (`package P
@@ -886,7 +882,6 @@ Console.WriteLine("x")`}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

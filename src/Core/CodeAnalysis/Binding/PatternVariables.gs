@@ -224,11 +224,7 @@ internal shared class PatternVariables {
         LocalVariableSymbol
     ] {
         if a.IsDefaultOrEmpty {
-            return if b.IsDefault {
-                ImmutableArray[LocalVariableSymbol].Empty
-            } else {
-                b
-            }
+            return if b.IsDefault { ImmutableArray[LocalVariableSymbol].Empty } else { b }
         }
         if b.IsDefaultOrEmpty {
             return a

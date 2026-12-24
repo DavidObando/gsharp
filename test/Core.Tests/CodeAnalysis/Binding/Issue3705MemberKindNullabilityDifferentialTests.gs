@@ -127,11 +127,7 @@ class Issue3705MemberKindNullabilityDifferentialTests {
             // Binding cleanly is not the same as emitting something that runs.
             // The marker is a function of the annotation state alone: every
             // position that is not `Nullable` holds a non-null value.
-            let expectedMarker = if state == "Nullable" {
-                "nil"
-            } else {
-                "value"
-            }
+            let expectedMarker = if state == "Nullable" { "nil" } else { "value" }
             Assert.Equal(expectedMarker, RunGSharp(lenient, libraryPath, "$kind-$state").Trim())
         } finally {
             DeleteOutputDirectory(directory)
@@ -196,21 +192,9 @@ func Main() {
         let directory = CreateOutputDirectory()
         try {
             let libraryPath = EmitCSharpLibrary(directory, LibraryAssemblyName, CSharpLibrarySource)
-            let suffix = if nullable {
-                "Nullable"
-            } else {
-                "NonNull"
-            }
-            let propertyType = if nullable {
-                "string?"
-            } else {
-                "string"
-            }
-            let value = if nullable {
-                "nil"
-            } else {
-                "\"V\""
-            }
+            let suffix = if nullable { "Nullable" } else { "NonNull" }
+            let propertyType = if nullable { "string?" } else { "string" }
+            let value = if nullable { "nil" } else { "\"V\"" }
             let BuildSource = func(target string) string {
                 let report = if target == "string?" {
                     `    if probe == nil {
@@ -245,14 +229,7 @@ func Main() {
             let lenient = CompileGSharp(BuildSource("string?"), libraryPath)
             Assert.Equal(!nullable, strict.Success)
             Assert.True(lenient.Success, Describe(lenient))
-            Assert.Equal(
-                if nullable {
-                    "nil"
-                } else {
-                    "value"
-                },
-                RunGSharp(lenient, libraryPath, suffix).Trim()
-            )
+            Assert.Equal(if nullable { "nil" } else { "value" }, RunGSharp(lenient, libraryPath, suffix).Trim())
         } finally {
             DeleteOutputDirectory(directory)
         }
@@ -924,40 +901,16 @@ public class ObliviousNullAtRuntimeSurface
         }
 
         private func BuildSource(kind string, state string, nullableTarget bool) string {
-            let target = if nullableTarget {
-                "string?"
-            } else {
-                "string"
-            }
+            let target = if nullableTarget { "string?" } else { "string" }
             // The oblivious members live on their own types, so the receiver varies
             // with the state rather than with the kind.
             let isOblivious = state.StartsWith("Oblivious", StringComparison.Ordinal)
-            let receiverType = if isOblivious {
-                state + "Surface"
-            } else {
-                "Surface"
-            }
+            let receiverType = if isOblivious { state + "Surface" } else { "Surface" }
             let memberPrefix = state
-            let indexArgument = if state == "Nullable" {
-                "1L"
-            } else {
-                "1"
-            }
-            let constrainedInterface = if isOblivious {
-                "I" + state + "Constrained"
-            } else {
-                "IConstrained"
-            }
-            let constrainedImpl = if isOblivious {
-                state + "Constrained"
-            } else {
-                "Constrained"
-            }
-            let inheritedBase = if isOblivious {
-                state + "Surface"
-            } else {
-                "Surface"
-            }
+            let indexArgument = if state == "Nullable" { "1L" } else { "1" }
+            let constrainedInterface = if isOblivious { "I" + state + "Constrained" } else { "IConstrained" }
+            let constrainedImpl = if isOblivious { state + "Constrained" } else { "Constrained" }
+            let inheritedBase = if isOblivious { state + "Surface" } else { "Surface" }
             let deconstructReceiver = switch state {
                 case "NonNull": "Surface"
                 case "Nullable": "NullableDeconstructSurface"
@@ -1064,11 +1017,7 @@ func Main() {
                         ) -> Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo(d.Id, d.Message)
                     )
                     .ToArray(),
-                if emit.Success {
-                    output.ToArray()
-                } else {
-                    Array.Empty[uint8]()
-                }
+                if emit.Success { output.ToArray() } else { Array.Empty[uint8]() }
             )
         }
 

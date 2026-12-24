@@ -447,13 +447,7 @@ class Issue4631SdkPinTests : IDisposable {
     async func Migrate_ProjectPinRejectsNestedGlobalPin(rootConfig bool) {
         let compiler string? = FindCompiler()
         Assert.NotNull(compiler)
-        let fixture = this.CreateFixture(
-            if rootConfig {
-                SourceGlobalJson
-            } else {
-                default(string?)
-            }
-        )
+        let fixture = this.CreateFixture(if rootConfig { SourceGlobalJson } else { default(string?) })
         File.WriteAllText(
             Path.Combine(fixture.Source, "src", "Widget", "global.json"),
             "{ \"msbuild-sdks\": { \"Gsharp.NET.Sdk\": \"0.3.356\" } }"
@@ -603,11 +597,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.True(run.Succeeded)
         let project = XDocument.Load(fixture.MirroredExtensions)
         Assert.Equal(
-            if sdkAttribute == nil {
-                "Gsharp.NET.Sdk"
-            } else {
-                "Gsharp.NET.Sdk;Other.Sdk/1.2.3"
-            },
+            if sdkAttribute == nil { "Gsharp.NET.Sdk" } else { "Gsharp.NET.Sdk;Other.Sdk/1.2.3" },
             project.Root!!.Attribute(XName?("Sdk")!!)!!.Value
         )
         let imports = project.Root!!.Elements("Import").ToArray()
@@ -774,11 +764,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.Equal("1.2.3", imports[0].Attribute(XName?("Version")!!)!!.Value)
         Assert.Equal("Gsharp.NET.Sdk", imports[1].Attribute(XName?("Sdk")!!)!!.Value)
         Assert.Equal(
-            if location == SdkPinLocation.GlobalJson {
-                default(string?)
-            } else {
-                PinnedVersion
-            },
+            if location == SdkPinLocation.GlobalJson { default(string?) } else { PinnedVersion },
             imports[1].Attribute(XName?("Version")!!)?.Value
         )
         Assert.Equal("'$$(UseGsharp)' == 'true'", imports[1].Attribute(XName?("Condition")!!)!!.Value)
@@ -898,13 +884,7 @@ class Issue4631SdkPinTests : IDisposable {
     async func Validate_ProjectPinRejectsNestedGlobalPin(rootConfig bool) {
         let compiler string? = FindCompiler()
         Assert.NotNull(compiler)
-        let fixture = this.CreateFixture(
-            if rootConfig {
-                SourceGlobalJson
-            } else {
-                default(string?)
-            }
-        )
+        let fixture = this.CreateFixture(if rootConfig { SourceGlobalJson } else { default(string?) })
         let migrate = this.RepositoryOptions(compiler, fixture)
         migrate.SdkVersion = PinnedVersion
         let migrated = await MigrationPipeline(migrate, []IMigrationStage{TranslateStage()}).RunAsync(fixture.Apps)
@@ -1183,7 +1163,7 @@ public func Three() int {
                     "src/Widget/Widget.csproj",
                     widget,
                     TargetKind.Library,
-                    relativeProjectPath: Path.Combine("src", "Widget", "Widget.csproj")
+                    relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("src", "Widget", "Widget.csproj"))
                 )
             }
         )

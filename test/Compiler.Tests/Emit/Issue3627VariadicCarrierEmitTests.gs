@@ -225,13 +225,7 @@ class Calls {
             Assert.Equal(
                 expectedParamTypeName,
                 parameter.ParameterType.Name +
-                    (
-                        if parameter.ParameterType.IsArray {
-                            string.Empty
-                        } else {
-                            string.Empty
-                        }
-                    )
+                    (if parameter.ParameterType.IsArray { string.Empty } else { string.Empty })
             )
             Assert.Contains(
                 parameter.GetCustomAttributesData(),

@@ -56,16 +56,11 @@ namespace Demo
             Number(3) + " " + Number(2) + " " + Number(null) + " " +
             Once("key") + " " + Once("no") + " " + Once(null) + " " + reads;
     }
-}`.Replace(
-                "NULLABLE_MODE",
-                nullableMode
-            ).Replace(
+}`
+            .Replace("NULLABLE_MODE", nullableMode)
+            .Replace(
                 "string?",
-                if nullableMode == "disable" {
-                    "string"
-                } else {
-                    "string?"
-                }
+                if nullableMode == "disable" { "string" } else { "string?" }
             ), "3 0 0 3 0 0 3 0 3 0 True False False True False False 3")
     }
 

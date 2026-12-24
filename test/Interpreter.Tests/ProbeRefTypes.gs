@@ -58,9 +58,5 @@ shared class GenericStaticSlot[T] {
     prop Value int32
 
     /// Returns a marker that identifies the closed generic construction.
-    func GetMarker() int32 -> if typeof(T) == typeof(int32) {
-        11
-    } else {
-        -11
-    }
+    func GetMarker() int32 -> if typeof(T) == typeof(int32) { 11 } else { -11 }
 }

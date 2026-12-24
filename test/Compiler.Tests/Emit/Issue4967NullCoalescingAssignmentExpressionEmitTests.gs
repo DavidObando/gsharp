@@ -185,7 +185,8 @@ import System.Runtime.CompilerServices
 import FieldStorage4980
 SETUP
 ASSIGN
-Console.WriteLine(RECEIVER.Value)`.Replace(
+Console.WriteLine(RECEIVER.Value)`
+            .Replace(
                 "SETUP",
                 switch receiverKind {
                     case 0: `var box = StrongBox[DictionaryEntry](DictionaryEntry("key", nil))`
@@ -197,7 +198,8 @@ Console.WriteLine(RECEIVER.Value)`.Replace(
 var holder = Holder{}
 holder.Carrier = Carrier(DictionaryEntry("key", nil))`
                 }
-            ).Replace(
+            )
+            .Replace(
                 "ASSIGN",
                 if valuePosition {
                     `Console.WriteLine(RECEIVER.Value ??= "v")`
@@ -205,7 +207,8 @@ holder.Carrier = Carrier(DictionaryEntry("key", nil))`
                     `RECEIVER.Value ??= "v"
 Console.WriteLine(RECEIVER.Value)`
                 }
-            ).Replace(
+            )
+            .Replace(
                 "RECEIVER",
                 switch receiverKind {
                     case 0: "box.Value"
@@ -258,14 +261,7 @@ Console.WriteLine(State.Cell.P)`
         let executable = fixture.Compile(source, "StorageOrderConsumer4980", true, "/r:" + contract)
         IlVerifier.Verify(contract)
         IlVerifier.Verify(executable, []string{contract})
-        Assert.Equal(
-            if staticField {
-                "init rhs 1\n"
-            } else {
-                "null\n"
-            },
-            fixture.Run(executable)
-        )
+        Assert.Equal(if staticField { "init rhs 1\n" } else { "null\n" }, fixture.Run(executable))
     }
 
     @Theory
@@ -317,14 +313,7 @@ try {
     (*&(SELECT ? first[0] : second[0])).Value = Rhs()
 } catch (ex IndexOutOfRangeException) {
     Console.WriteLine(calls)
-}`.Replace(
-            "SELECT",
-            if selectFirst {
-                "true"
-            } else {
-                "false"
-            }
-        )
+}`.Replace("SELECT", if selectFirst { "true" } else { "false" })
         Assert.Equal("0${Environment.NewLine}", CompileAndRun(source))
     }
 
@@ -371,45 +360,13 @@ ASYNCfunc Fill() int32 {
     return 0
 }
 Console.WriteLine(Fill()RESULT)
-Console.WriteLine("${first[0].Stored} ${second[0].Stored} ${selects} ${firstIndices} ${secondIndices}")`.Replace(
-                "SELECT",
-                if selectFirst {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "ASYNC",
-                if suspendingRhs {
-                    "async "
-                } else {
-                    ""
-                }
-            ).Replace(
-                "SUSPEND",
-                if suspendingRhs {
-                    "await Task.Yield()"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "RESULT",
-                if suspendingRhs {
-                    ".Result"
-                } else {
-                    ""
-                }
-            )
+Console.WriteLine("${first[0].Stored} ${second[0].Stored} ${selects} ${firstIndices} ${secondIndices}")`
+            .Replace("SELECT", if selectFirst { "true" } else { "false" })
+            .Replace("ASYNC", if suspendingRhs { "async " } else { "" })
+            .Replace("SUSPEND", if suspendingRhs { "await Task.Yield()" } else { "" })
+            .Replace("RESULT", if suspendingRhs { ".Result" } else { "" })
         Assert.Equal(
-            "0${Environment.NewLine}" +
-                (
-                    if selectFirst {
-                        "1 0 1 1 0"
-                    } else {
-                        "0 1 1 0 1"
-                    }
-                ) +
-                Environment.NewLine,
+            "0${Environment.NewLine}" + (if selectFirst { "1 0 1 1 0" } else { "0 1 1 0 1" }) + Environment.NewLine,
             CompileAndRun(source)
         )
     }
@@ -449,55 +406,15 @@ ASYNCfunc Fill[T IStrongBoxCONSTRAINT](items []T) object? {
 }
 let values = []Cell{Cell{}}
 Console.WriteLine(Fill(values)RESULT)
-Console.WriteLine("${values[0].Stored ?? "nil"} ${indices}")`.Replace(
-                "ASYNC",
-                if suspendingRhs {
-                    "async "
-                } else {
-                    ""
-                }
-            ).Replace(
-                "CONSTRAINT",
-                if structConstraint {
-                    " struct"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "ASSIGN",
-                (
-                    if valuePosition {
-                        "return "
-                    } else {
-                        ""
-                    }
-                ) +
-                    `items[Index()].Value ??= {
+Console.WriteLine("${values[0].Stored ?? "nil"} ${indices}")`
+            .Replace("ASYNC", if suspendingRhs { "async " } else { "" })
+            .Replace("CONSTRAINT", if structConstraint { " struct" } else { "" })
+            .Replace("ASSIGN", (if valuePosition { "return " } else { "" }) + `items[Index()].Value ??= {
         SUSPEND
         "v"
-    }` +
-                    (
-                        if valuePosition {
-                            ""
-                        } else {
-                            "\n    return \"v\""
-                        }
-                    )
-            ).Replace(
-                "SUSPEND",
-                if suspendingRhs {
-                    "await Task.Yield()"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "RESULT",
-                if suspendingRhs {
-                    ".Result"
-                } else {
-                    ""
-                }
-            )
+    }` + (if valuePosition { "" } else { "\n    return \"v\"" }))
+            .Replace("SUSPEND", if suspendingRhs { "await Task.Yield()" } else { "" })
+            .Replace("RESULT", if suspendingRhs { ".Result" } else { "" })
         Assert.Equal("v${Environment.NewLine}v 1${Environment.NewLine}", CompileAndRun(source))
     }
 
@@ -527,14 +444,7 @@ func main() {
     }
     Console.WriteLine("${first.MEMBER ?? "nil"} ${other.MEMBER ?? "nil"}")
 }
-main()`.Replace(
-            "MEMBER",
-            if structReceiver {
-                "Cell.P"
-            } else {
-                "P"
-            }
-        )
+main()`.Replace("MEMBER", if structReceiver { "Cell.P" } else { "P" })
         let executable = fixture.Compile(source, "OwnerConsumer4980", true, "/r:" + contract)
         IlVerifier.Verify(contract)
         IlVerifier.Verify(executable, []string{contract})
@@ -583,14 +493,7 @@ Console.WriteLine(Cache[string].Value)`
         SUSPEND
         items = replacement
         "v"
-    }`.Replace(
-            "SUSPEND",
-            if suspendingRhs {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        )
+    }`.Replace("SUSPEND", if suspendingRhs { "await Task.Yield()" } else { "" })
         let source = `package Test
 import System
 import System.Collections.Generic
@@ -602,46 +505,18 @@ ASYNCfunc Fill[T IList[string?]](input T, replacement T) string? {
 let original = COLLECTION
 let replacement = COLLECTION
 let result = Fill(original, replacement)RESULT
-Console.WriteLine("${result} ${original[0] ?? "nil"} ${replacement[0] ?? "nil"}")`.Replace(
-                "ASYNC",
-                if suspendingRhs {
-                    "async "
-                } else {
-                    ""
-                }
-            ).Replace(
+Console.WriteLine("${result} ${original[0] ?? "nil"} ${replacement[0] ?? "nil"}")`
+            .Replace("ASYNC", if suspendingRhs { "async " } else { "" })
+            .Replace(
                 "ASSIGN",
-                if valuePosition {
-                    "return items[0] ??= " + rhs
-                } else {
-                    "items[0] ??= " + rhs + "\n    return \"v\""
-                }
-            ).Replace(
-                "COLLECTION",
-                if structReceiver {
-                    "ArraySegment[string?]([]string?{nil})"
-                } else {
-                    "List[string?]{nil}"
-                }
-            ).Replace(
-                "RESULT",
-                if suspendingRhs {
-                    ".Result"
-                } else {
-                    ""
-                }
+                if valuePosition { "return items[0] ??= " + rhs } else { "items[0] ??= " + rhs + "\n    return \"v\"" }
             )
-        Assert.Equal(
-            (
-                if structReceiver {
-                    "v nil v"
-                } else {
-                    "v v nil"
-                }
-            ) +
-                Environment.NewLine,
-            CompileAndRun(source)
-        )
+            .Replace(
+                "COLLECTION",
+                if structReceiver { "ArraySegment[string?]([]string?{nil})" } else { "List[string?]{nil}" }
+            )
+            .Replace("RESULT", if suspendingRhs { ".Result" } else { "" })
+        Assert.Equal((if structReceiver { "v nil v" } else { "v v nil" }) + Environment.NewLine, CompileAndRun(source))
     }
 
     @Theory
@@ -662,23 +537,17 @@ let values = []string?{nil}
 let segment = ArraySegment[string?](values)
 Console.WriteLine(Fill(segment))
 Console.WriteLine(Fill(segment))
-Console.WriteLine(values[0])`.Replace(
-            "ASSIGN",
-            if valuePosition {
-                `return TARGET[0] ??= "v"`
-            } else {
-                `TARGET[0] ??= "v"
-    return items[0]`
-            }
-        )
+Console.WriteLine(values[0])`
             .Replace(
-                "TARGET",
-                if refTarget {
-                    "alias"
+                "ASSIGN",
+                if valuePosition {
+                    `return TARGET[0] ??= "v"`
                 } else {
-                    "items"
+                    `TARGET[0] ??= "v"
+    return items[0]`
                 }
             )
+            .Replace("TARGET", if refTarget { "alias" } else { "items" })
         Assert.Equal("v${Environment.NewLine}v${Environment.NewLine}v${Environment.NewLine}", CompileAndRun(source))
     }
 
@@ -690,14 +559,15 @@ Console.WriteLine(values[0])`.Replace(
 import System
 import System.Runtime.CompilerServices
 FUNCTION
-Console.WriteLine(CALL)`.Replace(
-            "FUNCTION",
-            if constrainedReceiver {
-                `func Compare[T IComparable[T]](box StrongBox[T], other T) int32 -> box.Value.CompareTo(other)`
-            } else {
-                `func Count[T](box StrongBox[ArraySegment[T]]) int32 -> box.Value.Count`
-            }
-        )
+Console.WriteLine(CALL)`
+            .Replace(
+                "FUNCTION",
+                if constrainedReceiver {
+                    `func Compare[T IComparable[T]](box StrongBox[T], other T) int32 -> box.Value.CompareTo(other)`
+                } else {
+                    `func Count[T](box StrongBox[ArraySegment[T]]) int32 -> box.Value.Count`
+                }
+            )
             .Replace(
                 "CALL",
                 if constrainedReceiver {
@@ -706,17 +576,7 @@ Console.WriteLine(CALL)`.Replace(
                     `Count(StrongBox[ArraySegment[int32]](ArraySegment[int32]([]int32{7, 3})))`
                 }
             )
-        Assert.Equal(
-            (
-                if constrainedReceiver {
-                    "1"
-                } else {
-                    "2"
-                }
-            ) +
-                Environment.NewLine,
-            CompileAndRun(source)
-        )
+        Assert.Equal((if constrainedReceiver { "1" } else { "2" }) + Environment.NewLine, CompileAndRun(source))
     }
 
     /// The issue's exact repro: `??=` is accepted in value position like `=` and `+=`.
@@ -1410,28 +1270,16 @@ async func run() {
     VALID_ASSIGN
     Console.WriteLine("${a[0][0] ?? "nil"} ${calls}")
 }
-run().Wait()`.Replace(
+run().Wait()`
+            .Replace(
                 "INVALID_ASSIGN",
-                if valuePosition {
-                    `let _ = (a[1][KEY()] ??= "lost")`
-                } else {
-                    `a[1][KEY()] ??= "lost"`
-                }
-            ).Replace(
-                "VALID_ASSIGN",
-                if valuePosition {
-                    `let _ = (a[0][KEY()] ??= "v")`
-                } else {
-                    `a[0][KEY()] ??= "v"`
-                }
-            ).Replace(
-                "KEY()",
-                if suspendingArgument {
-                    "await delayedKey()"
-                } else {
-                    "key()"
-                }
+                if valuePosition { `let _ = (a[1][KEY()] ??= "lost")` } else { `a[1][KEY()] ??= "lost"` }
             )
+            .Replace(
+                "VALID_ASSIGN",
+                if valuePosition { `let _ = (a[0][KEY()] ??= "v")` } else { `a[0][KEY()] ??= "v"` }
+            )
+            .Replace("KEY()", if suspendingArgument { "await delayedKey()" } else { "key()" })
         Assert.Equal("bounds 0${Environment.NewLine}v 1${Environment.NewLine}", CompileAndRun(source))
     }
 
@@ -1557,35 +1405,32 @@ func main() {
     Console.WriteLine("${a[0].Inner.F ?? "nil"} ${h.O.Inner.F ?? "nil"} ${o.Inner.F ?? "nil"} ${calls}")
     Console.WriteLine("${a[0].Inner.gets} ${a[0].Inner.sets} ${h.O.Inner.gets} ${h.O.Inner.sets}")
 }
-main()`.Replace(
+main()`
+            .Replace(
                 "ARRAY_ASSIGN",
                 if valuePosition {
                     `Console.WriteLine(a[index()].Inner.F ??= "array")`
                 } else {
                     `a[index()].Inner.F ??= "array"`
                 }
-            ).Replace(
+            )
+            .Replace(
                 "NESTED_ASSIGN",
-                if valuePosition {
-                    `Console.WriteLine(h.O.Inner.P ??= "nested")`
-                } else {
-                    `h.O.Inner.P ??= "nested"`
-                }
-            ).Replace(
+                if valuePosition { `Console.WriteLine(h.O.Inner.P ??= "nested")` } else { `h.O.Inner.P ??= "nested"` }
+            )
+            .Replace(
                 "LOCAL_ASSIGN",
-                if valuePosition {
-                    `Console.WriteLine(o.Inner.F ??= "local")`
-                } else {
-                    `o.Inner.F ??= "local"`
-                }
-            ).Replace(
+                if valuePosition { `Console.WriteLine(o.Inner.F ??= "local")` } else { `o.Inner.F ??= "local"` }
+            )
+            .Replace(
                 "PROPERTY_ASSIGN",
                 if valuePosition {
                     `Console.WriteLine(a[index()].Inner.P ??= "lost")`
                 } else {
                     `a[index()].Inner.P ??= "lost"`
                 }
-            ).Replace(
+            )
+            .Replace(
                 "KEPT_ASSIGN",
                 if valuePosition {
                     `Console.WriteLine(a[index()].Inner.F ??= "lost")`
@@ -1644,51 +1489,18 @@ async func run() string {
 func main() {
     Console.WriteLine(run().Result)
 }
-main()`.Replace(
-            "ARRAY_ASSIGN",
-            (
-                if valuePosition {
-                    "let _ = ("
-                } else {
-                    ""
-                }
-            ) +
-                `a[i].F ??= {
+main()`
+            .Replace("ARRAY_ASSIGN", (if valuePosition { "let _ = (" } else { "" }) + `a[i].F ??= {
         await Task.Yield()
         a = other
         i = 1
         "array"
-    }` +
-                (
-                    if valuePosition {
-                        ")"
-                    } else {
-                        ""
-                    }
-                )
-        )
-            .Replace(
-                "NESTED_ASSIGN",
-                (
-                    if valuePosition {
-                        "let _ = ("
-                    } else {
-                        ""
-                    }
-                ) +
-                    `h.O.Inner.P ??= {
+    }` + (if valuePosition { ")" } else { "" }))
+            .Replace("NESTED_ASSIGN", (if valuePosition { "let _ = (" } else { "" }) + `h.O.Inner.P ??= {
         await Task.Yield()
         h = otherHolder
         "nested"
-    }` +
-                    (
-                        if valuePosition {
-                            ")"
-                        } else {
-                            ""
-                        }
-                    )
-            )
+    }` + (if valuePosition { ")" } else { "" }))
         Assert.Equal("array nil nested nil${Environment.NewLine}", CompileAndRun(source))
     }
 
@@ -1711,23 +1523,9 @@ func main() {
     ASSIGN
     Console.WriteLine("${a[0].F ?? "nil"} ${calls}")
 }
-main()`.Replace(
-            "ASSIGN",
-            if valuePosition {
-                `Console.WriteLine(pick(a).F ??= "ref")`
-            } else {
-                `pick(a).F ??= "ref"`
-            }
-        )
+main()`.Replace("ASSIGN", if valuePosition { `Console.WriteLine(pick(a).F ??= "ref")` } else { `pick(a).F ??= "ref"` })
         Assert.Equal(
-            (
-                if valuePosition {
-                    "ref${Environment.NewLine}"
-                } else {
-                    ""
-                }
-            ) +
-                "ref 1${Environment.NewLine}",
+            (if valuePosition { "ref${Environment.NewLine}" } else { "" }) + "ref 1${Environment.NewLine}",
             CompileAndRun(source)
         )
     }

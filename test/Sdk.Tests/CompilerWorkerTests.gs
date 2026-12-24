@@ -234,7 +234,6 @@ open class CompilerWorkerTests : IDisposable {
                                 )
                             } catch (ex ArgumentException) {
                                 // Server teardown already removed the owned helper.
-
                             }
                         }
                     },
@@ -248,7 +247,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(helper.WaitForExit(5000), "A helper survived normal worker retirement.")
             } catch (ex ArgumentException) {
                 // The owned helper exited before its process handle was opened.
-
             }
         } finally {
             if helperPid == 0 && File.Exists(marker) {
@@ -263,7 +261,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The owned helper is already gone.
-
                 }
             }
         }
@@ -582,7 +579,6 @@ open class CompilerWorkerTests : IDisposable {
                     Assert.True(root.HasExited, "The fixture must time out after root exit, not during startup.")
                 } catch (ex ArgumentException) {
                     // The fixture root already exited and was reaped.
-
                 }
             }
             if File.Exists(marker) {
@@ -594,7 +590,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The precisely identified fixture child already exited.
-
                 }
             }
         }
@@ -617,7 +612,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(child.HasExited, "Timeout cleanup left the fixture's output-owning child alive.")
             } catch (ex ArgumentException) {
                 // The precisely identified fixture child already exited.
-
             }
         } finally {
             cleanup()
@@ -654,14 +648,7 @@ open class CompilerWorkerTests : IDisposable {
     @Fact
     func ReusedRequestsMatchStandaloneBytesAndDiagnostics() {
         for var i = 0; i < 6; i++ {
-            let project = Path.Combine(
-                directory,
-                if i % 2 == 0 {
-                    "first"
-                } else {
-                    "second"
-                }
-            )
+            let project = Path.Combine(directory, if i % 2 == 0 { "first" } else { "second" })
             Directory.CreateDirectory(project)
             let source = Path.Combine(project, "input.gs")
             // The diagnostic snippet prefixes four spaces before this source line.
@@ -679,16 +666,8 @@ open class CompilerWorkerTests : IDisposable {
                 "/debug:portable",
                 "/refout:reference.dll",
                 "/doc:result.xml",
-                if i % 2 == 0 {
-                    "/optimize+"
-                } else {
-                    "/optimize-"
-                },
-                if i % 2 == 0 {
-                    "/nullability:platform-types"
-                } else {
-                    "/nullability:oblivious"
-                },
+                if i % 2 == 0 { "/optimize+" } else { "/optimize-" },
+                if i % 2 == 0 { "/nullability:platform-types" } else { "/nullability:oblivious" },
                 "input.gs"
             }
             let (standaloneExit, standaloneDiagnostics) = Standalone(project, arguments)
@@ -782,11 +761,7 @@ open class CompilerWorkerTests : IDisposable {
                     "/target:library",
                     "/assemblyname:AnalyzerParity",
                     "/deterministic",
-                    if i == 1 {
-                        "/warnaserror+"
-                    } else {
-                        "/warnaserror-"
-                    },
+                    if i == 1 { "/warnaserror+" } else { "/warnaserror-" },
                     "/gsanalyzer:" + analyzer,
                     "input.gs"
                 }
@@ -1361,16 +1336,8 @@ open class CompilerWorkerTests : IDisposable {
         Assert.Contains("retire=False", messages.Last())
         let firstPid = messages.Last().Split(',')[0]
 
-        let probeArg = if mode == "synccontext" {
-            "checksync"
-        } else {
-            "checkflow"
-        }
-        let expectedLine = if mode == "synccontext" {
-            "sync:nil"
-        } else {
-            "False|flow-ok"
-        }
+        let probeArg = if mode == "synccontext" { "checksync" } else { "checkflow" }
+        let expectedLine = if mode == "synccontext" { "sync:nil" } else { "False|flow-ok" }
         let output = List[string]()
         Assert.True(
             client.TryRun(
@@ -1773,16 +1740,8 @@ open class CompilerWorkerTests : IDisposable {
         let consumer = Path.Combine(directory, "input.gs")
         File.WriteAllText(consumer, "import R\nopen class Sample { func Get() int32 -> Value.Get() }")
         for var i = 0; i < 3; i++ {
-            let returnType = if i == 1 {
-                "string"
-            } else {
-                "int32"
-            }
-            let value = if i == 1 {
-                "\"changed\""
-            } else {
-                "42"
-            }
+            let returnType = if i == 1 { "string" } else { "int32" }
+            let value = if i == 1 { "\"changed\"" } else { "42" }
             File.WriteAllText(api, "package R\nopen class Value { shared { func Get() $returnType -> $value } }")
             let (apiExit, apiDiagnostics) = Standalone(
                 directory,
@@ -1791,14 +1750,7 @@ open class CompilerWorkerTests : IDisposable {
             Assert.True(apiExit == 0, apiDiagnostics)
             let arguments = []string{"/out:result.dll", "/target:library", "/r:api.dll", "input.gs"}
             let (expectedExit, expectedDiagnostics) = Standalone(directory, arguments)
-            Assert.Equal(
-                if i == 1 {
-                    1
-                } else {
-                    0
-                },
-                expectedExit
-            )
+            Assert.Equal(if i == 1 { 1 } else { 0 }, expectedExit)
             let output = List[string]()
             let errors = List[string]()
             Assert.True(Run(directory, arguments, output, errors, out var exit))
@@ -1916,21 +1868,9 @@ open class CompilerWorkerTests : IDisposable {
                 "<ItemGroup><Sources Include=\"input.gs\"/>$references</ItemGroup><Target Name=\"Build\">"
         )
         for label in[]string{"standalone", "two", "one"} {
-            let shared = if label == "standalone" {
-                "false"
-            } else {
-                "true"
-            }
-            let workers = if label == "two" {
-                2
-            } else {
-                32
-            }
-            let memory = if label == "two" {
-                1024
-            } else {
-                256
-            }
+            let shared = if label == "standalone" { "false" } else { "true" }
+            let workers = if label == "two" { 2 } else { 32 }
+            let memory = if label == "two" { 1024 } else { 256 }
             xml.Append(
                 "<BuildTask GsharpCompilerFullPath=\"$compiler\" OutputPath=\".\" OutputName=\"Budget\" " +
                     "TempOutputPath=\".\" TargetFramework=\"net10.0\" BasePath=\"$basePath\" OutputType=\"Exe\" " +
@@ -1987,11 +1927,7 @@ open class CompilerWorkerTests : IDisposable {
         let reused = Assert.Single(byProcess.Values, (grants List[int32]) -> grants.Count == 2)
         Assert.Equal([]int32{1, 2}, reused.OrderBy((grant int32) -> grant))
         for label in[]string{"standalone", "two", "one"} {
-            let expectedGrant = if label == "two" {
-                2
-            } else {
-                1
-            }
+            let expectedGrant = if label == "two" { 2 } else { 1 }
             Assert.Contains("--workers:$expectedGrant", File.ReadAllLines(Path.Combine(directory, "$label.rsp")))
             for suffix in[]string{".dll", ".pdb", ".ref.dll"} {
                 Assert.Equal(
@@ -2063,22 +1999,11 @@ open class CompilerWorkerTests : IDisposable {
             let arguments = []string{
                 "/out:result.dll",
                 "/target:library",
-                if i == 1 {
-                    "/nullability:oblivious"
-                } else {
-                    "/nullability:platform-types"
-                },
+                if i == 1 { "/nullability:oblivious" } else { "/nullability:platform-types" },
                 "input.gs"
             }
             let (expected, diagnostics) = Standalone(directory, arguments)
-            Assert.Equal(
-                if i == 1 {
-                    0
-                } else {
-                    1
-                },
-                expected
-            )
+            Assert.Equal(if i == 1 { 0 } else { 1 }, expected)
             let output = List[string]()
             let errors = List[string]()
             Assert.True(Run(directory, arguments, output, errors, out var actual))
@@ -2127,11 +2052,7 @@ open class CompilerWorkerTests : IDisposable {
         let source = Path.Combine(directory, "closure.gs")
         File.WriteAllText(source, "func Value() int32 -> 42\n")
         for missing in[]string{"", "System.Security.Permissions"} {
-            let name = if missing.Length == 0 {
-                "complete"
-            } else {
-                missing
-            }
+            let name = if missing.Length == 0 { "complete" } else { missing }
             let output = Path.Combine(directory, name + ".dll")
             let reference = Path.Combine(directory, name + ".ref.dll")
             let pdb = Path.Combine(directory, name + ".pdb")
@@ -2225,20 +2146,12 @@ open class CompilerWorkerTests : IDisposable {
         Assert.True(Directory.Exists(netstandard), netstandard)
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { func Get() string -> \"value\" }")
         for var i = 0; i < 3; i++ {
-            let referenceDirectory string? = if i == 1 {
-                netstandard
-            } else {
-                nil
-            }
+            let referenceDirectory string? = if i == 1 { netstandard } else { nil }
             let arguments = []string{
                 "/out:result.dll",
                 "/target:library",
                 "/deterministic",
-                if i == 1 {
-                    "/targetframework:netstandard2.0"
-                } else {
-                    "/targetframework:net10.0"
-                },
+                if i == 1 { "/targetframework:netstandard2.0" } else { "/targetframework:net10.0" },
                 "input.gs"
             }
             let (exit, diagnostics) = Standalone(directory, arguments, referenceDirectory)
@@ -2260,14 +2173,7 @@ open class CompilerWorkerTests : IDisposable {
                     (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
                 )
                 .ToArray()
-            Assert.Contains(
-                if i == 1 {
-                    "netstandard"
-                } else {
-                    "System.Private.CoreLib"
-                },
-                names
-            )
+            Assert.Contains(if i == 1 { "netstandard" } else { "System.Private.CoreLib" }, names)
         }
     }
 
@@ -2360,7 +2266,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(first.HasExited, "A console-mutating worker survived request completion.")
             } catch (ex ArgumentException) {
                 // The retired first worker already exited and was reaped.
-
             }
         }
         let output = List[string]()
@@ -2735,11 +2640,7 @@ open class CompilerWorkerTests : IDisposable {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), cast[string]((cast[Assembly](typeof(Assembly).GetMethod(\"LoadFile\", []Type{typeof(string)})!!.Invoke(nil, []object?{\"$escapedHelper\"})!!)).GetType(\"DynamicHelper5138.Helper\")!!.GetMethod(\"Tag\")!!.Invoke(nil, nil)!!))"
         } else if leakMode == "loadfrom" || leakMode == "loadfile" {
             let escapedHelper = EscapeSource(extraPath ?? "")
-            let loadMethod = if leakMode == "loadfrom" {
-                "LoadFrom"
-            } else {
-                "LoadFile"
-            }
+            let loadMethod = if leakMode == "loadfrom" { "LoadFrom" } else { "LoadFile" }
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), cast[string](Assembly.${loadMethod}(\"$escapedHelper\").GetType(\"DynamicHelper5138.Helper\")!!.GetMethod(\"Tag\")!!.Invoke(nil, nil)!!))"
         } else {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"$tag\")"
@@ -2917,13 +2818,7 @@ open class CompilerWorkerTests : IDisposable {
                     let _ = ExecutionContext.SuppressFlow()
                 }
                 case "checksync" {
-                    Console.WriteLine(
-                        if SynchronizationContext.Current == nil {
-                            "sync:nil"
-                        } else {
-                            "sync:set"
-                        }
-                    )
+                    Console.WriteLine(if SynchronizationContext.Current == nil { "sync:nil" } else { "sync:set" })
                 }
                 case "checkflow" {
                     let local = AsyncLocal[string]()
@@ -2953,16 +2848,8 @@ open class CompilerWorkerTests : IDisposable {
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)
                 for codePage in[]int32{437, 65001} {
                     Console.OutputEncoding = Encoding.GetEncoding(codePage)
-                    let flag = if codePage == 437 {
-                        "--encoding"
-                    } else {
-                        "--unicode"
-                    }
-                    let text = if codePage == 437 {
-                        "résumé"
-                    } else {
-                        "résumé😀"
-                    }
+                    let flag = if codePage == 437 { "--encoding" } else { "--unicode" }
+                    let text = if codePage == 437 { "résumé" } else { "résumé😀" }
                     let inherited = RunProcess(WorkerProcessClient.CreateStartInfo(probe, flag, "unused"))
                     Assert.Equal("${codePage}\n$text", inherited.Stdout.Replace("\r\n", "\n").TrimEnd('\n'))
                     if codePage == 437 {
@@ -3051,17 +2938,12 @@ open class CompilerWorkerTests : IDisposable {
             return WeakReference(type.Assembly)
         }
 
-        private func WithReferences(arguments []string, directory string? = nil) []string -> arguments.Concat(
-            (
-                if directory == nil {
-                    RuntimeReferences()
-                } else {
-                    Directory.GetFiles(directory, "*.dll")
-                }
+        private func WithReferences(arguments []string, directory string? = nil) []string -> arguments
+            .Concat(
+                (if directory == nil { RuntimeReferences() } else { Directory.GetFiles(directory, "*.dll") })
+                    .OrderBy((path string) -> path, StringComparer.Ordinal)
+                    .Select((path string) -> "/r:" + path)
             )
-                .OrderBy((path string) -> path, StringComparer.Ordinal)
-                .Select((path string) -> "/r:" + path)
-        )
             .ToArray()
 
         private func RuntimeReferences() []string {

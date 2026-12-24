@@ -123,11 +123,7 @@ shared class EmittedFixture {
     }
 
     private func CreateContext(probeDirectory string?) AssemblyLoadContext -> CreateContext(
-        if probeDirectory == nil {
-            List[string]()
-        } else {
-            List[string]{probeDirectory}
-        }
+        if probeDirectory == nil { List[string]() } else { List[string]{probeDirectory} }
     )
 
     private func CreateContext(probeDirectories IReadOnlyList[string]) AssemblyLoadContext {

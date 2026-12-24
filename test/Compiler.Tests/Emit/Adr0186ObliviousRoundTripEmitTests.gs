@@ -603,11 +603,7 @@ class Holder {
                 ClrType: {IsGenericType: true, IsGenericTypeDefinition: false} clr
             }: TypeSymbol.FromClrType(clr.GetGenericArguments()[index])
             case imported is ImportedTypeSymbol: imported.TypeArguments[index]
-            case map_ is MapTypeSymbol: if index == 0 {
-                map_.KeyType
-            } else {
-                map_.ValueType
-            }
+            case map_ is MapTypeSymbol: if index == 0 { map_.KeyType } else { map_.ValueType }
             default: throw InvalidOperationException("'$type' (${type.GetType().Name}) carries no type arguments.")
         }
 
@@ -728,7 +724,6 @@ stderr:
                 Directory.Delete(directory, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup.
-
             } catch (UnauthorizedAccessException) { }
         }
     }

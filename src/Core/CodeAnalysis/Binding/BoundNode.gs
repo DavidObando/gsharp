@@ -178,11 +178,7 @@ abstract class BoundNode {
             if nodes is {} builder {
                 return builder.DrainToImmutable()
             }
-            return if first is {} single {
-                ImmutableArray.Create(single)
-            } else {
-                ImmutableArray[BoundNode].Empty
-            }
+            return if first is {} single { ImmutableArray.Create(single) } else { ImmutableArray[BoundNode].Empty }
         }
 
         override func VisitStatement(node BoundStatement?) {

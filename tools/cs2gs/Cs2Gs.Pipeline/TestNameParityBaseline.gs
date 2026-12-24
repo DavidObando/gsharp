@@ -198,11 +198,7 @@ class TestNameParityBaseline {
                 return Empty
             }
             let path = Path.Combine(sourceRoot, DefaultRelativePath.Replace('/', Path.DirectorySeparatorChar))
-            return if File.Exists(path) {
-                Load(path)
-            } else {
-                Empty
-            }
+            return if File.Exists(path) { Load(path) } else { Empty }
         }
 
         /// Loads and validates the baseline at [`path`](paramref), which must exist.

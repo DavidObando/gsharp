@@ -49,18 +49,19 @@ internal shared class TranslationTestValidation {
         Assert.NotNull(sources)
         Assert.NotEmpty(sources)
         var firstResult RoundTripResult? = nil
-        let trees = sources.Select(
-            (source string, index int32) -> {
-                let result = GSharpRoundTrip.Validate(source)
-                firstResult ??= result
-                Assert.True(result.Success, (`Translated G# source ` + "${index + 1}" + ` must round-trip. Errors:
+        let trees = sources
+            .Select(
+                (source string, index int32) -> {
+                    let result = GSharpRoundTrip.Validate(source)
+                    firstResult ??= result
+                    Assert.True(result.Success, (`Translated G# source ` + "${index + 1}" + ` must round-trip. Errors:
 `) + string.Join("\n", result.Errors) + `
 
 Printed:
 ` + source)
-                return SyntaxTree.Parse(SourceText.From(source))
-            }
-        )
+                    return SyntaxTree.Parse(SourceText.From(source))
+                }
+            )
             .ToImmutableArray()
         let scope_ = Binder.BindGlobalScope(previous: nil, trees, references)
         let errors = scope_
