@@ -53,6 +53,9 @@
       }
     }
   },
+  "supported": {
+    "CA1018": "Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableNetAnalyzers=true`. Upstream ID, message and default severity (info). No code fix."
+  },
   "rules": [
     {
       "id": "CA1000",
