@@ -14458,11 +14458,13 @@ partial class CSharpToGSharpTranslator {
                                     declaredTuple.ElementTypes[i],
                                     siteTuple.ElementTypes[i],
                                     target,
-                                emitted
+                                    emitted
                                 )
                             )
                         }
-                        return TupleTypeReference(elements, siteTuple.ElementNames){IsNullable = declaredTuple.IsNullable}
+                        return TupleTypeReference(elements, siteTuple.ElementNames){
+                            IsNullable = declaredTuple.IsNullable
+                        }
                     }
                     if declaredMapped is NamedTypeReference declaredNamed &&
                         siteMapped is NamedTypeReference siteMappedNamed &&
@@ -14478,7 +14480,7 @@ partial class CSharpToGSharpTranslator {
                                     declaredNamed.TypeArguments[i],
                                     siteMappedNamed.TypeArguments[i],
                                     target,
-                                emitted
+                                    emitted
                                 )
                             )
                         }
