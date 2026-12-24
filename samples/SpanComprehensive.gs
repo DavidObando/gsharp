@@ -42,5 +42,4 @@ func Main() {
     var span1 ReadOnlySpan[int32] = values
     var span2 = span1.Slice(1, 2)
     Console.WriteLine(span2.Length.ToString()) // Should be 2
-
 }
