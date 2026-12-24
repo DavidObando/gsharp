@@ -7007,8 +7007,15 @@ public static class ValidExternalApi {
         let externalAsm = if loadFromBytes {
             mlc.LoadFromByteArray(bytes)
         } else {
-            let loaded = mlc.LoadFromAssemblyPath(libPath)
+            // The MLC owns this stream until it is disposed. FileShare.Delete lets the file be
+            // deleted while it is open, also on Windows, where a path-loaded image is mapped
+            // and cannot be deleted (#6660).
+            let loaded = mlc.LoadFromStream(
+                FileStream(libPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)
+            )
+            Assert.Equal(libPath, loaded.Location)
             File.Delete(libPath)
+            Assert.False(File.Exists(libPath))
             loaded
         }
         Assert.True(ReferenceResolver.RegisterAssemblyImage(externalAsm, bytes))

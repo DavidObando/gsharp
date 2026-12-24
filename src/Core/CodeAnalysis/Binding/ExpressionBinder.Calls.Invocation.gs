@@ -1827,7 +1827,7 @@ internal partial class ExpressionBinder {
             let applicable = List[int32]()
             for var c = 0; c < survivors.Count; c++ {
                 if Rank(List[MethodInfo]{survivorMethods[c]}, baseArgs).Outcome ==
-                    ClrOverloadResolution.ResolutionOutcome.Resolved {
+                ClrOverloadResolution.ResolutionOutcome.Resolved {
                     applicable.Add(c)
                 }
             }
