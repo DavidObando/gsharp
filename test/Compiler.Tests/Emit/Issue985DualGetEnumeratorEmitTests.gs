@@ -71,9 +71,7 @@ open class Issue985DualGetEnumeratorEmitTests {
                             sawNonGenericEnumerable = true
                         }
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
             }
             Assert.True(sawGenericEnumerable, "expected an InterfaceImpl row for the generic IEnumerable<T> (TypeSpec)")

@@ -832,9 +832,7 @@ class GsStubRenderer {
                 case RefKind.In {
                     builder.Append("in ")
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
             if parameter.IsVariadic && parameter.Type is SliceTypeSymbol slice {
                 // `params T[]` — a params parameter must be an array, not the

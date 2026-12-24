@@ -18,9 +18,9 @@ class ByteStringLexerTests {
         const text = `let a = "${b"a".Length}${b"b".Length}${b"c".Length}"`
         let source = SourceText.From(text, rawBytes: Encoding.UTF8.GetBytes(text))
         let validation = cast[Lazy[bool]](
-            typeof(SourceText).GetField("encodingIsValid", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(
-                source
-            )!!
+            typeof(SourceText)
+                .GetField("encodingIsValid", BindingFlags.Instance | BindingFlags.NonPublic)!!
+                .GetValue(source)!!
         )
         Assert.False(validation.IsValueCreated)
         let tree = SyntaxTree.Parse(source)

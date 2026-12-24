@@ -1083,7 +1083,10 @@ public static class NativeControl {
     [return: MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)]
     public static extern int[] Probe();
 }`, "safeArrayControl6072")
-            let expected = EmittedFixture.Load(control).GetType("NativeControl")!!.GetMethod("Probe")!!
+            let expected = EmittedFixture
+                .Load(control)
+                .GetType("NativeControl")!!
+                .GetMethod("Probe")!!
                 .ReturnParameter
                 .GetCustomAttribute[MarshalAsAttribute]()
                 .SafeArraySubType
