@@ -163,9 +163,10 @@ namespace PositionalProperty {
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.WithAssemblyName("PrintMembersMutationBaseline").Emit(baselineImage).Success)
         let baseline = Assembly.Load(baselineImage.ToArray())
-        let expected object? = baseline.GetType("PrintMembersMutation.Probe", throwOnError: true)!!.GetMethod(
-            "Run"
-        )!!.Invoke(nil, nil)
+        let expected object? = baseline
+            .GetType("PrintMembersMutation.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let translated = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
@@ -180,7 +181,9 @@ namespace PositionalProperty {
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let actual object? = Assembly
             .Load(translatedImage.ToArray())
-            .GetType("PrintMembersMutation.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil)
+            .GetType("PrintMembersMutation.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
         Assert.Equal(expected, actual)
         Assert.Equal("Value = 1|Value = 2|2;Value = 1|Value = 2|2", actual)
     }
@@ -217,10 +220,9 @@ namespace PositionalProperty {
             let type Type? = assembly.GetType("PrintMembersHiding.Derived", throwOnError: true)
             let instance object? = Activator.CreateInstance(type!!)
             let builder = StringBuilder()
-            type!!.GetMethod("PrintMembers", BindingFlags.Instance | BindingFlags.NonPublic)!!.Invoke(
-                instance,
-                []object? {builder}
-            )
+            type!!
+                .GetMethod("PrintMembers", BindingFlags.Instance | BindingFlags.NonPublic)!!
+                .Invoke(instance, []object? {builder})
             return builder.ToString()
         }
         let expected = Render(baseline)
@@ -418,14 +420,14 @@ namespace PositionalProperty {
             gsharpAssembly.GetType("Corpus.Issue4675.SealedDerivedRecord", throwOnError: true)!!,
             []object? {42}
         )
-        let baselineRender object? = csharpAssembly.GetType(
-            "Corpus.Issue4675.RecordBase",
-            throwOnError: true
-        )!!.GetMethod("Render")!!.Invoke(baselineDerived, nil)
-        let translatedRender object? = gsharpAssembly.GetType(
-            "Corpus.Issue4675.RecordBase",
-            throwOnError: true
-        )!!.GetMethod("Render")!!.Invoke(translatedDerived, nil)
+        let baselineRender object? = csharpAssembly
+            .GetType("Corpus.Issue4675.RecordBase", throwOnError: true)!!
+            .GetMethod("Render")!!
+            .Invoke(baselineDerived, nil)
+        let translatedRender object? = gsharpAssembly
+            .GetType("Corpus.Issue4675.RecordBase", throwOnError: true)!!
+            .GetMethod("Render")!!
+            .Invoke(translatedDerived, nil)
         Assert.Equal(baselineRender, translatedRender)
         let baselineBase Type? = csharpAssembly.GetType("Corpus.Issue4675.RecordBase", throwOnError: true)
         let translatedBase Type? = gsharpAssembly.GetType("Corpus.Issue4675.RecordBase", throwOnError: true)
@@ -445,14 +447,12 @@ namespace PositionalProperty {
             )
             Assert.Equal(expected, actual)
         }
-        let baselineGenericBase = csharpAssembly.GetType(
-            "Corpus.Issue4675.GenericBase`1",
-            throwOnError: true
-        )!!.MakeGenericType(typeof(int32))
-        let translatedGenericBase = gsharpAssembly.GetType(
-            "Corpus.Issue4675.GenericBase`1",
-            throwOnError: true
-        )!!.MakeGenericType(typeof(int32))
+        let baselineGenericBase = csharpAssembly
+            .GetType("Corpus.Issue4675.GenericBase`1", throwOnError: true)!!
+            .MakeGenericType(typeof(int32))
+        let translatedGenericBase = gsharpAssembly
+            .GetType("Corpus.Issue4675.GenericBase`1", throwOnError: true)!!
+            .MakeGenericType(typeof(int32))
         let baselineChild Type? = csharpAssembly.GetType("Corpus.Issue4675.GenericChild", throwOnError: true)
         let translatedChild Type? = gsharpAssembly.GetType("Corpus.Issue4675.GenericChild", throwOnError: true)
         let expectedLeft object? = Activator.CreateInstance(baselineChild!!, []object? {42})
@@ -463,11 +463,13 @@ namespace PositionalProperty {
         translatedGenericBase.GetProperty("BaseValue")!!.SetValue(actualRight, 2)
         let expectedEquality object? = typeof(IEquatable[_])
             .MakeGenericType(baselineGenericBase)
-            .GetMethod("Equals")!!.Invoke(expectedLeft, []object? {expectedRight})
+            .GetMethod("Equals")!!
+            .Invoke(expectedLeft, []object? {expectedRight})
         Assert.Equal(false, expectedEquality)
         let actualEquality object? = typeof(IEquatable[_])
             .MakeGenericType(translatedGenericBase)
-            .GetMethod("Equals")!!.Invoke(actualLeft, []object? {actualRight})
+            .GetMethod("Equals")!!
+            .Invoke(actualLeft, []object? {actualRight})
         Assert.Equal(expectedEquality, actualEquality)
     }
 
@@ -683,14 +685,14 @@ public static class Probe
                 actualDeconstruct!!.GetParameters().Select((p ParameterInfo) -> p.Name + ":" + p.ParameterType.Name)
             )
         }
-        let expectedOutput = baseline.GetType("Corpus.Issue4874.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-            nil,
-            nil
-        )
-        let actualOutput = migrated.GetType("Corpus.Issue4874.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-            nil,
-            nil
-        )
+        let expectedOutput = baseline
+            .GetType("Corpus.Issue4874.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
+        let actualOutput = migrated
+            .GetType("Corpus.Issue4874.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
         Assert.Equal(expectedOutput, actualOutput)
         Assert.Equal(
             "Derived { Name = n, Value = 5 }|n:5|Derived { Name = m, Value = 6 }|GrandDerived { Name = gn, Value = 9, Tag = gt }|gn:9:gt|InteractionMessage { Type = info, Message = hello, Data = 99 }|info:hello:99|True",
@@ -785,7 +787,9 @@ public record Item(System.Func<IKey, bool> Callback) {
         Assert.True(project.Compilation.Emit(baselineImage).Success)
         let expected object? = Assembly
             .Load(baselineImage.ToArray())
-            .GetType("Corpus.Issue4675.Item", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil)
+            .GetType("Corpus.Issue4675.Item", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
         Assert.NotNull(expected)
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -809,9 +813,11 @@ public record Item(System.Func<IKey, bool> Callback) {
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)
-        let expected object? = Assembly.Load(baselineImage.ToArray()).GetType("Item", throwOnError: true)!!.GetMethod(
-            "Run"
-        )!!.Invoke(nil, nil)
+        let expected object? = Assembly
+            .Load(baselineImage.ToArray())
+            .GetType("Item", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
         Assert.NotNull(expected)
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -1331,14 +1337,12 @@ namespace Corpus.Issue4675
             let baselineBuilder = StringBuilder()
             let translatedBuilder = StringBuilder()
             const flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-            let baselineResult object? = baselineType!!.GetMethod("PrintMembers", flags)!!.Invoke(
-                Activator.CreateInstance(baselineType!!, []object? {42}),
-                []object? {baselineBuilder}
-            )
-            let translatedResult object? = translatedType!!.GetMethod("PrintMembers", flags)!!.Invoke(
-                Activator.CreateInstance(translatedType!!, []object? {42}),
-                []object? {translatedBuilder}
-            )
+            let baselineResult object? = baselineType!!
+                .GetMethod("PrintMembers", flags)!!
+                .Invoke(Activator.CreateInstance(baselineType!!, []object? {42}), []object? {baselineBuilder})
+            let translatedResult object? = translatedType!!
+                .GetMethod("PrintMembers", flags)!!
+                .Invoke(Activator.CreateInstance(translatedType!!, []object? {42}), []object? {translatedBuilder})
             Assert.Equal(baselineResult, translatedResult)
             Assert.Equal(baselineBuilder.ToString(), translatedBuilder.ToString())
         }

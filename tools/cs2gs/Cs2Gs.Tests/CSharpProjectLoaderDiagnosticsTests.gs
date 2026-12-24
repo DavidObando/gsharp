@@ -466,10 +466,10 @@ open class CSharpProjectLoaderDiagnosticsTests {
         try {
             let assembly = load.LoadFromStream(MemoryStream(consumer))
             let context = Assert.IsType[TranslationContext](
-                assembly.GetType("Consumer", throwOnError: true)!!.GetMethod("Create")!!.Invoke(
-                    nil,
-                    []object? {compilation, model}
-                )
+                assembly
+                    .GetType("Consumer", throwOnError: true)!!
+                    .GetMethod("Create")!!
+                    .Invoke(nil, []object? {compilation, model})
             )
             Assert.Same(compilation, context.RootCompilation)
             Assert.Same(model, context.GetOwnedSemanticModel(tree))
@@ -700,7 +700,9 @@ open class CSharpProjectLoaderDiagnosticsTests {
                 (reference MetadataReference) -> object.ReferenceEquals(reference, snapshot)
             )
             let producerSnapshot = Assert.Single(
-                frozen.Solution.GetProject(producerId)!!
+                frozen
+                    .Solution
+                    .GetProject(producerId)!!
                     .MetadataReferences
                     .OfType[PortableExecutableReference]()
                     .Where((reference PortableExecutableReference) -> reference.FilePath == path)

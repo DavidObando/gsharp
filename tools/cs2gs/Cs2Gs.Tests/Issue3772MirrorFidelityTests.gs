@@ -64,12 +64,12 @@ class Issue3772MirrorFidelityTests : IDisposable {
         let written = RepositoryMirror.MirrorExcludedProjects(
             source,
             destination,
-            []string{
+            RepositoryPathTexts.Of(
                 "src/Compiler/Compiler.csproj",
                 "src/Sdk/Gsharp.Extensions/Gsharp.Extensions.csproj",
                 "src/Sdk/Gsharp.Extensions/Optional.gs",
                 "src/Sdk/Gsharp.Extensions/Sync/Sync.gs"
-            },
+            ),
             scope_,
             Dictionary[string, string](StringComparer.OrdinalIgnoreCase){
                 [Path.Combine(source, "src", "Compiler", "Compiler.csproj")] = Path.Combine(
@@ -82,8 +82,8 @@ class Issue3772MirrorFidelityTests : IDisposable {
             "Gsharp.NET.Sdk/9.9.9-test"
         )
         Assert.Equal(
-            []string{Path.Combine("src", "Sdk", "Gsharp.Extensions", "Gsharp.Extensions.csproj")},
-            written.ToArray()
+            []string{"src/Sdk/Gsharp.Extensions/Gsharp.Extensions.csproj"},
+            RepositoryPathTexts.Values(written)
         )
         let mirrored = Path.Combine(destination, "src", "Sdk", "Gsharp.Extensions", "Gsharp.Extensions.csproj")
         let document = XDocument.Load(mirrored, LoadOptions.PreserveWhitespace)
@@ -123,7 +123,10 @@ class Issue3772MirrorFidelityTests : IDisposable {
         let written = RepositoryMirror.MirrorExcludedProjects(
             source,
             destination,
-            []string{"src/vs-gsharp/src/VsGsharp/Package.cs", "src/vs-gsharp/src/VsGsharp/VsGsharp.csproj"},
+            RepositoryPathTexts.Of(
+                "src/vs-gsharp/src/VsGsharp/Package.cs",
+                "src/vs-gsharp/src/VsGsharp/VsGsharp.csproj"
+            ),
             scope_,
             Dictionary[string, string](StringComparer.OrdinalIgnoreCase),
             "Gsharp.NET.Sdk/9.9.9-test"
@@ -166,7 +169,11 @@ class Issue3772MirrorFidelityTests : IDisposable {
         let written = RepositoryMirror.MirrorPassthroughProjects(
             source,
             destination,
-            []string{"src/Compiler/Compiler.csproj", "src/Runtime/Runtime.cs", "src/Runtime/Runtime.csproj"},
+            RepositoryPathTexts.Of(
+                "src/Compiler/Compiler.csproj",
+                "src/Runtime/Runtime.cs",
+                "src/Runtime/Runtime.csproj"
+            ),
             scope_,
             Dictionary[string, string](StringComparer.OrdinalIgnoreCase){
                 [Path.Combine(compilerDirectory, "Compiler.csproj")] = Path.Combine(
@@ -184,8 +191,8 @@ class Issue3772MirrorFidelityTests : IDisposable {
             }
         )
         Assert.Equal(
-            []string{Path.Combine("src", "Runtime", "Runtime.cs"), Path.Combine("src", "Runtime", "Runtime.csproj")},
-            written.OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
+            []string{"src/Runtime/Runtime.cs", "src/Runtime/Runtime.csproj"},
+            RepositoryPathTexts.Values(written).OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
         )
         Assert.Equal("class Runtime {}", File.ReadAllText(Path.Combine(destination, "src", "Runtime", "Runtime.cs")))
         let project = XDocument.Load(Path.Combine(destination, "src", "Runtime", "Runtime.csproj"))
@@ -202,7 +209,8 @@ class Issue3772MirrorFidelityTests : IDisposable {
             project
                 .Descendants("DependencyProjects")
                 .Single((element XElement) -> element.Attribute(XName?("Include")!!) != nil)
-                .Attribute(XName?("Include")!!)!!.Value
+                .Attribute(XName?("Include")!!)!!
+                .Value
         )
         Assert.Equal(
             []string{
@@ -247,15 +255,15 @@ class Issue3772MirrorFidelityTests : IDisposable {
         let written = RepositoryMirror.MirrorPassthroughProjects(
             source,
             destination,
-            []string{"Root.csproj", "Root.cs", "Shared/Linked.cs", "Other.cs"},
+            RepositoryPathTexts.Of("Root.csproj", "Root.cs", "Shared/Linked.cs", "Other.cs"),
             scope_,
             Dictionary[string, string](StringComparer.OrdinalIgnoreCase){
                 [projectPath] = Path.Combine(destination, "Root.csproj")
             }
         )
         Assert.Equal(
-            []string{"Root.cs", "Root.csproj", Path.Combine("Shared", "Linked.cs")},
-            written.OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
+            []string{"Root.cs", "Root.csproj", "Shared/Linked.cs"},
+            RepositoryPathTexts.Values(written).OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
         )
         Assert.False(File.Exists(Path.Combine(destination, "Other.cs")))
     }
@@ -318,10 +326,10 @@ EndGlobal
         Directory.CreateDirectory(destination)
         File.WriteAllText(Path.Combine(destination, "Product.sln"), "legacy")
         File.WriteAllText(Path.Combine(destination, "Product.slnx"), "<Solution />")
-        RepositoryMirror.ValidateCompleted(source, destination, []string{"Product.sln"})
+        RepositoryMirror.ValidateCompleted(source, destination, RepositoryPathTexts.Of("Product.sln"))
         File.Delete(Path.Combine(destination, "Product.sln"))
         let missing = Assert.Throws[InvalidOperationException](
-            () -> RepositoryMirror.ValidateCompleted(source, destination, []string{"Product.sln"})
+            () -> RepositoryMirror.ValidateCompleted(source, destination, RepositoryPathTexts.Of("Product.sln"))
         )
         Assert.Contains("Product.sln", missing.Message, StringComparison.Ordinal)
     }
@@ -348,7 +356,7 @@ EndGlobal
             source,
             destination,
             Dictionary[string, string](),
-            []string{"src/vs-gsharp/VsGsharp.sln", "templates/xunit/GsharpLibrary.sln"},
+            RepositoryPathTexts.Of("src/vs-gsharp/VsGsharp.sln", "templates/xunit/GsharpLibrary.sln"),
             excluded
         )
         Assert.Equal(2, written.Count)
@@ -359,8 +367,8 @@ EndGlobal
         File.WriteAllText(Path.Combine(tplDir, "GsharpLibrary.slnx"), "<Solution />")
         let prepareDest = Path.Combine(this.root, "prepare-dest")
         let prepared = RepositoryMirror.Prepare(source, prepareDest, excludedScope: excluded)
-        Assert.Contains("templates/xunit/GsharpLibrary.sln".Replace('/', Path.DirectorySeparatorChar), prepared)
-        Assert.Contains("templates/xunit/GsharpLibrary.slnx".Replace('/', Path.DirectorySeparatorChar), prepared)
+        Assert.Contains(RepositoryPaths.PathOf("templates/xunit/GsharpLibrary.sln"), prepared)
+        Assert.Contains(RepositoryPaths.PathOf("templates/xunit/GsharpLibrary.slnx"), prepared)
     }
 
     shared {

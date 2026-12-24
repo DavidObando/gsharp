@@ -115,14 +115,15 @@ class WriteGsharpHotReloadArtifactsTask : Task {
                 projectDirectory
             )
             let outputDirectory = GetFullPath(Require(this.OutputDirectory, "OutputDirectory"), projectDirectory)
-            let watchedFiles = this.WatchFiles.Select(
-                (item ITaskItem) -> GetFullPath(item.ItemSpec, projectDirectory)
-            )!!.Append(Path.GetFullPath(projectPath)!!)!!.Where(
-                (path string) -> !IsUnderDirectory(path, intermediateDirectory)
-            )!!.Where((path string) -> !IsUnderDirectory(path, outputDirectory))!!.Distinct(PathComparer)!!.OrderBy(
-                (path string) -> path,
-                PathComparer
-            )!!.ToArray()
+            let watchedFiles = this
+                .WatchFiles
+                .Select((item ITaskItem) -> GetFullPath(item.ItemSpec, projectDirectory))!!
+                .Append(Path.GetFullPath(projectPath)!!)!!
+                .Where((path string) -> !IsUnderDirectory(path, intermediateDirectory))!!
+                .Where((path string) -> !IsUnderDirectory(path, outputDirectory))!!
+                .Distinct(PathComparer)!!
+                .OrderBy((path string) -> path, PathComparer)!!
+                .ToArray()
             let manifest = StringBuilder()
             manifest.AppendLine(ManifestHeader)
             AppendValue(manifest, "project", Path.GetFullPath(projectPath))
