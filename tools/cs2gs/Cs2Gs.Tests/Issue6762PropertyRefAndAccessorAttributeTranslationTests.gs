@@ -75,6 +75,40 @@ public class C {
         )
     }
 
+    @Fact
+    func RepeatedAccessorAttributeOnEveryAccessor_KeepsEachOccurrence() {
+        let printed = TranslateUnit(`
+using System;
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class TagAttribute : Attribute { public TagAttribute(string s) {} }
+public class C {
+    public int this[int i] { [Tag("a")][Tag("a")] get => i; [Tag("a"), Tag("a")] set {} }
+}
+`, out var context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+        )
+        let output = CompileAndRun(printed, `
+for name in []string{"get_Item", "set_Item"} {
+    Console.WriteLine("${name}:${typeof(C).GetMethod(name)!!.GetCustomAttributes(typeof(TagAttribute), false).Length}")
+}
+`)
+        Assert.Equal("get_Item:2\nset_Item:2", output.Trim().ReplaceLineEndings("\n"))
+    }
+
+    @Fact
+    func ExpressionBodiedPropertyAndIndexer_WithAttributes_Translate() {
+        let printed = TranslateUnit(`
+using System;
+public class C {
+    [Obsolete("p")] public int P => 1;
+    [Obsolete("i")] public int this[int i] => i;
+}
+`, out _)
+        Assert.Contains("@Obsolete", printed, StringComparison.Ordinal)
+    }
+
     private func TranslateUnit(source string, out context TranslationContext) string {
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Snippet.cs", source)})
         Assert.True(

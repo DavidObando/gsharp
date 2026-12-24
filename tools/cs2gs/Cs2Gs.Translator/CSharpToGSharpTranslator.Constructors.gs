@@ -1472,28 +1472,38 @@ partial class CSharpToGSharpTranslator {
             // property or indexer carries means exactly G#'s member-level
             // `@method:` annotation, which gsc applies to each accessor. Partial
             // members are left out because their accessor attributes merge
-            // across parts.
-            let methodHoistKeys = HashSet[string](StringComparer.Ordinal)
-            if definitionNode == nil && node is not EventDeclarationSyntax {
-                for (index, accessor) in node.AccessorList!!.Accessors.Index() {
-                    let keys = accessor
-                        .AttributeLists
-                        .Where((list AttributeListSyntax) -> this.IsMethodTargetedAttributeList(list))
-                        .SelectMany((list AttributeListSyntax) -> list.Attributes)
-                        .Select((attribute AttributeSyntax) -> attribute.ToString())
+            // across parts. The common attributes are a multiset intersection,
+            // so repeated `AllowMultiple` occurrences keep their count.
+            let methodHoistCounts = Dictionary[string, int32](StringComparer.Ordinal)
+            if definitionNode == nil && node is not EventDeclarationSyntax && node.AccessorList is {} accessorList {
+                for (index, accessor) in accessorList.Accessors.Index() {
+                    let counts = Dictionary[string, int32](StringComparer.Ordinal)
+                    for list in accessor.AttributeLists {
+                        if this.IsMethodTargetedAttributeList(list) {
+                            for attribute in list.Attributes {
+                                let key = attribute.ToString()
+                                counts[key] = counts.GetValueOrDefault(key) + 1
+                            }
+                        }
+                    }
                     if index == 0 {
-                        methodHoistKeys.UnionWith(keys)
+                        for key in counts.Keys {
+                            methodHoistCounts[key] = counts[key]
+                        }
                     } else {
-                        methodHoistKeys.IntersectWith(keys)
+                        for key in methodHoistCounts.Keys.ToArray() {
+                            methodHoistCounts[key] = Math.Min(methodHoistCounts[key], counts.GetValueOrDefault(key))
+                        }
                     }
                 }
             }
-            let hoistedKeys = HashSet[string](StringComparer.Ordinal)
+            let hoistedCounts = Dictionary[string, int32](StringComparer.Ordinal)
             for declaration in declarations {
                 if declaration.AccessorList == nil {
                     continue
                 }
                 for accessor in declaration.AccessorList!!.Accessors {
+                    let accessorCounts = Dictionary[string, int32](StringComparer.Ordinal)
                     for list in accessor.AttributeLists {
                         for attribute in list.Attributes {
                             var attributeType INamedTypeSymbol? = nil
@@ -1536,9 +1546,13 @@ partial class CSharpToGSharpTranslator {
                                 }
                                 continue
                             }
+                            let key = attribute.ToString()
                             if this.IsMethodTargetedAttributeList(list) &&
-                                methodHoistKeys.Contains(attribute.ToString()) {
-                                if hoistedKeys.Add(attribute.ToString()) {
+                                accessorCounts.GetValueOrDefault(key) < methodHoistCounts.GetValueOrDefault(key) {
+                                let seen = accessorCounts.GetValueOrDefault(key) + 1
+                                accessorCounts[key] = seen
+                                if seen > hoistedCounts.GetValueOrDefault(key) {
+                                    hoistedCounts[key] = seen
                                     using let modelScope = this.context.UseSemanticModelFor(attribute.SyntaxTree)
                                     attributes.Add(
                                         this.MapAttributeUse(attribute, attributeType, sourceAlias, "method")
