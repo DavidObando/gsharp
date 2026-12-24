@@ -69,10 +69,10 @@ open class Issue6713AnalyzerPortPolicyTests {
         )
     }
 
-    // ADR-0239: [SuppressMessage] and GlobalSuppressions are unsupported until #6716 and must not be
-    // silently honored; the diagnostic still surfaces.
+    // #6716: a native port honors [SuppressMessage] on the declaration and an assembly-level
+    // GlobalSuppressions target through the shared policy, not through the rule.
     @Fact
-    func SuppressMessage_IsNotHonored() {
+    func SuppressMessage_IsHonored() {
         let source = Source
             .Replace(
                 "import System\n",
@@ -85,9 +85,8 @@ open class Issue6713AnalyzerPortPolicyTests {
                 StringComparison.Ordinal
             )
         let diagnostics = Run(source, DiagnosticSeverityOptions.Default)
-        Assert.Equal(3, diagnostics.Length)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Message.Contains("First_Name", StringComparison.Ordinal))
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Message.Contains("Third_Name", StringComparison.Ordinal))
+        let remaining = Assert.Single(diagnostics)
+        Assert.Contains("Second_Name", remaining.Message, StringComparison.Ordinal)
     }
 
     private func SeverityFromEditorConfig(severity string) ImmutableArray[Diagnostic] {
