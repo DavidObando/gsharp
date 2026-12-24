@@ -174,14 +174,15 @@ func Main() {
     @Fact
     func IfExpressionThenArm_AllocatesAfterItsPrefixStatements() {
         // PR #6740 review: an `if` expression's THEN arm is an empty-stack
-        // position too, so a count declared inside it is not rejected.
+        // position too, so a count that calls user code is not rejected there.
         const source = `package i6711ifthen
 import System
 
+func Count6711() int32 -> 1
+
 unsafe func Use(flag bool) int32 {
     let p *int32 = if flag {
-        let n = 1
-        stackalloc [n]int32
+        stackalloc [Count6711()]int32
     } else {
         stackalloc [2]int32
     }

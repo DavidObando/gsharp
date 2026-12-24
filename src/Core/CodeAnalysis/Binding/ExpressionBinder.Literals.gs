@@ -5200,7 +5200,6 @@ internal partial class ExpressionBinder {
                     // `x = stackalloc …` stores into a local slot, so nothing
                     // is pushed before the allocation. A `let ref` alias
                     // instead pushes the destination address first.
-
                 }
                 case expressionStatement is ExpressionStatementSyntax {
                     return object.ReferenceEquals(expressionStatement.Expression, child)
