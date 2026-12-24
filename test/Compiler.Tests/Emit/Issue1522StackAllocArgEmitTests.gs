@@ -414,20 +414,105 @@ func Written(n int32) int32 {
 
     @Fact
     func StackAllocWithHoistableOperands_StillCompilesAndRuns() {
-        // The counterpart of the rejection: a constant or unwritten-local count
-        // keeps the statement-start hoisting it always had.
+        // The counterpart of the rejection: a constant count keeps the
+        // statement-start hoisting it always had. PR #6740 review: a local read
+        // is only hoistable in a statement that cannot write it, and a call can,
+        // so `Take(40, stackalloc [size + 1]int32)` is now GS0702 instead.
         const source = `package i6711hoistable
 import System
 
 func Take(a int32, s Span[int32]) int32 -> a + s.Length
 
-func Use() int32 {
-    let size = 1
-    return Take(40, stackalloc [size + 1]int32)
-}
+func Use() int32 -> Take(40, stackalloc [1 + 1]int32)
 
 func Main() { Console.WriteLine(Use()) }`
         Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocCountReadWrittenThroughARefArgument_IsRejected() {
+        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49l): the old syntax walk
+        // only looked for assignment syntax, so a write through a `ref`
+        // argument hoisted `size` ahead of the call that sets it. The bound-tree
+        // allow-list counts every call as a possible write.
+        const source = `func Mutate(ref size int32) int32 {
+    size = 4
+    return 0
+}
+
+func Take(a int32, s Span[int32]) int32 -> a + s.Length
+
+func Use() int32 {
+    var size = 1
+    return Take(Mutate(ref size), stackalloc [size]int32)
+}`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocRefWrite6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+    }
+
+    @Fact
+    func StackAllocCountUsingAUserDefinedOperator_IsRejected() {
+        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49r): a binary expression
+        // over primitive-looking operands can call user code, which the syntax
+        // walk accepted as hoistable. Only built-in operations are pure.
+        const source = `struct Size6740 {
+    init(value int32) { this.Value = value }
+
+    prop Value int32 {
+        get;
+    }
+
+    shared {
+        var Reads int32 = 0
+
+        operator +(left Size6740, right Size6740) int32 {
+            Size6740.Reads = Size6740.Reads + 1
+            return left.Value + right.Value
+        }
+    }
+}
+
+func Take(a int32, s Span[int32]) int32 -> a + s.Length
+
+func Use() int32 {
+    let one = Size6740(1)
+    return Take(0, stackalloc [one + one]int32)
+}`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocUserOperator6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+    }
+
+    @Fact
+    func StackAllocAssignedInAReturnedAssignment_StaysAtTheEmptyStack() {
+        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ497): the binder treated the
+        // right-hand side of a non-ref assignment as an empty-stack position but
+        // the planner did not, so the two disagreed about the same statement.
+        // Both now read the shared classification, and the side-effect log shows
+        // the allocation still runs in source order.
+        const source = `package i6740assign
+import System
+
+func Log(n int32) int32 {
+    Console.WriteLine("log ${n}")
+    return n
+}
+
+func Use() int32 {
+    var s Span[int32] = default(Span[int32])
+    Console.WriteLine("before")
+    let used = s = stackalloc [Log(2)]int32
+    return used.Length
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal(
+            "before${Environment.NewLine}log 2${Environment.NewLine}2${Environment.NewLine}",
+            CompileAndRun(source, LocallocIlVerifyIgnored)
+        )
     }
 
     shared {

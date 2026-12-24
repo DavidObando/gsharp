@@ -981,51 +981,11 @@ internal class SlotPlanner {
 
         /// Adds the stackalloc nodes that [`node`](paramref) evaluates at an
         /// empty evaluation stack, without walking into nested statements.
+        /// PR #6740 review: the classification lives in
+        /// (cref:StackAllocPlacement), which the binder's GS0702 check uses
+        /// too, so the planner and the diagnostic cannot disagree.
         func AddRootsOf(node BoundStatement) {
-            switch node {
-                case es is BoundExpressionStatement {
-                    // A bare `stackalloc` statement, or a local-variable
-                    // assignment `x = stackalloc …` (the RHS of an assignment to
-                    // a VariableSymbol is emitted at an empty stack).
-                    this.AddIfStackAlloc(es.Expression)
-                    if es.Expression is BoundAssignmentExpression asn &&
-                        !(asn.Variable is LocalVariableSymbol refAlias && refAlias.RefKind != RefKind.None) {
-                        // A ref alias pushes the destination address before the
-                        // value, so its right-hand side is not at an empty stack.
-                        this.AddIfStackAlloc(asn.Expression)
-                    }
-                }
-                case rs is BoundReturnStatement {
-                    this.AddIfStackAlloc(rs.Expression)
-                }
-                case vd is BoundVariableDeclaration {
-                    this.AddIfStackAlloc(vd.Initializer)
-                }
-                default { }
-            }
-        }
-
-        // Issue #6711: a root position carries through the parts that are
-        // still evaluated at an empty stack: the trailing value of a block
-        // expression, the arms of a conditional (the condition is consumed by
-        // the branch) and a conversion applied to the result.
-        private func AddIfStackAlloc(expression BoundExpression?) {
-            switch expression {
-                case sa is BoundStackAllocExpression {
-                    this.sink.Add(sa)
-                }
-                case block is BoundBlockExpression {
-                    this.AddIfStackAlloc(block.Expression)
-                }
-                case conditional is BoundConditionalExpression {
-                    this.AddIfStackAlloc(conditional.WhenTrue)
-                    this.AddIfStackAlloc(conditional.WhenFalse)
-                }
-                case conversion is BoundConversionExpression {
-                    this.AddIfStackAlloc(conversion.Expression)
-                }
-                default { }
-            }
+            StackAllocPlacement.AddRootPositions(node, this.sink)
         }
     }
 
