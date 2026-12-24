@@ -597,7 +597,7 @@ partial class CSharpToGSharpTranslator {
                 body,
                 receiver: receiver,
                 visibility: MapVisibility(symbol, this.context, node),
-                attributes: this.MapAttributes(node.AttributeLists),
+                attributes: attributes,
                 expressionBody: arrowBody
             )
             return (method, false)
