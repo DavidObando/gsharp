@@ -31,7 +31,7 @@ partial class CSharpToGSharpTranslator {
             member MemberDeclarationSyntax,
             ownerKind TypeDeclarationKind,
             lift ConstructorLift,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)],
+            propertyCtorInits IReadOnlyList[GStatement],
             primaryCtorParamNames IReadOnlyCollection[string]? = nil,
             callSiteLoweredStructConstructors IReadOnlyCollection[ConstructorDeclarationSyntax]? = nil,
             ownedExtensionTarget INamedTypeSymbol? = nil

@@ -67,8 +67,16 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
         let diagnostics = own["CSharpToGSharpTranslator.Invocations"].Diagnostics
         Assert.DoesNotContain(
             diagnostics,
+            // Assertions on returns the translator widened to `T?` are reported (#6702).
             (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
-                d.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+                d.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId &&
+                d.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
+        )
+        // Oblivious values with no null evidence are not reported (#6702).
+        Assert.DoesNotContain(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId &&
+                (d.Message ?? "").Contains("LiteralExpression.String(name)", StringComparison.Ordinal)
         )
         let bridges = diagnostics
             .Where(
