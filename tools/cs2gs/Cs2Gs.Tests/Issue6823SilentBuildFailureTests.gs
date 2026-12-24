@@ -1,0 +1,158 @@
+// <copyright file="Issue6823SilentBuildFailureTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.Pipeline
+import System
+import System.IO
+import System.Linq
+import Xunit
+
+/// Issue #6823: the corpus compile stage reported a bare GS9999 next to an empty
+/// `sdk.build.log`. A reused MSBuild worker node whose temporary directory had been
+/// removed died during startup: it wrote `MSBuild_pid-*.failure.txt` into its own
+/// temporary directory and nothing to the console, so `dotnet build` exited 1 with no
+/// output at all. These tests cover the three parts of the fix: a per-build temporary
+/// directory with node reuse disabled, a log that always records the exit reason, and a
+/// fallback diagnostic that names the crash report.
+open class Issue6823SilentBuildFailureTests {
+    @Fact
+    func IsolatedNugetEnvironment_IsolatesTheBuildTemporaryDirectoryAndDisablesNodeReuse() {
+        let root = CreateRoot()
+        try {
+            let environment = SdkCompileRunner.IsolatedNugetEnvironment(root)
+            let temporaryDirectory = SdkCompileRunner.BuildTemporaryDirectory(root)
+            Assert.Equal(Path.Combine(root, ".build-temp"), temporaryDirectory)
+            Assert.True(Directory.Exists(temporaryDirectory))
+            for variable in[]string{"TMPDIR", "TMP", "TEMP"} {
+                Assert.Equal(temporaryDirectory, environment[variable])
+            }
+            Assert.Equal("1", environment["MSBUILDDISABLENODEREUSE"])
+            Assert.Equal("1", environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"])
+            Assert.Equal(Path.Combine(root, ".nuget-packages"), environment["NUGET_PACKAGES"])
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Fact
+    func ComposeBuildLog_RecordsTheExitReasonWhenTheBuildPrintedNothing() {
+        let log = SdkCompileRunner.ComposeBuildLog(
+            []string{"build", "App.gsproj", "-c", "Release"},
+            "/repo",
+            SdkCompileRunner.CollectWorkerFailureReports(nil),
+            ProcessRunResult(1, string.Empty, string.Empty, false)
+        )
+        Assert.Contains(SdkCompileRunner.BuildOutcomeMarker, log, StringComparison.Ordinal)
+        Assert.Contains("command: dotnet build App.gsproj -c Release\n", log, StringComparison.Ordinal)
+        Assert.Contains("workingDirectory: /repo\n", log, StringComparison.Ordinal)
+        Assert.Contains("exitCode: 1\n", log, StringComparison.Ordinal)
+        Assert.Contains("timedOut: false\n", log, StringComparison.Ordinal)
+        Assert.Contains("output: the build wrote nothing to stdout or stderr.\n", log, StringComparison.Ordinal)
+        Assert.Contains("msbuildWorkerFailures: none\n", log, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ComposeBuildLog_KeepsTheBuildOutputAheadOfTheExitReason() {
+        let log = SdkCompileRunner.ComposeBuildLog(
+            []string{"build"},
+            "/repo",
+            SdkCompileRunner.CollectWorkerFailureReports(nil),
+            ProcessRunResult(0, "App -> App.dll", string.Empty, false)
+        )
+        Assert.StartsWith("App -> App.dll\n" + SdkCompileRunner.BuildOutcomeMarker, log, StringComparison.Ordinal)
+        Assert.Contains("exitCode: 0\n", log, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CollectWorkerFailureReports_ReadsNestedReportsInOrdinalPathOrder() {
+        let root = CreateRoot()
+        try {
+            let temporaryDirectory = SdkCompileRunner.BuildTemporaryDirectory(root)
+            WriteReport(temporaryDirectory, "MSBuildTempB", "MSBuild_pid-2_b.failure.txt", "second crash")
+            WriteReport(temporaryDirectory, "MSBuildTempA", "MSBuild_pid-1_a.failure.txt", "first crash\nstack\n")
+            WriteReport(temporaryDirectory, "MSBuildTempA", "MSBuild_pid-1_a.log", "not a failure report")
+            let reports = SdkCompileRunner.CollectWorkerFailureReports(temporaryDirectory)
+            Assert.Equal(
+                []string{"MSBuild_pid-1_a.failure.txt", "MSBuild_pid-2_b.failure.txt"},
+                reports.Select((report(Path string, Text string)) -> Path.GetFileName(report.Path)).ToArray()
+            )
+            let log = SdkCompileRunner.ComposeBuildLog(
+                []string{"build"},
+                "/repo",
+                reports,
+                ProcessRunResult(1, string.Empty, string.Empty, false)
+            )
+            Assert.DoesNotContain("msbuildWorkerFailures: none", log, StringComparison.Ordinal)
+            Assert.Contains("first crash", log, StringComparison.Ordinal)
+            Assert.Contains("second crash", log, StringComparison.Ordinal)
+            Assert.True(
+                log.IndexOf("first crash", StringComparison.Ordinal) <
+                log.IndexOf("second crash", StringComparison.Ordinal),
+                log
+            )
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Fact
+    func CollectWorkerFailureReports_IgnoresAMissingTemporaryDirectory() {
+        Assert.Empty(
+            SdkCompileRunner.CollectWorkerFailureReports(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")))
+        )
+    }
+
+    @Fact
+    func DescribeWorkerFailures_NamesTheCrashReportInsteadOfAnUnexplainedExitCode() {
+        let root = CreateRoot()
+        try {
+            let temporaryDirectory = SdkCompileRunner.BuildTemporaryDirectory(root)
+            WriteReport(
+                temporaryDirectory,
+                "MSBuildTempA",
+                "MSBuild_pid-7_x.failure.txt",
+                "\nUNHANDLED EXCEPTIONS FROM PROCESS 7:\n" +
+                    "System.IO.DirectoryNotFoundException: Could not find a part of the path '/gone/shm/global'.\n"
+            )
+            let reports = SdkCompileRunner.CollectWorkerFailureReports(temporaryDirectory)
+            let description = SdkCompileRunner.DescribeWorkerFailures(
+                ProcessRunResult(1, string.Empty, string.Empty, false),
+                reports
+            )
+            Assert.Contains("An MSBuild node failed to start", description, StringComparison.Ordinal)
+            Assert.Contains("MSBuild_pid-7_x.failure.txt", description, StringComparison.Ordinal)
+            Assert.Contains("UNHANDLED EXCEPTIONS FROM PROCESS 7", description, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Fact
+    func DescribeWorkerFailures_PointsAtTheLogWhenASilentBuildLeftNoReport() {
+        let empty = SdkCompileRunner.CollectWorkerFailureReports(nil)
+        Assert.Contains(
+            "wrote nothing to stdout or stderr",
+            SdkCompileRunner.DescribeWorkerFailures(ProcessRunResult(1, string.Empty, string.Empty, false), empty),
+            StringComparison.Ordinal
+        )
+        Assert.Equal(
+            string.Empty,
+            SdkCompileRunner.DescribeWorkerFailures(ProcessRunResult(1, "error MSB1234", string.Empty, false), empty)
+        )
+    }
+
+    private func CreateRoot() string {
+        let root = Path.Combine(Path.GetTempPath(), "cs2gs-6823-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        return root
+    }
+
+    private func WriteReport(temporaryDirectory string, folder string, name string, text string) {
+        let directory = Path.Combine(temporaryDirectory, folder)
+        Directory.CreateDirectory(directory)
+        File.WriteAllText(Path.Combine(directory, name), text)
+    }
+}
