@@ -7350,7 +7350,12 @@ internal shared class ObliviousNullabilityAnalyzer {
             } &&
                 (!declaredType.IsVar || IsDirectReadInitializer(initializer.Value)) &&
                 TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
-                (IsRepaintableReference(type) || IsInferredStorage(local) && type.IsReferenceType && !IsTaskLike(type)) &&
+                (
+                    IsRepaintableReference(type) ||
+                        IsInferredStorage(local) &&
+                        type.IsReferenceType &&
+                        !IsTaskLike(type)
+                ) &&
                 !MentionsTypeParameter(type) &&
                 !IsSdkRuntimeDeclaration(local)
         }
