@@ -184,6 +184,39 @@ run()`)
         Assert.Equal("fn;", result.Output)
     }
 
+    /// Issue #6698 / ADR-0187: an extension function named like a source struct
+    /// does not shadow construction, so `*S(p)` stays a pointer cast.
+    @Theory
+    @InlineData("p")
+    @InlineData("{ let q = p\n q }")
+    func PointerCastSyntax_WithExtensionOnlyNamesake_IsAPointerCast(operand string) {
+        let result = EmittedOracle.Evaluate(`import System
+struct S {
+    var Low uint8
+    var High uint8
+    init(v int32) {
+        Low = uint8(v)
+        High = 0
+    }
+}
+func (x int32) S() int32 {
+    Console.Write("ext;")
+    return x
+}
+unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let ps *S = *S(` + operand + `)
+    let s S = *ps
+    return int32(s.Low) * 10 + int32(s.High) + x.S()
+}
+run()`)
+        Assert.Empty(result.Diagnostics.Where((d Diagnostic) -> d.IsError).Select((d Diagnostic) -> d.ToString()))
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(525, result.Value)
+        Assert.Equal("ext;", result.Output)
+    }
+
     private func AssertBlockTailMatchesPlainConversion(
         template string,
         conversion string,

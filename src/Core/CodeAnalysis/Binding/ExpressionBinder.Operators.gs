@@ -701,7 +701,8 @@ internal partial class ExpressionBinder {
     TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)
 
     /// The `T(expr)` operand of an unsafe `*T(expr)` pointer-cast spelling.
-    /// A callable named `T` shadows the cast, so `*T(expr)` dereferences its result.
+    /// A callable that shadows `T(expr)` construction shadows the cast, so `*T(expr)`
+    /// dereferences its result; extension functions never do (ADR-0187).
     private func PointerCastSyntax(operand ExpressionSyntax) CallExpressionSyntax? {
         if !binderCtx.InUnsafeContext ||
             operand is not CallExpressionSyntax call ||
@@ -709,7 +710,7 @@ internal partial class ExpressionBinder {
             call.TypeArgumentList != nil ||
             call.NullableQuestionToken != nil ||
             call.Arguments.Count != 1 ||
-            overloads.HasNonConstructorCallableCandidate(call) {
+            overloads.CallableShadowsConstruction(call, nil) {
             return nil
         }
         return call
