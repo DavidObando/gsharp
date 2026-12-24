@@ -313,10 +313,9 @@ public class HiddenIfaceRunner {
         let asm = mlc.LoadFromAssemblyPath(fixturePath)
         let rootA = asm.GetType("DualSlot5174.DualRoot", true)!!.GetMethod("A", Type.EmptyTypes)!!
         let rootB = asm.GetType("DualSlot5174.DualRoot", true)!!.GetMethod("B", Type.EmptyTypes)!!
-        let midA = asm.GetType("DualSlot5174.DualMid", true)!!.GetMethod(
-            "A",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
+        let midA = asm
+            .GetType("DualSlot5174.DualMid", true)!!
+            .GetMethod("A", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
         Assert.True(ExpressionBinder.SameClrMethodSlot(midA, rootA))
         Assert.False(ExpressionBinder.SameClrMethodSlot(midA, rootB))
 
@@ -532,10 +531,9 @@ public class PreserveRunner {
         let basePlain = baseMethods.Single(
             (m MethodInfo) -> m.GetParameters()[0].GetOptionalCustomModifiers().Length == 0
         )
-        let midPlain = asm.GetType("ModOpt5174.ModOptReuseMid", true)!!.GetMethod(
-            "M",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
+        let midPlain = asm
+            .GetType("ModOpt5174.ModOptReuseMid", true)!!
+            .GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
         Assert.False(ExpressionBinder.SameClrMethodSlot(midPlain, baseModOpt))
         Assert.True(ExpressionBinder.SameClrMethodSlot(midPlain, basePlain))
 
@@ -610,10 +608,9 @@ public class PreserveRunner {
         let rootB = rootMethods.Single(
             (m MethodInfo) -> m.GetParameters()[0].ParameterType.Assembly.GetName().Name == "HomonymB5174"
         )
-        let midB = loadedBase.GetType("Homonym5174.HomonymMid", true)!!.GetMethod(
-            "M",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
+        let midB = loadedBase
+            .GetType("Homonym5174.HomonymMid", true)!!
+            .GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
         Assert.False(ExpressionBinder.SameClrMethodSlot(midB, rootA))
         Assert.True(ExpressionBinder.SameClrMethodSlot(midB, rootB))
 
@@ -772,10 +769,9 @@ public class HomonymIfaceRunner {
         Assert.Equal(2, baseMethods.Length)
         let baseCdecl = baseMethods.Single((m MethodInfo) -> m.IsAbstract)
         let baseStdcall = baseMethods.Single((m MethodInfo) -> !m.IsAbstract)
-        let midStdcall = asm.GetType("LegacyFnPtr5174.LegacyFnPtrMid", true)!!.GetMethod(
-            "M",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
+        let midStdcall = asm
+            .GetType("LegacyFnPtr5174.LegacyFnPtrMid", true)!!
+            .GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
 
         var matchesCdecl = true
         var matchesStdcall = false
@@ -1451,14 +1447,12 @@ public class CollisionRunner {
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
         using let mlc = MetadataLoadContext(PathAssemblyResolver(paths), coreAssemblyName: "System.Private.CoreLib")
         let asm = mlc.LoadFromAssemblyPath(fixture.AssemblyPath)
-        let baseM = asm.GetType("FnPtr5174.FnPtrBase", true)!!.GetMethod(
-            "M",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
-        let derivedM = asm.GetType("FnPtr5174.FnPtrDerived", true)!!.GetMethod(
-            "M",
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )!!
+        let baseM = asm
+            .GetType("FnPtr5174.FnPtrBase", true)!!
+            .GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
+        let derivedM = asm
+            .GetType("FnPtr5174.FnPtrDerived", true)!!
+            .GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
 
         var same = false
         let thrown = CountFirstChanceExceptions(

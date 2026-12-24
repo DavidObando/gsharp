@@ -182,7 +182,8 @@ public static class P { public static void Main() { new Holder().Clear(); Consol
                 .GetAwaiter()
                 .GetResult()
             let compilation = loaded.Compilation
-            let stored = compilation.GetTypeByMetadataName("Holder")!!
+            let stored = compilation
+                .GetTypeByMetadataName("Holder")!!
                 .GetMembers("Stored")
                 .OfType[IFieldSymbol]()
                 .Single()

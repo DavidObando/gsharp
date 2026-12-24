@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -11,7 +12,7 @@ import System.Linq
 
 /// Enumerates source-controlled and non-ignored repository files.
 internal shared class RepositoryFileInventory {
-    internal func Enumerate(sourceRoot string?) IReadOnlyList[string] {
+    internal func Enumerate(sourceRoot string?) IReadOnlyList[RelativePath] {
         let root = Path.GetFullPath(sourceRoot!!)
         let prefixResult = ProcessRunner.Run(
             "git",
@@ -29,18 +30,18 @@ internal shared class RepositoryFileInventory {
             if filesResult.ExitCode == 0 {
                 return (filesResult.Output ?? string.Empty)
                     .Split('\u0000', StringSplitOptions.RemoveEmptyEntries)
-                    .Select((path string) -> path.Replace('\\', '/'))
-                    .Where((path string) -> path.Length > 0 && !HasExcludedDirectory(path))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy((path string) -> path, StringComparer.Ordinal)
+                    .Select((path string) -> RepositoryPaths.PathOf(path))
+                    .Where((path RelativePath) -> !HasExcludedDirectory(path.Value))
+                    .Distinct()
+                    .OrderBy((path RelativePath) -> path.Value, StringComparer.Ordinal)
                     .ToList()
             }
         }
         return Directory
             .EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Select((path string) -> Path.GetRelativePath(root, path))
-            .Where((path string) -> !HasExcludedDirectory(path))
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
+            .Select((path string) -> RepositoryPaths.PathBelow(root, path))
+            .Where((path RelativePath) -> !HasExcludedDirectory(path.Value))
+            .OrderBy((path RelativePath) -> path.Value, StringComparer.Ordinal)
             .ToList()
     }
 

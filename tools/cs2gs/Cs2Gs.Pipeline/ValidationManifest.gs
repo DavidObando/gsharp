@@ -176,10 +176,10 @@ class ValidationManifest {
         context.ProjectReferences.AddRange(DeclaredProjectItems.Read(context.App.ProjectPath, "ProjectReference"))
         if context.Options.EvaluatedProjectReferences != nil &&
             !string.IsNullOrEmpty(context.App.ProjectPath) &&
-            context.Options.EvaluatedProjectReferences!!.TryGetValue(
-                Path.GetFullPath(context.App.ProjectPath),
-                out var evaluatedReferencePaths
-            ) {
+            context
+                .Options
+                .EvaluatedProjectReferences!!
+                .TryGetValue(Path.GetFullPath(context.App.ProjectPath), out var evaluatedReferencePaths) {
             context.EvaluatedProjectReferencePaths.Clear()
             for evaluatedReferencePath in evaluatedReferencePaths {
                 if !string.IsNullOrEmpty(evaluatedReferencePath) {
@@ -297,7 +297,8 @@ class ValidationManifest {
                     producingRoot
                 }
             )
-            hasOwnedAnchor |= !file.FromReferencedProject && (ownsCorpusRoot || owners.IsExcluded(relative))
+            hasOwnedAnchor |= !file.FromReferencedProject &&
+                (ownsCorpusRoot || owners.IsExcluded(RepositoryPaths.PathOf(relative!!)))
         }
         if roots.Count != 1 || !hasOwnedAnchor {
             throw InvalidOperationException(
