@@ -550,7 +550,6 @@ public static class Sample
         Assert.False(ClrNullability.IsPositionNonNull(flags, 1)) // 2 → nullable
         Assert.False(ClrNullability.IsPositionNonNull(flags, 2)) // 0 oblivious → nullable
         Assert.False(ClrNullability.IsPositionNonNull(flags, 9)) // beyond length → nullable
-
     }
 
     @Fact

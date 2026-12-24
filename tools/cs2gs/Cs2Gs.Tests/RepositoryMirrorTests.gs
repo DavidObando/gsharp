@@ -95,6 +95,19 @@ class RepositoryMirrorTests {
         Assert.False(File.Exists(Path.Combine(destination, "build", "stray.pyc")))
     }
 
+    @Theory
+    @InlineData("..cache", true)
+    @InlineData("../cache", false)
+    func ExcludedScope_CoversOnlyProjectsInsideTheRepository(directory string, expected bool) {
+        using let scratch = RepositoryMirrorTests.ScratchDirectory()
+        let source = Path.Combine(scratch.Path, "source")
+        let excluded = Path.GetFullPath(Path.Combine(source, directory, "Excluded.csproj"))
+        Directory.CreateDirectory(Path.GetDirectoryName(excluded)!!)
+        File.WriteAllText(excluded, "<Project />")
+        let scope_ = RepositoryExcludedScope.Compute(source, []string{excluded})
+        Assert.Equal(expected, scope_.IsExcluded(RepositoryPaths.PathOf("$directory/A.cs")))
+    }
+
     @Fact
     func ValidateCompleted_ExcludedSiblingKeepsIncludedProjectRequiredAndRejectsUnownedProjects() {
         using let scratch = RepositoryMirrorTests.ScratchDirectory()
@@ -105,7 +118,7 @@ class RepositoryMirrorTests {
         Directory.CreateDirectory(Path.Combine(destination, "shared"))
         File.WriteAllText(excluded, "<Project />")
         File.WriteAllText(Path.Combine(destination, "Product.slnx"), "<Solution />")
-        let files = []string{"Product.slnx", "shared/Excluded.csproj", "shared/Included.csproj"}
+        let files = RepositoryPathTexts.Of("Product.slnx", "shared/Excluded.csproj", "shared/Included.csproj")
         let scope_ = RepositoryExcludedScope.Compute(source, []string{excluded})
         let missing = Assert.Throws[InvalidOperationException](
             () -> RepositoryMirror.ValidateCompleted(source, destination, files, excludedScope: scope_)
@@ -311,7 +324,7 @@ class RepositoryMirrorTests {
         File.WriteAllText(Path.Combine(destination, "Product.slnx"), "<Solution />")
         File.WriteAllText(Path.Combine(destination, "Unexpected.gs"), "func unexpected() {}")
         let exception = Assert.Throws[InvalidOperationException](
-            () -> RepositoryMirror.ValidateCompleted(source, destination, []string{"Product.slnx"})
+            () -> RepositoryMirror.ValidateCompleted(source, destination, RepositoryPathTexts.Of("Product.slnx"))
         )
         Assert.Contains("unexpected file 'Unexpected.gs'", exception.Message, StringComparison.Ordinal)
     }
@@ -339,11 +352,11 @@ class RepositoryMirrorTests {
         RepositoryMirror.ValidateCompleted(
             source,
             destination,
-            []string{"Product.slnx", "test/Core.Tests/Core.Tests.csproj", "test/Shared/GoldenFile.cs"},
-            additionalFiles: []string{
+            RepositoryPathTexts.Of("Product.slnx", "test/Core.Tests/Core.Tests.csproj", "test/Shared/GoldenFile.cs"),
+            additionalFiles: RepositoryPathTexts.Of(
                 "out/obj/Core/Debug/net10.0/ProducerDeclaration.Native_Other.gs",
                 "src/Core/obj/Debug/net10.0/ProducerDeclaration.Native_Other.gs"
-            },
+            ),
             excludedScope: scope_,
             translatedSourceFiles: []string{sharedSource, Path.Combine(source, "out", "obj", "Core", "Generated.cs")}
         )
@@ -351,8 +364,12 @@ class RepositoryMirrorTests {
             () -> RepositoryMirror.ValidateCompleted(
                 source,
                 destination,
-                []string{"Product.slnx", "test/Core.Tests/Core.Tests.csproj", "test/Shared/GoldenFile.cs"},
-                additionalFiles: []string{"test/Shared/GoldenFile.Other.gs"},
+                RepositoryPathTexts.Of(
+                    "Product.slnx",
+                    "test/Core.Tests/Core.Tests.csproj",
+                    "test/Shared/GoldenFile.cs"
+                ),
+                additionalFiles: RepositoryPathTexts.Of("test/Shared/GoldenFile.Other.gs"),
                 excludedScope: scope_,
                 translatedSourceFiles: []string{sharedSource}
             )
@@ -379,16 +396,12 @@ class RepositoryMirrorTests {
         )
         File.WriteAllBytes(Path.Combine(destination, "build", "stray.pyc"), []byte{66, 13, 13, 10})
         File.WriteAllBytes(Path.Combine(destination, "build", "stray.pyo"), []byte{66, 13, 13, 10})
-        RepositoryMirror.ValidateCompleted(source, destination, []string{"Product.slnx"})
+        RepositoryMirror.ValidateCompleted(source, destination, RepositoryPathTexts.Of("Product.slnx"))
         File.WriteAllText(Path.Combine(destination, "build", "Unexpected.py"), "print(1)")
         let exception = Assert.Throws[InvalidOperationException](
-            () -> RepositoryMirror.ValidateCompleted(source, destination, []string{"Product.slnx"})
+            () -> RepositoryMirror.ValidateCompleted(source, destination, RepositoryPathTexts.Of("Product.slnx"))
         )
-        Assert.Contains(
-            "unexpected file 'build" + Path.DirectorySeparatorChar + "Unexpected.py'",
-            exception.Message,
-            StringComparison.Ordinal
-        )
+        Assert.Contains("unexpected file 'build/Unexpected.py'", exception.Message, StringComparison.Ordinal)
     }
 
     @Fact
@@ -405,7 +418,7 @@ class RepositoryMirrorTests {
         )
         File.WriteAllBytes(Path.Combine(source, "build", "stray.pyc"), []byte{66, 13, 13, 10})
         let files = RepositoryMirror.Prepare(source, destination)
-        Assert.Equal([]string{"README.md", "build/check-selfmig-stage-floor.py"}, files)
+        Assert.Equal([]string{"README.md", "build/check-selfmig-stage-floor.py"}, RepositoryPathTexts.Values(files))
         Assert.True(File.Exists(Path.Combine(destination, "build", "check-selfmig-stage-floor.py")))
         Assert.False(Directory.Exists(Path.Combine(destination, "build", "__pycache__")))
         Assert.False(File.Exists(Path.Combine(destination, "build", "stray.pyc")))
@@ -428,6 +441,48 @@ class RepositoryMirrorTests {
         )
         Assert.Equal(TargetKind.Exe, projects[0].TargetKind)
         Assert.Equal(TargetKind.Library, projects[1].TargetKind)
+    }
+
+    @Fact
+    func RepositoryDiscovery_InGitRepository_ReturnsPlatformProjectPaths() {
+        using let scratch = RepositoryMirrorTests.ScratchDirectory()
+        let app = Path.Combine(scratch.Path, "src", "App", "App.csproj")
+        Directory.CreateDirectory(Path.GetDirectoryName(app)!!)
+        File.WriteAllText(app, "<Project />")
+        let initialized = ProcessRunner.Run("git", []string{"init", "--quiet"}, scratch.Path, TimeSpan.FromSeconds(30))
+        Assert.Equal(0, initialized.ExitCode)
+        let project = RepositoryDiscovery.Discover(scratch.Path).Single()
+        Assert.Equal("src/App/App.csproj", project.Id)
+        Assert.Equal(app, project.ProjectPath)
+        Assert.Equal("src/App/App.csproj", project.RelativeProjectPath!!.Value)
+    }
+
+    @Fact
+    func Enumerate_WithoutGit_SeparatesPathsBySlash() {
+        using let scratch = RepositoryMirrorTests.ScratchDirectory()
+        let program = Path.Combine(scratch.Path, "src", "App", "Program.cs")
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!!)
+        File.WriteAllText(program, "class Program {}")
+        Assert.Equal(
+            []string{"src/App/Program.cs"},
+            RepositoryPathTexts.Values(RepositoryFileInventory.Enumerate(scratch.Path))
+        )
+    }
+
+    @Fact
+    func RebindMirroredSdkFiles_ExcludedProjectKeepsItsSdkPin() {
+        using let scratch = RepositoryMirrorTests.ScratchDirectory()
+        let source = Path.Combine(scratch.Path, "source")
+        let destination = Path.Combine(scratch.Path, "destination")
+        let excluded = Path.Combine(source, "src", "Extensions", "Extensions.csproj")
+        let mirrored = Path.Combine(destination, "src", "Extensions", "Extensions.gsproj")
+        Directory.CreateDirectory(Path.GetDirectoryName(excluded)!!)
+        Directory.CreateDirectory(Path.GetDirectoryName(mirrored)!!)
+        File.WriteAllText(excluded, "<Project />")
+        File.WriteAllText(mirrored, `<Project Sdk="Gsharp.NET.Sdk/0.1.0" />`)
+        let scope_ = RepositoryExcludedScope.Compute(source, []string{excluded})
+        RepositoryMirror.RebindMirroredSdkFiles(destination, "Gsharp.NET.Sdk/0.2.0", scope_)
+        Assert.Equal("Gsharp.NET.Sdk/0.1.0", XDocument.Load(mirrored).Root!!.Attribute(XName?("Sdk")!!)!!.Value)
     }
 
     private class ScratchDirectory : IDisposable {

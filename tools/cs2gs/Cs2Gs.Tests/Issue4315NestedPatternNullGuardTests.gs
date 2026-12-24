@@ -375,10 +375,8 @@ Translated G#:
                     Directory.Delete(workDir, recursive: true)
                 } catch (IOException) {
                     // Best-effort cleanup: a process still releasing the output must not fail the test.
-
                 } catch (UnauthorizedAccessException) {
                     // Same as above.
-
                 }
             }
         }

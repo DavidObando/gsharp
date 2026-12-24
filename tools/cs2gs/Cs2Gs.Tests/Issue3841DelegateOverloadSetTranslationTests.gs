@@ -280,10 +280,8 @@ Translated G#:
                 Directory.Delete(directory, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup; a locked file must not fail the test.
-
             } catch (UnauthorizedAccessException) {
                 // Same.
-
             }
         }
     }
