@@ -75,7 +75,7 @@ Valid severities are `error`, `warning`, `suggestion` (rendered as an informatio
 
 The language server reads these settings from the build's response file, so after a build the editor shows analyzer diagnostics with the same severities as the command line.
 
-To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. The `[SuppressMessage]` attribute and `GlobalSuppressions` files do not suppress G# analyzer diagnostics; the diagnostic is still reported.
+To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. `[SuppressMessage]` and `GlobalSuppressions` targets also suppress it, as described below.
 
 ### Command-line usage
 
