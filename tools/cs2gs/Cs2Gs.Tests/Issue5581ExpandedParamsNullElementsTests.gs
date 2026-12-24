@@ -686,6 +686,66 @@ public static class P {
         }, "1|1|True")
     }
 
+    // Issue #6746: in a complex element initializer the slot is the selected `Add` parameter at the
+    // argument's ordinal (dictionary key and value, a custom two-parameter `Add`), and an argument in
+    // an expanded `params` tail takes the params element type.
+    @Fact
+    func Issue6746_PinnedNullForgivenElement_UsesTheArgumentOrdinalSlot() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+public sealed class Pairs : IEnumerable {
+    readonly List<string> items = new List<string>();
+    public void Add(int count, string name) => items.Add(count + ":" + (name ?? "null"));
+    public IEnumerator GetEnumerator() => items.GetEnumerator();
+    public override string ToString() => string.Join(",", items);
+}
+public sealed class Groups : IEnumerable {
+    readonly List<string> items = new List<string>();
+    public void Add(int key, params string[] names) {
+        foreach (var name in names) items.Add(key + ":" + (name ?? "null"));
+    }
+    public IEnumerator GetEnumerator() => items.GetEnumerator();
+    public override string ToString() => string.Join(",", items);
+}
+public static class P {
+    public static void Main() {
+        string key;
+        try {
+            var keyed = new Dictionary<string, int> { { null!, 1 } };
+            key = keyed.Count.ToString();
+        } catch (ArgumentNullException) {
+            key = "ANE";
+        }
+        var valued = new Dictionary<string, string> { { "a", null! } };
+        var pairs = new Pairs { { 1, null! } };
+        var groups = new Groups { { 2, "x", null! } };
+        Console.Write(key + "|" + (valued["a"] == null) + "|" + pairs + "|" + groups);
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            Assert.Equal(
+                4,
+                printed.Split("default(string)").Length - 1
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ANE|True|1:null|2:x,2:null"
+            )
+        }, "ANE|True|1:null|2:x,2:null")
+    }
+
     // Issue #6746: a composed slot (`Nested<T> : List<List<T>>`) is the substituted `List<int>`.
     @Fact
     func Issue6746_PinnedNullForgivenElement_UsesTheComposedSlot() {

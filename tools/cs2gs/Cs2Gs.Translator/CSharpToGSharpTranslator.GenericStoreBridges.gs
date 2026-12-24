@@ -398,12 +398,14 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        // Issue #6746: the emitted non-null type of the single parameter of the `Add` that
-        // Roslyn selected for the collection-initializer element containing `element`, or
-        // nil. `element` may sit inside parentheses, suppressions or conditional branches
-        // of the top-level element. The selected method is constructed for the collection
-        // type, so its parameter type is already substituted (concrete, inherited, composed
-        // and generic `Add` alike) and maps through the normal parameter translation.
+        // Issue #6746: the emitted non-null type of the `Add` parameter that `element` binds
+        // to in its collection-initializer element, or nil. `element` may sit inside
+        // parentheses, suppressions or conditional branches of its argument. The argument's
+        // ordinal is its position in a complex element initializer (`{ k, v }`), else 0. The
+        // `Add` Roslyn selected is constructed for the collection type, so its parameter type
+        // is already substituted (concrete, inherited, composed and generic `Add` alike) and
+        // maps through the normal parameter translation; an argument in the expanded tail of
+        // a `params` parameter maps the params element type (TryGetCollectionInitializerArgumentTarget).
         private func PinnedCollectionElementType(element ExpressionSyntax) GTypeReference? {
             var top = element
             while true {
@@ -418,12 +420,40 @@ partial class CSharpToGSharpTranslator {
                     break
                 }
             }
-            if top.Parent is not InitializerExpressionSyntax ||
-                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(top).Symbol is not IMethodSymbol add ||
-                add.Parameters.Length != 1 {
+            if top.Parent is not InitializerExpressionSyntax initializer {
                 return nil
             }
-            let slotType = this.MapParameter(add.Parameters[0], top).Type
+            let complex = initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression)
+            let elementInitializer ExpressionSyntax = if complex { initializer } else { top }
+            let ordinal = if complex { initializer.Expressions.IndexOf(top) } else { 0 }
+            if this.context.SemanticModel.GetCollectionInitializerSymbolInfo(elementInitializer).Symbol is not
+                IMethodSymbol add ||
+                add.Parameters.IsEmpty {
+                return nil
+            }
+            if ordinal < 0 ||
+                !this.TryGetCollectionInitializerArgumentTarget(
+                    top,
+                    ordinal,
+                    add,
+                    add,
+                    out var targetType,
+                    out var parameter
+                ) ||
+                parameter == nil {
+                return nil
+            }
+            let slotType GTypeReference? = if !parameter.IsParams {
+                this.MapParameter(parameter, top).Type
+            } else if targetType != nil &&
+                !SymbolEqualityComparer.Default.Equals(
+                    targetType,
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                ) {
+                this.typeMapper.Map(targetType, this.context, top.GetLocation())
+            } else {
+                default(GTypeReference?)
+            }
             return if slotType == nil || slotType.IsNullable { nil } else { slotType }
         }
 
