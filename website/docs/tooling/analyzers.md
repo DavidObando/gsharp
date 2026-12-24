@@ -44,7 +44,6 @@ Each rule keeps its upstream ID, title, message and default severity. Configure 
 Limitations:
 
 - There are no code fixes.
-- `[SuppressMessage]` doesn't suppress these rules. Use `@SuppressDiagnostic` or `.editorconfig`.
 - Generated (`.g.gs`) files aren't analyzed.
 - CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
 
