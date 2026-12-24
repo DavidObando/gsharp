@@ -2349,28 +2349,8 @@ internal partial class OverloadResolver {
                 bindLambdasPerCandidate: false
             )
         }
-        let inferredLambdaTypes = Dictionary[int32, TypeSymbol?]()
         if lambdaApplicableCount > 0 {
             data.RemoveAll((rank UserCandidateRankData) -> lambdaFailedCandidates.Contains(rank.Candidate))
-            for rank in data {
-                if inferredLambdaTypesByCandidate.TryGetValue(rank.Candidate, out var candidateInferred) {
-                    for entry in candidateInferred {
-                        if !inferredLambdaTypes.TryGetValue(entry.Key, out var previous) {
-                            inferredLambdaTypes[entry.Key] = entry.Value
-                        } else if previous != nil && !previous.Equals(entry.Value) {
-                            inferredLambdaTypes[entry.Key] = nil
-                        }
-                    }
-                }
-            }
-            for rank in data {
-                for key in inferredLambdaTypes.Keys.ToList() {
-                    if !inferredLambdaTypesByCandidate.TryGetValue(rank.Candidate, out var candidateInferred) ||
-                        !candidateInferred.ContainsKey(key) {
-                        inferredLambdaTypes[key] = nil
-                    }
-                }
-            }
         }
         // C# §12.6.4.1 ("Best function member"): a candidate `w` is the unique
         // winner iff `w` is strictly better than EVERY other applicable candidate
@@ -2380,17 +2360,30 @@ internal partial class OverloadResolver {
         // preference (#4421) uniformly, while ensuring non-transitive tie-break
         // cycles `{A > B > C > A}` never eliminate tied candidates and falsely
         // promote an incomparable bystander `D` (#6388, #6466).
-        let argTypes = [boundArguments.Count]TypeSymbol?
         let anonymousFunctionArgs = [boundArguments.Count]bool
         for var i = 0; i < boundArguments.Count; i++ {
-            argTypes[i] = if inferredLambdaTypes.TryGetValue(i, out var inferredLambdaType) {
-                inferredLambdaType
-            } else {
-                boundArguments[i]?.Type
-            }
             anonymousFunctionArgs[i] = ExpressionBinder.IsAnonymousFunctionArgument(boundArguments[i])
         }
+        // Better conversion from a lambda is pairwise (C# §12.6.4.5): each pair compares with the function type the
+        // lambda infers against both candidates, which agree exactly when their delegate parameters do.
+        let PairArgTypes = func(w UserCandidateRankData, o UserCandidateRankData) []TypeSymbol? {
+            let types = [boundArguments.Count]TypeSymbol?
+            for var i = 0; i < boundArguments.Count; i++ {
+                types[i] = boundArguments[i]?.Type
+            }
+            let wInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(w.Candidate)
+            let oInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(o.Candidate)
+            for var i = 0; i < boundArguments.Count; i++ {
+                let wType = if wInferred != nil { wInferred.GetValueOrDefault(i) } else { nil }
+                let oType = if oInferred != nil { oInferred.GetValueOrDefault(i) } else { nil }
+                if wType != nil || oType != nil {
+                    types[i] = if wType != nil && wType.Equals(oType) { wType } else { nil }
+                }
+            }
+            return types
+        }
         let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
+            let argTypes = PairArgTypes(w, o)
             if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
                 return true
             }

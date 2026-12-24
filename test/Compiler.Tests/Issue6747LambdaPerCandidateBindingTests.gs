@@ -41,6 +41,9 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string X(Func<int, int> f, Action<int> a) => "X FA";
         public static string Y(Func<int, int> f, long n) => "Y IL";
         public static string Y(Func<int, long> f, int n) => "Y LI";
+        public static string Z(Func<uint, long> f, int n) => "Z uint long " + f(5);
+        public static string Z(Func<uint, ulong> f, int n) => "Z uint ulong " + f(5);
+        public static string Z(Func<int, long> f, long n) => "Z int long " + f(5);
     }
 }`
 
@@ -193,6 +196,32 @@ Console.WriteLine(Api.P(s -> s.Length, 0))`, "percandidate6747applicability", tr
         Assert.NotEqual(0, code)
         AssertDiagnosticAt(output, "(3,13,", "GS0160")
         Assert.DoesNotContain("GS0159", output)
+    }
+
+    // Better conversion from a lambda is pairwise: the int-parameter candidate loses on the other argument and does
+    // not stop the uint pair from ranking by return type. Roslyn prints "Z uint long 5".
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedLambda_ThirdCandidateWithOtherParameters_KeepsPairwiseRanking(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let consumer = fixture.Compile(`import System
+import PerCandidate6747
+Console.WriteLine(Api.Z(x -> x, 0))`, "percandidate6747pairwise", true, "/r:" + producer)
+        Assert.Equal("Z uint long 5\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func SourceLambda_ThirdCandidateWithOtherParameters_KeepsPairwiseRanking() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let consumer = fixture.Compile(`import System
+func Z(f Func[uint32, int64], n int32) string -> "Z uint long ${f(5u)}"
+func Z(f Func[uint32, uint64], n int32) string -> "Z uint ulong ${f(5u)}"
+func Z(f Func[int32, int64], n int64) string -> "Z int long ${f(5)}"
+Console.WriteLine(Z(x -> x, 0))`, "percandidate6747pairwisesource", true)
+        Assert.Equal("Z uint long 5\n", fixture.Run(consumer))
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {
