@@ -134,14 +134,20 @@ shared class DocumentSyncHandler {
             // diagnostics. Location-less host diagnostics (e.g. GS9301 load
             // failures) surface on every open document of the project.
             if useProject && project != nil {
-                let analyzers = project.GetGsAnalyzers(out var analyzerLoadDiagnostics)
+                let analyzers = project.GetGsAnalyzers(out var analyzerLoadDiagnostics, out var severityOptions)
                 if analyzers.Length > 0 || analyzerLoadDiagnostics.Length > 0 {
-                    let produced = GSharpAnalyzerDriver.Run(
+                    // ADR-0239: the build's severity policy and deterministic order.
+                    let produced = CompilationWithAnalyzers(
                         compilation,
                         analyzers,
-                        AnalyzerOptions{TimeBudgetMilliseconds: AnalyzerTimeBudgetMilliseconds}
-                    )
-                    for d in analyzerLoadDiagnostics.Concat(produced) {
+                        CompilationWithAnalyzersOptions(
+                            AnalyzerOptions{TimeBudgetMilliseconds: AnalyzerTimeBudgetMilliseconds},
+                            severityOptions
+                        )
+                    ).GetAnalyzerDiagnostics()
+                    // gsc's ApplySuppressPromote: the same severity function over every analyzer
+                    // diagnostic, load diagnostics (GS9301/GS9303) included.
+                    for d in severityOptions.Apply(analyzerLoadDiagnostics.Concat(produced)) {
                         if d.Severity == GSharp.Core.CodeAnalysis.DiagnosticSeverity.Hidden {
                             continue
                         }

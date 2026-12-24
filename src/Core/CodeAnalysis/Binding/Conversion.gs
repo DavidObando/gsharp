@@ -7422,7 +7422,6 @@ class Conversion {
                     }
                 } catch (NotSupportedException) {
                     // TypeBuilderInstantiation — fall through with openDef null.
-
                 }
                 let openInvoke MethodInfo? = openDef?.GetMethodSafe("Invoke")
                 if openInvoke != nil {
@@ -7675,7 +7674,6 @@ class Conversion {
             } catch (NotSupportedException) {
                 // delegateType is a TypeBuilderInstantiation; fall through to the
                 // open-definition resolution below.
-
             }
             if !delegateType.IsGenericType || delegateType.IsGenericTypeDefinition {
                 return false

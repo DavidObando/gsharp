@@ -362,7 +362,6 @@ func Borrow[T any](ref value (Value T, Code int32)) ref (Value T, Code int32) {
         Assert.Equal([]uint8{2, 42}, control.GetMethodBody()!!.GetILAsByteArray())
         Assert.Equal(control.GetMethodBody()!!.GetILAsByteArray(), method.GetMethodBody()!!.GetILAsByteArray())
         // ILVerify 10.0.8 rejects this byte-identical Roslyn forwarder too (#5862).
-
     }
 
     @Theory

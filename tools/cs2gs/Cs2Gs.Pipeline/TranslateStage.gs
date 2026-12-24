@@ -1238,7 +1238,6 @@ class TranslateStage : IMigrationStage {
                 File.AppendAllText(Path.Combine(context.ArtifactDir, "translate.log"), message + Environment.NewLine)
             } catch (IOException) {
                 // A best-effort diagnostic log; never fail the stage on a log write.
-
             }
         }
 

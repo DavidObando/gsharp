@@ -1986,7 +1986,6 @@ internal class MemberLookup {
                         }
                     } catch (ArgumentException) {
                         // Runtime constructed types already exposed their methods above.
-
                     }
                 }
             }
@@ -6143,7 +6142,6 @@ internal class MemberLookup {
                 }
             } catch {
                 // Reflection failures (notably in MLC) — treat as "no attribute".
-
             }
             return false
         }
@@ -9263,7 +9261,6 @@ internal class MemberLookup {
                     return openDef.MakeGenericType(richArgs)
                 } catch {
                     // Fall through to the flat erasure below.
-
                 }
             }
             let flatArgs = [openParams.Length]Type
@@ -10275,7 +10272,6 @@ internal class MemberLookup {
                     bestIsUpper = isUpperCandidate
                 } else if candidateToBest && !bestToCandidate {
                     // `best` already absorbs `candidate`; keep it.
-
                 } else if candidateToBest && bestToCandidate {
                     // Issue #4133 (review finding): mutually convertible in BOTH
                     // directions under `HasImplicitSymbolicConversion`
