@@ -46,7 +46,8 @@ internal shared class MetadataTypeSymbolQueries {
         return current
     }
 
-    /// Compares two handle-backed metadata type definitions by identity (reference, MVID+handle, or corelib full name).
+    /// Compares two handle-backed metadata type definitions: the same full name in assemblies that define the same
+    /// runtime types (cref:AssemblyIdentity.DefineSameRuntimeTypes(AssemblyIdentity,AssemblyIdentity)) (issue #6411).
     internal func AreSameDefinition(left MetadataTypeSymbol, right MetadataTypeSymbol) bool {
         if object.ReferenceEquals(left, right) {
             return true
@@ -55,15 +56,20 @@ internal shared class MetadataTypeSymbolQueries {
             return false
         }
         let leftMvid = TryGetModuleMvid(left.Module)
-        let rightMvid = TryGetModuleMvid(right.Module)
-        if leftMvid != Guid.Empty && rightMvid != Guid.Empty {
-            if leftMvid == rightMvid {
-                return left.Handle == right.Handle
-            }
-            return left.Module.IsCoreLibrary && right.Module.IsCoreLibrary
+        if leftMvid != Guid.Empty && leftMvid == TryGetModuleMvid(right.Module) {
+            return left.Handle == right.Handle
         }
-        return left.Module.Identity.Equals(right.Module.Identity)
+        return AssemblyIdentity.DefineSameRuntimeTypes(left.Module.Identity, right.Module.Identity)
     }
+
+    /// Compares a handle-backed definition with a reflection type definition by the rule of
+    /// (cref:AreSameDefinition(MetadataTypeSymbol,MetadataTypeSymbol)) (issue #6411).
+    internal func AreSameDefinition(left MetadataTypeSymbol, right Type) bool -> string.Equals(
+        left.FullName,
+        right.FullName,
+        StringComparison.Ordinal
+    ) &&
+        AssemblyIdentity.DefineSameRuntimeTypes(left.Module.Identity, AssemblyIdentity.Of(right.Assembly))
 
     /// Returns the originating (cref:CompilationImportContext) for [`type`](paramref) when available,
     /// otherwise creates a scoped context over [`imageSet`](paramref).
