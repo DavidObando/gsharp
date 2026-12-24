@@ -2680,9 +2680,11 @@ partial class CSharpToGSharpTranslator {
             // Issue #1907: a property initializer (`{ get; set => ...; } = 5;`)
             // seeds the compiler-synthesized backing field, not the property
             // itself — carry it over or the field silently starts at default(T).
+            // Issue #6839: an initializer that moves into the constructors seeds
+            // the field there instead, in source order with the other moved ones.
             var backingInitializer GExpression? = if fieldKeywordBackingName != nil &&
                 node.Initializer != nil &&
-                !this.IsConstructorMovedPropertyInitializer(node) {
+                !(lowersToBackingField && this.IsConstructorMovedPropertyInitializer(node)) {
                 this.CoerceConstantToUnsigned(
                     node.Initializer!!.Value,
                     this.TranslateNullSeamExpression(node.Initializer!!.Value)
