@@ -8487,7 +8487,7 @@ internal shared class ClrOverloadResolution {
                 let explicitByRef = argTypes[i]?.IsByRef == true ||
                     (symbolicArgTypes != nil && i < symbolicArgTypes.Count && symbolicArgTypes[i] is ByRefTypeSymbol)
                 if !explicitByRef &&
-                    RefCapabilities.GetParameterRefKind(parameters[slot]) == RefKind.In &&
+                    RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameters[slot])) &&
                     target is ByRefTypeSymbol byRef {
                     result.Add(byRef.PointeeType)
                 } else {
@@ -9000,6 +9000,13 @@ internal shared class ClrOverloadResolution {
             let kindA = UnwrapDiagnosticConversion(a[i])
             let kindB = UnwrapDiagnosticConversion(b[i])
             var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i])
+            // C# gives the untyped `default` literal no exact match, so it ranks
+            // by better conversion target, as `nil` does (#6799).
+            if object.ReferenceEquals(sources[i], DefaultLiteralArgumentType) &&
+                kindA == ImplicitConversionKind.Identity &&
+                kindB == ImplicitConversionKind.Identity {
+                cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
+            }
             // C# ranks these conversions by better conversion target, not by
             // mechanism: when neither target converts to the other, neither
             // conversion is better (#6676). Array/string-to-span conversions

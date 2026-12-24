@@ -380,6 +380,23 @@ Console.WriteLine(Derived().Pick())
     }
 
     @Fact
+    func ExpandedTargetsCompareThroughReadOnlyRefsAndDefaultLiterals() {
+        // Roslyn: by-value wins over `in`/`ref readonly` for a value argument,
+        // and `default`/`nil` rank by better conversion target (string over object).
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(RefRank(1).Kind)
+Console.WriteLine(RefRank(1, 2).Kind)
+Console.WriteLine(InRank(1).Kind)
+Console.WriteLine(DefaultRank(default, default).Kind)
+Console.WriteLine(DefaultRank(nil, nil).Kind)
+Console.WriteLine(DefaultRank(default).Kind)
+Console.WriteLine(DefaultFixedRank(default).Kind)
+Console.WriteLine(DefaultFixedRank(nil, 1).Kind)
+`, "value\nvalue\nvalue\nstring\nstring\nstring\nstring\nstring\n")
+    }
+
+    @Fact
     func BareDefaultBaseInitializerArgumentsTakeTheParameterType() {
         // #6734: C# binds `base(default)` against the imported constructor.
         AssertRuntime(`import System
@@ -1310,6 +1327,10 @@ namespace Probe {
   public static string Choose(object x) => "object";
   public static string Choose(params ReadOnlySpan<Token> xs) => "span:" + xs[0].Value;
  }
+ public class RefRank { public string Kind; public RefRank(long x, params int[] t) => Kind = "value"; public RefRank(ref readonly long x, params int[] t) => Kind = "rr"; }
+ public class InRank { public string Kind; public InRank(long x, params int[] t) => Kind = "value"; public InRank(in long x, params int[] t) => Kind = "in"; }
+ public class DefaultRank { public string Kind; public DefaultRank(params string?[] xs) => Kind = "string"; public DefaultRank(params object?[] xs) => Kind = "object"; }
+ public class DefaultFixedRank { public string Kind; public DefaultFixedRank(string? a, params int[] xs) => Kind = "string"; public DefaultFixedRank(object? a, params int[] xs) => Kind = "object"; }
  public class DefaultListBase { public string Kind; public DefaultListBase(List<int>? xs) => Kind = xs == null ? "null" : "list"; }
  public class DefaultValueBase { public string Kind; public DefaultValueBase(int x, string? s) => Kind = x + ":" + (s ?? "null"); }
 }`
