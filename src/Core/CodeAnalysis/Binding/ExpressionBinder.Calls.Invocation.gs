@@ -1734,13 +1734,43 @@ internal partial class ExpressionBinder {
         )?
     ) bool {
         let survivors = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
+        let baseArgs = [argTypes.Length]TypeSymbol
+        if offset == 1 {
+            baseArgs[0] = receiverType ?? TypeSymbol.Error
+        }
+        for var i = 0; i < boundArgs.Length; i++ {
+            baseArgs[i + offset] = boundArgs[i].Type
+        }
+        let Rank = func(methods List[MethodInfo], symbolicArgs []TypeSymbol) ClrOverloadResolution.Result[MethodInfo] {
+            return ClrOverloadResolution.Resolve(
+                methods,
+                argTypes,
+                explicitTypeArgs,
+                $scope.References!!.MapClrTypeToReferences,
+                argumentNames: argumentNames,
+                symbolicArgTypes: symbolicArgs,
+                symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
+                    deferredIndices.Contains(index - offset)
+            )
+        }
         let survivorMethods = List[MethodInfo]()
+        let survivorShapes = List[MethodInfo]()
         for method in candidates {
-            // An open delegate slot needs method type inference first; generic sets keep the old path.
+            // A generic candidate takes part once the other arguments (or explicit type arguments) close it. One
+            // whose type arguments depend on the literal keeps the whole call on the inference path: leaving it out
+            // could crown a candidate it beats (`M[T](Func[int32, T])` over `M(Func[int32, int64])`).
+            var shape = method
             if method.IsGenericMethod {
-                return false
+                let closed = Rank(List[MethodInfo]{method}, baseArgs)
+                if closed.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
+                    closed.Best is not{} closedMethod ||
+                    closedMethod.ContainsGenericParameters {
+                    return false
+                }
+                shape = closedMethod
             }
-            let parameters = method.GetParameters()
+            let parameters = shape.GetParameters()
             let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
             var applicable = true
             for idx in deferredIndices {
@@ -1755,7 +1785,7 @@ internal partial class ExpressionBinder {
                     return false
                 }
                 let parameterType = if receiverType != nil {
-                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
+                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, shape, paramIndex)
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                 }
@@ -1774,6 +1804,7 @@ internal partial class ExpressionBinder {
             if applicable {
                 survivors.Add(targets)
                 survivorMethods.Add(method)
+                survivorShapes.Add(shape)
             }
         }
         if survivors.Count == 0 {
@@ -1799,25 +1830,11 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        let baseArgs = [argTypes.Length]TypeSymbol
-        if offset == 1 {
-            baseArgs[0] = receiverType ?? TypeSymbol.Error
-        }
-        for var i = 0; i < boundArgs.Length; i++ {
-            baseArgs[i + offset] = boundArgs[i].Type
-        }
-        let Rank = func(methods List[MethodInfo], symbolicArgs []TypeSymbol) ClrOverloadResolution.Result[MethodInfo] {
-            return ClrOverloadResolution.Resolve(
-                methods,
-                argTypes,
-                explicitTypeArgs,
-                $scope.References!!.MapClrTypeToReferences,
-                argumentNames: argumentNames,
-                symbolicArgTypes: symbolicArgs,
-                symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
-                anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
-                    deferredIndices.Contains(index - offset)
-            )
+        let Definition = func(m MethodInfo) MethodInfo {
+            if m.IsGenericMethod {
+                return m.GetGenericMethodDefinition()
+            }
+            return m
         }
         var winner = 0
         if survivors.Count > 1 {
@@ -1857,7 +1874,8 @@ internal partial class ExpressionBinder {
                     }
                     let pair = Rank(List[MethodInfo]{survivorMethods[w], survivorMethods[o]}, pairArgs)
                     if pair.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
-                        !object.ReferenceEquals(pair.Best, survivorMethods[w]) {
+                        pair.Best is not{} best ||
+                        !object.ReferenceEquals(Definition(best), Definition(survivorMethods[w])) {
                         beatsAll = false
                         break
                     }
@@ -1874,7 +1892,7 @@ internal partial class ExpressionBinder {
                     ce.Location,
                     ce.Identifier.ValueText,
                     applicable.Count,
-                    applicable.Select((c int32) -> ClrOverloadResolution.FormatMethodSignature(survivorMethods[c]))
+                    applicable.Select((c int32) -> ClrOverloadResolution.FormatMethodSignature(survivorShapes[c]))
                 )
                 for idx in deferredIndices {
                     boundArgs[idx] = BoundErrorExpression(nil)
@@ -1896,7 +1914,7 @@ internal partial class ExpressionBinder {
                 }
                 boundArgs[idx] = BindLambdaWithCandidateTarget(
                     lambdaSyntax,
-                    CollectProbeParameterLists(List[MethodInfo]{survivorMethods[winner]}),
+                    CollectProbeParameterLists(List[MethodInfo]{survivorShapes[winner]}),
                     (parameters []ParameterInfo) -> MapSourceArgumentToParameter(parameters, ce, slotIndex, offset),
                     target.FunctionType,
                     false,

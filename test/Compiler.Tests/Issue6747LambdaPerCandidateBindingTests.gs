@@ -44,6 +44,10 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string Z(Func<uint, long> f, int n) => "Z uint long " + f(5);
         public static string Z(Func<uint, ulong> f, int n) => "Z uint ulong " + f(5);
         public static string Z(Func<int, long> f, long n) => "Z int long " + f(5);
+        public static string H<T>(T a, Func<string, int> f) => "H generic " + f("abc");
+        public static string H(int a, Func<int, int> f) => "H int";
+        public static string K<T>(T a, Func<uint, long> f) => "K generic long " + f(5);
+        public static string K(int a, Func<uint, ulong> f) => "K ulong";
     }
 }`
 
@@ -222,6 +226,22 @@ func Z(f Func[uint32, uint64], n int32) string -> "Z uint ulong ${f(5u)}"
 func Z(f Func[int32, int64], n int64) string -> "Z int long ${f(5)}"
 Console.WriteLine(Z(x -> x, 0))`, "percandidate6747pairwisesource", true)
         Assert.Equal("Z uint long 5\n", fixture.Run(consumer))
+    }
+
+    // A generic candidate closed by the other arguments takes part in per-candidate binding next to non-generic
+    // ones. Roslyn prints "H generic 3" and "K generic long 5".
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedLambda_MixedGenericAndNonGenericCandidates_BindPerCandidate(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let consumer = fixture.Compile(`import System
+import PerCandidate6747
+Console.WriteLine(Api.H(1, x -> x.Length))
+Console.WriteLine(Api.K(0, x -> x))`, "percandidate6747generic", true, "/r:" + producer)
+        Assert.Equal("H generic 3\nK generic long 5\n", fixture.Run(consumer))
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {
