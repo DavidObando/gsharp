@@ -6357,9 +6357,7 @@ internal shared class ClrOverloadResolution {
                 kind = inner
                 return true
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
         if IsLambdaBodyConvertibleToDelegate(targetDelegate, source, supplementaryInterfaceCheck) {
             kind = ImplicitConversionKind.DelegateReturnCovariance
