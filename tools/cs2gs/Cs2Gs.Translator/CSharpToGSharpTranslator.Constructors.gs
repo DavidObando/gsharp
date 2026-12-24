@@ -5334,9 +5334,7 @@ partial class CSharpToGSharpTranslator {
                             statements.Add(RawStatement(if text.Length == 0 { "//" } else { "// $text" }))
                         }
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
             }
         }
@@ -5968,9 +5966,7 @@ partial class CSharpToGSharpTranslator {
                                 ((if lines == nil { (lines = List[string]()) } else { lines })!!).AddRange(converted)
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 if lines == nil {
