@@ -455,33 +455,162 @@ func Use() int32 {
     @Fact
     func StackAllocCountUsingAUserDefinedOperator_IsRejected() {
         // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49r): a binary expression
-        // over primitive-looking operands can call user code, which the syntax
-        // walk accepted as hoistable. Only built-in operations are pure.
+        // over operands that look primitive can call user code, which the
+        // syntax walk accepted as hoistable. Only built-in operations are pure.
+        // The statement deliberately contains no call and no declaration, so
+        // the user-defined operator is the only reason the count cannot move:
+        // the same statement with a built-in `+` compiles (see
+        // StackAllocCountUsingABuiltInOperator_IsAccepted).
         const source = `struct Size6740 {
     init(value int32) { this.Value = value }
 
     prop Value int32 {
         get;
     }
-
-    shared {
-        var Reads int32 = 0
-
-        operator +(left Size6740, right Size6740) int32 {
-            Size6740.Reads = Size6740.Reads + 1
-            return left.Value + right.Value
-        }
-    }
 }
 
-func Take(a int32, s Span[int32]) int32 -> a + s.Length
+func (a Size6740) operator +(b Size6740) int32 -> a.Value + b.Value
 
-func Use() int32 {
-    let one = Size6740(1)
-    return Take(0, stackalloc [one + one]int32)
-}`
+unsafe func Use(one Size6740) int32 -> cast[*int32](stackalloc [one + one]int32) != nil ? 1 : 0`
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(source, "StackAllocUserOperator6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+        Assert.Equal(1, output.Split("error GS").Length - 1)
+    }
+
+    @Fact
+    func StackAllocCountUsingABuiltInOperator_IsAccepted() {
+        // The discriminator for the test above: the same shape with the
+        // built-in `+` on a parameter is hoistable, so it compiles and runs.
+        const source = `package i6740builtin
+import System
+
+unsafe func Use(one int32) int32 -> cast[*int32](stackalloc [one + one]int32) != nil ? 1 : 0
+
+func Main() { Console.WriteLine(Use(2)) }`
+        Assert.Equal("1${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocCountUsingCheckedArithmetic_IsRejected() {
+        // PR #6740 review: checked arithmetic can throw, so hoisting it to the
+        // statement start reports the overflow before the division that would
+        // have thrown first. The count stays where it is, which at this
+        // position means GS0702.
+        const source = `unsafe func Use(n int32, d int32, m int32) int32 ->
+    n / d + (cast[*int32](stackalloc [checked(m + 1)]int32) != nil ? 1 : 0)`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocChecked6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+        Assert.Equal(1, output.Split("error GS").Length - 1)
+    }
+
+    @Fact
+    func StackAllocCountUsingIntegerDivision_IsRejected() {
+        // The same rule for `/` and `%`: a hoisted division reports
+        // DivideByZero before the earlier operand that throws.
+        const source = `unsafe func Use(n int32, d int32) int32 ->
+    (cast[*int32](stackalloc [n / d]int32) != nil ? 1 : 0) + (cast[*int32](stackalloc [n % d]int32) != nil ? 1 : 0)`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocDivision6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(2, output.Split("error GS0702:").Length - 1)
+        Assert.Equal(2, output.Split("error GS").Length - 1)
+    }
+
+    @Fact
+    func StatementOfARootBlockExpression_AllocatesInPlace() {
+        // PR #6740 review (high): the statements of a block expression that is
+        // itself at an empty stack are at an empty stack too, so a `stackalloc`
+        // declared there allocates in place. The collector used to walk into
+        // them and report GS0702 for a program the compiler had accepted.
+        const source = `package i6740rootblock
+import System
+
+func Get6740() int32 -> 3
+
+func Use() int32 {
+    let r = {
+        let n = Get6740()
+        let p = stackalloc [n]int32
+        p.Length
+    }
+    return r
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("3${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StatementOfANonRootBlockExpression_AllocatesAtTheStatementStart() {
+        // PR #6740 review (high, invalid IL): the block sits in a later call
+        // argument, so its statements run with `1` still on the stack. Their
+        // allocations must move to the start of the enclosing statement;
+        // emitting them in place gave ILVerify LocallocStackNotEmpty.
+        const source = `package i6740argblock
+import System
+
+func Take6740(a int32, b int32) int32 -> a + b
+
+func Use() int32 {
+    return Take6740(1, {
+        let s = stackalloc [2]int32
+        s.Length
+    })
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("3${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func NestedOperandOfANonRootBlockStatement_AllocatesAtTheStatementStart() {
+        // The second shape from the same review finding: the allocation is an
+        // argument of a call inside a statement of a non-root block, which gave
+        // an InvalidProgramException at run time.
+        const source = `package i6740argblocknested
+import System
+
+func Sink6740(a int32, s Span[int32]) int32 -> a + s.Length
+
+func Take6740(a int32, b int32) int32 -> a + b
+
+func Use() int32 {
+    return Take6740(1, {
+        let used = Sink6740(0, stackalloc [2]int32)
+        used + 3
+    })
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("6${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocInALoopInsideANonRootBlock_IsRejected() {
+        // A statement of a non-root block that runs more than once cannot move
+        // its allocation to the statement start: one buffer would be shared by
+        // every iteration, so GS0702 rejects it instead.
+        const source = `func Sink6740(a int32, s Span[int32]) int32 -> a + s.Length
+
+func Take6740(a int32, b int32) int32 -> a + b
+
+func Use() int32 {
+    return Take6740(1, {
+        var total = 0
+        var i = 0
+        while i < 3 {
+            total = total + Sink6740(0, stackalloc [2]int32)
+            i = i + 1
+        }
+        total
+    })
+}`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocLoopBlock6740", executable: false)
         Assert.Equal(1, code)
         Assert.Equal(1, output.Split("error GS0702:").Length - 1)
     }

@@ -966,17 +966,75 @@ internal class SlotPlanner {
     // spill every OTHER (sub-expression) stackalloc to a result local.
     private class RootStackAllocCollector : BoundTreeWalker {
         private let sink HashSet[BoundStackAllocExpression]
+        private var blockDepth int32
 
         init(sink HashSet[BoundStackAllocExpression]) {
             this.sink = sink
         }
 
+        /// Gets a value indicating whether the walker is inside a block
+        /// expression, whose statements are classified by the statement that
+        /// evaluates the block.
+        prop InBlockExpression bool -> this.blockDepth > 0
+
         override func VisitStatement(node BoundStatement?) {
             if node == nil {
                 return
             }
-            this.AddRootsOf(node)
+            if !this.InBlockExpression {
+                this.AddRootsOf(node)
+            }
             base.VisitStatement(node)
+        }
+
+        /// PR #6740 review: the statements of a block expression are classified
+        /// by (cref:StackAllocPlacement) together with the statement that
+        /// evaluates the block, because only that statement knows whether the
+        /// block itself is at an empty stack. Classifying them here would call
+        /// every one of them a root, including a block in a later call
+        /// argument, whose statements run with the earlier arguments on the
+        /// stack.
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundBlockExpression {
+                this.blockDepth += 1
+                base.VisitExpression(node)
+                this.blockDepth -= 1
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        /// A local function is a separate body, so its statements start at an
+        /// empty stack again.
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            let saved = this.ResetBlockDepth()
+            base.VisitLocalFunctionDeclaration(node)
+            this.RestoreBlockDepth(saved)
+        }
+
+        /// Records entry into a block expression for a walker that drives this
+        /// classification from its own traversal.
+        func EnterBlockExpression() {
+            this.blockDepth += 1
+        }
+
+        /// Records the matching exit from a block expression.
+        func ExitBlockExpression() {
+            this.blockDepth -= 1
+        }
+
+        /// Starts a separate body, returning the depth to restore afterwards.
+        /// @returns The saved depth.
+        func ResetBlockDepth() int32 {
+            let saved = this.blockDepth
+            this.blockDepth = 0
+            return saved
+        }
+
+        /// Restores the depth saved by (cref:ResetBlockDepth).
+        /// @param saved The saved depth.
+        func RestoreBlockDepth(saved int32) {
+            this.blockDepth = saved
         }
 
         /// Adds the stackalloc nodes that [`node`](paramref) evaluates at an
@@ -1633,7 +1691,10 @@ internal class SlotPlanner {
             if node == nil {
                 return
             }
-            if this.collectRootStackAllocs {
+            // PR #6740 review: the fused pass applies the same boundary as the
+            // standalone collector, so a statement of a block expression is
+            // classified only by the statement that evaluates the block.
+            if this.collectRootStackAllocs && !this.rootStackAllocs.InBlockExpression {
                 this.rootStackAllocs.AddRootsOf(node)
             }
             base.VisitStatement(node)
@@ -1650,7 +1711,19 @@ internal class SlotPlanner {
             if node is BoundStackAllocExpression sa {
                 this.scratch.StackAllocs.Add(sa)
             }
+            if node is BoundBlockExpression {
+                this.rootStackAllocs.EnterBlockExpression()
+                base.VisitExpression(node)
+                this.rootStackAllocs.ExitBlockExpression()
+                return
+            }
             base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            let saved = this.rootStackAllocs.ResetBlockDepth()
+            base.VisitLocalFunctionDeclaration(node)
+            this.rootStackAllocs.RestoreBlockDepth(saved)
         }
 
         protected override func VisitNullConditionalAccessExpression(node BoundNullConditionalAccessExpression) {

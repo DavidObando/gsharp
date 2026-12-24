@@ -26,20 +26,46 @@ import System.Collections.Generic
 /// node that is not on the pure allow-list is treated as one.
 internal shared class StackAllocPlacement {
     /// Adds the `stackalloc` nodes that [`statement`](paramref) evaluates at
-    /// an empty evaluation stack. Nested statements are not walked; each is
-    /// classified on its own.
+    /// an empty evaluation stack. A statement nested in a block expression is
+    /// classified on its own only when that block expression is itself at a
+    /// root position, applied recursively; a block expression at a non-empty
+    /// stack position, such as a later call argument, carries its whole
+    /// contents into the enclosing statement's placement.
     /// @param statement The statement to classify.
     /// @param sink The collection that receives the empty-stack nodes.
     internal func AddRootPositions(statement BoundStatement, sink ICollection[BoundStackAllocExpression]) {
+        AddRootPositionsCore(statement, sink, nil)
+    }
+
+    /// PR #6740 review: the one boundary predicate. Returns the block
+    /// expressions of [`statement`](paramref) that are evaluated at an empty
+    /// stack, and whose nested statements are therefore classified and
+    /// materialised by their own pass. Every other nested statement belongs to
+    /// the placement region of [`statement`](paramref), so the binder's GS0702
+    /// check and the emitter's spill materialisation both stop at exactly
+    /// these blocks.
+    /// @param statement The statement to classify.
+    /// @returns The block expressions whose statements are their own.
+    internal func CollectOwnStatementBlocks(statement BoundStatement) HashSet[BoundBlockExpression] {
+        let blocks = HashSet[BoundBlockExpression](ReferenceEqualityComparer.Instance)
+        AddRootPositionsCore(statement, nil, blocks)
+        return blocks
+    }
+
+    private func AddRootPositionsCore(
+        statement BoundStatement,
+        sink ICollection[BoundStackAllocExpression]?,
+        ownBlocks ICollection[BoundBlockExpression]?
+    ) {
         switch statement {
             case es is BoundExpressionStatement {
-                AddRootPositionsOf(es.Expression, sink)
+                AddRootPositionsOf(es.Expression, sink, ownBlocks)
             }
             case rs is BoundReturnStatement {
-                AddRootPositionsOf(rs.Expression, sink)
+                AddRootPositionsOf(rs.Expression, sink, ownBlocks)
             }
             case vd is BoundVariableDeclaration {
-                AddRootPositionsOf(vd.Initializer, sink)
+                AddRootPositionsOf(vd.Initializer, sink, ownBlocks)
             }
             default { }
         }
@@ -51,7 +77,7 @@ internal shared class StackAllocPlacement {
     /// @param node The stackalloc node.
     /// @returns Whether the node is at an empty evaluation stack.
     internal func IsEmptyStackPosition(statement BoundStatement, node BoundStackAllocExpression) bool {
-        let roots = HashSet[BoundStackAllocExpression]()
+        let roots = HashSet[BoundStackAllocExpression](ReferenceEqualityComparer.Instance)
         AddRootPositions(statement, roots)
         return roots.Contains(node)
     }
@@ -84,15 +110,22 @@ internal shared class StackAllocPlacement {
     /// @returns The rejected nodes, in syntax order.
     internal func CollectOutOfOrder(statement BoundStatement) IReadOnlyList[BoundStackAllocExpression] {
         let candidates = List[BoundStackAllocExpression]()
-        StackAllocCollector(candidates).VisitStatement(statement)
+        let repeated = HashSet[BoundStackAllocExpression](ReferenceEqualityComparer.Instance)
+        StackAllocCollector(candidates, repeated, CollectOwnStatementBlocks(statement)).VisitStatement(statement)
         if candidates.Count == 0 {
             return candidates
         }
-        let roots = HashSet[BoundStackAllocExpression]()
+        let roots = HashSet[BoundStackAllocExpression](ReferenceEqualityComparer.Instance)
         AddRootPositions(statement, roots)
         let rejected = List[BoundStackAllocExpression]()
         for candidate in candidates {
-            if !roots.Contains(candidate) && !HasHoistableOperands(statement, candidate) {
+            if roots.Contains(candidate) {
+                continue
+            }
+            // A node the statement runs more than once cannot move to the
+            // statement start: one hoisted buffer would be shared by every
+            // iteration.
+            if repeated.Contains(candidate) || !HasHoistableOperands(statement, candidate) {
                 rejected.Add(candidate)
             }
         }
@@ -100,30 +133,42 @@ internal shared class StackAllocPlacement {
     }
 
     /// Issue #6711: a root position carries through the parts that are still
-    /// evaluated at an empty stack: the trailing value of a block expression,
-    /// the arms of a conditional (the condition is consumed by the branch), a
-    /// conversion applied to the result, and the right-hand side of an
-    /// assignment to a local slot. A `let ref` alias instead pushes the
-    /// destination address first, so its right-hand side is not at an empty
-    /// stack.
-    private func AddRootPositionsOf(expression BoundExpression?, sink ICollection[BoundStackAllocExpression]) {
+    /// evaluated at an empty stack: the statements and the trailing value of a
+    /// block expression, the arms of a conditional (the condition is consumed
+    /// by the branch), a conversion applied to the result, and the right-hand
+    /// side of an assignment to a local slot. A `let ref` alias instead pushes
+    /// the destination address first, so its right-hand side is not at an
+    /// empty stack.
+    private func AddRootPositionsOf(
+        expression BoundExpression?,
+        sink ICollection[BoundStackAllocExpression]?,
+        ownBlocks ICollection[BoundBlockExpression]?
+    ) {
         switch expression {
             case sa is BoundStackAllocExpression {
-                sink.Add(sa)
+                sink?.Add(sa)
             }
             case block is BoundBlockExpression {
-                AddRootPositionsOf(block.Expression, sink)
+                // PR #6740 review: the block runs at an empty stack, so each of
+                // its statements does too and is classified on its own.
+                ownBlocks?.Add(block)
+                if sink is {} roots {
+                    for nested in block.Statements {
+                        OwnStatementRootCollector(roots).VisitStatement(nested)
+                    }
+                }
+                AddRootPositionsOf(block.Expression, sink, ownBlocks)
             }
             case conditional is BoundConditionalExpression {
-                AddRootPositionsOf(conditional.WhenTrue, sink)
-                AddRootPositionsOf(conditional.WhenFalse, sink)
+                AddRootPositionsOf(conditional.WhenTrue, sink, ownBlocks)
+                AddRootPositionsOf(conditional.WhenFalse, sink, ownBlocks)
             }
             case conversion is BoundConversionExpression {
-                AddRootPositionsOf(conversion.Expression, sink)
+                AddRootPositionsOf(conversion.Expression, sink, ownBlocks)
             }
             case assignment is BoundAssignmentExpression {
                 if !(assignment.Variable is LocalVariableSymbol alias && alias.RefKind != RefKind.None) {
-                    AddRootPositionsOf(assignment.Expression, sink)
+                    AddRootPositionsOf(assignment.Expression, sink, ownBlocks)
                 }
             }
             default { }
@@ -141,13 +186,22 @@ internal shared class StackAllocPlacement {
         return switch expression {
             case literal is BoundLiteralExpression: true
             case variable is BoundVariableExpression: allowsReads
-            case conversion is BoundConversionExpression: IsHoistableOperand(conversion.Expression, allowsReads)
-            case unary is BoundUnaryExpression: IsHoistableOperand(unary.Operand, allowsReads)
-            case binary is BoundBinaryExpression: IsHoistableOperand(binary.Left, allowsReads) &&
+            case conversion is BoundConversionExpression: !conversion.IsChecked &&
+                IsHoistableOperand(conversion.Expression, allowsReads)
+            case unary is BoundUnaryExpression: !unary.IsChecked && IsHoistableOperand(unary.Operand, allowsReads)
+            case binary is BoundBinaryExpression: !CanThrow(binary) &&
+                IsHoistableOperand(binary.Left, allowsReads) &&
                 IsHoistableOperand(binary.Right, allowsReads)
             default: false
         }
     }
+
+    /// PR #6740 review: checked arithmetic, a checked conversion and integer
+    /// `/` and `%` can throw, so moving them to the statement start can turn
+    /// one exception into another. Only a folded constant survives.
+    private func CanThrow(node BoundBinaryExpression) bool -> node.IsChecked ||
+        node.BinaryOperatorKind == BoundBinaryOperatorKind.Quotient ||
+        node.BinaryOperatorKind == BoundBinaryOperatorKind.Remainder
 
     /// Whether [`statement`](paramref) contains anything that could write a
     /// local or parameter: everything that is not on the pure allow-list
@@ -159,18 +213,108 @@ internal shared class StackAllocPlacement {
         return detector.Found
     }
 
-    /// Collects every `stackalloc` of a statement without entering a nested
-    /// local function, which is a separate body.
-    private class StackAllocCollector : BoundTreeWalker {
-        private let sink List[BoundStackAllocExpression]
+    /// Adds the empty-stack `stackalloc` nodes of a statement that is itself
+    /// evaluated at an empty stack, and of the statements it contains that are
+    /// evaluated at an empty stack too. Block expressions are left to
+    /// (cref:AddRootPositionsCore), which decides whether their statements are
+    /// their own.
+    private class OwnStatementRootCollector : BoundTreeWalker {
+        private let sink ICollection[BoundStackAllocExpression]
 
-        init(sink List[BoundStackAllocExpression]) {
+        init(sink ICollection[BoundStackAllocExpression]) {
             this.sink = sink
         }
 
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            AddRootPositionsCore(node, this.sink, nil)
+            base.VisitStatement(node)
+        }
+
         override func VisitExpression(node BoundExpression?) {
+            if node is BoundBlockExpression {
+                return
+            }
+            base.VisitExpression(node)
+        }
+    }
+
+    /// Collects every `stackalloc` that a statement must place itself, without
+    /// entering a nested local function, which is a separate body, and without
+    /// entering the statements of a block expression that is at an empty stack,
+    /// since those statements are classified on their own.
+    private class StackAllocCollector : BoundTreeWalker {
+        private let sink List[BoundStackAllocExpression]
+        private let repeated ICollection[BoundStackAllocExpression]
+        private let ownBlocks HashSet[BoundBlockExpression]
+        private var blockDepth int32
+        private var repeats int32
+        private var enteredRoot bool
+
+        init(
+            sink List[BoundStackAllocExpression],
+            repeated ICollection[BoundStackAllocExpression],
+            ownBlocks HashSet[BoundBlockExpression]
+        ) {
+            this.sink = sink
+            this.repeated = repeated
+            this.ownBlocks = ownBlocks
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            if !this.enteredRoot {
+                // The statement being classified: its own operands belong to it.
+                this.enteredRoot = true
+                base.VisitStatement(node)
+                return
+            }
+            if this.blockDepth == 0 {
+                // A separately bound nested statement places its own
+                // allocations; its own pass classifies them.
+                return
+            }
+            // A statement inside a non-root block expression must hoist its
+            // allocation to the enclosing statement, so a region the block
+            // runs more than once matters. A loop is either a loop node or,
+            // after the ADR-0070 lowering of `while` and `for cond`, a block
+            // of label and goto statements, whose body label precedes the body.
+            if node is BoundLoopStatement or BoundLabelStatement {
+                this.repeats += 1
+                base.VisitStatement(node)
+                if node is BoundLoopStatement {
+                    this.repeats -= 1
+                }
+                return
+            }
+            base.VisitStatement(node)
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundBlockExpression block {
+                if this.ownBlocks.Contains(block) {
+                    // The statements of this block are their own; its trailing
+                    // value is still part of the enclosing statement.
+                    this.VisitExpression(block.Expression)
+                    return
+                }
+                // The whole block belongs to the enclosing statement's region.
+                let savedRepeats = this.repeats
+                this.blockDepth += 1
+                base.VisitExpression(node)
+                this.blockDepth -= 1
+                this.repeats = savedRepeats
+                return
+            }
             if node is BoundStackAllocExpression stackAlloc {
                 this.sink.Add(stackAlloc)
+                if this.repeats > 0 {
+                    this.repeated.Add(stackAlloc)
+                }
             }
             base.VisitExpression(node)
         }
@@ -214,9 +358,9 @@ internal shared class StackAllocPlacement {
             case literal is BoundLiteralExpression: true
             case variable is BoundVariableExpression: true
             case stackAlloc is BoundStackAllocExpression: true
-            case conversion is BoundConversionExpression: true
-            case unary is BoundUnaryExpression: true
-            case binary is BoundBinaryExpression: true
+            case conversion is BoundConversionExpression: node.ConstantValue.HasValue || !conversion.IsChecked
+            case unary is BoundUnaryExpression: node.ConstantValue.HasValue || !unary.IsChecked
+            case binary is BoundBinaryExpression: node.ConstantValue.HasValue || !CanThrow(binary)
             case block is BoundBlockExpression: true
             case conditional is BoundConditionalExpression: true
             default: node.ConstantValue.HasValue
