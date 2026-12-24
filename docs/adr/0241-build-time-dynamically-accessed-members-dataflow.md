@@ -1,6 +1,6 @@
 # ADR-0241: Build-time `DynamicallyAccessedMembers` dataflow warnings
 
-- **Status**: Proposed
+- **Status**: Accepted (approved by the maintainer, 2026-12-24)
 - **Date**: 2026-12-23
 - **Phase**: Tooling parity
 - **Issue**: [#6717](https://github.com/DavidObando/gsharp/issues/6717) (slice 6 of [ADR-0239](0239-roslyn-analyzer-compatibility.md)); prerequisite [#6818](https://github.com/DavidObando/gsharp/issues/6818)
@@ -8,7 +8,7 @@
 
 ## Context
 
-ADR-0239 slice 6 asks for one trim/AOT dataflow gap beyond ADR-0234 to be scoped with a failing example and a comparison of publish-time ILLink against build-time results. The gap may be implemented only if correctness, cost, and deduplication with ILLink are demonstrated, and ILLink remains the authority at publish. This ADR is the scoping deliverable. It proposes a gap and the evidence gates; it does not authorize an implementation until it is accepted.
+ADR-0239 slice 6 asks for one trim/AOT dataflow gap beyond ADR-0234 to be scoped with a failing example and a comparison of publish-time ILLink against build-time results. The gap may be implemented only if correctness, cost, and deduplication with ILLink are demonstrated, and ILLink remains the authority at publish. This ADR is the scoping deliverable. It selects a gap and the evidence gates. Each implementation slice must pass the evidence gates before it merges.
 
 ADR-0234 reports IL2026, IL3050 and IL3002 at uses of `Requires*` members. It does not track `System.Type` values into locations annotated with `DynamicallyAccessedMembersAttribute` (DAM). In C#, the Roslyn ILLink analyzer (`EnableTrimAnalyzer`) reports those mismatches at build time and in the editor. ILLink reports them again at publish.
 
@@ -47,7 +47,7 @@ The run gives three findings:
 2. **ILLink already understands G# output.** With the level restored, ILLink reports the same IDs as for C#. It maps them through the portable PDB to `.gs` files and lines; the column is the statement's sequence point, not the argument. So publish-time feedback needs no G# work beyond #6818.
 3. **The remaining gap is early feedback only.** G# lacks the build-time and editor copy of these warnings. C# itself does not deduplicate the two copies.
 
-## Decision (proposed)
+## Decision
 
 ### Prerequisite
 
@@ -79,7 +79,7 @@ Classify only **direct operands**: the argument or receiver is a parameter refer
 - **Determinism:** report in source order through the existing deterministic diagnostic path.
 - **Deduplication:** keep C#'s behavior, with one copy from build and one from publish, under the same ID. Users suppress both with the same attribute. Don't filter ILLink output, because publish stays authoritative.
 
-### Evidence gates before implementation is accepted
+### Evidence gates for each implementation slice
 
 1. **Correctness:** a checked-in parity corpus (the program above plus generic, local and suppression cases) runs both `gsc` and ILLink. A test asserts:
    - the build-time {ID, line} set is a subset of ILLink's set for each file;
@@ -90,10 +90,10 @@ Classify only **direct operands**: the argument or receiver is a parameter refer
 ### Slices (each one PR)
 
 0. #6818: restore the ILLink warning level in the SDK, with an e2e test. This is independent of acceptance.
-1. The parity corpus and comparison harness (gate 1), with no new diagnostics. The comparison runs ILLink only in CI e2e, not in unit tests.
-2. IL2067 and IL2070 (parameter sources), gated and suppressible, with gates 1 to 3.
-3. IL2072 and IL2075 (return sources).
-4. Reassess. Locals, fields and generic parameters (IL2087/IL2091 and similar) need real intraprocedural dataflow, so propose them only with demand and a separate cost estimate.
+1. #6829: the parity corpus and comparison harness (gate 1), with no new diagnostics. The comparison runs ILLink only in CI e2e, not in unit tests.
+2. #6830: IL2067 and IL2070 (parameter sources), gated and suppressible, with gates 1 to 3.
+3. #6831: IL2072 and IL2075 (return sources).
+4. #6832: reassess. Locals, fields and generic parameters (IL2087/IL2091 and similar) need real intraprocedural dataflow, so propose them only with demand and a separate cost estimate.
 
 ## Consequences
 
