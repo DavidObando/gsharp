@@ -628,7 +628,7 @@ internal partial class ExpressionBinder {
     /// @param receiver The bound receiver of the member write.
     /// @returns `true` when the receiver returns a writable reference.
     private func IsWritableRefReturningReceiver(receiver BoundExpression) bool ->
-        RefCapabilities.IsRefReturningAccess(receiver) && !RefCapabilities.IsReadOnlyReference(receiver)
+    RefCapabilities.IsRefReturningAccess(receiver) && !RefCapabilities.IsReadOnlyReference(receiver)
 
     private func IsWritableStructFieldReceiver(receiver BoundExpression) bool {
         if receiver is BoundBlockExpression block {
@@ -2086,7 +2086,7 @@ internal partial class ExpressionBinder {
         // it must be allowed; only value-type receivers (where the field write
         // would mutate the value stored in the read-only slot) stay rejected.
         if IsReadOnlyValueTypeReceiverVariable(variable, assignmentReceiver) &&
-                    !ReceiverTypeIsReference(assignmentReceiverType) {
+            !ReceiverTypeIsReference(assignmentReceiverType) {
             Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
         }
         if field.IsReadOnly && !IsReadOnlyFieldAssignmentAllowed(field, fieldDeclaringType, receiverIsThisField) {

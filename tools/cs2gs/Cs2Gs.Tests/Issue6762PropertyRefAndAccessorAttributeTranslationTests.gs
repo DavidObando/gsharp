@@ -169,7 +169,9 @@ public class C {
         Assert.Equal(
             3,
             context.Diagnostics.Count(
-                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
             )
         )
         let output = CompileAndRun(printed, `import System.Collections.Generic
