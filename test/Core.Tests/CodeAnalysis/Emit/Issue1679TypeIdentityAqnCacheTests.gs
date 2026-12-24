@@ -85,12 +85,14 @@ open class Issue1679TypeIdentityAqnCacheTests {
         let coreAssemblies = HostRuntime.Assemblies()
         using let ctxA = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         using let ctxB = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
-        let listOfObjectA = ctxA.CoreAssembly!!.GetType("System.Collections.Generic.List`1")!!.MakeGenericType(
-            ctxA.CoreAssembly!!.GetType("System.String")!!
-        )
-        let listOfObjectB = ctxB.CoreAssembly!!.GetType("System.Collections.Generic.List`1")!!.MakeGenericType(
-            ctxB.CoreAssembly!!.GetType("System.String")!!
-        )
+        let listOfObjectA = ctxA
+            .CoreAssembly!!
+            .GetType("System.Collections.Generic.List`1")!!
+            .MakeGenericType(ctxA.CoreAssembly!!.GetType("System.String")!!)
+        let listOfObjectB = ctxB
+            .CoreAssembly!!
+            .GetType("System.Collections.Generic.List`1")!!
+            .MakeGenericType(ctxB.CoreAssembly!!.GetType("System.String")!!)
         Assert.NotSame(listOfObjectA, listOfObjectB)
         Assert.True(TypeIdentityComparer.Instance.Equals(listOfObjectA, listOfObjectB))
         Assert.Equal(

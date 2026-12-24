@@ -1919,7 +1919,8 @@ partial class CSharpToGSharpTranslator {
                     let elements = if arrayCreation.Initializer == nil {
                         List[GExpression]()
                     } else {
-                        arrayCreation.Initializer!!
+                        arrayCreation
+                            .Initializer!!
                             .Expressions
                             .Select(
                                 (element Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->

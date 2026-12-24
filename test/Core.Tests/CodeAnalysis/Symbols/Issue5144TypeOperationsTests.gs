@@ -2113,10 +2113,9 @@ interface IAnnotatedStrings : IEnumerable[string?] { }
         )
 
         // Also explicitly verify NullabilityAnnotatedTypeSymbol wrapping an ImportedTypeSymbol base link!
-        let mlcIEnumStr = resolver.FindTypeForComparison(
-            "System.Private.CoreLib",
-            "System.Collections.Generic.IEnumerable`1"
-        )!!.MakeGenericType([]Type{resolver.FindTypeForComparison("System.Private.CoreLib", "System.String")!!})
+        let mlcIEnumStr = resolver
+            .FindTypeForComparison("System.Private.CoreLib", "System.Collections.Generic.IEnumerable`1")!!
+            .MakeGenericType([]Type{resolver.FindTypeForComparison("System.Private.CoreLib", "System.String")!!})
         let annotatedImported = NullabilityAnnotatedTypeSymbol(
             ImportedTypeSymbol.GetWithoutNullability(mlcIEnumStr, NullabilityFreeReason.TypeStructure),
             ImmutableArray.Create(uint8(1), uint8(2))
