@@ -9582,7 +9582,7 @@ internal shared class ClrOverloadResolution {
         generic.GenericParameterAttributes
     )
 
-    private enum SpecificityKind {
+    internal enum SpecificityKind {
         TypeParameter,
         Leaf,
         ValueNullable,
@@ -9652,7 +9652,7 @@ internal shared class ClrOverloadResolution {
     /// definition and arguments, symbolic ones when present and otherwise
     /// the CLR ones of a closed imported construction (which can't be erased).
     /// Anything else is a `Leaf`, which never orders.
-    private func GetSpecificityShape(
+    internal func GetSpecificityShape(
         type TypeSymbol,
         out key object?,
         out components ImmutableArray[TypeSymbol]
@@ -9669,22 +9669,24 @@ internal shared class ClrOverloadResolution {
         }
         switch type {
             case slice is SliceTypeSymbol {
-                key = 0
+                key = SpecificityArrayKey(true, 1)
                 components = ImmutableArray.Create(slice.ElementType)
                 return SpecificityKind.Array
             }
             case array is ArrayTypeSymbol {
-                key = 0
+                key = SpecificityArrayKey(true, 1)
                 components = ImmutableArray.Create(array.ElementType)
                 return SpecificityKind.Array
             }
             case array is MetadataArrayTypeSymbol {
-                key = if array.IsVector { 0 } else { 1 }
+                // A non-vector metadata array is always rank one: every reader routes
+                // rank >= 2 to (cref:RectangularArrayTypeSymbol).
+                key = SpecificityArrayKey(array.IsVector, 1)
                 components = ImmutableArray.Create(array.ElementType)
                 return SpecificityKind.Array
             }
             case array is RectangularArrayTypeSymbol {
-                key = array.Rank
+                key = SpecificityArrayKey(false, array.Rank)
                 components = ImmutableArray.Create(array.ElementType)
                 return SpecificityKind.Array
             }
@@ -9722,7 +9724,7 @@ internal shared class ClrOverloadResolution {
         key = nil
         components = ImmutableArray[TypeSymbol].Empty
         if clr.IsArray {
-            key = if clr.IsSZArray { 0 } else { clr.GetArrayRank() }
+            key = SpecificityArrayKey(clr.IsSZArray, clr.GetArrayRank())
             components = ImmutableArray.Create(ClrSpecificityComponent(clr.GetElementType()!!))
             return SpecificityKind.Array
         }
@@ -9745,6 +9747,10 @@ internal shared class ClrOverloadResolution {
         }
         return GetGenericSpecificityShape(definition, builder.MoveToImmutable(), out key, out components)
     }
+
+    /// The one array key: `0` for a vector (SZARRAY), otherwise the CLR rank,
+    /// so arrays of different shapes never compare their elements.
+    private func SpecificityArrayKey(isVector bool, rank int32) int32 -> if isVector { 0 } else { rank }
 
     private func ClrSpecificityComponent(clr Type) TypeSymbol -> TypeSymbol.FromClrTypeWithoutNullability(
         clr,
