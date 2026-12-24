@@ -29,6 +29,25 @@ func Main() {
     }
 
     @Fact
+    func DictionaryDerivedArgument_InfersLikeADictionaryParameter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package MapDerived6828
+import System
+import System.Collections.Generic
+class MyDict : Dictionary[string, int32] {}
+func G[T](a map[string, T]) string -> typeof(T).Name
+func DD[T](a Dictionary[string, T]) string -> typeof(T).Name
+func Main() {
+    let d = MyDict()
+    d["a"] = 1
+    Console.WriteLine(G(d))
+    Console.WriteLine(DD(d))
+}`, "MapDerived6828", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("Int32\nInt32\n", fixture.Run(dll))
+    }
+
+    @Fact
     func MapOverloadsInferableEitherWay_AreAmbiguous() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let result = fixture.TryCompile(`package MapAmbiguity6828
