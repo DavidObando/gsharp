@@ -262,7 +262,6 @@ public enum ImportedEnum : short
                 Directory.Delete(directory!!, recursive: true)
             } catch {
                 // ignored
-
             }
         }
     }

@@ -5785,7 +5785,8 @@ internal partial class ExpressionBinder {
                         nativeConversions: conversions,
                         receiverType: effectiveReceiverType,
                         explicitMethodTypeArguments: typeArgSymbols
-                    )
+                    ),
+                    anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                 )
                 // Issue #3745: a user-declared class argument erases to
                 // `System.Object`, which gives an imported generic method no
@@ -5851,7 +5852,8 @@ internal partial class ExpressionBinder {
                                 nativeConversions: conversions,
                                 receiverType: effectiveReceiverType,
                                 explicitMethodTypeArguments: typeArgSymbols
-                            )
+                            ),
+                            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                         )
                         if projectedResolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                             resolution = projectedResolution

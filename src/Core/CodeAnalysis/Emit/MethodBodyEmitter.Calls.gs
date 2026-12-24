@@ -199,7 +199,6 @@ internal partial class MethodBodyEmitter {
         // ADR-0087 §3 R3+R4: after R2, a user-instance call returns the
         // method's reified signature (substituted at the TypeSpec / MethodSpec
         // level). No erasure-widening is required at the call boundary.
-
     }
 
     private func EmitClrConstructorCall(ctorCall BoundClrConstructorCallExpression) {
@@ -614,7 +613,6 @@ internal partial class MethodBodyEmitter {
                 (rt.TryGetStatedNullableUnderlying(out var rtUnderlying) && object.ReferenceEquals(rtUnderlying, tp)) {
                 // Bare-T return unwraps after the call; T? return already
                 // matches the lifted Nullable<X>.
-
             } else if TypeSymbol.AnyTypeParameter(
                 rt,
                 (cand TypeParameterSymbol) -> {

@@ -2353,7 +2353,6 @@ partial class CSharpToGSharpTranslator {
                         targetProperty = propertySymbol
                         // Value types still lift because G# `struct`/`data struct`
                         // cannot carry an in-body `init` (ADR-0115 §B.3 / B.6 / T2).
-
                     } else {
                         return ConstructorLift.None
                     }

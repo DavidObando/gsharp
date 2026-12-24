@@ -550,7 +550,6 @@ open class BuildTask : Task, ICancelableTask {
                         WorkerProcessClient.Kill(proc!!)
                     } catch (InvalidOperationException) {
                         // Process already exited.
-
                     }
                 }
             )

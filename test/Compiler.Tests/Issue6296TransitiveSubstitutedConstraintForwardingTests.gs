@@ -2885,7 +2885,6 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

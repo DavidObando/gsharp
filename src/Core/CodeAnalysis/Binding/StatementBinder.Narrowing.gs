@@ -7383,7 +7383,6 @@ internal partial class StatementBinder {
                 frame.ClauseIndex = 0
                 frame.Phase = 2
                 // Fall through to find first filter prepass.
-
             }
             if frame.Phase == 2 {
                 while frame.ClauseIndex < node.CatchClauses.Length {
@@ -12360,7 +12359,6 @@ internal partial class StatementBinder {
                             assigned.Add(ne.IdentifierToken.ValueText)
                         } else if t is MultiAssignmentDeclarationExpressionSyntax {
                             // Fresh locals do not mutate pre-existing storage.
-
                         } else {
                             mayMutateMemberPaths = true
                         }

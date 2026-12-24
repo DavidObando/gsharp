@@ -26,7 +26,6 @@ open class Issue727PInvokeEmitTests {
     func PInvoke_LibcStrLen_RoundTrip_ReturnsExpectedLength() {
         if !IsLibcCallable() {
             return // skip-not-fail per task spec on platforms without libc
-
         }
         const source = `package P
 import System

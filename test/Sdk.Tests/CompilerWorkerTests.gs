@@ -234,7 +234,6 @@ open class CompilerWorkerTests : IDisposable {
                                 )
                             } catch (ex ArgumentException) {
                                 // Server teardown already removed the owned helper.
-
                             }
                         }
                     },
@@ -248,7 +247,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(helper.WaitForExit(5000), "A helper survived normal worker retirement.")
             } catch (ex ArgumentException) {
                 // The owned helper exited before its process handle was opened.
-
             }
         } finally {
             if helperPid == 0 && File.Exists(marker) {
@@ -263,7 +261,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The owned helper is already gone.
-
                 }
             }
         }
@@ -582,7 +579,6 @@ open class CompilerWorkerTests : IDisposable {
                     Assert.True(root.HasExited, "The fixture must time out after root exit, not during startup.")
                 } catch (ex ArgumentException) {
                     // The fixture root already exited and was reaped.
-
                 }
             }
             if File.Exists(marker) {
@@ -594,7 +590,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The precisely identified fixture child already exited.
-
                 }
             }
         }
@@ -617,7 +612,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(child.HasExited, "Timeout cleanup left the fixture's output-owning child alive.")
             } catch (ex ArgumentException) {
                 // The precisely identified fixture child already exited.
-
             }
         } finally {
             cleanup()
@@ -2272,7 +2266,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(first.HasExited, "A console-mutating worker survived request completion.")
             } catch (ex ArgumentException) {
                 // The retired first worker already exited and was reaped.
-
             }
         }
         let output = List[string]()

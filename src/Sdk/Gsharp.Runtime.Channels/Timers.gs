@@ -166,7 +166,6 @@ class AfterTimer : ISelectable[DateTime], ISelectableCore[DateTime], IDisposable
             }
             // fired && consumed: the single value is gone; like a drained
             // time.After channel this arm can never fire again.
-
         }
         if deliver != nil {
             Deliver(deliver)

@@ -3339,7 +3339,6 @@ partial class CSharpToGSharpTranslator {
                                 extendedFieldTrees[rootName] = tree
                                 extendedFieldRootOrder.Add(rootName)
                                 fields.Add(default(PropertyPatternField)) // placeholder, filled in after the loop
-
                             }
                             tree.Insert(names, 1, sub.Pattern)
                             continue

@@ -1558,7 +1558,6 @@ let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

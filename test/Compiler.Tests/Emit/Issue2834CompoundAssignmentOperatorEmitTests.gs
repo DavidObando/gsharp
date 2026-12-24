@@ -253,7 +253,6 @@ public class Driver {
                 // Intentionally NOT unloaded: the returned MethodInfo is inspected
                 // by the caller. The collectible context is reclaimed by the GC once
                 // the test's references drop.
-
             }
         }
 
