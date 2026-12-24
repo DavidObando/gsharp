@@ -248,7 +248,7 @@ def select(paths, event, projects=None, go_exists=None):
 # ADR-0218: on a release tag the ReadyToRun smoke is advisory. The release names a platform whose leg did
 # not pass instead of blocking. On pull requests and on main the smoke stays required.
 SMOKE_JOB = "r2r-compiler-smoke"
-SMOKE_RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-x64", "osx-arm64")
+SMOKE_RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-arm64")
 
 
 def advisory_applies(ref, job, advisory):

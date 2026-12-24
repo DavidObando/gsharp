@@ -410,9 +410,9 @@ class AdvisorySmokeTests(unittest.TestCase):
     def test_failed_smoke_passes_on_a_tag_and_names_the_failed_legs(self):
         self.needs["r2r-compiler-smoke"] = {"result": "failure"}
         legs = {rid: "success" for rid in ci.SMOKE_RIDS}
-        legs["osx-x64"] = "failure"
+        legs["osx-arm64"] = "failure"
         legs["win-arm64"] = "cancelled"
-        self.assertEqual(self.check(self.needs, self.TAG, legs), ["win-arm64", "osx-x64"])
+        self.assertEqual(self.check(self.needs, self.TAG, legs), ["win-arm64", "osx-arm64"])
 
     def test_every_non_success_result_passes_on_a_tag(self):
         for bad in ("failure", "cancelled", "skipped"):
@@ -452,11 +452,11 @@ class AdvisorySmokeTests(unittest.TestCase):
 
         def fake(command, **kwargs):
             calls.append(command)
-            out = "r2r-compiler-smoke (linux-x64)\tsuccess\nr2r-compiler-smoke (osx-x64)\tfailure\nbuild\tsuccess\n"
+            out = "r2r-compiler-smoke (linux-x64)\tsuccess\nr2r-compiler-smoke (osx-arm64)\tfailure\nbuild\tsuccess\n"
             return subprocess.CompletedProcess(command, 0, out, "")
 
         legs = ci.smoke_legs("owner/repo", "42", fake)
-        self.assertEqual(legs, {"linux-x64": "success", "osx-x64": "failure"})
+        self.assertEqual(legs, {"linux-x64": "success", "osx-arm64": "failure"})
         self.assertIn("repos/owner/repo/actions/runs/42/jobs", calls[0])
         broken = lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "HTTP 403")
         self.assertEqual(ci.smoke_legs("owner/repo", "42", broken), {})
