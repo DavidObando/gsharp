@@ -1654,6 +1654,98 @@ namespace Demo
         }
     }
 
+    /// Issue #6730: a dereference whose evaluation order G# cannot keep (`x.Value = Effect()`,
+    /// `x[0] = Effect()`) is a fixed sink. Widening `x` would emit `x!!`, which throws before the
+    /// effect that C# runs first, so the hierarchy stays pinned and the effect precedes the failure.
+    @Theory
+    @InlineData("Box", "x.Value = Log.Effect();")
+    @InlineData("string[]", "x[0] = Log.Effect();")
+    func AFailedDereferenceOrderProof_IsAFixedSinkAndRunsTheEffectFirst(parameterType string, body string) {
+        let (app, _) = Compile(
+            `namespace Demo
+{
+    public class Box { public string Value; }
+    public static class Log { public static string Trace = ""; public static string Effect() { Trace += "effect"; return "v"; } }
+    public interface ICheck { void Check(` +
+                parameterType +
+                ` x); }
+    public sealed class Checker : ICheck { public void Check(` +
+                parameterType +
+                ` x) { ` +
+                body +
+                ` } }
+    public static class Probe
+    {
+        public static string Run()
+        {
+            try { new Checker().Check(default(` +
+                parameterType +
+                `)); return "none"; }
+            catch (System.Exception) { return Log.Trace + " threw"; }
+        }
+    }
+}`,
+            "App",
+            NullableContextOptions.Disable,
+            Array.Empty[MetadataReference]()
+        )
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        Assert.Equal("effect threw", CompileAndRun([]string{printed}, "Demo.Probe.Run()").Trim())
+    }
+
+    /// Issue #6730: a source-owned EF entity property read through a sibling's emitted reference is
+    /// classified by its consumer, exactly as a read in its own project is. Handing it to an
+    /// imported non-null `Accept(string x)` is a fixed sink, so the property hierarchy stays pinned
+    /// rather than EF-promoted, and the read gets no `!!` that would throw where C# passes the null.
+    @Fact
+    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer() {
+        let (data, image) = Compile(
+            `namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+namespace Demo
+{
+    public interface IConversion { string DownloadFileName { get; } }
+    public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
+    public interface IStore { void Set(Conversion c, string v); }
+    public sealed class Store : IStore { public void Set(Conversion c, string v) { c.DownloadFileName = v; } }
+}`,
+            "Data",
+            NullableContextOptions.Disable,
+            Array.Empty[MetadataReference]()
+        )
+        let (_, external) = Compile(
+            "namespace Demo { public static class External { public static bool Accept(string x) => x == null; } }",
+            "External",
+            NullableContextOptions.Enable,
+            Array.Empty[MetadataReference]()
+        )
+        let (core, _) = Compile(
+            `namespace Demo.App
+{
+    public static class Probe
+    {
+        public static bool Run()
+        {
+            var conv = new Demo.Conversion();
+            new Demo.Store().Set(conv, default(string));
+            return Demo.External.Accept(conv.DownloadFileName);
+        }
+    }
+}`,
+            "Core",
+            NullableContextOptions.Disable,
+            []MetadataReference{image, external}
+        )
+        let repository = []CSharpCompilation{data, core}
+        let dataPrinted = Translate(data, repository)
+        let corePrinted = Translate(core, repository)
+        Assert.False(corePrinted.Contains("!!", StringComparison.Ordinal), dataPrinted + "\n----\n" + corePrinted)
+        Assert.Contains("prop DownloadFileName string\n", dataPrinted.ReplaceLineEndings("\n"))
+        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string?) bool -> x == nil\n    }\n}\n"
+        Assert.Equal("True", CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()").Trim())
+    }
+
     shared {
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)

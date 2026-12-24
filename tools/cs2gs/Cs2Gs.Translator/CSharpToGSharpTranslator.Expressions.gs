@@ -3882,11 +3882,13 @@ partial class CSharpToGSharpTranslator {
                 case f is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(f, RawRoslynTypeReason.SyntaxDispatch)
                 default: default(ITypeSymbol?)
             }
+            // A member this run emits under a fixed contract pin is emitted `T`.
             return !SymbolEqualityComparer.Default.Equals(
                 original.ContainingAssembly,
                 this.context.Compilation.Assembly
             ) &&
-                ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(type)
+                ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(type) &&
+                !this.DeclaringRepositoryMemberIsPinned(original)
         }
 
         // Issue #2113 follow-up: true when <paramref name="symbol"/> is a `let`
