@@ -339,21 +339,18 @@ public static class P {
                 "List[string?]",
                 printed
             )
-            // The pinned contract keeps C#'s authored `null!` element as an explicit
-            // GS0155 (no inserted `!!`); the converted carrier itself must compile.
-            Assert.NotEqual(
-                0,
-                compiled.ExitCode
-            )
-            Assert.Equal(
-                1,
-                Regex.Matches(compiled.Output, ": error ").Count
-            )
+            // Issue #6746: the pinned `null!` element lowers to a typed default, so the
+            // translation compiles and stores null as C# does.
             Assert.Contains(
-                "error GS0155: Cannot convert type 'nil' to 'string'",
-                compiled.Output
+                "List[string]{default(string)}",
+                printed
             )
-        })
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1"
+            )
+        }, "1|1")
     }
 
     /// Issue #6725: a typed default on the left of `??` still records its widened lowering
