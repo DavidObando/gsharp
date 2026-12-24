@@ -13,7 +13,7 @@ import System.Linq
 import Xunit
 
 /// Issue #6802: the editor applies the project's /gsdiag, /nowarn and /warnaserror to compiler
-/// diagnostics, keyed on the diagnostic's own id, as gsc does; the wire code stays the phase code.
+/// diagnostics, keyed on the diagnostic's own id, as gsc does; that id is also the wire code (#6816).
 class Issue6802CompilerDiagnosticSeverityTests : IDisposable {
     private let directory DirectoryInfo = Directory.CreateTempSubdirectory("gs-ls-6802-")
 
@@ -23,10 +23,12 @@ class Issue6802CompilerDiagnosticSeverityTests : IDisposable {
     func CompilerWarning_UsesTheProjectSeverity(skipBinding bool) {
         let warning = Assert.Single(Deprecated(skipBinding, nil))
         Assert.Equal(DiagnosticSeverity.Warning, warning.Severity)
-        Assert.Equal("Syntax", warning.Code!!.Value)
+        Assert.Equal("GS0303", warning.Code!!.Value)
+        Assert.Equal("Syntax", warning.Data?.Phase)
         let promoted = Assert.Single(Deprecated(skipBinding, "/warnaserror+"))
         Assert.Equal(DiagnosticSeverity.Error, promoted.Severity)
-        Assert.Equal("Syntax", promoted.Code!!.Value)
+        Assert.Equal("GS0303", promoted.Code!!.Value)
+        Assert.Equal("Syntax", promoted.Data?.Phase)
         Assert.Equal(DiagnosticSeverity.Error, Assert.Single(Deprecated(skipBinding, "/warnaserror:GS0303")).Severity)
         Assert.Empty(Deprecated(skipBinding, "/nowarn:GS0303"))
         Assert.Empty(Deprecated(skipBinding, "/gsdiag:GS0303=none"))
