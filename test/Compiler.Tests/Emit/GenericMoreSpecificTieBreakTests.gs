@@ -372,7 +372,7 @@ namespace Probe {
    public static string R2<T, TRest>(ValueTuple<int, int, int, int, int, int, int, TRest> a, T b) where TRest : struct => "r-open";
    public static string R2<T>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int>> a, T b) => "r-closed";
    public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, T> a, int b) where T : struct => "r-open";
-   public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, U b) => "r-closed";
+   public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, U b) where T : struct => "r-closed";
    public static string Q<T>(System.Collections.Generic.IEnumerable<int> a, T b) => "qa";
    public static string Q<T>(System.Collections.Generic.IEnumerable<T> a, int b) => "qb";
  }
