@@ -287,6 +287,9 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0237](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0237-generator-invocation-interception.md) | Accepted | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
 | [0238](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0238-compiler-event-source-for-test-measurements.md) | Accepted | Compiler event source for test measurements | Tests assert compiler event counts and growth, never elapsed time. |
 | [0239](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0239-roslyn-analyzer-compatibility.md) | Accepted | Selective compatibility with Roslyn analyzer rules | Adopts tested G#-native ports of selected rules, not general Roslyn analyzer execution. |
+| [0242](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0242-target-aware-auto-charset-callback-fields.md) | Proposed | Target-aware `CharSet.Auto` char fields in callback structs | Accepts Auto char callback fields only for a declared Windows target or `DisableRuntimeMarshalling`, never from the build host OS. |
+| [0243](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0243-runtime-marshalling-formatted-nonblittable-aggregates.md) | Proposed | Runtime marshalling for formatted non-blittable aggregates | Lets `@DllImport` pass formatted structs with marshalled fields through runtime marshalling, with one classifier for source and imports. |
+| [0244](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0244-explicit-auto-struct-layout.md) | Proposed | Explicit `StructLayout(LayoutKind.Auto)` | Accepts and emits Auto layout, and keeps Auto-layout types out of P/Invoke and callback signatures. |
 
 ## Build and source identity
 
