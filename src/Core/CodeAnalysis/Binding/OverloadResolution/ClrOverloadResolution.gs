@@ -8259,25 +8259,27 @@ internal shared class ClrOverloadResolution {
             let nonGenericCount = kept.Count
             for candidate in pool {
                 if IsGenericMethod(candidate.Method) &&
-                    !kept.Take(nonGenericCount).Any(
-                        (
-                            other(
-                                Method T,
-                                Conversions[]ImplicitConversionKind,
-                                ParamTypes[]Type,
-                                Mapping[]?int32,
-                                IsExpanded bool
+                    !kept
+                        .Take(nonGenericCount)
+                        .Any(
+                            (
+                                other(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> HaveIdenticalSymbolicTargets(
+                                ArgumentTargets(
+                                    candidate.Method,
+                                    candidate.Mapping,
+                                    candidate.IsExpanded,
+                                    candidate.ParamTypes.Length
+                                ),
+                                ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
                             )
-                        ) -> HaveIdenticalSymbolicTargets(
-                            ArgumentTargets(
-                                candidate.Method,
-                                candidate.Mapping,
-                                candidate.IsExpanded,
-                                candidate.ParamTypes.Length
-                            ),
-                            ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
-                        )
-                    ) {
+                        ) {
                     kept.Add(candidate)
                 }
             }

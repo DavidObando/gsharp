@@ -1741,11 +1741,8 @@ internal partial class ExpressionBinder {
         for var i = 0; i < boundArgs.Length; i++ {
             baseArgs[i + offset] = boundArgs[i].Type
         }
-        let Rank = func(
-            methods List[MethodInfo],
-            symbolicArgs []TypeSymbol,
-            typeArgs []?Type
-        ) ClrOverloadResolution.Result[MethodInfo] {
+        let Rank = func(methods List[MethodInfo], symbolicArgs []TypeSymbol, typeArgs []?Type) ClrOverloadResolution
+            .Result[MethodInfo] {
             return ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,

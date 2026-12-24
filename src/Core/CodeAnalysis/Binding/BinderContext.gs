@@ -743,7 +743,10 @@ internal class BinderContext {
         RetriedLocalFunctions = Dictionary[VariableDeclarationSyntax, FunctionSymbol](
             ReferenceEqualityComparer.Instance
         )
-        RetriedFunctionLiterals = Dictionary[LambdaBinder.RetriedFunctionLiteralKey, LambdaBinder.RetriedFunctionLiteralEntry]()
+        RetriedFunctionLiterals = Dictionary[
+            LambdaBinder.RetriedFunctionLiteralKey,
+            LambdaBinder.RetriedFunctionLiteralEntry
+        ]()
         return true
     }
 
