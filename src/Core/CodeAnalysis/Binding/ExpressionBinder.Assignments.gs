@@ -593,6 +593,8 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression(nil)
             return false
         }
+        // The store reads the getter, so it reports the getter's use the way a property access does.
+        binderCtx.UseSiteSelections(memberLocation).Property(prop, write: false)
         // ADR-0187 / issue #4350: a non-@UnscopedRef getter cannot return into
         // its (possibly copied) receiver, so the write lands in the storage the
         // reference names regardless of the receiver's writability — C#'s rule.

@@ -563,4 +563,34 @@ func Run() {
 }`)
         Assert.Equal(2, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0127"))
     }
+
+    // Issue #6762: the write-through still reports an obsolete getter, in the bare and qualified forms.
+    @Fact
+    func SharedRefGetter_ObsoleteWriteThrough_ReportsUse() {
+        let result = EmittedOracle.Evaluate(`import System
+class Holder {
+    shared {
+        var slot int32
+        @Obsolete("old")
+        prop Value ref int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+class Box {
+    var slot int32
+    @Obsolete("old")
+    prop Value ref int32 -> slot
+    func SetBare(v int32) {
+        Value = v
+    }
+}
+func Run() {
+    Holder.Value = 2
+    let box = Box()
+    box.Value = 3
+}`)
+        Assert.Equal(4, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204"))
+    }
 }
