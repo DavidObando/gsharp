@@ -703,7 +703,6 @@ Like the C# extension, produce platform-specific VSIXes to include the native la
 | --- | --- |
 | Windows x64 | `win32-x64` |
 | Windows arm64 | `win32-arm64` |
-| macOS x64 | `darwin-x64` |
 | macOS arm64 | `darwin-arm64` |
 | Linux x64 | `linux-x64` |
 | Linux arm64 | `linux-arm64` |

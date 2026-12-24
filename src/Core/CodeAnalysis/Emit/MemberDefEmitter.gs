@@ -355,12 +355,17 @@ internal class MemberDefEmitter {
     private func StampAccessor(
         handle MethodDefinitionHandle,
         rows SignatureRows,
+        member Symbol,
         owner FunctionSymbol?,
         emitCompilerGenerated bool = false
     ) {
         if emitCompilerGenerated {
             this.EmitCompilerGeneratedAttribute(handle)
         }
+        // Issue #6763: the member's `@method:` annotations, whose pseudo flags
+        // the caller already applied, reach a bodyless accessor as custom
+        // attributes too, as EmitFunction does for a bodied one.
+        this.emitUserAttributes(handle, member, AttributeTargetKind.Method)
         for var i = 0; i < rows.Rows.Length; i++ {
             if rows.Parameters[i].RefKind == RefKind.In {
                 this.EmitIsReadOnlyAttribute(rows.Rows[i])
@@ -605,7 +610,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
+        this.StampAccessor(accessor, accessorRows, prop, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
 
@@ -723,7 +728,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
+        this.StampAccessor(accessor, accessorRows, prop, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
 
@@ -793,7 +798,7 @@ internal class MemberDefEmitter {
                 bodyOffset: -1,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, if isGetter { prop.GetterSymbol } else { prop.SetterSymbol })
+        this.StampAccessor(accessor, accessorRows, prop, if isGetter { prop.GetterSymbol } else { prop.SetterSymbol })
         return accessor
     }
 
@@ -933,7 +938,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
+        this.StampAccessor(accessor, accessorRows, prop, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
 
@@ -983,7 +988,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
+        this.StampAccessor(accessor, accessorRows, prop, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
 
@@ -1127,7 +1132,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, ev.AddMethodSymbol)
+        this.StampAccessor(accessor, accessorRows, ev, ev.AddMethodSymbol)
         return accessor
     }
 
@@ -1192,7 +1197,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, ev.RemoveMethodSymbol)
+        this.StampAccessor(accessor, accessorRows, ev, ev.RemoveMethodSymbol)
         return accessor
     }
 
@@ -1509,7 +1514,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, ev.AddMethodSymbol)
+        this.StampAccessor(accessor, accessorRows, ev, ev.AddMethodSymbol)
         return accessor
     }
 
@@ -1588,7 +1593,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, ev.RemoveMethodSymbol)
+        this.StampAccessor(accessor, accessorRows, ev, ev.RemoveMethodSymbol)
         return accessor
     }
 
@@ -1683,7 +1688,7 @@ internal class MemberDefEmitter {
                 bodyOffset: bodyOffset,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(accessor, accessorRows, ev.RaiseMethodSymbol)
+        this.StampAccessor(accessor, accessorRows, ev, ev.RaiseMethodSymbol)
         return accessor
     }
 
@@ -1838,7 +1843,7 @@ internal class MemberDefEmitter {
                     bodyOffset: -1,
                     parameterList: accessorRows.First
                 )
-            this.StampAccessor(emittedGetter, accessorRows, prop.GetterSymbol)
+            this.StampAccessor(emittedGetter, accessorRows, prop, prop.GetterSymbol)
         }
         return emittedGetter
     }
@@ -1892,7 +1897,7 @@ internal class MemberDefEmitter {
                     bodyOffset: -1,
                     parameterList: accessorRows.First
                 )
-            this.StampAccessor(emittedSetter, accessorRows, prop.SetterSymbol)
+            this.StampAccessor(emittedSetter, accessorRows, prop, prop.SetterSymbol)
         }
         return emittedSetter
     }
@@ -1940,7 +1945,7 @@ internal class MemberDefEmitter {
                         bodyOffset: -1,
                         parameterList: addRows.First
                     )
-                this.StampAccessor(emittedAdd, addRows, ev.AddMethodSymbol)
+                this.StampAccessor(emittedAdd, addRows, ev, ev.AddMethodSymbol)
             }
             var emittedRemove MethodDefinitionHandle
             if ev.RemoveMethodSymbol != nil && !ev.RemoveMethodSymbol!!.IsAbstract {
@@ -1971,7 +1976,7 @@ internal class MemberDefEmitter {
                         bodyOffset: -1,
                         parameterList: removeRows.First
                     )
-                this.StampAccessor(emittedRemove, removeRows, ev.RemoveMethodSymbol)
+                this.StampAccessor(emittedRemove, removeRows, ev, ev.RemoveMethodSymbol)
             }
             // Emit EventDef row.
             let eventTypeHandle = this.GetEventTypeHandle(ev.Type)
@@ -2038,7 +2043,7 @@ internal class MemberDefEmitter {
                         bodyOffset: -1,
                         parameterList: raiseRows.First
                     )
-                this.StampAccessor(emittedRaise, raiseRows, ev.RaiseMethodSymbol)
+                this.StampAccessor(emittedRaise, raiseRows, ev, ev.RaiseMethodSymbol)
                 this.emitCtx.Metadata.AddMethodSemantics(eventDef, MethodSemanticsAttributes.Raiser, emittedRaise)
             }
         }
