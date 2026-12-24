@@ -185,8 +185,34 @@ func A[T, U](a List[List[T]]?, b U) string -> "a2"
         }
         let result = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(target, substitution)
         let clr = GSharp.Core.CodeAnalysis.Binding.MemberLookupHandleQueries.GetReflectionTypeOrNull(result)
-        Assert.NotNull(clr)
-        Assert.DoesNotContain("System.Object", clr?.ToString() ?? "", StringComparison.Ordinal)
+        let closed = clr ?? throw InvalidOperationException("SubstituteType produced no CLR type")
+        var element = closed
+        if shape == "nested" {
+            AssertClosedInReferenceContext(closed, "System.Collections.Generic.Dictionary`2")
+            Assert.Equal(typeof(string).FullName, closed.GetGenericArguments()[0].FullName)
+            element = closed.GetGenericArguments()[1]
+        }
+        AssertClosedInReferenceContext(element, "System.Collections.Generic.List`1")
+        let argument = element.GetGenericArguments()[0]
+        if shape == "chan" {
+            AssertClosedInReferenceContext(argument, "System.Threading.Channels.Channel`1")
+        } else if shape == "slice" {
+            Assert.True(argument.IsSZArray, argument.ToString())
+            Assert.True(ClrTypeUtilities.IsMetadataLoadContextMember(argument), argument.ToString())
+            Assert.Equal(typeof(int32).FullName, argument.GetElementType()?.FullName)
+        } else {
+            AssertClosedInReferenceContext(argument, "System.Collections.Generic.Dictionary`2")
+        }
+    }
+
+    private func AssertClosedInReferenceContext(type Type, definitionName string) {
+        Assert.StartsWith(definitionName, type.FullName ?? type.ToString(), StringComparison.Ordinal)
+        Assert.True(type.IsConstructedGenericType, type.ToString())
+        Assert.True(ClrTypeUtilities.IsMetadataLoadContextMember(type), type.ToString())
+        for argument in type.GetGenericArguments() {
+            Assert.False(argument.IsGenericParameter, type.ToString())
+            Assert.True(ClrTypeUtilities.IsMetadataLoadContextMember(argument), type.ToString())
+        }
     }
 
     /// A host type outside CoreLib is not remapped into the reference context,
