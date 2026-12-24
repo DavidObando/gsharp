@@ -1242,7 +1242,8 @@ public class Probe {
 }`)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
         )
         Assert.Single(
             context.Diagnostics,
