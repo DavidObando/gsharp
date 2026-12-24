@@ -172,6 +172,31 @@ func Main() {
     }
 
     @Fact
+    func IfExpressionThenArm_AllocatesAfterItsPrefixStatements() {
+        // PR #6740 review: an `if` expression's THEN arm is an empty-stack
+        // position too, so a count declared inside it is not rejected.
+        const source = `package i6711ifthen
+import System
+
+unsafe func Use(flag bool) int32 {
+    let p *int32 = if flag {
+        let n = 1
+        stackalloc [n]int32
+    } else {
+        stackalloc [2]int32
+    }
+    p[0] = 42
+    return p[0]
+}
+
+func Main() {
+    Console.WriteLine(Use(true))
+    Console.WriteLine(Use(false))
+}`
+        Assert.Equal("42${Environment.NewLine}42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
     func ExplicitCast_TargetTypesContextDependentOperands() {
         // Issue #6721: the cast target reaches a stackalloc and a default-only
         // conditional; a conditional with a natural type keeps it.

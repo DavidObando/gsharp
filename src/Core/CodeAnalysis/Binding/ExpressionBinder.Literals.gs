@@ -5189,7 +5189,9 @@ internal partial class ExpressionBinder {
                     call.Arguments.Count == 1 &&
                     object.ReferenceEquals(call.Arguments[0], child) { }
                 case block is BlockExpressionSyntax when object.ReferenceEquals(block.Expression, child) { }
-                case ifExpr is IfExpressionSyntax when object.ReferenceEquals(ifExpr.ElseExpression, child) { }
+                case ifExpr is IfExpressionSyntax
+                when object.ReferenceEquals(ifExpr.ThenBlock, child) ||
+                    object.ReferenceEquals(ifExpr.ElseExpression, child) { }
                 case conditional is ConditionalExpressionSyntax
                 when object.ReferenceEquals(conditional.WhenTrue, child) ||
                     object.ReferenceEquals(conditional.WhenFalse, child) { }

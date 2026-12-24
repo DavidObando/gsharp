@@ -1606,7 +1606,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0699 | Error | An interface event has an unsupported accessor list or explicit interface qualifier. | Remove the explicit interface qualifier; declare both `add` and `remove` with bodies, or omit the accessor list. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
-| GS0702 | Error | A `stackalloc` appears where it would be evaluated out of order: its count or initializer reads state the statement writes, and the emitter allocates at the start of the statement. | Move the allocation to its own statement, then use the result. |
+| GS0702 | Error | A `stackalloc` appears where it would be evaluated out of order, because the emitter allocates at the start of the statement: its count or initializer calls user code (any call, member access or index), or reads state the statement writes. | Move the allocation to its own statement, then use the result. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
