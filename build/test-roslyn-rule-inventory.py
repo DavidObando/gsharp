@@ -49,6 +49,12 @@ abstract class AbstractRule : DiagnosticAnalyzer {
     public override void Initialize(AnalysisContext context) {
         // context.RegisterSyntaxTreeAction(x => {});
         var text = "context.RegisterSymbolAction(";
+        var a = $@"{text}
+            context.RegisterSyntaxNodeAction(x => {{}}); class Fake {{ ""
+        ";
+        var b = @$"{text}
+            context.RegisterCodeBlockAction(x => {{}}); }} ""
+        ";
         context.RegisterCompilationStartAction(c => c.RegisterOperationAction(Analyze, OperationKind.Invocation));
     }
     sealed class Nested { void M(CompilationStartAnalysisContext c) { c.RegisterSymbolEndAction(x => {}); } }
