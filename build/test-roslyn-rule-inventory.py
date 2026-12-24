@@ -159,6 +159,38 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(any("has no recommendation" in e for e in errors))
         self.assertTrue(any("unknown action Mystery" in e for e in errors))
 
+    def test_validation_reports_an_unknown_package(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        data["rules"][0]["package"] = "mystery"
+        errors = inv.validate(data)
+        self.assertIn(f"{data['rules'][0]['id']}: unknown package mystery", errors)
+
+    def test_extract_refuses_a_dirty_checkout(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        saved = (inv.load, sys.argv)
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            git = lambda *a: subprocess.run(["git", "-C", directory, *a], check=True, capture_output=True)
+            git("init", "-q")
+            (checkout / "a.cs").write_text("class A {}", encoding="utf-8")
+            git("add", "a.cs")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a")
+            for source in data["sources"].values():
+                source["commit"] = inv.git_head(checkout)
+            self.assertTrue(inv.git_clean(checkout))
+            inv.load = lambda: data
+            sys.argv = ["inventory", "--extract", "--netanalyzers", directory, "--xunit", directory]
+            try:
+                (checkout / "untracked.cs").write_text("class U {}", encoding="utf-8")
+                self.assertFalse(inv.git_clean(checkout))
+                self.assertEqual(inv.main(), 1)
+                (checkout / "untracked.cs").unlink()
+                (checkout / "a.cs").write_text("class B {}", encoding="utf-8")
+                self.assertFalse(inv.git_clean(checkout))
+                self.assertEqual(inv.main(), 1)
+            finally:
+                inv.load, sys.argv = saved
+
     def test_website_page_is_mdx_safe_and_has_no_design_record_citations(self):
         data = json.loads(inv.DATA.read_text(encoding="utf-8"))
         page = inv.render(data, website=True)

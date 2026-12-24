@@ -150,6 +150,12 @@ def git_head(checkout: Path) -> str:
                           capture_output=True, text=True).stdout.strip()
 
 
+def git_clean(checkout: Path) -> bool:
+    # Modified or untracked files would be scanned as if they were the pinned commit.
+    return subprocess.run(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
+                          check=True, capture_output=True, text=True).stdout == ""
+
+
 def extract_netanalyzers(checkout: Path, source: dict) -> list[dict]:
     root = checkout / source["root"]
     sarif = json.loads((root / "src" / "Microsoft.CodeAnalysis.NetAnalyzers.sarif.template").read_text(encoding="utf-8-sig"))
@@ -263,7 +269,9 @@ def validate(data: dict) -> list[str]:
     for rule in data["rules"]:
         if rule["package"] not in data["sources"]:
             errors.append(f"{rule['id']}: unknown package {rule['package']}")
-        if rule.get("kind") != "suppressor" and rule["category"] not in data["families"][rule["package"]]["categories"]:
+            continue
+        categories = data["families"].get(rule["package"], {}).get("categories", {})
+        if rule.get("kind") != "suppressor" and rule["category"] not in categories:
             errors.append(f"{rule['id']}: category {rule['category']} has no recommendation")
         for action in rule["actions"]:
             if action not in ACTION_GROUPS:
@@ -357,6 +365,9 @@ def main() -> int:
         for package, checkout in (("netanalyzers", args.netanalyzers), ("xunit", args.xunit)):
             if git_head(checkout) != data["sources"][package]["commit"]:
                 print(f"{checkout} is not at the pinned {package} commit", file=sys.stderr)
+                return 1
+            if not git_clean(checkout):
+                print(f"{checkout} has modified or untracked files; use a clean checkout of the pinned commit", file=sys.stderr)
                 return 1
         data["rules"] = extract_netanalyzers(args.netanalyzers, data["sources"]["netanalyzers"]) + \
             extract_xunit(args.xunit, data["sources"]["xunit"])
