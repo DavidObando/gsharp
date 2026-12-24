@@ -109,7 +109,7 @@ func (value int32) Abs() int32 {
 }
 ```
 
-As in C#, an extension's receiver accepts only an identity, implicit reference, or boxing conversion. An extension declared on a value type `T` does not apply to a `T?` receiver; write `v?.Abs()` to lift the call, or `v!!.Abs()` to assert a value.
+An extension declared on a value type `T` does not apply to a `T?` receiver; use `v?.M()` or `v!!.M()`.
 
 Generic functions use bracketed type parameters and bracketed type arguments.
 

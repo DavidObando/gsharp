@@ -118,6 +118,19 @@ func Run() {
         )
     }
 
+    /// Issue #6743: the change is limited to `T?` on `T`. Implicit receiver conversions
+    /// that C# allows (array covariance, implicit numeric and nullable widening) still
+    /// bind through an imported extension.
+    @Theory
+    @InlineData("let a []string = []string{\"x\"}\n    let k string = a.Kind6743()")
+    @InlineData("let n int32 = 7\n    let w int64? = n.Widen6743()")
+    @InlineData("let n int32? = 7\n    let w int64? = n.Widen6743()")
+    func ImplicitReceiverConversions_StillBind(statement string) {
+        AssertBindsWithoutErrors(
+            "package Probe\nimport GSharp.Core.Tests.Fixtures\n\nfunc Run() {\n    " + statement + "\n}"
+        )
+    }
+
     /// Issue #6743: an unconstrained `this T` infers `T` from the real receiver type
     /// `int32?`, as in C#, so the result can be compared with nil. Main inferred `int32`
     /// from the unwrapped receiver, which threw on nil.

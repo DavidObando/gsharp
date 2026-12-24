@@ -2909,14 +2909,15 @@ internal class ConversionClassifier {
                         // Issue #6729: an explicit conversion that can fail at
                         // run time (downcast, unboxing, explicit user-defined)
                         // is never applied silently; C# reports CS1503. The
-                        // extension receiver takes no explicit conversion at
-                        // all (#6743, C#'s CS1929): identity, implicit
-                        // reference and boxing only.
+                        // extension receiver keeps #3673's `int32?` → `int32`
+                        // unwrap.
                         let allowExplicitArgument = !parameterConversion.IsStructuralProjection &&
                             !(effectiveTargetType is ArrayTypeSymbol) &&
                             !requiresRuntimeContract &&
-                            i >= receiverArgCount &&
-                            IsNonThrowingExplicitArgumentConversion(argument, effectiveTargetType)
+                            (
+                                i < receiverArgCount ||
+                                    IsNonThrowingExplicitArgumentConversion(argument, effectiveTargetType)
+                            )
                         rebound = BindConversion(
                             location,
                             argument,

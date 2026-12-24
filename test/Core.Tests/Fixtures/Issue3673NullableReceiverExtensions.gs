@@ -50,3 +50,13 @@ func (self object?) Describe6743() string -> self?.ToString() ?? "nil"
 /// @returns The receiver.
 @ExtensionOwner(typeof(Issue3673NullableReceiverExtensions))
 func (self T) Echo6743[T]() T -> self
+
+/// Issue #6743: an array receiver, which a covariant `[]string` receiver still reaches.
+/// @returns A fixed tag.
+@ExtensionOwner(typeof(Issue3673NullableReceiverExtensions))
+func (self []object) Kind6743() string -> "objarr"
+
+/// Issue #6743: a widened value receiver, which `int32` and `int32?` receivers still reach.
+/// @returns The receiver.
+@ExtensionOwner(typeof(Issue3673NullableReceiverExtensions))
+func (self int64?) Widen6743() int64? -> self
