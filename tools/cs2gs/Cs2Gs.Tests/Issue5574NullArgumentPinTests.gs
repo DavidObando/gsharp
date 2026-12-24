@@ -1661,34 +1661,21 @@ namespace Demo
     @InlineData("Box", "x.Value = Log.Effect();")
     @InlineData("string[]", "x[0] = Log.Effect();")
     func AFailedDereferenceOrderProof_IsAFixedSinkAndRunsTheEffectFirst(parameterType string, body string) {
-        let (app, _) = Compile(
-            `namespace Demo
+        let (app, _) = Compile(`namespace Demo
 {
     public class Box { public string Value; }
     public static class Log { public static string Trace = ""; public static string Effect() { Trace += "effect"; return "v"; } }
-    public interface ICheck { void Check(` +
-                parameterType +
-                ` x); }
-    public sealed class Checker : ICheck { public void Check(` +
-                parameterType +
-                ` x) { ` +
-                body +
-                ` } }
+    public interface ICheck { void Check(` + parameterType + ` x); }
+    public sealed class Checker : ICheck { public void Check(` + parameterType + ` x) { ` + body + ` } }
     public static class Probe
     {
         public static string Run()
         {
-            try { new Checker().Check(default(` +
-                parameterType +
-                `)); return "none"; }
+            try { new Checker().Check(default(` + parameterType + `)); return "none"; }
             catch (System.Exception) { return Log.Trace + " threw"; }
         }
     }
-}`,
-            "App",
-            NullableContextOptions.Disable,
-            Array.Empty[MetadataReference]()
-        )
+}`, "App", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
         let printed = Translate(app, []CSharpCompilation{app})
         Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
         Assert.Equal("effect threw", CompileAndRun([]string{printed}, "Demo.Probe.Run()").Trim())
@@ -1700,8 +1687,7 @@ namespace Demo
     /// rather than EF-promoted, and the read gets no `!!` that would throw where C# passes the null.
     @Fact
     func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer() {
-        let (data, image) = Compile(
-            `namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+        let (data, image) = Compile(`namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
 namespace Demo
 {
     public interface IConversion { string DownloadFileName { get; } }
@@ -1709,19 +1695,14 @@ namespace Demo
     public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
     public interface IStore { void Set(Conversion c, string v); }
     public sealed class Store : IStore { public void Set(Conversion c, string v) { c.DownloadFileName = v; } }
-}`,
-            "Data",
-            NullableContextOptions.Disable,
-            Array.Empty[MetadataReference]()
-        )
+}`, "Data", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
         let (_, external) = Compile(
             "namespace Demo { public static class External { public static bool Accept(string x) => x == null; } }",
             "External",
             NullableContextOptions.Enable,
             Array.Empty[MetadataReference]()
         )
-        let (core, _) = Compile(
-            `namespace Demo.App
+        let (core, _) = Compile(`namespace Demo.App
 {
     public static class Probe
     {
@@ -1732,11 +1713,7 @@ namespace Demo
             return Demo.External.Accept(conv.DownloadFileName);
         }
     }
-}`,
-            "Core",
-            NullableContextOptions.Disable,
-            []MetadataReference{image, external}
-        )
+}`, "Core", NullableContextOptions.Disable, []MetadataReference{image, external})
         let repository = []CSharpCompilation{data, core}
         let dataPrinted = Translate(data, repository)
         let corePrinted = Translate(core, repository)

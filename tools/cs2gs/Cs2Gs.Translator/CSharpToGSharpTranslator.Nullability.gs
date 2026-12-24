@@ -185,7 +185,10 @@ partial class CSharpToGSharpTranslator {
         ) &&
             this.DeclaringMemberIsPinned(owner, source)
 
-        private func DeclaringMemberIsPinned(owner CSharpCompilation?, source ISymbol?) bool -> source is IPropertySymbol &&
+        private func DeclaringMemberIsPinned(
+            owner CSharpCompilation?,
+            source ISymbol?
+        ) bool -> source is IPropertySymbol &&
             ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                 owner,
                 source,

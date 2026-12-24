@@ -5850,15 +5850,14 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     // A slot registration that yields no key cannot widen, so it is a fixed sink.
     private func ForwardNullArgumentRead(slot string?)(Kind NullArgumentReadKind, Slot string?) {
-        return if slot == nil {
-            FixedNullArgumentRead()
-        } else {
-            (NullArgumentReadKind.Slot, slot)
-        }
+        return if slot == nil { FixedNullArgumentRead() } else { (NullArgumentReadKind.Slot, slot) }
     }
 
     // Whether a read takes the null once `widened` holds: a `Slot` read only if its slot widens.
-    private func NullArgumentReadTakesNull(read(Kind NullArgumentReadKind, Slot string?), widened HashSet[string]) bool {
+    private func NullArgumentReadTakesNull(
+        read(Kind NullArgumentReadKind, Slot string?),
+        widened HashSet[string]
+    ) bool {
         return switch read.Kind {
             case NullArgumentReadKind.Safe: true
             case NullArgumentReadKind.Slot: read.Slot != nil && widened.Contains(read.Slot)
@@ -6213,7 +6212,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     IsNullArgumentCandidate(source.OriginalDefinition) &&
                     IsEmittedByRun(source, run.Members) &&
                     NullArgumentKeys(source) is {Count: > 0} sourceKeys {
-                    AddNullArgumentRead(reads, key, ForwardNullArgumentRead(CanonicalNullArgumentKey(sourceKeys[0], run)))
+                    AddNullArgumentRead(
+                        reads,
+                        key,
+                        ForwardNullArgumentRead(CanonicalNullArgumentKey(sourceKeys[0], run))
+                    )
                 } else {
                     // Do not rely on unchecked invariant C[T] -> C[T?] conversions.
                     let element = ParamsArgumentElementType(
