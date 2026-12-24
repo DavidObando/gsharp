@@ -103,7 +103,10 @@ internal shared class StubTestSupport {
     }
 
     // {packs}/{version}/analyzers/dotnet/cs/{generator}.dll → {version}.
-    private func PackVersionName(generatorPath string) string -> Directory.GetParent(
-        generatorPath
-    )!!.Parent!!.Parent!!.Parent!!.Name
+    private func PackVersionName(generatorPath string) string -> Directory
+        .GetParent(generatorPath)!!
+        .Parent!!
+        .Parent!!
+        .Parent!!
+        .Name
 }

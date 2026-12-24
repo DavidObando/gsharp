@@ -2702,7 +2702,8 @@ public class Box<T> where T : class
                 (site TranslationDiagnostic) -> Position(site) +
                     " " +
                     site.Message!!.Substring(0, site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)) +
-                    site.Message!!
+                    site
+                        .Message!!
                         .Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
                         .Split(" (")[0]
             )

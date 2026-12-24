@@ -199,23 +199,27 @@ open class Issue3394InlineOutTupleBindingTests {
             NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests+InferenceDerived"
             ),
-            Assert.Single(
-                MemberLookup.InferSymbolicMethodTypeArguments(
-                    upper,
-                    ImmutableArray.Create[TypeSymbol?](baseAction, derivedAction)
-                )
-            )!!.ClrType
+            Assert
+                .Single(
+                    MemberLookup.InferSymbolicMethodTypeArguments(
+                        upper,
+                        ImmutableArray.Create[TypeSymbol?](baseAction, derivedAction)
+                    )
+                )!!
+                .ClrType
         )
         Assert.Equal(
             NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests+InferenceDerived"
             ),
-            Assert.Single(
-                MemberLookup.InferSymbolicMethodTypeArguments(
-                    upper,
-                    ImmutableArray.Create[TypeSymbol?](derivedAction, baseAction)
-                )
-            )!!.ClrType
+            Assert
+                .Single(
+                    MemberLookup.InferSymbolicMethodTypeArguments(
+                        upper,
+                        ImmutableArray.Create[TypeSymbol?](derivedAction, baseAction)
+                    )
+                )!!
+                .ClrType
         )
     }
 
@@ -389,7 +393,8 @@ Outer.make()`)
     func ImportedOptionalNullParameter_IsReferenceNullable() {
         let parameter = NativeMetadataFixtures
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests+OptionalNullFixture")
-            .GetMethod("Accept")!!.GetParameters()[0]
+            .GetMethod("Accept")!!
+            .GetParameters()[0]
         Assert.IsType[NullableTypeSymbol](ClrNullability.GetParameterTypeSymbol(parameter))
     }
 

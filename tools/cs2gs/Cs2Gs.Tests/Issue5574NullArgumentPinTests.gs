@@ -652,7 +652,8 @@ public static class Use {
         _ = unknown.Create(default(Node)!);
     }
 }`))
-        let create = compilation.GetTypeByMetadataName("Factory")!!
+        let create = compilation
+            .GetTypeByMetadataName("Factory")!!
             .GetMembers("Create")
             .OfType[IMethodSymbol]()
             .Single()
@@ -691,7 +692,8 @@ public static partial class Use { static List<Node> Create(Node value) => new Li
         let slot ISymbol = if scenario == "setter" {
             compilation.GetTypeByMetadataName("Holder")!!.GetMembers("Items").Single()
         } else {
-            compilation.GetTypeByMetadataName("Use")!!
+            compilation
+                .GetTypeByMetadataName("Use")!!
                 .GetMembers("Count")
                 .OfType[IMethodSymbol]()
                 .Single()
@@ -755,7 +757,8 @@ public static class Use {
     public static string Run() => Create(default(Payload)!).Count.ToString();
 }`))
         let repository = []CSharpCompilation{compilation}
-        let parameter = compilation.GetTypeByMetadataName("Use")!!
+        let parameter = compilation
+            .GetTypeByMetadataName("Use")!!
             .GetMembers("Create")
             .OfType[IMethodSymbol]()
             .Single()

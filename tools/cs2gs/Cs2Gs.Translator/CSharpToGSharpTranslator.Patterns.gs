@@ -3185,7 +3185,8 @@ partial class CSharpToGSharpTranslator {
             }
             if recursive.PropertyPatternClause != nil {
                 let receiverMayBeNilInGSharp = this.ScrutineeStorageIsNullableInGSharp(receiverSyntax)
-                let sharedPrefixes Dictionary[string, GExpression]? = if recursive.PropertyPatternClause!!
+                let sharedPrefixes Dictionary[string, GExpression]? = if recursive
+                    .PropertyPatternClause!!
                     .Subpatterns
                     .Count((sub SubpatternSyntax) -> sub.NameColon == nil && sub.ExpressionColon != nil) > 1 {
                     Dictionary[string, GExpression](StringComparer.Ordinal)
@@ -4244,7 +4245,8 @@ partial class CSharpToGSharpTranslator {
                 let literalAcceptsNil = literalElementType!!.IsNullable
                 return ArrayLiteralExpression(
                     literalElementType,
-                    creation.Initializer!!
+                    creation
+                        .Initializer!!
                         .Expressions
                         .Select(
                             (expression ExpressionSyntax) -> this.TranslateArrayInitializerElement(
@@ -5113,7 +5115,8 @@ partial class CSharpToGSharpTranslator {
             }
             var elements List[GExpression]? = nil
             if node.Initializer != nil {
-                elements = node.Initializer!!
+                elements = node
+                    .Initializer!!
                     .Expressions
                     .Select((e ExpressionSyntax) -> this.TranslateExpression(e)!!)
                     .ToList()

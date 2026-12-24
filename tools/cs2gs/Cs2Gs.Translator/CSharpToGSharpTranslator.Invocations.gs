@@ -1314,9 +1314,10 @@ partial class CSharpToGSharpTranslator {
             }
             if this.state.PendingSpillPrologue != nil {
                 let temp = this.AllocateCapturedReceiverName(receiverSyntax)
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(BindingKind.Let, temp, initializer: receiver)
-                )
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(LocalDeclarationStatement(BindingKind.Let, temp, initializer: receiver))
                 return IdentifierExpression(temp)
             }
             this.context.ReportUnsupported(receiverSyntax, unsupportedMessage)
@@ -1829,23 +1830,26 @@ partial class CSharpToGSharpTranslator {
                     !this.IsReadOnlyAddressableStorageOperation(argument.Value)
                 let isReadOnlyAlias = address.Operator == "in " && isReadOnlyParam && !needsValueTemporary
                 let temp = this.NewSpillName()
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(
-                        if isReadOnlyAlias { BindingKind.Let } else { BindingKind.Var },
-                        temp,
-                        this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpParameterType(
-                                argument.Parameter!!,
-                                RawRoslynTypeReason.OverloadResolution
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(
+                        LocalDeclarationStatement(
+                            if isReadOnlyAlias { BindingKind.Let } else { BindingKind.Var },
+                            temp,
+                            this.typeMapper.Map(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    argument.Parameter!!,
+                                    RawRoslynTypeReason.OverloadResolution
+                                ),
+                                this.context,
+                                argument.Syntax.GetLocation()
                             ),
-                            this.context,
-                            argument.Syntax.GetLocation()
-                        ),
-                        address.Operand,
-                        isRefAlias: !needsValueTemporary,
-                        isReadOnlyRefAlias: isReadOnlyAlias
+                            address.Operand,
+                            isRefAlias: !needsValueTemporary,
+                            isReadOnlyRefAlias: isReadOnlyAlias
+                        )
                     )
-                )
                 return if isReadOnlyAlias {
                     cast[GExpression](OutArgumentExpression("in", temp))
                 } else {
@@ -1867,23 +1871,26 @@ partial class CSharpToGSharpTranslator {
                     return value
                 }
                 let temp = this.NewSpillName()
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(
-                        BindingKind.Let,
-                        temp,
-                        this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpParameterType(
-                                argument.Parameter!!,
-                                RawRoslynTypeReason.OverloadResolution
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            temp,
+                            this.typeMapper.Map(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    argument.Parameter!!,
+                                    RawRoslynTypeReason.OverloadResolution
+                                ),
+                                this.context,
+                                argument.Syntax.GetLocation()
                             ),
-                            this.context,
-                            argument.Syntax.GetLocation()
-                        ),
-                        value,
-                        isRefAlias: true,
-                        isReadOnlyRefAlias: true
+                            value,
+                            isRefAlias: true,
+                            isReadOnlyRefAlias: true
+                        )
                     )
-                )
                 return OutArgumentExpression("in", temp)
             }
             return this.SnapshotPermutedArgumentOperand(value, argument)
@@ -3482,7 +3489,9 @@ partial class CSharpToGSharpTranslator {
                     IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
                 ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
                 case parenthesized is ParenthesizedLambdaExpressionSyntax: parenthesized.ParameterList.Parameters
-                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous.ParameterList!!.Parameters
+                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous
+                    .ParameterList!!
+                    .Parameters
                 default: cast[IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                     Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
                 )
@@ -5087,9 +5096,10 @@ partial class CSharpToGSharpTranslator {
                         ctorModel!!.Compilation,
                         ctorSyntax.SyntaxTree
                     )
-                    if !ctorSyntax.Initializer!!.ThisOrBaseKeyword.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisKeyword
-                    ) {
+                    if !ctorSyntax
+                        .Initializer!!
+                        .ThisOrBaseKeyword
+                        .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisKeyword) {
                         unsupportedReason = "struct constructor has a base-constructor initializer; " +
                             "a G# struct literal cannot express it (issue #2435)."
                         return false
@@ -5313,7 +5323,8 @@ partial class CSharpToGSharpTranslator {
                 fieldInitializers!!.Add(
                     FieldInitializer(
                         this.EmittedName(
-                            plan!!.Constructor!!
+                            plan!!
+                                .Constructor!!
                                 .ContainingType
                                 .GetMembers(initialization.MemberName!!)
                                 .FirstOrDefault(),
@@ -5348,7 +5359,8 @@ partial class CSharpToGSharpTranslator {
                 fieldInitializers!!.Add(
                     FieldInitializer(
                         this.EmittedName(
-                            plan!!.Constructor!!
+                            plan!!
+                                .Constructor!!
                                 .ContainingType
                                 .GetMembers(initialization.MemberName!!)
                                 .FirstOrDefault(),
@@ -6228,7 +6240,9 @@ partial class CSharpToGSharpTranslator {
                                 elementReceiver.Expression == directCreationParent
                         )
                 ) &&
-                    directCreationParent!!.Parent!!.Parent is Microsoft
+                    directCreationParent!!
+                        .Parent!!
+                        .Parent is Microsoft
                         .CodeAnalysis
                         .CSharp
                         .Syntax
