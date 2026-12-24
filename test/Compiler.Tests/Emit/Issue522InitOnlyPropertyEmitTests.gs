@@ -176,7 +176,6 @@ stderr:
                 } catch {
                     // Best-effort cleanup; the OS will reclaim per-test scratch
                     // directories on the next reboot.
-
                 }
             }
         }

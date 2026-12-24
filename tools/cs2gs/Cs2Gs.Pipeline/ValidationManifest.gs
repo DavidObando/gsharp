@@ -297,7 +297,8 @@ class ValidationManifest {
                     producingRoot
                 }
             )
-            hasOwnedAnchor |= !file.FromReferencedProject && (ownsCorpusRoot || owners.IsExcluded(relative))
+            hasOwnedAnchor |= !file.FromReferencedProject &&
+                (ownsCorpusRoot || owners.IsExcluded(RepositoryPaths.PathOf(relative!!)))
         }
         if roots.Count != 1 || !hasOwnedAnchor {
             throw InvalidOperationException(

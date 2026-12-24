@@ -678,7 +678,6 @@ internal partial class DeclarationBinder {
                 targetKind = parsedTarget
             } else {
                 // Already reported by the parser; treat as default and continue.
-
             }
             if !allowedTargets.Contains(targetKind) {
                 Diagnostics.ReportAttributeTargetInvalidForPosition(

@@ -206,6 +206,46 @@ package Demo
 `, result.Text!!.ToString())
     }
 
+    @Theory
+    @InlineData("func f() {\n    // alone\n}\n")
+    @InlineData("func f() {\n    g()\n    // last\n}\n")
+    @InlineData("func f() {\n    g() // same line\n}\n")
+    @InlineData("func f() {\n    try {\n        g()\n    } catch {\n        // reason\n    } finally { }\n}\n")
+    @InlineData("class C {\n    var x int32\n    // last member\n}\n")
+    func Format_AddsNoBlankLineBetweenFinalLineCommentAndBlockBrace(source string) {
+        AssertKeepsLayout(source)
+    }
+
+    @Theory
+    @InlineData("g(\n    1 // argument\n)\n")
+    @InlineData("func f(\n    x int32 // parameter\n) { }\n")
+    @InlineData("let a = b[\n    1 // index\n]\n")
+    @InlineData("let a = []int32{\n    1 // element\n}\n")
+    @InlineData("let a = []int32{\n    1,\n    // after a trailing comma\n}\n")
+    @InlineData("let m = map[string, int32]{\n    \"a\": 1 // entry\n}\n")
+    @InlineData("let p = P{\n    X: 1 // field\n}\n")
+    @InlineData("let p = q with {\n    X = 1 // update\n}\n")
+    func Format_AddsNoBlankLineBetweenFinalLineCommentAndListEnd(source string) {
+        AssertKeepsLayout(source)
+    }
+
+    @Fact
+    func Format_KeepsIfExpressionWithFinalLineCommentOnSeveralLines() {
+        AssertKeepsLayout("let a = if c {\n    1 // one\n} else {\n    2\n}\n")
+    }
+
+    @Fact
+    func Format_EndsFileWithOneNewlineAfterFinalLineComment() {
+        AssertKeepsLayout("func f() { }\n// last\n")
+    }
+
+    // AssertKeepsLayout asserts that source is formatted without a diagnostic and does not change.
+    private func AssertKeepsLayout(source string) {
+        let result = GSharpFormatter.Format(SourceText.From(source))
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(source, result.Text!!.ToString())
+    }
+
     @Fact
     func Format_DoesNotAddBlankLineAfterLineCommentInCrlfSource() {
         const crlfInput = "package FormatterRepro\r\n\r\n// ordinary comment\r\nfunc main() {}\r\n"

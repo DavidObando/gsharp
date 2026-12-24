@@ -219,10 +219,8 @@ Translated G#:
                     Directory.Delete(workDir, recursive: true)
                 } catch (IOException) {
                     // Best-effort cleanup.
-
                 } catch (UnauthorizedAccessException) {
                     // Best-effort cleanup.
-
                 }
             }
         }
