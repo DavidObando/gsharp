@@ -26,17 +26,21 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
     public static string Take(N.Item x) => x.Who;
 } }`
 
-    private func Evaluate(source string, references []string, runtime bool) EmittedOracleResult -> EmittedOracle.Evaluate(
-        []string{source},
-        EmittedOracleOptions{
-            References: references,
-            ResolverFactory: if runtime {
-                () -> ReferenceResolver.WithRuntimeReferences(references, ImmutableArray[System.Reflection.Assembly].Empty)
-            } else {
-                () -> ReferenceResolver.WithReferences(references)
+    private func Evaluate(source string, references []string, runtime bool) EmittedOracleResult -> EmittedOracle
+        .Evaluate(
+            []string{source},
+            EmittedOracleOptions{
+                References: references,
+                ResolverFactory: if runtime {
+                    () -> ReferenceResolver.WithRuntimeReferences(
+                        references,
+                        ImmutableArray[System.Reflection.Assembly].Empty
+                    )
+                } else {
+                    () -> ReferenceResolver.WithReferences(references)
+                }
             }
-        }
-    )
+        )
 
     @Theory
     @InlineData("FB.Take(FA.Make())", "GS0159", false)
@@ -54,10 +58,7 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
 
     @Fact
     func AreSame_ResolvesForwardedTypeToItsDestinationAcrossLoadContexts() {
-        using let original = CSharpFixture(
-            "namespace N { public class Moved { } }",
-            assemblyName: "Issue6411Old"
-        )
+        using let original = CSharpFixture("namespace N { public class Moved { } }", assemblyName: "Issue6411Old")
         using let user = CSharpFixture(
             "namespace LibU { public static class FU { public static void Take(N.Moved x) { } } }",
             []MetadataReference{MetadataReference.CreateFromFile(original.AssemblyPath)},
@@ -93,7 +94,9 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
         let itemB = b.Load().GetType("N.Item", throwOnError: true)!!
         let reloaded = a.Load().GetType("N.Item", throwOnError: true)!!
         Assert.False(ClrTypeUtilities.AreSame(itemA, itemB))
-        Assert.False(ClrTypeUtilities.AreSame(typeof(List[_]).MakeGenericType(itemA), typeof(List[_]).MakeGenericType(itemB)))
+        Assert.False(
+            ClrTypeUtilities.AreSame(typeof(List[_]).MakeGenericType(itemA), typeof(List[_]).MakeGenericType(itemB))
+        )
         Assert.True(ClrTypeUtilities.AreSame(itemA, reloaded))
     }
 }

@@ -91,7 +91,10 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
         left.Equals(right) || (left.IsFramework && right.IsFramework)
 
         /// Applies (cref:DefineSameRuntimeTypes(AssemblyIdentity,AssemblyIdentity)) to two loaded assemblies.
-        internal func DefineSameRuntimeTypes(left Assembly, right Assembly) bool -> object.ReferenceEquals(left, right) ||
+        internal func DefineSameRuntimeTypes(left Assembly, right Assembly) bool -> object.ReferenceEquals(
+            left,
+            right
+        ) ||
             DefineSameRuntimeTypes(Of(left), Of(right))
 
         /// Reads the identity of a loaded assembly. The identity is cached for each assembly instance.
