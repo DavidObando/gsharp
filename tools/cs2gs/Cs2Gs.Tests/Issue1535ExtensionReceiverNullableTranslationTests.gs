@@ -230,6 +230,53 @@ public static class Demo {
         Assert.DoesNotContain("Row[string] = ", printed)
     }
 
+    // Issue #6750: the substituted `T?` slot is annotated only where the declaration
+    // mapping could annotate the type argument; a type parameter of unknown kind stays bare.
+    @Theory
+    @InlineData("static string RunU<U>(Row<U> r) => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);", "True", "Row[U] = ", "Row[U?] = ")
+    @InlineData("static string RunU<U>(Row<U> r) where U : notnull => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });", "False", "Row[U] = ", "Row[U?] = ")
+    @InlineData("static string RunU<U>(Row<U?> r) where U : class => Ext.Touch5<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);", "True", "Row[U?] = ", "Row[U] = ")
+    @InlineData("public static string Run() => Ext.Touch6<int>(new Row<int>(), $\"x{1}\");", "False", "Row[int32] = ", "Row[int32?] = ")
+    @InlineData("static Row<string?> F; public static string Run() => Ext.Touch5<string>(F, $\"x{1}\");", "True", "Row[string?] = ", "Row[string] = ")
+    @InlineData("public static string Run() => Ext.Touch6<int?>(new Row<int?>(), $\"x{1}\");", "True", "Row[int32?] = ", "Row[int32??] = ")
+    func AnnotatedTypeParameterSlot_FollowsTheDeclarationAnnotationRule(
+        demo string,
+        expected string,
+        emitted string,
+        notEmitted string
+    ) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler6<T> {
+    public readonly bool Missing;
+    public Handler6(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+[InterpolatedStringHandler]
+public ref struct Handler5<T> where T : class {
+    public readonly bool Missing;
+    public Handler5(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Ext {
+    public static string Touch5<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler5<T> handler) where T : class
+        => handler.Missing.ToString();
+    public static string Touch6<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler6<T> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    ` + demo + `
+}
+`, strictIl: true, expectedOutput: expected)
+        Assert.Contains(emitted, printed)
+        Assert.DoesNotContain(notEmitted, printed)
+    }
+
     /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler
     /// that takes it as an `in Row<string>` constructor argument is constructed.
     @Theory

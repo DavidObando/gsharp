@@ -14362,8 +14362,8 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #6750: replaces every method type parameter that [`declared`](paramref)
         // mentions, at any depth, by the type argument the call emits; [`mapped`](paramref)
-        // supplies the rest of the emitted shape. An annotated `T?` slot keeps its `?` on
-        // a reference type argument, as C# does; a value type argument stays as is.
+        // supplies the rest of the emitted shape. An annotated `T?` slot keeps its `?` when
+        // the declaration mapping could annotate the type argument; otherwise it stays as is.
         private func SubstituteMethodTypeArguments(
             declared ITypeSymbol?,
             mapped GTypeReference,
@@ -14376,7 +14376,7 @@ partial class CSharpToGSharpTranslator {
                     let substituted = emitted[typeParameter.Ordinal]
                     return if NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
                         typeParameter.Ordinal < typeArguments.Length &&
-                        !typeArguments[typeParameter.Ordinal].IsValueType {
+                        CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArguments[typeParameter.Ordinal]) {
                         CSharpTypeMapper.WithNullable(substituted, true)!!
                     } else {
                         substituted
