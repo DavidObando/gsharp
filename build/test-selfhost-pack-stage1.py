@@ -272,7 +272,12 @@ class SdkPublishGraphTests(unittest.TestCase):
     <PublishDir>$(MSBuildProjectDirectory)/user-publication/</PublishDir>
   </PropertyGroup>
 </Project>""")
+        marker = self.root / "Gsfmt.Cli/user-publication/user-marker.txt"
+        write(marker, "user content")
         output = self.stage()
+        # The user's folder keeps its contents; staging never clears a user PublishDir.
+        self.assertTrue(marker.is_file())
+        self.assertEqual("user content", marker.read_text())
         for name in ("Compiler", "Gsfmt.Cli", "Gsgen.Cli"):
             self.assertIn(f"SDK staging uses an isolated Publish graph for {name}:", output)
             # Gsfmt.Cli packs in its Build, and that tool pack publishes to the user's folder. The staging must not.
