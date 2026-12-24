@@ -110,7 +110,6 @@ func Main() {
                 Directory.Delete(DirectoryPath, recursive: true)
             } catch {
                 // Best effort cleanup on Windows where loaded assemblies may remain locked.
-
             }
         }
     }

@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -18,10 +19,10 @@ shared class RepositoryDiscovery {
         let root = Path.GetFullPath(sourceRoot ?? throw ArgumentNullException("sourceRoot"))
         return RepositoryFileInventory
             .Enumerate(root)
-            .Where((path string) -> Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+            .Where((path RelativePath) -> path.HasExtension(".csproj"))
             .Select(
-                (path string) -> {
-                    let projectPath = Path.Combine(root, path)
+                (path RelativePath) -> {
+                    let projectPath = path.LocationIn(root)
                     let projectDirectory string? = Path.GetDirectoryName(projectPath)
                     let unsafeMarker = Path.Combine(projectDirectory!!, CorpusDiscovery.AllowUnsafeIlMarkerFileName)
                     let stdoutGoldenPath = Path.Combine(projectDirectory!!, "baseline.stdout.golden")
@@ -31,7 +32,7 @@ shared class RepositoryDiscovery {
                         cast[IReadOnlyList[string]](Array.Empty[string]())
                     }
                     return CorpusApp(
-                        path.Replace('\\', '/'),
+                        path.Value,
                         projectPath,
                         CorpusDiscovery.ReadTargetKind(projectPath),
                         stdoutGolden: if File.Exists(stdoutGoldenPath) { stdoutGoldenPath } else { default(string?) },

@@ -435,7 +435,6 @@ Console.WriteLine(bad("x"))`, "OnlyWriter"}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s (deadlock).")
             }

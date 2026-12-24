@@ -25,7 +25,6 @@ open class Issue761PInvokeFunctionPointerEmitTests {
     func DllImport_Qsort_With_Delegate_Callback_Sorts_Int64_Buffer() {
         if !IsLibcCallable() {
             return // skip-not-fail on platforms without libc
-
         }
         // ADR-0095 §3 / Shape A: pass a G#-declared delegate annotated
         // with `@UnmanagedFunctionPointer(CallingConvention.Cdecl)` as

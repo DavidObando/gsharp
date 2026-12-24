@@ -1648,7 +1648,6 @@ partial class CSharpToGSharpTranslator {
                 // `receiver.Method(args)` call syntax as the C# source (exactly
                 // like a classic `this T x` extension method), so it falls
                 // through to the generic member-access translation below.
-
             }
             // Member access on a bare-identifier element access (`values[i].M`)
             // previously hit a G# parser ambiguity (#942); that gap is now fixed,

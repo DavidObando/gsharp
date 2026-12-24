@@ -6187,9 +6187,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                 AddNullArgumentRead(reads, key, FixedNullArgumentRead())
                 continue
             }
-            for (value, boundary) in NullArgumentBranchLeaves(argumentValue, model) {
+            for (value, boundary, eliminated) in NullArgumentBranchLeaves(argumentValue, model) {
                 if boundary {
                     AddNullArgumentRead(reads, key, FixedNullArgumentRead())
+                    continue
+                }
+                if eliminated {
                     continue
                 }
                 let sourceSymbol = NullArgumentCollectionElementDeclaration(model.GetSymbolInfo(value).Symbol)
@@ -7594,9 +7597,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
-    private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?) bool {
+    private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?, normalFormParams bool = false) bool {
         let original = NullArgumentCollectionElementDeclaration(symbol)
         if original == nil ||
+            !normalFormParams &&
             original is IParameterSymbol{IsParams: true} ||
             !IsRepaintableReference(NullArgumentCollectionElementType(original)) {
             return false
@@ -7689,14 +7693,18 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `?:` arms, switch-expression arms, `??` operands, parentheses and suppressions,
     // and yields each leaf. `Boundary` marks a leaf whose path from the value crosses a
     // user-defined conversion: such a leaf is never an accepted null or handoff.
+    // Issue #6725: `Eliminated` marks a null or default leaf on the left of a `??`: the
+    // coalesce replaces it before the value flows anywhere. Only the params-read
+    // classification skips such a leaf; every other consumer sees it, so a boundary still
+    // pins and a typed default still records its lowering contract.
     private func NullArgumentBranchLeaves(value ExpressionSyntax, model SemanticModel) List[
-        (Leaf ExpressionSyntax, Boundary bool)
+        (Leaf ExpressionSyntax, Boundary bool, Eliminated bool)
     ] {
-        let branches = List[(Leaf ExpressionSyntax, Boundary bool)]()
-        let pending = Stack[(Value ExpressionSyntax, Boundary bool)]()
-        pending.Push((value, false))
+        let branches = List[(Leaf ExpressionSyntax, Boundary bool, Eliminated bool)]()
+        let pending = Stack[(Value ExpressionSyntax, Boundary bool, Eliminated bool)]()
+        pending.Push((value, false, false))
         while pending.Count > 0 {
-            let (next, inherited) = pending.Pop()
+            let (next, inherited, eliminated) = pending.Pop()
             var expression = next
             var boundary = inherited || model.GetConversion(expression).IsUserDefined
             while Unwrap(expression, unwrapSuppressions: true) != expression {
@@ -7708,20 +7716,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             switch expression {
                 case conditional is ConditionalExpressionSyntax {
-                    pending.Push((conditional.WhenFalse, boundary))
-                    pending.Push((conditional.WhenTrue, boundary))
+                    pending.Push((conditional.WhenFalse, boundary, eliminated))
+                    pending.Push((conditional.WhenTrue, boundary, eliminated))
                 }
                 case switched is SwitchExpressionSyntax {
                     for var i = switched.Arms.Count - 1; i >= 0; i-- {
-                        pending.Push((switched.Arms[i].Expression, boundary))
+                        pending.Push((switched.Arms[i].Expression, boundary, eliminated))
                     }
                 }
                 case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    pending.Push((coalesce.Right, boundary))
-                    pending.Push((coalesce.Left, boundary))
+                    pending.Push((coalesce.Right, boundary, eliminated))
+                    pending.Push((coalesce.Left, boundary, true))
                 }
                 default {
-                    branches.Add((expression, boundary))
+                    branches.Add((expression, boundary, eliminated && ArgumentWritesNullValue(model, expression)))
                 }
             }
         }
@@ -7860,8 +7868,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         graphs List[NullArgumentGraph]
     ) bool {
         let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
-        for branch in NullArgumentBranchLeaves(value, model) {
-            pending.Push(branch)
+        for (leaf, boundary, _) in NullArgumentBranchLeaves(value, model) {
+            pending.Push((leaf, boundary))
         }
         while pending.Count > 0 {
             let (expression, boundary) = pending.Pop()
@@ -7890,8 +7898,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                         if argumentType is IArrayTypeSymbol or
                             INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
-                            for branch in NullArgumentBranchLeaves(argument.Expression, model) {
-                                pending.Push(branch)
+                            for (leaf, boundary, _) in NullArgumentBranchLeaves(argument.Expression, model) {
+                                pending.Push((leaf, boundary))
                             }
                         }
                     }
@@ -7916,9 +7924,30 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax,
         model SemanticModel,
         graph NullArgumentGraph,
-        graphs List[NullArgumentGraph]
+        graphs List[NullArgumentGraph],
+        normalFormParams bool = false
     ) {
         let declaration = NullArgumentCollectionElementDeclaration(target)
+        if normalFormParams {
+            // The params parameter's own eligibility rule decides whether its typed defaults need
+            // a recorded contract, so the two decisions cannot disagree.
+            if declaration == nil || !IsNullArgumentCandidate(declaration) {
+                return
+            }
+            // The params argument classification owns every other leaf; a typed default
+            // whose widened contract cannot be recorded pins the parameter's own key.
+            for (leaf, _, _) in NullArgumentBranchLeaves(value, model) {
+                if leaf is DefaultExpressionSyntax typedDefault &&
+                    ArgumentWritesNullValue(model, typedDefault) &&
+                    !AcceptNullArgumentTypedDefault(target, typedDefault, model, graph) {
+                    for key in NullArgumentKeys(declaration) {
+                        graph.Symbols[key] = declaration
+                        graph.UnsafeIncoming.Add(key)
+                    }
+                }
+            }
+            return
+        }
         if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
             return
         }
@@ -8696,7 +8725,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         let AddContainerAliases = func(target ISymbol?, value ExpressionSyntax, model SemanticModel) {
-            for (branch, boundary) in NullArgumentBranchLeaves(value, model) {
+            for (branch, boundary, _) in NullArgumentBranchLeaves(value, model) {
                 if boundary {
                     continue
                 }
@@ -8750,13 +8779,18 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if CallArgumentList(node) != nil || node is ElementAccessExpressionSyntax {
                     for incoming in CallArgumentOperations(node, model) {
-                        if incoming.Parameter != nil && incoming.Value.Syntax is ExpressionSyntax incomingValue {
+                        if incoming.Parameter is {} incomingParameter &&
+                            incoming.Value.Syntax is ExpressionSyntax incomingValue {
+                            // Issue #6725: a normal-form params argument is the parameter's
+                            // whole value, so it is container storage like any other parameter.
                             CollectNullArgumentContainerIncoming(
                                 incoming.Parameter,
                                 incomingValue,
                                 model,
                                 graph,
-                                graphs
+                                graphs,
+                                normalFormParams: incomingParameter.IsParams &&
+                                    incoming.ArgumentKind == ArgumentKind.Explicit
                             )
                             AddContainerAliases(incoming.Parameter, incomingValue, model)
                         }

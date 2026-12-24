@@ -8867,7 +8867,6 @@ partial class CSharpToGSharpTranslator {
                                     case assign is AssignmentExpressionSyntax when
                                     Unparenthesize(assign.Right) is RefExpressionSyntax {
                                         // Ref reassignment rebinds an alias without writing its prior target.
-
                                     }
                                     case inv is InvocationExpressionSyntax{
                                         Expression: MemberAccessExpressionSyntax member

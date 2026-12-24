@@ -227,7 +227,6 @@ stderr:
                 } catch (IOException) {
                     // Best-effort cleanup; a concurrent agent sharing /tmp may
                     // still hold a handle.
-
                 }
             }
         }
@@ -262,7 +261,6 @@ stderr:
                 } catch (IOException) {
                     // Best-effort cleanup; a concurrent agent sharing /tmp may
                     // still hold a handle.
-
                 }
             }
         }

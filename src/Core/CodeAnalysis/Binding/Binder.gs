@@ -4793,7 +4793,6 @@ partial class Binder {
             // there was an arity match; skip the single-identifier generic
             // construction branch below by falling straight through to the
             // array-suffix path at the end of this method.
-
         } else {
             // Issue #1051: resolve by (name, arity) so that a same-named type
             // and a generic of different arity coexist. With a type-argument
@@ -14743,7 +14742,6 @@ partial class Binder {
                 awaitFound = true
                 // Await operands may themselves contain returns/awaits that
                 // belong to the entry point — fall through to recurse.
-
             }
             if node is AwaitForRangeStatementSyntax || node is AwaitUsingStatementSyntax {
                 // Issue #3214: the statement-level await forms (`await for … { }`
@@ -16345,7 +16343,6 @@ partial class Binder {
                 // The CLR-level inference path (ClrOverloadResolution.UnifyForInference)
                 // handles this differently because both map to CLR T[], but at the
                 // GSharp semantic level they are distinct types.
-
             } else if parameterType is RectangularArrayTypeSymbol pr &&
                 argumentType is RectangularArrayTypeSymbol ar &&
                 pr.Rank == ar.Rank {
@@ -19085,7 +19082,6 @@ partial class Binder {
                 // (it was never indexed either), but is left in place because
                 // it is still the correct — and only — path for every NON-merged
                 // declaration this same method is called for.
-
             }
             let docText string? = syntax?.SyntaxTree?.GetDocumentation(syntax!!)
             if docText == nil {

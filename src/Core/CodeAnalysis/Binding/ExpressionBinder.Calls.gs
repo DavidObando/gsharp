@@ -376,7 +376,6 @@ internal partial class ExpressionBinder {
                 // appropriate diagnostic (unfound member, unassignable, or the
                 // defensive not-collection-initializable report when
                 // BindExpression is reached on the braced value).
-
             }
             let assignment BoundExpression? = BindObjectInitializerAssignment(tempVar, resultType, initSyntax)
             if assignment == nil {
@@ -2173,7 +2172,8 @@ internal partial class ExpressionBinder {
                         BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
                         method,
                         index
-                    )
+                    ),
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments)
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {

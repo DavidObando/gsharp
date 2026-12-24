@@ -39,7 +39,6 @@ shared class ReplHost {
             Console.OutputEncoding = Encoding.UTF8
         } catch {
             // Output is redirected or the encoding can't be changed; ignore.
-
         }
         // Snapshot the untouched terminal state in .NET's ConsolePal before SharpTUI
         // enters raw mode and registers PosixSignal handlers. Otherwise libSystem.Native
@@ -49,7 +48,6 @@ shared class ReplHost {
             let _ = Console.TreatControlCAsInput
         } catch {
             // Input is redirected or unsupported; ignore.
-
         }
         var activeUi = initialUi
         try {
@@ -94,7 +92,6 @@ shared class ReplHost {
                 Console.TreatControlCAsInput = true
             } catch {
                 // ignore
-
             }
             AltScreen.Enter()
             using let input = ConsoleInputReader()
@@ -106,7 +103,6 @@ shared class ReplHost {
                 Console.TreatControlCAsInput = prevCtrlC
             } catch {
                 // ignore
-
             }
             screen.Dispose()
             engine.InputProvider = nil
