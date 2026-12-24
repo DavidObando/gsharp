@@ -631,11 +631,13 @@ public static class P {
 
     // Issue #6746: the pinned slot is found through wrappers around the top-level element, and an
     // inherited `Add` slot is projected through the collection's base chain (`Bag<TPrefix,TValue>`
-    // inherits `List<TValue>.Add`, so the slot is `TValue`, not `TPrefix`).
+    // inherits `List<TValue>.Add`, so the slot is `TValue`, not `TPrefix`), and a concrete
+    // `Add(string)` maps its own parameter.
     @Theory
     @InlineData("List<string>", "(null!)", "List[string]{(default(string))}")
     @InlineData("List<string>", "inner ? null! : \"x\"", "default(string)")
     @InlineData("Bag<int, string>", "null!", "Bag[int32, string]{default(string)}")
+    @InlineData("Names", "null!", "Names(){default(string)}")
     func Issue6746_PinnedNullForgivenElement_FindsTheSlotThroughWrappersAndBases(
         collection string,
         element string,
@@ -646,6 +648,9 @@ public static class P {
 using System;
 using System.Collections.Generic;
 public sealed class Bag<TPrefix, TValue> : List<TValue> { }
+public sealed class Names : List<string> {
+    public new void Add(string name) => base.Add(name);
+}
 public sealed class Carrier {
     public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
 }

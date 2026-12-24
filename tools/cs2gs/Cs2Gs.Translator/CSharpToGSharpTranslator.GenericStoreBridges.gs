@@ -399,11 +399,13 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        // Issue #6746: the emitted non-null type argument of the collection-initializer
-        // slot `element` fills (recorded in EmittedCollectionInitializerTypes), or nil.
-        // `element` may sit inside parentheses, suppressions or conditional branches of
-        // the top-level initializer element. An inherited `Add` slot is projected through
-        // the emitted type's base and interface chain to the emitted type's own argument.
+        // Issue #6746: the emitted non-null type of the single parameter of the `Add` that
+        // the collection-initializer element containing `element` selects, or nil. `element`
+        // may sit inside parentheses, suppressions or conditional branches of the top-level
+        // element. A class type-parameter slot (`List<T>.Add(T)`, possibly inherited) is
+        // projected through the emitted type's base and interface chain to the emitted
+        // type's own argument (recorded in EmittedCollectionInitializerTypes); a slot
+        // without type parameters (`Add(string)`) maps as the parameter is emitted.
         private func PinnedCollectionElementType(element ExpressionSyntax) GTypeReference? {
             var top = element
             while true {
@@ -418,21 +420,40 @@ partial class CSharpToGSharpTranslator {
                     break
                 }
             }
-            if top.Parent is InitializerExpressionSyntax initializer &&
-                this.state.EmittedCollectionInitializerTypes.TryGetValue(initializer, out var emitted) &&
+            if top.Parent is not InitializerExpressionSyntax initializer ||
+                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(top).Symbol is not IMethodSymbol add ||
+                add.Parameters.Length != 1 {
+                return nil
+            }
+            let declared = TranslationContext.GetRawCSharpParameterType(
+                add.OriginalDefinition.Parameters[0],
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
+            let slotType GTypeReference? = if declared is ITypeParameterSymbol{
+                TypeParameterKind: TypeParameterKind.Type
+            } slot {
+                this.ProjectInheritedCollectionSlot(initializer, slot)
+            } else if declared != nil && !this.AddSlotMentionsTypeParameter(declared) {
+                this.MapParameter(add.Parameters[0], top).Type
+            } else {
+                default(GTypeReference?)
+            }
+            return if slotType == nil || slotType.IsNullable { nil } else { slotType }
+        }
+
+        // Issue #6746: the emitted type argument that the class type parameter `slot` of an
+        // (inherited) `Add` takes in the collection `initializer` creates, or nil.
+        private func ProjectInheritedCollectionSlot(
+            initializer InitializerExpressionSyntax,
+            slot ITypeParameterSymbol
+        ) GTypeReference? {
+            if this.state.EmittedCollectionInitializerTypes.TryGetValue(initializer, out var emitted) &&
                 emitted is NamedTypeReference named &&
                 this.context.GetRawCSharpExpressionType(
                     initializer.Parent,
                     RawRoslynTypeReason.CSharpConversionClassification
                 ) is INamedTypeSymbol collection &&
-                collection.TypeArguments.Length == named.TypeArguments.Count &&
-                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(top).Symbol is IMethodSymbol add &&
-                add.Parameters.Length == 1 &&
-                TranslationContext.GetRawCSharpParameterType(
-                    add.OriginalDefinition.Parameters[0],
-                    RawRoslynTypeReason.CSharpConversionClassification
-                ) is ITypeParameterSymbol slot &&
-                slot.TypeParameterKind == TypeParameterKind.Type {
+                collection.TypeArguments.Length == named.TypeArguments.Count {
                 let definition = collection.OriginalDefinition
                 var declaring INamedTypeSymbol? = nil
                 var baseType INamedTypeSymbol? = definition
@@ -455,11 +476,19 @@ partial class CSharpToGSharpTranslator {
                     declaring.TypeArguments[slot.Ordinal] is ITypeParameterSymbol projected &&
                     SymbolEqualityComparer.Default.Equals(projected.ContainingSymbol, definition) &&
                     projected.Ordinal < named.TypeArguments.Count {
-                    let slotType = named.TypeArguments[projected.Ordinal]
-                    return if slotType.IsNullable { nil } else { slotType }
+                    return named.TypeArguments[projected.Ordinal]
                 }
             }
             return nil
+        }
+
+        private func AddSlotMentionsTypeParameter(type ITypeSymbol?) bool -> switch type {
+            case _ is ITypeParameterSymbol: true
+            case array is IArrayTypeSymbol: this.AddSlotMentionsTypeParameter(array.ElementType)
+            case named is INamedTypeSymbol: named.TypeArguments.Any((t ITypeSymbol) -> this.AddSlotMentionsTypeParameter(t)) ||
+                this.AddSlotMentionsTypeParameter(named.ContainingType)
+            case pointer is IPointerTypeSymbol: this.AddSlotMentionsTypeParameter(pointer.PointedAtType)
+            default: false
         }
 
         /// Called by the translation of a user-written C# `expr!`, which C#
