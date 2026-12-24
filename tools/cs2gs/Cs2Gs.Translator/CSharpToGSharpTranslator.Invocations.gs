@@ -14347,23 +14347,33 @@ partial class CSharpToGSharpTranslator {
                 call.Syntax is InvocationExpressionSyntax invocation &&
                 this.EmittedCallTypeArguments(invocation) is {} emitted &&
                 emitted.Count == method.TypeParameters.Length {
-                return this.SubstituteMethodTypeArguments(
-                    TranslationContext.GetRawCSharpParameterType(
-                        parameter.OriginalDefinition,
-                        RawRoslynTypeReason.OverloadResolution
-                    ),
-                    mapped,
+                let declared = TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.OverloadResolution
+                )
+                // The temp's type is the callee's declared G# parameter type with the call's
+                // type arguments substituted, so substitute into the mapped declaration.
+                let declaredMapped = this.typeMapper.Map(declared, this.context, call.Syntax.GetLocation()) ?? mapped
+                let substituted = this.SubstituteMethodTypeArguments(
+                    declared,
+                    declaredMapped,
                     emitted,
                     call.TargetMethod.TypeArguments
                 )
+                return if declared is not ITypeParameterSymbol && mapped.IsNullable && !substituted.IsNullable {
+                    CSharpTypeMapper.WithNullable(substituted, true)
+                } else {
+                    substituted
+                }
             }
             return mapped
         }
 
         // Issue #6750: replaces every method type parameter that [`declared`](paramref)
         // mentions, at any depth, by the type argument the call emits; [`mapped`](paramref)
-        // supplies the rest of the emitted shape. An annotated `T?` slot keeps its `?` when
-        // the declaration mapping could annotate the type argument; otherwise it stays as is.
+        // is the mapped declaration type and supplies the rest of the emitted shape. A `T?`
+        // slot keeps its `?` only when the mapped declaration kept it and the declaration
+        // mapping could annotate the type argument; otherwise it stays as is.
         private func SubstituteMethodTypeArguments(
             declared ITypeSymbol?,
             mapped GTypeReference,
@@ -14374,7 +14384,7 @@ partial class CSharpToGSharpTranslator {
                 case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind ==
                 TypeParameterKind.Method && typeParameter.Ordinal < emitted.Count {
                     let substituted = emitted[typeParameter.Ordinal]
-                    return if NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                    return if mapped.IsNullable &&
                         typeParameter.Ordinal < typeArguments.Length &&
                         CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArguments[typeParameter.Ordinal]) {
                         CSharpTypeMapper.WithNullable(substituted, true)!!

@@ -269,6 +269,24 @@ public static class Demo {
         "Row[int32?] = ",
         "Row[int32??] = "
     )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<string>(new Row<string>(), $\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U> r) where U : class => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });",
+        "False",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static class Holder<C> where C : class { public static string Go(Row<C> r) => Ext.Touch6<C>(r, $\"x{1}\"); } public static string Run() => Holder<string>.Go(new Row<string>());",
+        "True",
+        "Row[C] = ",
+        "Row[C?] = "
+    )
     func AnnotatedTypeParameterSlot_FollowsTheDeclarationAnnotationRule(
         demo string,
         expected string,
