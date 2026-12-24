@@ -73,7 +73,7 @@ dotnet_diagnostic.MY0003.severity = none
 
 Valid severities are `error`, `warning`, `suggestion` (rendered as an informational message), `silent` (kept for tooling but not shown), and `none` (fully disabled). Standard editorconfig layering applies: files closer to the source override files above them, and `root = true` stops the upward search. Sections apply when they can match `.gs` files — `[*]`, `[*.gs]`, and brace lists like `[*.{cs,gs}]`.
 
-The language server reads these settings from the build's response file, so after a build the editor shows analyzer diagnostics with the same severities as the command line.
+The language server reads these settings from the build's response file, so after a build the editor shows compiler and analyzer diagnostics with the same severities as the command line. A compiler diagnostic keeps its phase code (`Syntax`, `Semantic` or `Binding`) in the editor; the settings still use its GS ID.
 
 To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. The `[SuppressMessage]` attribute and `GlobalSuppressions` files do not suppress G# analyzer diagnostics; the diagnostic is still reported.
 
