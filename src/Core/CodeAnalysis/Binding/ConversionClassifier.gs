@@ -4043,14 +4043,15 @@ internal class ConversionClassifier {
             targetParameterTypes.Length,
             out var targetReturnRefKind
         )
-        targetParameterTypes = targetParameterTypes.Select(
-            (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
-                type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                type
-            }
-        )
+        targetParameterTypes = targetParameterTypes
+            .Select(
+                (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
+                    type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    type
+                }
+            )
             .ToImmutableArray()
         if targetReturnRefKind != RefKind.None && targetReturnType is ByRefTypeSymbol byRefReturn {
             targetReturnType = byRefReturn.PointeeType
@@ -8918,7 +8919,7 @@ internal class ConversionClassifier {
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(expression, target)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
                 ) {
                 return Conversion.Implicit
             }
@@ -8936,6 +8937,14 @@ internal class ConversionClassifier {
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,
             targetType TypeSymbol?
+        ) bool -> CanConvertFunctionLiteralReturn(expression, targetType, allowStandard: false)
+
+        // Issue #6705: `allowStandard` also accepts a standard implicit return conversion, such as the nullable
+        // widening `uint32 -> int64?`, which the type-pair classification of a function literal does not report.
+        private func CanConvertFunctionLiteralReturn(
+            expression BoundExpression,
+            targetType TypeSymbol?,
+            allowStandard bool
         ) bool {
             if targetType == nil ||
                 !TryGetEligibleRuntimeDelegateFunctionLiteral(expression, out var literal) ||
@@ -8963,7 +8972,13 @@ internal class ConversionClassifier {
                 sourceReturn = unwrappedSource
                 targetReturn = unwrappedTarget
             }
-            return sourceReturn != targetReturn && HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+            if sourceReturn == targetReturn {
+                return false
+            }
+            if allowStandard && Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit {
+                return true
+            }
+            return HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(

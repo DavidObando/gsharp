@@ -7463,27 +7463,29 @@ partial class CSharpToGSharpTranslator {
                 if reaching.Count == 0 {
                     return []ExpressionSyntax{expression!!}
                 }
-                return reaching.SelectMany(
-                    func(value ExpressionSyntax) IEnumerable[ExpressionSyntax] {
-                        return this.GetIndexedDelegateReceiverOrigins(
-                            value,
-                            HashSet[ISymbol](visited, SymbolEqualityComparer.Default)
-                        )
-                    }
-                )
+                return reaching
+                    .SelectMany(
+                        func(value ExpressionSyntax) IEnumerable[ExpressionSyntax] {
+                            return this.GetIndexedDelegateReceiverOrigins(
+                                value,
+                                HashSet[ISymbol](visited, SymbolEqualityComparer.Default)
+                            )
+                        }
+                    )
                     .ToList()
             }
             if usePosition is int32 observationPosition &&
                 (symbol is IParameterSymbol || symbol is IFieldSymbol) &&
                 this.TryGetDefiniteAssignmentsBetween(symbol, expression, observationPosition, out var assignedValues) {
-                return assignedValues!!.SelectMany(
-                    func(assignedValue ExpressionSyntax) IEnumerable[ExpressionSyntax] {
-                        return this.GetIndexedDelegateReceiverOrigins(
-                            assignedValue,
-                            HashSet[ISymbol](visited, SymbolEqualityComparer.Default)
-                        )
-                    }
-                )
+                return assignedValues!!
+                    .SelectMany(
+                        func(assignedValue ExpressionSyntax) IEnumerable[ExpressionSyntax] {
+                            return this.GetIndexedDelegateReceiverOrigins(
+                                assignedValue,
+                                HashSet[ISymbol](visited, SymbolEqualityComparer.Default)
+                            )
+                        }
+                    )
                     .ToList()
             }
             if symbol is IPropertySymbol ||
@@ -11189,12 +11191,13 @@ partial class CSharpToGSharpTranslator {
                     )
                     statements
                 } else if hoistPostfix {
-                    this.WithHoistedPostfix(
-                        expression,
-                        func() IEnumerable[GStatement] {
-                            return []GStatement{this.TranslateExpressionStatement(expression)!!}
-                        }
-                    )
+                    this
+                        .WithHoistedPostfix(
+                            expression,
+                            func() IEnumerable[GStatement] {
+                                return []GStatement{this.TranslateExpressionStatement(expression)!!}
+                            }
+                        )
                         .ToList()
                 } else {
                     List[GStatement]{this.TranslateExpressionStatement(expression)!!}
@@ -11254,16 +11257,17 @@ partial class CSharpToGSharpTranslator {
             // rule one out. `Record(a[0]++, a[0]++)` therefore falls through
             // to G#'s native inline postfix, which evaluates each occurrence
             // in true left-to-right order regardless of aliasing.
-            let hoistable = embedded.Where(
-                (node PostfixUnaryExpressionSyntax) -> {
-                    if this.IsInCoordinatedHandlerCallOrHole(node, expression) ||
-                        this.IsCoordinatedElementAccessOperand(node.Operand) {
-                        return false
+            let hoistable = embedded
+                .Where(
+                    (node PostfixUnaryExpressionSyntax) -> {
+                        if this.IsInCoordinatedHandlerCallOrHole(node, expression) ||
+                            this.IsCoordinatedElementAccessOperand(node.Operand) {
+                            return false
+                        }
+                        let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
+                        return target != nil && targetOccurrences[target] == 1
                     }
-                    let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
-                    return target != nil && targetOccurrences[target] == 1
-                }
-            )
+                )
                 .ToList()
             if hoistable.Count == 0 {
                 return buildMain()

@@ -2159,29 +2159,30 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
                 // analyzer shortens.
                 Assert.DoesNotContain("import Microsoft.", printed, StringComparison.Ordinal)
             }
-            let trees = printedSources.Select(
-                (printed string, index int32) -> {
-                    let tree = GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Syntax
-                        .SyntaxTree
-                        .Parse(SourceText.From(printed, "analyzer$index.gs"))
-                    Assert.True(
-                        tree.Diagnostics.IsEmpty,
-                        "Translated analyzer should parse cleanly:\n" +
-                            string.Join(
-                                "\n",
-                                tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                            ) +
-                            `
+            let trees = printedSources
+                .Select(
+                    (printed string, index int32) -> {
+                        let tree = GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(SourceText.From(printed, "analyzer$index.gs"))
+                        Assert.True(
+                            tree.Diagnostics.IsEmpty,
+                            "Translated analyzer should parse cleanly:\n" +
+                                string.Join(
+                                    "\n",
+                                    tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                                ) +
+                                `
 ---
 ` +
-                            printed
-                    )
-                    return tree
-                }
-            )
+                                printed
+                        )
+                        return tree
+                    }
+                )
                 .ToArray()
             let referencePaths = []string{typeof(GSharp.Core.CodeAnalysis.Diagnostic).Assembly.Location}
                 .Concat(additionalReferencePaths ?? Array.Empty[string]())

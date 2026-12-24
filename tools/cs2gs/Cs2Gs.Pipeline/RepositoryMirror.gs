@@ -199,16 +199,17 @@ internal shared class RepositoryMirror {
         let verbatim = RepositoryVerbatimSources.Compute(sourceRoot, sourceFiles)
         let copyAndTranslate = RepositoryVerbatimSources.ComputeCopyAndTranslate(sourceRoot, sourceFiles)
         let expected = HashSet[string](
-            sourceFiles!!.Where(
-                (path string) -> {
-                    let extension = Path.GetExtension(path)
-                    let translated = (
-                        extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(path)
-                    ) ||
-                        extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
-                    return !translated || !excludedScope!!.IsExcluded(path)
-                }
-            )
+            sourceFiles!!
+                .Where(
+                    (path string) -> {
+                        let extension = Path.GetExtension(path)
+                        let translated = (
+                            extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(path)
+                        ) ||
+                            extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+                        return !translated || !excludedScope!!.IsExcluded(path)
+                    }
+                )
                 .SelectMany(
                     func(path string) IEnumerable[string] {
                         return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)

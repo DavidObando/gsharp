@@ -250,13 +250,14 @@ import System
 Console.WriteLine(Endpoint.Run())
 `).ToArray()
         let workDir = NewDirectory("runtime")
-        let paths = translated.Select(
-            (source string, index int32) -> {
-                let path = Path.Combine(workDir, "$index.gs")
-                File.WriteAllText(path, source)
-                return path
-            }
-        )
+        let paths = translated
+            .Select(
+                (source string, index int32) -> {
+                    let path = Path.Combine(workDir, "$index.gs")
+                    File.WriteAllText(path, source)
+                    return path
+                }
+            )
             .ToArray()
         let assembly = Path.Combine(workDir, "Issue2598.dll")
         let (compileExit, compileOutput) = RunDotnet(

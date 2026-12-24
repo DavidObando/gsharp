@@ -363,13 +363,10 @@ func Main() {
     Console.Write(Counts.Receivers)
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
-`.Replace(
-                "@PARENT@",
-                parent
-            ).Replace(
-                "@ARG@",
-                argument
-            ).Replace("@READ@", if symbolic { "Observe.Source[Item]" } else { "Observe.Int" })
+`
+            .Replace("@PARENT@", parent)
+            .Replace("@ARG@", argument)
+            .Replace("@READ@", if symbolic { "Observe.Source[Item]" } else { "Observe.Int" })
         let oracle = `using System;
 using System.Collections.Generic;
 using UpcastControl;
@@ -393,13 +390,10 @@ class Program {
         Console.Write(Base<uint>.Read(new Base<uint>()));
     }
 }
-`.Replace(
-                "@PARENT@",
-                oracleParent
-            ).Replace(
-                "@ARG@",
-                oracleArgument
-            ).Replace("@READ@", if symbolic { "Observe.Source<Item>" } else { "Observe.Int" })
+`
+            .Replace("@PARENT@", oracleParent)
+            .Replace("@ARG@", oracleArgument)
+            .Replace("@READ@", if symbolic { "Observe.Source<Item>" } else { "Observe.Int" })
         Check(
             fixture,
             source,
@@ -452,22 +446,13 @@ func Up(value @FROM@) @TO@ -> value
     Console.Write(Object.ReferenceEquals(value, Up(value)))
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
-`.Replace(
-                "@ASYNC@",
-                asyncPrefix
-            ).Replace(
-                "@AWAIT@",
-                awaitPrefix
-            ).Replace(
-                "@VALUESFROM@",
-                if isAsync { "async sequence[Item]" } else { "sequence[Item]" }
-            ).Replace(
-                "@FROM@",
-                from
-            ).Replace(
-                "@TO@",
-                to
-            ).Replace("@VALUE@", if kind == "array" { "[]Item{Item(3), Item(4)}" } else { "Values()" })
+`
+            .Replace("@ASYNC@", asyncPrefix)
+            .Replace("@AWAIT@", awaitPrefix)
+            .Replace("@VALUESFROM@", if isAsync { "async sequence[Item]" } else { "sequence[Item]" })
+            .Replace("@FROM@", from)
+            .Replace("@TO@", to)
+            .Replace("@VALUE@", if kind == "array" { "[]Item{Item(3), Item(4)}" } else { "Values()" })
         let oracle = `using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -501,16 +486,11 @@ class Program {
         Console.Write(Base<uint>.Read(new Base<uint>()));
     }
 }
-`.Replace(
-                "@ASYNC@",
-                asyncPrefix
-            ).Replace(
-                "@AWAIT@",
-                awaitPrefix
-            ).Replace(
-                "@VALUESFROM@",
-                if isAsync { "IAsyncEnumerable<Item>" } else { "IEnumerable<Item>" }
-            ).Replace(
+`
+            .Replace("@ASYNC@", asyncPrefix)
+            .Replace("@AWAIT@", awaitPrefix)
+            .Replace("@VALUESFROM@", if isAsync { "IAsyncEnumerable<Item>" } else { "IEnumerable<Item>" })
+            .Replace(
                 "@FROM@",
                 if isAsync {
                     "IAsyncEnumerable<Item>"
@@ -519,7 +499,8 @@ class Program {
                 } else {
                     "IEnumerable<Item>"
                 }
-            ).Replace(
+            )
+            .Replace(
                 "@TO@",
                 if isAsync {
                     "IAsyncEnumerable<object>"
@@ -528,16 +509,11 @@ class Program {
                 } else {
                     "IEnumerable<object>"
                 }
-            ).Replace(
-                "@RETURN@",
-                if isAsync { "Task<int>" } else { "int" }
-            ).Replace(
-                "@MAIN@",
-                if isAsync { "Task" } else { "void" }
-            ).Replace(
-                "@WAIT@",
-                if isAsync { "await Task.CompletedTask;" } else { "" }
-            ).Replace("@VALUE@", if kind == "array" { "new[] { new Item(3), new Item(4) }" } else { "Values()" })
+            )
+            .Replace("@RETURN@", if isAsync { "Task<int>" } else { "int" })
+            .Replace("@MAIN@", if isAsync { "Task" } else { "void" })
+            .Replace("@WAIT@", if isAsync { "await Task.CompletedTask;" } else { "" })
+            .Replace("@VALUE@", if kind == "array" { "new[] { new Item(3), new Item(4) }" } else { "Values()" })
         Check(fixture, source, oracle, "EE7EE74True1")
     }
 
@@ -1529,13 +1505,10 @@ func Main() {
     Console.Write("|")
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
-`.Replace(
-                "@ALIAS@",
-                alias
-            ).Replace(
-                "@VIEW@",
-                view
-            ).Replace(
+`
+            .Replace("@ALIAS@", alias)
+            .Replace("@VIEW@", view)
+            .Replace(
                 "@TRANSFER@",
                 if view == "Reader" {
                     "Console.Write(channel.Writer.TryWrite(Payload{Value: 37}))\n    Console.Write(view.TryRead(out var value))"
