@@ -161,7 +161,7 @@ Runtime Async emission is off by default. When both properties are set, an expli
 
 ## ReadyToRun compiler payloads and SDK tools directory
 
-On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-x64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`.
+On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`. macOS on Intel (`osx-x64`) is not supported, and no ReadyToRun compiler package is published for it.
 
 Because a ReadyToRun compiler executable runs from its own RID package folder rather than alongside the portable SDK tools, the SDK passes `<GsharpSdkToolsDirectory>` to `gsc` via `/sdktoolsdir:<dir>`. `gsc` uses `/sdktoolsdir:` — or the `GSHARP_SDK_TOOLS_DIR` environment variable when invoking `gsc` directly — to locate `gsgen/gsgen.dll` and the portable G# runtime assemblies (`extensions/`, `channels/`, and `values/`). `/sdktoolsdir:` always takes precedence over `GSHARP_SDK_TOOLS_DIR`.
 

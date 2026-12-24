@@ -445,7 +445,7 @@ Recommendation: Deferred until there is evidence of value. C# structure, trivia,
 
 ### Documentation
 
-Recommendation: Not assessed. The family assessment does not cover this category; it needs a decision before any rule in it is considered.
+Recommendation: Not applicable. The only rule in this category, CA1200, is a C# syntax rule: it inspects `cref` attributes in C# documentation comments. The rule has no G# equivalent.
 
 | ID | Title | Upstream callbacks | Classification | Options | Upstream default |
 | --- | --- | --- | --- | --- | --- |

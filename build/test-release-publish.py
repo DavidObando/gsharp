@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "build" / "release-publish.py"
 
-RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-x64", "osx-arm64")
+RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-arm64")
 OTHERS = ("Gsharp.NET.Sdk", "Gsharp.Compiler", "Gsharp.Templates", "Gsharp.Repl", "Gsharp.Gsfmt", "Gsharp.Cs2Gs",
           "GSharp.CodeAnalysis.Analyzers.Testing", "GSharp.CodeAnalysis.Transformations")
 NO_SYMBOLS = ("Gsharp.Templates", "Gsharp.Compiler")
@@ -182,7 +182,7 @@ class VerifyNugetTests(unittest.TestCase):
         make_packages(self.nupkgs)
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("verified 14 packages and 6 symbol packages at 0.5.212", result.stdout)
+        self.assertIn("verified 13 packages and 6 symbol packages at 0.5.212", result.stdout)
 
     def test_prerelease_version_passes(self) -> None:
         make_packages(self.nupkgs, version="0.5.300-g1a2b3c4")
@@ -254,10 +254,10 @@ class VerifyNugetTests(unittest.TestCase):
                     self.assertNotIn("Traceback", result.stderr)
 
     def test_five_rid_packages_fail(self) -> None:
-        make_packages(self.nupkgs, skip=("Gsharp.NET.Sdk.Compiler.osx-x64",))
+        make_packages(self.nupkgs, skip=("Gsharp.NET.Sdk.Compiler.osx-arm64",))
         result = self.verify()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("missing package: Gsharp.NET.Sdk.Compiler.osx-x64", result.stderr)
+        self.assertIn("missing package: Gsharp.NET.Sdk.Compiler.osx-arm64", result.stderr)
 
     def test_missing_symbol_package_fails(self) -> None:
         make_packages(self.nupkgs)
@@ -359,7 +359,7 @@ class VerifyNugetTests(unittest.TestCase):
     def test_each_missing_metadata_field_fails_in_every_package(self) -> None:
         # Issue #5621: the RID packages had no readme or icon, and Gsharp.Templates had no license or project URL.
         names = [f"Gsharp.NET.Sdk.Compiler.{rid}" for rid in RIDS] + list(OTHERS)
-        self.assertEqual(len(names), 14)
+        self.assertEqual(len(names), 13)
         for field in METADATA:
             for name in names:
                 with self.subTest(field=field, package=name):
@@ -622,7 +622,7 @@ class NugetPushTests(unittest.TestCase):
         self.assertNotIn("Gsharp.NET.Sdk.Compiler.win-arm64.0.5.212.nupkg", self.calls())
 
     def test_five_rid_packages_push_nothing(self) -> None:
-        (self.nupkgs / "Gsharp.NET.Sdk.Compiler.osx-x64.0.5.212.nupkg").unlink()
+        (self.nupkgs / "Gsharp.NET.Sdk.Compiler.osx-arm64.0.5.212.nupkg").unlink()
         result = self.push("compiler")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.calls(), [])
@@ -688,11 +688,11 @@ class NotesTests(unittest.TestCase):
     def test_notes_name_unverified_platforms_and_the_visual_studio_omission(self) -> None:
         rp = self.load()
         self.assertEqual(rp.notes_lines([], False), [])
-        one = rp.notes_lines(["osx-x64"], False)
+        one = rp.notes_lines(["osx-arm64"], False)
         self.assertEqual(len(one), 1)
-        self.assertIn("Unverified platform: `osx-x64`.", one[0])
-        self.assertIn("Unverified platforms: `osx-x64`, `win-x64`.", rp.notes_lines(["osx-x64", "win-x64"], False)[0])
-        both = rp.notes_lines(["osx-x64"], True)
+        self.assertIn("Unverified platform: `osx-arm64`.", one[0])
+        self.assertIn("Unverified platforms: `osx-arm64`, `win-x64`.", rp.notes_lines(["osx-arm64", "win-x64"], False)[0])
+        both = rp.notes_lines(["osx-arm64"], True)
         self.assertEqual(len(both), 2)
         self.assertIn("Not published to the Visual Studio Marketplace", both[1])
 
@@ -789,11 +789,11 @@ class FinalizeTests(unittest.TestCase):
         self.assertEqual((self.root / "notes.copy").read_text(), "## Changes\n")
 
     def test_unverified_platform_is_written_before_the_un_draft(self) -> None:
-        self.assertEqual(self.finalize(unverified="osx-x64").returncode, 0)
-        self.assertIn("Unverified platform: `osx-x64`.", (self.root / "notes.copy").read_text())
+        self.assertEqual(self.finalize(unverified="osx-arm64").returncode, 0)
+        self.assertIn("Unverified platform: `osx-arm64`.", (self.root / "notes.copy").read_text())
 
     def test_a_previously_named_platform_is_removed_after_a_good_run(self) -> None:
-        self.body = "## Changes\n\n<!-- publish-notes -->\nUnverified platform: `osx-x64`.\n<!-- /publish-notes -->\n"
+        self.body = "## Changes\n\n<!-- publish-notes -->\nUnverified platform: `osx-arm64`.\n<!-- /publish-notes -->\n"
         self.write_view()
         self.assertEqual(self.finalize().returncode, 0)
         self.assertEqual((self.root / "notes.copy").read_text(), "## Changes\n")
@@ -828,10 +828,10 @@ class FinalizeTests(unittest.TestCase):
         self.assertEqual(self.edits(), [])
 
     def test_a_missing_nuget_package_blocks_and_is_named(self) -> None:
-        Feed.have.discard("gsharp.net.sdk.compiler.osx-x64")
+        Feed.have.discard("gsharp.net.sdk.compiler.osx-arm64")
         result = self.finalize()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Gsharp.NET.Sdk.Compiler.osx-x64", result.stdout)
+        self.assertIn("Gsharp.NET.Sdk.Compiler.osx-arm64", result.stdout)
         self.assertEqual(self.edits(), [])
 
     def test_a_missing_extension_version_blocks(self) -> None:
@@ -883,7 +883,7 @@ class FinalizeTests(unittest.TestCase):
         Feed.version = self.VERSION
         result = self.finalize(prerelease="true", vs="skipped", version=version)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("nuget.org (14 packages) | MISSING", result.stdout)
+        self.assertIn("nuget.org (13 packages) | MISSING", result.stdout)
         self.assertEqual(self.edits(), [])
         Feed.version = version
         self.assertEqual(self.finalize(prerelease="true", vs="skipped", version=version).returncode, 0)
