@@ -1835,18 +1835,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if this.RequiresEnumStatementFallback(node) {
-                // Empty blocks do not round-trip, so discard a literal as the
-                // canonical side-effect-free statement.
-                cases.Add(
-                    SwitchStatementCase(
-                        nil,
-                        BlockStatement(
-                            []GStatement{
-                                LocalDeclarationStatement(BindingKind.Let, "_", initializer: LiteralExpression.Int("0"))
-                            }
-                        )
-                    )
-                )
+                cases.Add(SwitchStatementCase(nil, BlockStatement(List[GStatement]())))
             }
             for declaration in this.RecordPatternCacheDeclarations(node) {
                 yield declaration
