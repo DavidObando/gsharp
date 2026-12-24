@@ -1,6 +1,6 @@
 # ADR-0175: Scoped diagnostic suppression (`@SuppressDiagnostic`)
 
-- **Status**: Accepted
+- **Status**: Accepted (amendments for issues #6648, #6665 and #6641 accepted 2026-12-24)
 - **Date**: 2026-09-02
 - **Related**: issue #3820 (the corpus-wide selfmig wall), issue #3824 (cs2gs drops `#pragma warning`), issue #3809 (made the translated analyzers effective), ADR-0169 (G# analyzer framework), ADR-0047 (annotations), ADR-0115 (cs2gs).
 
@@ -261,6 +261,8 @@ suppression.
 
 ## Amendment (issue #6648): identifier-form IDs
 
+**Status**: Accepted (approved by the maintainer, 2026-12-24).
+
 The original identifier rule (ASCII letters, then digits) rejected IDs that
 C# accepts in `#pragma warning disable` and in attributes, such as the
 `[Experimental("FEATURE_PREVIEW")]` ID. gsc reports such an attribute's
@@ -275,6 +277,8 @@ diagnostic under that ID, so the old rule left no way to suppress it.
   through the same rules as the other attribute-defined IDs.
 
 ## Amendment (issues #6665 and #6641): emitted use sites
+
+**Status**: Accepted (approved by the maintainer, 2026-12-24).
 
 cs2gs used to place `@SuppressDiagnostic` and report coverage according to
 C# source spans. Lowering moves code, so a C# span and its emitted location
