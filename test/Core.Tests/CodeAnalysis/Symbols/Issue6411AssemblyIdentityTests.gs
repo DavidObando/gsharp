@@ -99,4 +99,48 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
         )
         Assert.True(ClrTypeUtilities.AreSame(itemA, reloaded))
     }
+
+    @Fact
+    func AreSame_IgnoresTheAssemblyVersion() {
+        let source = "namespace N { public class Item { } }"
+        using let v1 = CSharpFixture(
+            "[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")] " + source,
+            assemblyName: "Issue6411V"
+        )
+        using let v2 = CSharpFixture(
+            "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")] " + source,
+            assemblyName: "Issue6411V"
+        )
+        let first = v1.Load().GetType("N.Item", throwOnError: true)!!
+        let second = v2.Load().GetType("N.Item", throwOnError: true)!!
+        Assert.NotEqual(first.Assembly.GetName().Version, second.Assembly.GetName().Version)
+        Assert.True(ClrTypeUtilities.AreSame(first, second))
+    }
+
+    @Fact
+    func AreSame_GroupsOnlySharedFrameworkAssemblies() {
+        // Public signing with the framework key gives each fixture the framework public key token.
+        let frameworkKey = ImmutableArray.Create(typeof(Enumerable).Assembly.GetName().GetPublicKey()!!)
+        let source = "namespace N { public class Item { } }"
+        using let system1 = CSharpFixture(source, assemblyName: "System.Issue6411One", publicKey: frameworkKey)
+        using let system2 = CSharpFixture(source, assemblyName: "System.Issue6411Two", publicKey: frameworkKey)
+        using let extensions = CSharpFixture(
+            source,
+            assemblyName: "Microsoft.Extensions.Issue6411",
+            publicKey: frameworkKey
+        )
+        let one = system1.Load().GetType("N.Item", throwOnError: true)!!
+        let two = system2.Load().GetType("N.Item", throwOnError: true)!!
+        let other = extensions.Load().GetType("N.Item", throwOnError: true)!!
+        Assert.True(
+            other
+                .Assembly
+                .GetName()
+                .GetPublicKeyToken()
+                .AsSpan()
+                .SequenceEqual(one.Assembly.GetName().GetPublicKeyToken())
+        )
+        Assert.True(ClrTypeUtilities.AreSame(one, two))
+        Assert.False(ClrTypeUtilities.AreSame(one, other))
+    }
 }

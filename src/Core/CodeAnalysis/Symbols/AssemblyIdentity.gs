@@ -34,15 +34,33 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
     /// Gets the public key token. It is empty when the assembly has no strong name.
     internal prop PublicKeyToken ImmutableArray[uint8]
 
-    /// Tells whether the public key token is one of the .NET framework tokens.
+    /// Tells whether the assembly belongs to the shared framework (`Microsoft.NETCore.App`) or the
+    /// `NETStandard.Library` reference set: `System.Private.CoreLib`, the `mscorlib`, `netstandard` and `System`
+    /// facades, and the `System.*`, `Microsoft.CSharp`, `Microsoft.VisualBasic*`, `Microsoft.Win32.*` and
+    /// `WindowsBase` assemblies, signed with a framework public key token.
     /// The runtime forwards a framework type from a reference or facade assembly to the assembly that implements it.
-    internal prop IsFramework bool {
+    /// @remarks Other assemblies signed by Microsoft, such as `Microsoft.Extensions.*` or `Microsoft.Build.*`,
+    /// keep their own identity.
+    internal prop IsSharedFramework bool {
         get {
             let token = PublicKeyToken.AsSpan()
-            return token.SequenceEqual(EcmaToken.AsSpan()) ||
-                token.SequenceEqual(MicrosoftToken.AsSpan()) ||
-                token.SequenceEqual(SilverlightToken.AsSpan()) ||
-                token.SequenceEqual(NetstandardToken.AsSpan())
+            if !(
+                token.SequenceEqual(EcmaToken.AsSpan()) ||
+                    token.SequenceEqual(MicrosoftToken.AsSpan()) ||
+                    token.SequenceEqual(SilverlightToken.AsSpan()) ||
+                    token.SequenceEqual(NetstandardToken.AsSpan()) ||
+                    token.SequenceEqual(PlatformExtensionsToken.AsSpan())
+            ) {
+                return false
+            }
+            return Name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                Name.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
+                Name.Equals("System", StringComparison.OrdinalIgnoreCase) ||
+                Name.Equals("WindowsBase", StringComparison.OrdinalIgnoreCase) ||
+                Name.Equals("Microsoft.CSharp", StringComparison.OrdinalIgnoreCase) ||
+                Name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                Name.StartsWith("Microsoft.VisualBasic", StringComparison.OrdinalIgnoreCase) ||
+                Name.StartsWith("Microsoft.Win32.", StringComparison.OrdinalIgnoreCase)
         }
     }
 
@@ -76,6 +94,7 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
         private let MicrosoftToken []uint8 = []uint8{0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a}
         private let SilverlightToken []uint8 = []uint8{0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e}
         private let NetstandardToken []uint8 = []uint8{0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51}
+        private let PlatformExtensionsToken []uint8 = []uint8{0x31, 0xbf, 0x38, 0x56, 0xad, 0x36, 0x4e, 0x35}
         private let Loaded ConditionalWeakTable[Assembly, AssemblyIdentity] = ConditionalWeakTable[
             Assembly,
             AssemblyIdentity
@@ -83,12 +102,18 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
 
         /// Tells whether two assemblies define the same runtime types: a type full name names one runtime type in both.
         /// @remarks Issue #6411: this is the one rule for the defining assembly of an imported type. Reflection types
-        /// and handle-backed definitions both use it. The identities are equal (name, version, culture and public key
-        /// token), or both are .NET framework assemblies. A framework reference or facade assembly and the host
+        /// and handle-backed definitions both use it. The simple names (ignoring case), cultures and public key tokens
+        /// are equal, or both assemblies are in the shared framework ((cref:IsSharedFramework)). The version is not
+        /// compared: a load context binds one assembly for each simple name, so references to different versions of
+        /// one assembly name one runtime assembly. A framework reference or facade assembly and the host
         /// implementation assembly are one runtime domain, because the runtime forwards their types. A type that a
         /// facade forwards is already its destination type: a load context resolves the forward.
-        internal func DefineSameRuntimeTypes(left AssemblyIdentity, right AssemblyIdentity) bool ->
-        left.Equals(right) || (left.IsFramework && right.IsFramework)
+        internal func DefineSameRuntimeTypes(left AssemblyIdentity, right AssemblyIdentity) bool -> (
+            string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(left.CultureName, right.CultureName, StringComparison.OrdinalIgnoreCase) &&
+                left.PublicKeyToken.AsSpan().SequenceEqual(right.PublicKeyToken.AsSpan())
+        ) ||
+            (left.IsSharedFramework && right.IsSharedFramework)
 
         /// Applies (cref:DefineSameRuntimeTypes(AssemblyIdentity,AssemblyIdentity)) to two loaded assemblies.
         internal func DefineSameRuntimeTypes(left Assembly, right Assembly) bool -> object.ReferenceEquals(
