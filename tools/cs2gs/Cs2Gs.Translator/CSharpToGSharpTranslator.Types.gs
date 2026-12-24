@@ -45,11 +45,11 @@ partial class CSharpToGSharpTranslator {
             if ids.Count == 0 {
                 return translated
             }
-            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span)
             let name = this.NewSpillName()
             this.patternSuppressionDeclarations!!.Add(
                 LocalDeclarationStatement(BindingKind.Const, name, initializer: translated){SuppressedDiagnostics = ids}
             )
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, ids)
             return IdentifierExpression(name)
         }
 
@@ -1835,18 +1835,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if this.RequiresEnumStatementFallback(node) {
-                // Empty blocks do not round-trip, so discard a literal as the
-                // canonical side-effect-free statement.
-                cases.Add(
-                    SwitchStatementCase(
-                        nil,
-                        BlockStatement(
-                            []GStatement{
-                                LocalDeclarationStatement(BindingKind.Let, "_", initializer: LiteralExpression.Int("0"))
-                            }
-                        )
-                    )
-                )
+                cases.Add(SwitchStatementCase(nil, BlockStatement(List[GStatement]())))
             }
             for declaration in this.RecordPatternCacheDeclarations(node) {
                 yield declaration
