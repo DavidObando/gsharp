@@ -2525,7 +2525,6 @@ Console.WriteLine(nestedFixedEq.Equals(List[[3]int32]{[3]int32{7, 8, 9}}))`), []
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

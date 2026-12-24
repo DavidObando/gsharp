@@ -63,7 +63,6 @@ class NerdbankGitVersioningPolicyTests {
         Assert.True(NerdbankGitVersioningPolicy.TryBumpProjectXml(xml, out var bumped))
         Assert.Contains("Include=\"Nerdbank.GitVersioning\" Version=\"3.11.13-beta\"", bumped)
         Assert.Contains("Include=\"xunit\" Version=\"2.9.2\"", bumped) // unrelated untouched
-
     }
 
     @Fact

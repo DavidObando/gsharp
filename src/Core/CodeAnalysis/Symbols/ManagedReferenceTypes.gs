@@ -226,13 +226,10 @@ internal shared class ManagedReferenceTypes {
                 )
         } catch (FileNotFoundException) {
             return false // A required signature's referenced assembly is missing.
-
         } catch (FileLoadException) {
             return false // A required signature's referenced assembly cannot load.
-
         } catch (TypeLoadException) {
             return false // A required ABI type cannot be resolved.
-
         }
     }
 
@@ -348,7 +345,6 @@ internal shared class ManagedReferenceTypes {
     private func ValidateSliceFactories(slice Type?, writable Type, readOnly Type, readOnlySlice bool) bool {
         if slice == nil {
             return true // Array/object handles do not require native slice definitions.
-
         }
         if !NativeSliceTypes.IsDefinition(slice, out _) || !slice.IsGenericTypeDefinition {
             return false

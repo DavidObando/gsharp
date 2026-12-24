@@ -388,7 +388,8 @@ shared class GSharpFormatter {
                     if flatIfBlocks && current.Parent is BlockExpressionSyntax{Parent: IfExpressionSyntax} {
                         segment.Add(Doc.Text(current.Text + " "))
                         segment.Add(BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true))
-                        segment.Add(Doc.Text(" " + tokens[close].Text))
+                        segment.Add(ClosingBreak(close, Doc.Text(" ")))
+                        segment.Add(Doc.Text(tokens[close].Text))
                     } else if current.Token.Kind == SyntaxKind.OpenBraceToken && IsStructuralBrace(current.Parent) {
                         segment.Add(Doc.Text(current.Text))
                         if close == index + 1 {
@@ -424,7 +425,7 @@ shared class GSharpFormatter {
                         // A with-expression's update list is padded inside its braces:
                         // `with { X = 10 }`, and `with { }` when empty (ADR-0115 §B.15).
                         let padded = current.Parent is WithExpressionSyntax
-                        let edge = if padded { Doc.Line } else { Doc.SoftLine }
+                        let edge = ClosingBreak(close, if padded { Doc.Line } else { Doc.SoftLine })
                         // The content nests only when the break after the opening delimiter is used: a list
                         // that stays on its line can still hold a multi-line string, and the lines after
                         // it keep the statement's indentation (#6731).
@@ -492,7 +493,10 @@ shared class GSharpFormatter {
                 }
                 if current.IsLineComment {
                     FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
-                    output.Add(Doc.HardLine)
+                    // The code that closes the range supplies the newline after a final comment.
+                    if index + 1 < end {
+                        output.Add(Doc.HardLine)
+                    }
                     previous = nil
                 } else {
                     previous = current
@@ -511,6 +515,15 @@ shared class GSharpFormatter {
             )
             CloseClauses(completed, clauses, clauseSeparators)
             return Doc.Concat(completed)
+        }
+
+        // ClosingBreak returns the break before the closing token at close: a newline after a line
+        // comment, which would otherwise include the token, and usual after any other token.
+        // O(1) time and space.
+        private func ClosingBreak(close int32, usual Doc) Doc -> if tokens[close - 1].IsLineComment {
+            Doc.HardLine
+        } else {
+            usual
         }
 
         private func GetBreakCount(previous LayoutToken?, current LayoutToken, suppressLeadingBreak bool) int32 {

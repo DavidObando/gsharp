@@ -153,7 +153,6 @@ internal class WorkerProcessClient : IDisposable {
                         FinishProcess(acceptedRequest, stdout, stderr, transportMessage)
                     } catch (ex Exception) when requestFailure != nil {
                         // Cleanup and logger failures cannot replace the original request failure.
-
                     }
                 }
             }
@@ -206,7 +205,6 @@ internal class WorkerProcessClient : IDisposable {
                 }
             } catch (ex ObjectDisposedException) {
                 // Startup cleanup already closed the private channel.
-
             }
         }
         child.EnableRaisingEvents = true
@@ -375,12 +373,10 @@ internal class WorkerProcessClient : IDisposable {
                 }
             } catch (ex InvalidOperationException) {
                 // The process exited between HasExited and Kill.
-
             } catch (
                 ex System.Reflection.TargetInvocationException
             ) when ex.InnerException is InvalidOperationException {
                 // The process exited before the reflected tree-kill call.
-
             }
         }
     }

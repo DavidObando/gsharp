@@ -585,10 +585,8 @@ open class IlVerifierTests {
             let (codeStart, _, callOffset) = StaticInterfaceCallLayout(bytes)
             let tail = if successor {
                 []uint8{0x26, 0x2B, 0x00, 0x26, 0x16, 0x2A} // pop; br.s L; L: pop; ldc.i4.0; ret
-
             } else {
                 []uint8{0x26, 0x26, 0x16, 0x2A} // pop; pop; ldc.i4.0; ret
-
             }
             Assert.Equal(uint8(2), bytes[codeStart - 1] & uint8(3))
             let codeSize = callOffset + 5 + tail.Length
