@@ -65,6 +65,47 @@ class Issue6640CorpusAppCountTests : IDisposable {
         Assert.Contains("--translate-only applies to repository migration only", stderr, StringComparison.Ordinal)
     }
 
+    /// PR #6824 review: an empty corpus is the sharpest form of #6640 — the gate must name both counts
+    /// instead of the generic empty-corpus message, which says nothing about what was expected.
+    /// @returns A task representing the asynchronous test.
+    @Fact
+    async func Migrate_ReportsTheExpectedCountWhenTheCorpusIsEmpty() {
+        let corpus = CreateCorpus(0)
+        Directory.CreateDirectory(corpus)
+        let (exitCode, _stdout, stderr) = await RunMainAsync(
+            "migrate",
+            "--diagnostic-run",
+            "--corpus",
+            corpus,
+            "--out",
+            Path.Combine(this.root, "runs"),
+            "--expect-apps",
+            "22"
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("expected 22 corpus app(s)", stderr, StringComparison.Ordinal)
+        Assert.Contains("discovered 0", stderr, StringComparison.Ordinal)
+        Assert.DoesNotContain("no corpus apps discovered", stderr, StringComparison.Ordinal)
+    }
+
+    /// Without the gate an empty corpus keeps the generic message it always had.
+    /// @returns A task representing the asynchronous test.
+    @Fact
+    async func Migrate_KeepsTheGenericEmptyCorpusMessageWithoutTheGate() {
+        let corpus = CreateCorpus(0)
+        Directory.CreateDirectory(corpus)
+        let (exitCode, _stdout, stderr) = await RunMainAsync(
+            "migrate",
+            "--diagnostic-run",
+            "--corpus",
+            corpus,
+            "--out",
+            Path.Combine(this.root, "runs")
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("no corpus apps discovered", stderr, StringComparison.Ordinal)
+    }
+
     @Theory
     @InlineData("0")
     @InlineData("-3")

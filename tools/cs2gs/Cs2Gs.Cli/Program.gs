@@ -310,14 +310,15 @@ internal shared class Program {
         } else {
             apps = CorpusDiscovery.Discover(corpus)
         }
-        if apps.Count == 0 {
-            Console.Error.WriteLine("cs2gs: no corpus apps discovered under $corpus.")
-            return 1
-        }
         // Issue #6640: a corpus that silently shrinks (its C# projects migrated away, a wrong root) still
-        // runs green over what is left. --expect-apps makes the discovered count part of the gate.
+        // runs green over what is left. --expect-apps makes the discovered count part of the gate, and
+        // it reports before the generic empty-corpus message because it names both counts.
         if expectedApps is int32 expected && apps.Count != expected {
             Console.Error.WriteLine("cs2gs: expected $expected corpus app(s) under $corpus, discovered ${apps.Count}.")
+            return 1
+        }
+        if apps.Count == 0 {
+            Console.Error.WriteLine("cs2gs: no corpus apps discovered under $corpus.")
             return 1
         }
         if translateOnly && options.OutputLayout != MigrationOutputLayout.Repository {
