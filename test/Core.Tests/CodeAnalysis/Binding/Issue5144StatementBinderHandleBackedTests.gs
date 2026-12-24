@@ -1831,10 +1831,9 @@ open class Issue5144StatementBinderHandleBackedTests {
 
         let loadedAsm = Assembly.Load(nestedImg)
         let extType = loadedAsm.GetType("N5144.PairExtensions", throwOnError: true)!!
-        let nestedDecon = extType.GetMethod(
-            "Deconstruct",
-            BindingFlags.Public | BindingFlags.Static
-        )!!.MakeGenericMethod(typeof(int32), typeof(object))
+        let nestedDecon = extType
+            .GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Static)!!
+            .MakeGenericMethod(typeof(int32), typeof(object))
 
         // Nested receiver `Pair<T, List<U>>` on `Pair<int32, List<string>>` must infer BOTH T=int32 AND U=string.
         Assert.True(
@@ -1870,10 +1869,9 @@ open class Issue5144StatementBinderHandleBackedTests {
                 ctx
             )
         )
-        let incompleteDecon = extType.GetMethod(
-            "IncompleteDeconstruct",
-            BindingFlags.Public | BindingFlags.Static
-        )!!.MakeGenericMethod(typeof(int32), typeof(object))
+        let incompleteDecon = extType
+            .GetMethod("IncompleteDeconstruct", BindingFlags.Public | BindingFlags.Static)!!
+            .MakeGenericMethod(typeof(int32), typeof(object))
         Assert.False(
             StatementBinderHandleQueries.TryInferHandleBackedExtensionDeconstructTypeArguments(
                 pairOfInts,
@@ -2021,13 +2019,12 @@ open class Issue5144StatementBinderHandleBackedTests {
 
         let loadedAsm = Assembly.Load(extImg)
         let extType = loadedAsm.GetType("N5144.NullPreserveExtensions", throwOnError: true)!!
-        let seqDecon = extType.GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Static)!!.MakeGenericMethod(
-            typeof(object)
-        )
-        let repDecon = extType.GetMethod(
-            "DeconstructRepeated",
-            BindingFlags.Public | BindingFlags.Static
-        )!!.MakeGenericMethod(typeof(object))
+        let seqDecon = extType
+            .GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Static)!!
+            .MakeGenericMethod(typeof(object))
+        let repDecon = extType
+            .GetMethod("DeconstructRepeated", BindingFlags.Public | BindingFlags.Static)!!
+            .MakeGenericMethod(typeof(object))
 
         // 1. IEnumerable[string?] -> T inferred as `string?`, out T first is `string?` (NOT non-null `string`).
         Assert.True(

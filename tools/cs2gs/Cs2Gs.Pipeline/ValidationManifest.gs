@@ -176,10 +176,10 @@ class ValidationManifest {
         context.ProjectReferences.AddRange(DeclaredProjectItems.Read(context.App.ProjectPath, "ProjectReference"))
         if context.Options.EvaluatedProjectReferences != nil &&
             !string.IsNullOrEmpty(context.App.ProjectPath) &&
-            context.Options.EvaluatedProjectReferences!!.TryGetValue(
-                Path.GetFullPath(context.App.ProjectPath),
-                out var evaluatedReferencePaths
-            ) {
+            context
+                .Options
+                .EvaluatedProjectReferences!!
+                .TryGetValue(Path.GetFullPath(context.App.ProjectPath), out var evaluatedReferencePaths) {
             context.EvaluatedProjectReferencePaths.Clear()
             for evaluatedReferencePath in evaluatedReferencePaths {
                 if !string.IsNullOrEmpty(evaluatedReferencePath) {

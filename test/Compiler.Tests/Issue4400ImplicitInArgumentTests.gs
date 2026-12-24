@@ -301,10 +301,9 @@ Console.WriteLine(StaticCaller[StaticIn]())`
             try {
                 using let twinImage = MemoryStream(File.ReadAllBytes(twinPath))
                 let twin = context.LoadFromStream(twinImage)
-                let run = twin.GetType("OrderTwin", throwOnError: true)!!.GetMethod(
-                    "Run",
-                    BindingFlags.Public | BindingFlags.Static
-                )!!
+                let run = twin
+                    .GetType("OrderTwin", throwOnError: true)!!
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!!
                 expected = cast[string](run.Invoke(nil, nil))
             } finally {
                 context.Unload()
@@ -340,10 +339,9 @@ Console.WriteLine(StaticCaller[StaticIn]())`
                 // context's asynchronous unload (the directory is deleted below).
                 using let twinImage = MemoryStream(File.ReadAllBytes(twinPath))
                 let twin = context.LoadFromStream(twinImage)
-                let run = twin.GetType("Twin", throwOnError: true)!!.GetMethod(
-                    "Run",
-                    BindingFlags.Public | BindingFlags.Static
-                )!!
+                let run = twin
+                    .GetType("Twin", throwOnError: true)!!
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!!
                 expected = cast[string](run.Invoke(nil, nil))
             } finally {
                 context.Unload()

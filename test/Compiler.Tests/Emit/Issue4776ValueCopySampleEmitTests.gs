@@ -110,9 +110,9 @@ public static class Driver {
         } else {
             "Examples.Swift"
         }
-        let nativeMain MethodInfo? = assemblies[0].GetType(sampleNamespace + ".Driver", throwOnError: true)!!.GetMethod(
-            "Main"
-        )
+        let nativeMain MethodInfo? = assemblies[0]
+            .GetType(sampleNamespace + ".Driver", throwOnError: true)!!
+            .GetMethod("Main")
         let emittedMain MethodInfo? = assemblies[1].EntryPoint
         Assert.NotNull(nativeMain)
         Assert.NotNull(emittedMain)

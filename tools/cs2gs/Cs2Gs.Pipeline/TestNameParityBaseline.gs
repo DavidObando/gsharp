@@ -56,7 +56,8 @@ class TestNameParityBaseline {
         if result == nil {
             throw ArgumentNullException("result")
         }
-        let scoped_ = this.entries!!
+        let scoped_ = this
+            .entries!!
             .Where(
                 (entry TestNameParityBaselineEntry) -> string.Equals(
                     NormalizeAppId(entry.App),
