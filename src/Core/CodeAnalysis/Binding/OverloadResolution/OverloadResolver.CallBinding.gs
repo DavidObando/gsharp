@@ -2465,7 +2465,8 @@ internal partial class OverloadResolver {
                 syntax,
                 out var overloadAmbiguous,
                 out var nullSafetyFailure,
-                syntax.TypeArgumentList?.Arguments.Count ?? 0
+                syntax.TypeArgumentList?.Arguments.Count ?? 0,
+                explicitOverloadTypeArguments
             )
             if selected == nil {
                 if nullSafetyFailure != nil {

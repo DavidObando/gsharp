@@ -9587,7 +9587,6 @@ internal shared class ClrOverloadResolution {
         Array,
         Tuple,
         Pointer,
-        Function,
         Generic
     }
 
@@ -9614,7 +9613,45 @@ internal shared class ClrOverloadResolution {
             !object.Equals(candidateKey, otherKey) {
             return 0
         }
+        if candidateKind == SpecificityKind.Tuple {
+            return if candidateComponents.Length == otherComponents.Length {
+                CompareTupleSpecificity(candidateComponents, otherComponents, 0)
+            } else {
+                0
+            }
+        }
         return CompareAllOpenTypeSpecificity(candidateComponents, otherComponents)
+    }
+
+    /// Compares flat tuple elements in Roslyn's `ValueTuple` nesting: seven
+    /// direct elements, then the `Rest` tuple as ONE component, so a Rest
+    /// whose elements disagree is neither rather than a vote either way.
+    private func CompareTupleSpecificity(
+        candidate ImmutableArray[TypeSymbol],
+        other ImmutableArray[TypeSymbol],
+        start int32
+    ) int32 {
+        let count = candidate.Length - start
+        let direct = if count > 7 { 7 } else { count }
+        var result = 0
+        for var i = 0; i <= direct; i++ {
+            let comparison = if i < direct {
+                CompareOpenTypeSpecificity(candidate[start + i], other[start + i])
+            } else if count > 7 {
+                CompareTupleSpecificity(candidate, other, start + 7)
+            } else {
+                0
+            }
+            if comparison == 0 {
+                continue
+            }
+            if result == 0 {
+                result = comparison
+            } else if result != comparison {
+                return 0
+            }
+        }
+        return result
     }
 
     /// Aggregates component comparisons as Roslyn does: one direction wins only
@@ -9641,15 +9678,28 @@ internal shared class ClrOverloadResolution {
         return result
     }
 
-    /// The one canonical view of a type for (cref:CompareOpenTypeSpecificity).
-    /// Reference-nullable, platform, annotation and by-ref wrappers are
-    /// stripped (betterness ignores nullability). Every array representation
-    /// goes through (cref:StatementBinderHandleQueries.TryGetArrayShape) and
-    /// is keyed by its runtime shape (vector or rank); every metadata generic,
-    /// open or closed, handle-backed or legacy, goes through
-    /// (cref:MetadataTypeSymbolQueries.TryGetConstructedGenericShape) and is
-    /// keyed by its definition name; source tuples and `ValueTuple`s become
-    /// `Tuple`. Anything else is a `Leaf`, which never orders.
+    /// The one canonicalization step for (cref:CompareOpenTypeSpecificity):
+    /// type → structural shape (kind, key, ordered components). Every
+    /// spelling of a type reaches the same shape, so the comparison never
+    /// sees two representations of one type:
+    /// - reference-nullable, platform, annotation and by-ref wrappers are
+    ///   stripped (betterness ignores nullability);
+    /// - arrays and slices go through
+    ///   (cref:StatementBinderHandleQueries.TryGetArrayShape), keyed by
+    ///   vector or rank;
+    /// - source tuples and `ValueTuple`s, including the nested `TRest`
+    ///   chain of long tuples, go through (cref:TupleTypeSymbol.TryGetTupleShape)
+    ///   and become one flat element list, which (cref:CompareTupleSpecificity)
+    ///   regroups into Roslyn's 7 + `Rest` nesting;
+    /// - metadata generics are keyed by definition full name
+    ///   ((cref:MetadataTypeSymbolQueries.TryGetConstructedGenericShape)),
+    ///   and G#'s structural aliases (`func`, `map`, `seq`, `chan`) by the
+    ///   full name of the generic definition backing them
+    ///   ((cref:Binder.TryGetImportedGenericDefinitionAndArguments)), so
+    ///   `func(T) T` and `Func[T, int32]` share one key while unrelated
+    ///   delegates keep their own;
+    /// - source generics are keyed by their definition symbol.
+    /// Anything else is a `Leaf`, which never orders.
     internal func GetSpecificityShape(
         type TypeSymbol,
         out key object?,
@@ -9670,52 +9720,53 @@ internal shared class ClrOverloadResolution {
             components = ImmutableArray.Create(element)
             return SpecificityKind.Array
         }
-        switch type {
-            case tuple is TupleTypeSymbol {
-                components = tuple.ElementTypes
-                return SpecificityKind.Tuple
-            }
-            case pointer is PointerTypeSymbol {
-                components = ImmutableArray.Create(pointer.PointeeType)
-                return SpecificityKind.Pointer
-            }
-            case function is FunctionTypeSymbol {
-                key = function.ParameterTypes.Length
-                components = function.ParameterTypes.Add(function.ReturnType)
-                return SpecificityKind.Function
-            }
-            case ImportedTypeSymbol or ConstructedMetadataTypeSymbol {
-                if !MetadataTypeSymbolQueries.TryGetConstructedGenericShape(
-                    type,
-                    out var definitionName,
-                    out var arguments
-                ) {
-                    return SpecificityKind.Leaf
-                }
-                components = arguments
-                if definitionName == "System.Nullable`1" {
-                    return SpecificityKind.ValueNullable
-                }
-                if definitionName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) && arguments.Length < 8 {
-                    return SpecificityKind.Tuple
-                }
-                key = definitionName
-                return SpecificityKind.Generic
-            }
-            default {
-                if GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .Binder
-                    .TryGetUserGenericArguments(type, out var userDefinition, out var userArguments) {
-                    key = userDefinition
-                    components = userArguments
-                    return SpecificityKind.Generic
-                }
-                return SpecificityKind.Leaf
-            }
+        if TupleTypeSymbol.TryGetTupleShape(type, out var tupleElements) {
+            components = tupleElements
+            return SpecificityKind.Tuple
         }
+        if type is PointerTypeSymbol pointer {
+            components = ImmutableArray.Create(pointer.PointeeType)
+            return SpecificityKind.Pointer
+        }
+        if (type is ImportedTypeSymbol || type is ConstructedMetadataTypeSymbol) &&
+            MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var definitionName, out var arguments) {
+            if definitionName == "System.Nullable`1" {
+                components = arguments
+                return SpecificityKind.ValueNullable
+            }
+            key = definitionName
+            components = arguments
+            return SpecificityKind.Generic
+        }
+        if GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .TryGetUserGenericArguments(type, out var userDefinition, out var userArguments) {
+            key = userDefinition
+            components = userArguments
+            return SpecificityKind.Generic
+        }
+        if (
+            type is FunctionTypeSymbol ||
+                type is MapTypeSymbol ||
+                type is SequenceTypeSymbol ||
+                type is AsyncSequenceTypeSymbol ||
+                type is ChannelTypeSymbol
+        ) &&
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .TryGetImportedGenericDefinitionAndArguments(type, out var aliasDefinition, out var aliasArguments) &&
+            aliasDefinition?.FullName is {} aliasName {
+            key = aliasName
+            components = aliasArguments
+            return SpecificityKind.Generic
+        }
+        return SpecificityKind.Leaf
     }
 
     /// The one array key: `0` for a vector (SZARRAY), otherwise the CLR rank,

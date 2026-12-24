@@ -129,6 +129,10 @@ Console.WriteLine(U((1, 2)))
 Console.WriteLine(F((x int32) -> x))
 Console.WriteLine(C((1, 1), 1))
 Console.WriteLine(L(List[int32](), 1))
+Console.WriteLine(Spec.X((1, 2, 3, 4, 5, 6, 7, 8), 1))
+Console.WriteLine(X((1, 2, 3, 4, 5, 6, 7, 8), 1))
+Console.WriteLine(MQ(map[string, int32]{}, 1))
+Console.WriteLine(FX(f))
 func G[T](x List[T]?) string -> "generic"
 func G[T](x T) string -> "T"
 func R[T](x [][]T) string -> "slice2"
@@ -141,12 +145,18 @@ func C[T](a (T, int32), b T) string -> "c1"
 func C[T](a (int32, T), b int32) string -> "c2"
 func L[T](a List[T], b T) string -> "l1"
 func L[T](a List[int32], b T) string -> "l2"
+func X[T](a (int32, int32, int32, int32, int32, int32, int32, int32), b T) string -> "x-int"
+func X[T](a (T, int32, int32, int32, int32, int32, int32, int32), b T) string -> "x-T"
+func MQ[T](a map[string, int32], b T) string -> "mq-int"
+func MQ[T](a map[string, T], b T) string -> "mq-T"
+func FX[T](f Func[T, int32]) string -> "fx-int"
+func FX[T](f func(T) T) string -> "fx-T"
 `)
             Assert.True(exit == 0, "$mode: $log")
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\nl2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\nl2\n"
+                    "generic\narray2\ntuple-int\nnullable\nfunc-int\nc2\nl2\ngeneric\nslice2\ntuple-int\nfunc-int\nc2\nl2\nx-int\nx-int\nmq-int\nfx-int\n"
                 ),
                 fixture.Run()
             )
@@ -169,6 +179,15 @@ func L[T](a List[int32], b T) string -> "l2"
     @InlineData("", "P(n, 2, 3)", "GS0266")
     @InlineData("", "M([]int32{}, 1)", "GS0266")
     @InlineData("", "B([][]string{}, \"s\")", "GS0266")
+    @InlineData("import Probe", "Spec.T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
+    @InlineData("import Probe", "Spec.T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0160")
+    @InlineData("import Probe", "Spec.Q[int32]([]int32{}, 1)", "GS0160")
+    @InlineData("", "T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0266")
+    @InlineData("", "T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0266")
+    @InlineData("", "FN((x int32) -> x, 1)", "GS0266")
+    @InlineData("", "MP[int32](map[string, int32]{}, 1)", "GS0266")
+    @InlineData("", "SQ[int32]([]int32{}, 1)", "GS0266")
+    @InlineData("", "CH[int32](chan[int32](1), 1)", "GS0266")
     func DisagreeingComponents_StayAmbiguous(header string, call string, code string) {
         using let fixture = Fixture()
         let references = if header.Length == 0 { Enumerable.Empty[string]() } else { nil }
@@ -187,6 +206,18 @@ func P[T struct, U](a T?, b U, c T) string -> "p1"
 func P[T struct, U](a U, b int32, c T) string -> "p2"
 func M[T](a []int32, b T) string -> "m1"
 func M[T](a []T, b int32) string -> "m2"
+func T1[T](a (int32, int32, int32, int32, int32, int32, int32, T, int32), b T) string -> "t1a"
+func T1[T](a (T, int32, int32, int32, int32, int32, int32, int32, T), b int32) string -> "t1b"
+func T2[T](a (int32, int32, int32, int32, int32, int32, int32, int32), b T) string -> "t2a"
+func T2[T](a (T, int32, int32, int32, int32, int32, int32, int32), b int32) string -> "t2b"
+func FN[T](f Func[T, int32], x T) string -> "fn1"
+func FN[T](f func(T) T, x int32) string -> "fn2"
+func MP[T](a map[string, int32], b T) string -> "mp1"
+func MP[T](a map[string, T], b int32) string -> "mp2"
+func SQ[T](a sequence[int32], b T) string -> "sq1"
+func SQ[T](a sequence[T], b int32) string -> "sq2"
+func CH[T](a chan[int32], b T) string -> "ch1"
+func CH[T](a chan[T], b int32) string -> "ch2"
 `, references)
             Assert.True(exit != 0, "$mode: expected ambiguity for $call")
             Assert.Contains(code, log)
@@ -327,6 +358,14 @@ namespace Probe {
    public static string M<T>(T[] a, int b) => "m2";
    public static string L<T>(System.Collections.Generic.List<T> a, T b) => "l1";
    public static string L<T>(System.Collections.Generic.List<int> a, T b) => "l2";
+   public static string T1<T>((int, int, int, int, int, int, int, T, int) a, T b) => "t1a";
+   public static string T1<T>((T, int, int, int, int, int, int, int, T) a, int b) => "t1b";
+   public static string T2<T>((int, int, int, int, int, int, int, int) a, T b) => "t2a";
+   public static string T2<T>((T, int, int, int, int, int, int, int) a, int b) => "t2b";
+   public static string X<T>((int, int, int, int, int, int, int, int) a, T b) => "x-int";
+   public static string X<T>((T, int, int, int, int, int, int, int) a, T b) => "x-T";
+   public static string Q<T>(System.Collections.Generic.IEnumerable<int> a, T b) => "qa";
+   public static string Q<T>(System.Collections.Generic.IEnumerable<T> a, int b) => "qb";
  }
  public static class Use {
    public static string Take(COpts? o) => "ok";

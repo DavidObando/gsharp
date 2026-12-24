@@ -689,7 +689,8 @@ internal partial class OverloadResolver {
         callSyntax CallExpressionSyntax,
         out ambiguous bool,
         out nullSafetyFailure NullSafetyArgumentMismatch?,
-        explicitTypeArgCount int32 = 0
+        explicitTypeArgCount int32 = 0,
+        explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) FunctionSymbol? {
         CallCandidateRecorder.RecordFunctions(candidates)
         if candidates.Length == 1 && !candidates[0].IsGeneric {
@@ -703,7 +704,8 @@ internal partial class OverloadResolver {
             callSyntax,
             out ambiguous,
             out nullSafetyFailure,
-            explicitTypeArgCount
+            explicitTypeArgCount,
+            explicitTypeArguments
         )
     }
 

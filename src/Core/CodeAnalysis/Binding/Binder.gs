@@ -18372,7 +18372,7 @@ partial class Binder {
             return builder.MoveToImmutable()
         }
 
-        private func TryGetImportedGenericDefinitionAndArguments(
+        internal func TryGetImportedGenericDefinitionAndArguments(
             type TypeSymbol,
             out openDefinition Type?,
             out arguments ImmutableArray[TypeSymbol]
