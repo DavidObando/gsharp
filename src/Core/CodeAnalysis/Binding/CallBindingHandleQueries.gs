@@ -1144,6 +1144,117 @@ internal shared class CallBindingHandleQueries {
         return CompareNumericTargetFullNames(nameA, nameB)
     }
 
+    /// Issue #6705: C#'s better conversion from expression (§12.6.4.5) for a function argument against two
+    /// delegate or `Expression[D]` targets with identical parameter lists. The source and imported overload paths
+    /// share it. A target that the function's return type matches exactly wins; otherwise the better conversion
+    /// target for the returns wins (§12.6.4.7), and a value-returning delegate beats a `void` one.
+    /// @param source The argument's function type.
+    /// @param sourceIsAnonymousFunction Whether the argument is a function literal; the rule ignores stored
+    /// delegate and function values.
+    /// @param paramA The first target.
+    /// @param paramB The second target.
+    /// @returns `null` when the rule does not apply; otherwise a negative value prefers
+    /// [`paramA`](paramref), a positive value [`paramB`](paramref), and zero is a tie that callers keep.
+    internal func CompareFunctionArgumentTargets(
+        source TypeSymbol?,
+        sourceIsAnonymousFunction bool,
+        paramA TypeSymbol?,
+        paramB TypeSymbol?
+    ) int32? {
+        if !(source is FunctionTypeSymbol sourceFn) ||
+            paramA == nil ||
+            paramB == nil ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramA, out var fnA) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramB, out var fnB) {
+            return nil
+        }
+        return CompareFunctionArgumentShapes(sourceFn, sourceIsAnonymousFunction, fnA, fnB)
+    }
+
+    /// Issue #6705: [`CompareFunctionArgumentTargets`](xref) on resolved function shapes, for callers that start
+    /// from CLR delegate or `Expression<D>` types.
+    /// @param sourceFn The argument's function type.
+    /// @param sourceIsAnonymousFunction Whether the argument is a function literal.
+    /// @param fnA The first target's function shape.
+    /// @param fnB The second target's function shape.
+    /// @returns The same result as the symbol overload.
+    internal func CompareFunctionArgumentShapes(
+        sourceFn FunctionTypeSymbol,
+        sourceIsAnonymousFunction bool,
+        fnA FunctionTypeSymbol,
+        fnB FunctionTypeSymbol
+    ) int32? {
+        // §12.6.4.5 compares delegate returns only for an anonymous function; a stored delegate or function
+        // value keeps ordinary conversion ranking.
+        if !sourceIsAnonymousFunction ||
+            fnA.ParameterTypes.Length != fnB.ParameterTypes.Length ||
+            fnA.ParameterTypes.Length != sourceFn.ParameterTypes.Length {
+            return nil
+        }
+        for var i = 0; i < fnA.ParameterTypes.Length; i++ {
+            if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                fnA.ParameterTypes[i],
+                fnB.ParameterTypes[i]
+            ) {
+                return nil
+            }
+        }
+        let returnA = fnA.ReturnType
+        let returnB = fnB.ReturnType
+        let returnX = sourceFn.ReturnType
+        let voidA = returnA == TypeSymbol.Void
+        let voidB = returnB == TypeSymbol.Void
+        if voidA || voidB || returnX == TypeSymbol.Void {
+            return if voidA == voidB { 0 } else if voidB { -1 } else { 1 }
+        }
+        let exactA = IsExactReturnMatch(returnX, returnA)
+        if exactA != IsExactReturnMatch(returnX, returnB) {
+            return if exactA { -1 } else { 1 }
+        }
+        return CompareBetterConversionTargets(returnA, returnB)
+    }
+
+    // §12.6.4.6: the function's return type is the target's, or for an async function the awaited types are.
+    private func IsExactReturnMatch(returnX TypeSymbol, target TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(returnX, target) {
+            return true
+        }
+        return DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(returnX, out var awaitedX, out _) &&
+            DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(target, out var awaitedTarget, out _) &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(awaitedX, awaitedTarget)
+    }
+
+    /// §12.6.4.7 better conversion target: `T1` wins when an implicit conversion (standard, nullable or
+    /// user-defined) exists from `T1` to `T2` and none from `T2` to `T1`, when both are tasks whose awaited `T1`
+    /// wins, or when `T1` is a signed integral `S1`/`S1?` and `T2` an unsigned `S2`/`S2?`.
+    private func CompareBetterConversionTargets(t1 TypeSymbol, t2 TypeSymbol) int32 {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(t1, t2) {
+            return 0
+        }
+        let t1ToT2 = HasImplicitConversionForBetterness(t1, t2)
+        if t1ToT2 != HasImplicitConversionForBetterness(t2, t1) {
+            return if t1ToT2 { -1 } else { 1 }
+        }
+        if DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(t1, out var awaited1, out _) &&
+            DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(t2, out var awaited2, out _) {
+            return CompareBetterConversionTargets(awaited1, awaited2)
+        }
+        if TryGetNumericPrimitiveFullNameUnwrappingValueNullable(t1, out var name1) &&
+            TryGetNumericPrimitiveFullNameUnwrappingValueNullable(t2, out var name2) {
+            if SignedBeatsUnsigned.TryGetValue(name1, out var beats1) && beats1.Contains(name2) {
+                return -1
+            }
+            if SignedBeatsUnsigned.TryGetValue(name2, out var beats2) && beats2.Contains(name1) {
+                return 1
+            }
+        }
+        return 0
+    }
+
+    private func HasImplicitConversionForBetterness(from TypeSymbol, to TypeSymbol) bool ->
+    Conversion.ClassifyNonStructural(from, to).IsImplicit ||
+        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(from, to)
+
     /// Tells whether `System.MulticastDelegate` is assignable to handle-backed [`target`](paramref)
     /// (covering `object`, `Delegate`, `MulticastDelegate`, and interfaces such as `ICloneable` / `ISerializable`).
     internal func IsMulticastDelegateAssignableTo(target TypeSymbol) bool {

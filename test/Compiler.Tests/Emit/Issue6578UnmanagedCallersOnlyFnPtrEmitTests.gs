@@ -966,7 +966,6 @@ unsafe func Main() {
             IlVerifier.Verify(first.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
         } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) {
             // Known dotnet-ilverify limitation for `calli`; the no-calli test below runs strict IlVerifier.
-
         }
         let output = Run(first.Path)
         Assert.Equal("15,15,21,25,25,True,True,105,55,True,True,True,True,True,True", output)

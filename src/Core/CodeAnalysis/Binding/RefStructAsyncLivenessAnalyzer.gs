@@ -6124,7 +6124,6 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         (lastStmt != nil && ControlFlowGraph.HasNeverValue(lastStmt)) {
                         // Exceptional exits transfer to enclosing handlers via `ambientLive`,
                         // not to the region's normal continuation (`liveOutOfRegion`).
-
                     } else {
                         result.UnionWith(liveOutOfRegion)
                     }

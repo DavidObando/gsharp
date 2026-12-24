@@ -3044,7 +3044,6 @@ internal class ReflectionMetadataEmitter {
         for s in smStructsOrdered {
             structFirstMethodRows[s] = nextRow
             nextRow += 2 // MoveNext, SetStateMachine
-
         }
         if this.needsDelegateInternHelper {
             this.delegateInternCtorHandle = MetadataTokens.MethodDefinitionHandle(nextRow++)
@@ -7998,6 +7997,5 @@ internal class ReflectionMetadataEmitter {
         // `newobj Nullable<T>::.ctor(T)` for the lift, an `initobj` for the
         // default value, and `box Nullable<T>` for object widening — none of
         // which the reference-type path handles.
-
     }
 }

@@ -455,7 +455,6 @@ stderr:
                     IlVerifier.Verify(outputPath, nil, UnsafeIlVerifyIgnored)
                 } catch (ex XunitException) when OnlyUnsupportedCalli(ex.Message) {
                     // Known dotnet-ilverify limitation for `calli` only.
-
                 }
                 let startInfo = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,

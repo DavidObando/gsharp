@@ -644,7 +644,6 @@ internal class PatternBinder {
             }
             // ADR-0166: a designation in a boolean `is` is declared by the
             // consumer of the condition (see PatternVariables), not here.
-
         }
         let nestedBindingContext = if bindingContext == PatternBindingContext.NegatedIsExpression {
             PatternBindingContext.OrOrNot
@@ -1416,7 +1415,6 @@ internal class PatternBinder {
             }
             // ADR-0166: a slice capture in a boolean `is` is scoped by the
             // consumer of the condition, like a type-pattern designation.
-
         } else if subPattern != nil {
             // A sub-pattern needs the materialized slice value but introduces no
             // user-visible binding; synthesize an internal local as its source.

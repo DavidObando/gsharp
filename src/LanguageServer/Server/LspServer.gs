@@ -275,10 +275,8 @@ class LspServer : IDisposable {
                     }
                 } catch (OperationCanceledException) {
                     // Shutdown raced the background load; nothing left to do.
-
                 } catch (ObjectDisposedException) {
                     // Shutdown disposed the CTS while the load observed its token; benign.
-
                 } finally {
                     completion?.TrySetResult(true)
                     this.TestAfterWorkspaceDiscovery?()
@@ -923,7 +921,6 @@ class LspServer : IDisposable {
                 .ContinueWith((t Task[JsonElement]) -> t.Exception, TaskContinuationOptions.OnlyOnFaulted)
         } catch {
             // The client may have disconnected.
-
         }
     }
 
@@ -1432,7 +1429,6 @@ class LspServer : IDisposable {
             this.logger.LogError("${handler ?? "handler"} failed: ${ex.GetType().FullName}: ${ex.Message}", ex)
         } catch {
             // Logging is best-effort; never let a logger failure tear down the server.
-
         }
     }
 
@@ -1661,7 +1657,6 @@ class LspServer : IDisposable {
             }
         } catch {
             // Capability probing is best-effort; absence of pull support falls back to push.
-
         }
     }
 
@@ -1799,7 +1794,6 @@ class LspServer : IDisposable {
             this.rpc?.InvokeAsync("workspace/diagnostic/refresh")
         } catch {
             // The client may have disconnected; refresh is best-effort.
-
         }
     }
 

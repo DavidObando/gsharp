@@ -355,7 +355,8 @@ internal partial class DeclarationBinder {
                     MemberLookup.GetClrMethodParameterTypeSymbol(importedBaseType, method, index)
                 } else {
                     ClrNullability.GetParameterTypeSymbol(method.GetParameters()[index])
-                }
+                },
+                anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments)
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {

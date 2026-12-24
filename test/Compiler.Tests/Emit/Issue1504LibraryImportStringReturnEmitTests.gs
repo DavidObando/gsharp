@@ -34,7 +34,6 @@ open class Issue1504LibraryImportStringReturnEmitTests {
     func StringReturn_Utf8_GetenvRoundTrip_ReturnsManagedString() {
         if !IsLibcCallable() {
             return // skip-not-fail on platforms without libc
-
         }
         // setenv + getenv are POSIX and share the process environ, so the
         // round-trip is deterministic and memory-safe: getenv returns a
@@ -262,7 +261,6 @@ func WideProgNameU16() string;`
                 // The non-owning return policy: the materialize helper is called,
                 // but the return pointer is never routed through FreeCoTaskMem.
                 // FreeCoTaskMem appears exactly once per marshalled *parameter*.
-
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
@@ -290,7 +288,6 @@ func WideProgNameU16() string;`
             for var i = 0; i + 4 < il!!.Length; i++ {
                 if il!![i] != uint8(0x28) {
                     continue // ECMA-335 `call`
-
                 }
                 let token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(i + 1, 4))
                 var handle EntityHandle

@@ -636,10 +636,8 @@ Printed:
                 Directory.Delete(path, recursive: true)
             } catch (IOException) {
                 // Best effort: test-host file handles can remain open briefly on Windows.
-
             } catch (UnauthorizedAccessException) {
                 // Best effort, as above.
-
             }
         }
 

@@ -316,7 +316,6 @@ internal class ReferenceImageSet {
             current = nil
             if node.IsBuiltInOnlyOwnership {
                 // Consumer-independent built-in or built-in-only wrapper.
-
             } else if node.OwnerImageSet != nil {
                 if !object.ReferenceEquals(node.OwnerImageSet, this) {
                     return false
@@ -482,7 +481,6 @@ internal class ReferenceImageSet {
             current = nil
             if node.IsBuiltInSingleton {
                 // Permanent leaf.
-
             } else if node.IsPermanentForOwnerSet {
                 if !object.ReferenceEquals(node.OwnerImageSet, this) {
                     return false

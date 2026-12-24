@@ -757,7 +757,6 @@ class BadTarget {}
                     let sigBytes = reader.GetBlobBytes(fd.Signature)
                     Assert.Contains(uint8(0x13), sigBytes) // ELEMENT_TYPE_VAR (!0)
                     Assert.DoesNotContain(uint8(0x1E), sigBytes) // never ELEMENT_TYPE_MVAR (!!0) in a FieldDef
-
                 }
             }
         }
@@ -771,7 +770,6 @@ class BadTarget {}
                 let sigBytes = reader.GetBlobBytes(mr.Signature)
                 Assert.Contains(uint8(0x13), sigBytes) // ELEMENT_TYPE_VAR (!0)
                 Assert.DoesNotContain(uint8(0x1E), sigBytes) // never ELEMENT_TYPE_MVAR (!!0)
-
             }
         }
         Assert.Equal(2, cachedFieldMemberRefCount)
