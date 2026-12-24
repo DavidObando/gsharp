@@ -188,6 +188,73 @@ partial class CSharpToGSharpTranslator {
             Escapes
         }
 
+        /// Whether an explicitly typed C# local keeps its type clause in G#. Without it, the
+        /// local takes the type of its initializer (issue #6702 relies on this).
+        private func LocalDeclarationEmitsTypeClause(
+            declaration VariableDeclarationSyntax,
+            declarator VariableDeclaratorSyntax,
+            hasInitializer bool,
+            localAcceptsNil bool,
+            out declaredType ITypeSymbol?
+        ) bool {
+            // Issue #5537: storage of an imported oblivious container always
+            // states its nullable element positions.
+            var emitType = !hasInitializer ||
+                this.StoresObliviousContainerElements(this.context.GetDeclaredSymbol(declarator))
+            // Prefer the local symbol's type: it carries the flow
+            // nullable annotation (`SttsBox?`), whereas
+            // `GetTypeInfo(declaration.Type)` reports the bare type and
+            // silently drops the `?`, so a nullable-enabled local would
+            // be rendered non-nullable and later `= nil`/`== nil` fail.
+            let declaredLocal ILocalSymbol? = this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+            declaredType = TranslationContext.GetRawCSharpSymbolType(
+                declaredLocal,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) ??
+                this.context.GetRawCSharpExpressionType(declaration.Type, RawRoslynTypeReason.SyntaxDispatch)
+            if declaredLocal != nil &&
+                this.effectiveTypes.TryGetProjectedLocalType(declaredLocal, out var projectedDeclaredLocalType) &&
+                projectedDeclaredLocalType != nil {
+                declaredType = projectedDeclaredLocalType
+            }
+            if this.GetEnumerateOnlyNullableElementArrayTargetType(declaredLocal) is {} repairedDeclaredType {
+                declaredType = repairedDeclaredType
+                emitType = true
+            }
+            if !emitType && hasInitializer && declaredType != nil {
+                // Preserve the explicit type only when it differs from the
+                // initializer's natural type (an implicit conversion). When
+                // they match, omit the clause and rely on inference — the
+                // idiomatic common case. A declared nullable reference
+                // (`Box?`) whose initializer is non-null would infer the
+                // narrower non-null type, so always emit it to keep the `?`.
+                let naturalType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    declarator.Initializer!!.Value,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if naturalType == nil ||
+                    !SymbolEqualityComparer.Default.Equals(declaredType, naturalType) ||
+                    IsAnnotatedNullableReference(declaredType) ||
+                    localAcceptsNil {
+                    emitType = true
+                } else if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol equalTypeLocal &&
+                    (
+                        this.ShouldPromoteToNullableReference(equalTypeLocal) ||
+                            this.StoredValueContractRequiresType(equalTypeLocal)
+                    ) {
+                    // Issue #1737: the explicit-type-equals-initializer-type
+                    // shape above bypasses the type clause entirely (relying
+                    // on inference), which would also silently drop the
+                    // #1072 nullable promotion below. Route it through the
+                    // same emitType=true path as every other explicit-typed
+                    // shape so `var x = e;` and `T x = e;` (declared type ==
+                    // natural type) promote identically.
+                    emitType = true
+                }
+            }
+            return emitType
+        }
+
         private func TranslateLocalDeclaration(
             declaration VariableDeclarationSyntax?,
             isConst bool,
@@ -340,64 +407,14 @@ partial class CSharpToGSharpTranslator {
                 // developer's declared type so the binding keeps the intended type.
                 var type GTypeReference? = nil
                 if hasExplicitType {
-                    // Issue #5537: storage of an imported oblivious container always
-                    // states its nullable element positions.
-                    var emitType = initializer == nil ||
-                        this.StoresObliviousContainerElements(this.context.GetDeclaredSymbol(declarator))
-                    // Prefer the local symbol's type: it carries the flow
-                    // nullable annotation (`SttsBox?`), whereas
-                    // `GetTypeInfo(declaration.Type)` reports the bare type and
-                    // silently drops the `?`, so a nullable-enabled local would
-                    // be rendered non-nullable and later `= nil`/`== nil` fail.
                     let declaredLocal ILocalSymbol? = this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
-                    var declaredType ITypeSymbol? = TranslationContext.GetRawCSharpSymbolType(
-                        declaredLocal,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    ) ??
-                        this.context.GetRawCSharpExpressionType(declaration!!.Type, RawRoslynTypeReason.SyntaxDispatch)
-                    if declaredLocal != nil &&
-                        this.effectiveTypes.TryGetProjectedLocalType(
-                            declaredLocal,
-                            out var projectedDeclaredLocalType
-                        ) &&
-                        projectedDeclaredLocalType != nil {
-                        declaredType = projectedDeclaredLocalType
-                    }
-                    if this.GetEnumerateOnlyNullableElementArrayTargetType(declaredLocal) is {} repairedDeclaredType {
-                        declaredType = repairedDeclaredType
-                        emitType = true
-                    }
-                    if !emitType && initializer != nil && declaredType != nil {
-                        // Preserve the explicit type only when it differs from the
-                        // initializer's natural type (an implicit conversion). When
-                        // they match, omit the clause and rely on inference — the
-                        // idiomatic common case. A declared nullable reference
-                        // (`Box?`) whose initializer is non-null would infer the
-                        // narrower non-null type, so always emit it to keep the `?`.
-                        let naturalType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
-                            declarator.Initializer!!.Value,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        )
-                        if naturalType == nil ||
-                            !SymbolEqualityComparer.Default.Equals(declaredType, naturalType) ||
-                            IsAnnotatedNullableReference(declaredType) ||
-                            localAcceptsNil {
-                            emitType = true
-                        } else if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol equalTypeLocal &&
-                            (
-                                this.ShouldPromoteToNullableReference(equalTypeLocal) ||
-                                    this.StoredValueContractRequiresType(equalTypeLocal)
-                            ) {
-                            // Issue #1737: the explicit-type-equals-initializer-type
-                            // shape above bypasses the type clause entirely (relying
-                            // on inference), which would also silently drop the
-                            // #1072 nullable promotion below. Route it through the
-                            // same emitType=true path as every other explicit-typed
-                            // shape so `var x = e;` and `T x = e;` (declared type ==
-                            // natural type) promote identically.
-                            emitType = true
-                        }
-                    }
+                    let emitType = this.LocalDeclarationEmitsTypeClause(
+                        declaration!!,
+                        declarator,
+                        initializer != nil,
+                        localAcceptsNil,
+                        out var declaredType
+                    )
                     if emitType {
                         // Issue #4045: an explicitly named delegate is a nominal
                         // CLR type, even when it comes from metadata. Preserve
