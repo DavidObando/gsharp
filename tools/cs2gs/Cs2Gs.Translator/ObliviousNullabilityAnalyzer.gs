@@ -7325,21 +7325,32 @@ internal shared class ObliviousNullabilityAnalyzer {
         return parameter
     }
 
+    private func IsDirectReadInitializer(value ExpressionSyntax) bool -> switch value {
+        case parenthesized is ParenthesizedExpressionSyntax: IsDirectReadInitializer(parenthesized.Expression)
+        case _ is IdentifierNameSyntax: true
+        case access is MemberAccessExpressionSyntax: access.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+        default: false
+    }
+
     // Input slots can be widened as a hierarchy component; output members
     // remain subject to their existing fixed-signature restrictions.
     private func IsNullArgumentCandidate(symbol ISymbol?) bool {
         if symbol is ILocalSymbol local {
             // An explicit initializer can take part only when the closure discovers its producer.
+            // C# annotates every `var` local, so its storage is the unannotated inferred type. A
+            // `var` local takes part only when its initializer is a direct read, whose G# type
+            // the local infers as is; a composite initializer (`switch`, `?:`) keeps C#'s type.
             return local.RefKind == RefKind.None && local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
             is VariableDeclaratorSyntax{
-                Initializer: not nil,
+                Initializer: {} initializer,
                 Parent: VariableDeclarationSyntax{
-                    Type: {IsVar: false},
+                    Type: {} declaredType,
                     Parent: LocalDeclarationStatementSyntax{UsingKeyword: {RawKind: 0}}
                 }
             } &&
+                (!declaredType.IsVar || IsDirectReadInitializer(initializer.Value)) &&
                 TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
-                IsRepaintableReference(type) &&
+                (IsRepaintableReference(type) || IsInferredStorage(local) && type.IsReferenceType && !IsTaskLike(type)) &&
                 !MentionsTypeParameter(type) &&
                 !IsSdkRuntimeDeclaration(local)
         }
