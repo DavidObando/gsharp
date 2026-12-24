@@ -677,25 +677,76 @@ internal shared class IlVerifier {
     /// Orders the framework/pack directories in [`directories`](paramref) from newest to oldest by their
     /// parsed version, so `11.0.10` sorts above `11.0.9` (an ordinal sort puts it below). A directory
     /// whose leaf is not a version is dropped; a release sorts above a prerelease of the same version,
-    /// and equal versions fall back to an ordinal path compare so the choice is deterministic.
+    /// prereleases of the same version are ordered by SemVer precedence (`rc.10` above `rc.9`, and a
+    /// numeric identifier below an alphanumeric one), and equal precedence falls back to an ordinal
+    /// path compare so the choice is deterministic.
     /// @param directories The candidate directories.
     /// @returns The directories, newest first.
     internal func ByDescendingFrameworkVersion(directories IEnumerable[string]) IReadOnlyList[string] {
-        let parsed = List[(Path string, Version Version, IsRelease bool)]()
+        let parsed = List[(Path string, Version Version, Prerelease string)]()
         for directory in directories {
             let leaf = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             let dash = leaf.IndexOf('-')
             let numeric = if dash < 0 { leaf } else { leaf.Substring(0, dash) }
             if Version.TryParse(numeric, out var version) {
-                parsed.Add((directory, version, dash < 0))
+                parsed.Add((directory, version, if dash < 0 { string.Empty } else { leaf.Substring(dash + 1) }))
             }
         }
-        return parsed
-            .OrderByDescending((entry(Path string, Version Version, IsRelease bool)) -> entry.Version)
-            .ThenByDescending((entry(Path string, Version Version, IsRelease bool)) -> entry.IsRelease)
-            .ThenBy((entry(Path string, Version Version, IsRelease bool)) -> entry.Path, StringComparer.Ordinal)
-            .Select((entry(Path string, Version Version, IsRelease bool)) -> entry.Path)
-            .ToList()
+        parsed.Sort(
+            (
+                left(Path string, Version Version, Prerelease string),
+                right(Path string, Version Version, Prerelease string)
+            ) -> {
+                let byVersion = right.Version.CompareTo(left.Version)
+                if byVersion != 0 {
+                    return byVersion
+                }
+                let byPrerelease = ComparePrereleasePrecedence(right.Prerelease, left.Prerelease)
+                if byPrerelease != 0 {
+                    return byPrerelease
+                }
+                return string.CompareOrdinal(left.Path, right.Path)
+            }
+        )
+        return parsed.Select((entry(Path string, Version Version, Prerelease string)) -> entry.Path).ToList()
+    }
+
+    /// Compares two SemVer prerelease labels by precedence (SemVer 2.0.0 rule 11): an empty label is a
+    /// release and outranks any prerelease; dot-separated identifiers are compared one by one, numeric
+    /// identifiers numerically and below alphanumeric ones, and a shorter prefix ranks lower.
+    /// @param left The left label, empty for a release.
+    /// @param right The right label, empty for a release.
+    /// @returns A negative value when the left label is older, zero when equal, positive when newer.
+    internal func ComparePrereleasePrecedence(left string, right string) int32 {
+        if left.Length == 0 || right.Length == 0 {
+            // A release outranks a prerelease; two releases are equal.
+            return right.Length.CompareTo(left.Length)
+        }
+        let leftParts = left.Split('.')
+        let rightParts = right.Split('.')
+        var index = 0
+        while index < leftParts.Length && index < rightParts.Length {
+            let leftPart = leftParts[index]
+            let rightPart = rightParts[index]
+            let leftIsNumeric = int32.TryParse(leftPart, out var leftNumber)
+            let rightIsNumeric = int32.TryParse(rightPart, out var rightNumber)
+            if leftIsNumeric && rightIsNumeric {
+                if leftNumber != rightNumber {
+                    return leftNumber.CompareTo(rightNumber)
+                }
+            } else if leftIsNumeric {
+                return -1
+            } else if rightIsNumeric {
+                return 1
+            } else {
+                let ordinal = string.CompareOrdinal(leftPart, rightPart)
+                if ordinal != 0 {
+                    return ordinal
+                }
+            }
+            index = index + 1
+        }
+        return leftParts.Length.CompareTo(rightParts.Length)
     }
 
     /// Locates the reference assemblies for [`major`](paramref): the installed shared framework of that
