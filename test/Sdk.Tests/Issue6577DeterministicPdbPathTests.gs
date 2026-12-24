@@ -4,6 +4,7 @@
 
 package GSharp.Sdk.Tests
 
+import GSharp.Tests
 import Gsharp.NET.Sdk.Tools
 import Microsoft.Build.Framework
 import Microsoft.Build.Utilities
@@ -36,14 +37,7 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     }
 
     func Dispose() {
-        if !Directory.Exists(this.root) {
-            return
-        }
-        // Git writes object files read-only, and Directory.Delete does not remove them on Windows.
-        for file in Directory.EnumerateFiles(this.root, "*", SearchOption.AllDirectories) {
-            File.SetAttributes(file, FileAttributes.Normal)
-        }
-        Directory.Delete(this.root, recursive: true)
+        TestDirectory.Delete(this.root)
     }
 
     @Fact
