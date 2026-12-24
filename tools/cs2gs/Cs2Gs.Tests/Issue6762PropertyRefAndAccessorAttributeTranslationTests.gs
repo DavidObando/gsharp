@@ -98,6 +98,31 @@ for name in []string{"get_Item", "set_Item"} {
     }
 
     @Fact
+    func AccessorAttributesSpelledDifferently_AreTheSameAttribute() {
+        let printed = TranslateUnit(`
+using System;
+using T = N.TagAttribute;
+namespace N {
+    [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+    public sealed class TagAttribute : Attribute { public TagAttribute(string s) {} }
+    public class C {
+        public int this[int i] { [Tag( "a" )][T("a")] get => i; [N.Tag("a")][Tag(s: "a")] set {} }
+    }
+}
+`, out var context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+        )
+        let output = CompileAndRun(printed, `import N
+for name in []string{"get_Item", "set_Item"} {
+    Console.WriteLine("${name}:${typeof(C).GetMethod(name)!!.GetCustomAttributes(typeof(TagAttribute), false).Length}")
+}
+`)
+        Assert.Equal("get_Item:2\nset_Item:2", output.Trim().ReplaceLineEndings("\n"))
+    }
+
+    @Fact
     func ExpressionBodiedPropertyAndIndexer_WithAttributes_Translate() {
         let printed = TranslateUnit(`
 using System;

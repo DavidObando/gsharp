@@ -1481,7 +1481,7 @@ partial class CSharpToGSharpTranslator {
                     for list in accessor.AttributeLists {
                         if this.IsMethodTargetedAttributeList(list) {
                             for attribute in list.Attributes {
-                                let key = attribute.ToString()
+                                let key = this.AccessorAttributeKey(accessor, attribute)
                                 counts[key] = counts.GetValueOrDefault(key) + 1
                             }
                         }
@@ -1546,7 +1546,7 @@ partial class CSharpToGSharpTranslator {
                                 }
                                 continue
                             }
-                            let key = attribute.ToString()
+                            let key = this.AccessorAttributeKey(accessor, attribute)
                             if this.IsMethodTargetedAttributeList(list) &&
                                 accessorCounts.GetValueOrDefault(key) < methodHoistCounts.GetValueOrDefault(key) {
                                 let seen = accessorCounts.GetValueOrDefault(key) + 1
@@ -1643,6 +1643,33 @@ partial class CSharpToGSharpTranslator {
 
         private func IsMethodTargetedAttributeList(list AttributeListSyntax) bool ->
         list.Target == nil || list.Target!!.Identifier.ValueText == "method"
+
+        // Issue #6763: identifies an accessor attribute by its bound AttributeData so
+        // spacing, aliases and qualification don't split the common set.
+        private func AccessorAttributeKey(accessor AccessorDeclarationSyntax, attribute AttributeSyntax) string {
+            using let modelScope = this.context.UseSemanticModelFor(attribute.SyntaxTree)
+            if this.context.GetDeclaredSymbol(accessor) is IMethodSymbol{} symbol {
+                for data in symbol.GetAttributes() {
+                    if data.ApplicationSyntaxReference is {} reference &&
+                        reference.SyntaxTree == attribute.SyntaxTree &&
+                        reference.Span == attribute.Span {
+                        let positional = String.Join(
+                            ",",
+                            data.ConstructorArguments.Select((argument TypedConstant) -> argument.ToCSharpString())
+                        )
+                        let named = String.Join(
+                            ",",
+                            data.NamedArguments.Select(
+                                (argument KeyValuePair[string, TypedConstant]) ->
+                                    argument.Key + "=" + argument.Value.ToCSharpString()
+                            )
+                        )
+                        return "${data.AttributeClass?.ToDisplayString()}|${data.AttributeConstructor?.ToDisplayString()}|${positional}|${named}"
+                    }
+                }
+            }
+            return attribute.ToString()
+        }
 
         private func MapRelocatedAttributes(
             attributeLists IEnumerable[AttributeListSyntax],
