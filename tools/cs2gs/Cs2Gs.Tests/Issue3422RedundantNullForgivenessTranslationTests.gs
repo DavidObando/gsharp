@@ -29,16 +29,30 @@ class Issue3422RedundantNullForgivenessTranslationTests {
         let repoRoot = foundRoot!!
         if CommittedCompilerSource.IsGSharp(repoRoot) {
             // Issue #4656: after the cut-over the committed G# IS the
-            // translation, and the same inventory is counted over it.
+            // translation, and the doubled-assertion inventory is counted over it.
             var committedDoubled = 0
-            var committedParenthesized = 0
+            var scannedFiles = 0
             for file in CommittedCompilerSource.GSharpFiles(repoRoot, "src/Core") {
                 let committed = StripCommentLines(File.ReadAllText(file))
                 committedDoubled += CountOccurrences(committed, "!!!!")
-                committedParenthesized += CountOccurrences(committed, ")!!.")
+                scannedFiles++
             }
+            // Issue #4656: zero files would count zero of everything and pass.
+            Assert.True(scannedFiles > 0, "no committed G# Core sources were scanned under " + repoRoot)
             Assert.Equal(0, committedDoubled)
-            Assert.InRange(committedParenthesized, 0, 9)
+            // Issue #6670: the `)!!.` budget measured how many redundant assertions
+            // the TRANSLATOR added on parenthesized receivers, which is only
+            // meaningful for translator output. Hand-written G# spells `!!` on
+            // genuinely nullable receivers (`type.GetProperty("X")!!.GetMethod`),
+            // and a redundant one there is reported as GS0536 -- an error under
+            // this repository's TreatWarningsAsErrors, so the committed G# cannot
+            // carry one (see Core.Tests' Issue3501RedundantNullAssertionTests).
+            // Counting those necessary assertions against a translator budget
+            // measures the wrong thing. The budget still runs over translated
+            // source in C#-source mode (below), and the translator's own
+            // no-redundant-assertion behaviour is covered in BOTH modes by this
+            // class's snippet tests, which translate C# and assert the emitted G#
+            // gains no assertion.
             return
         }
         let migrated = await SelfMigratedCompilerSource.LoadAsync(repoRoot, "src/Core", preservePartialParts: true)

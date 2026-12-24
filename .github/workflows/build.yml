@@ -800,6 +800,23 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # Issue #6640: the corpus is a C# corpus, and the self-migration moved this
+      # repository's copy to G#, leaving a single CompileGap fixture behind. The
+      # authoritative fixtures live in the pinned C# tree, so the job migrates
+      # that tree's corpus and --expect-apps keeps a silent shrink from passing
+      # (22 .csproj there: 20 apps plus 2 sibling .Tests oracles, which
+      # discovery attaches to their app rather than migrating on their own).
+      - name: Read the pinned C# commit for the corpus
+        id: csharp-pin
+        run: echo "commit=$(jq -r '.commit' tools/cs2gs/external/gsharp-csharp.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned C# tree for the corpus
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.csharp-pin.outputs.commit }}
+          path: csharp-source
+          fetch-depth: 0
+
       - name: Restore
         if: github.event_name != 'pull_request'
         run: dotnet restore GSharp.slnx --locked-mode
@@ -820,7 +837,8 @@ jobs:
           set +e
           dotnet out/bin/Release/Cs2Gs.Cli/cs2gs.dll migrate \
             --diagnostic-run \
-            --corpus tools/cs2gs/corpus \
+            --corpus csharp-source/tools/cs2gs/corpus \
+            --expect-apps 20 \
             --baseline tools/cs2gs/triage/gaps.json \
             --out cs2gs-ci-runs \
             --config Release | tee cs2gs-migrate.log
