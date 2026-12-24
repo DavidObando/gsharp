@@ -233,12 +233,42 @@ public static class Demo {
     // Issue #6750: the substituted `T?` slot is annotated only where the declaration
     // mapping could annotate the type argument; a type parameter of unknown kind stays bare.
     @Theory
-    @InlineData("static string RunU<U>(Row<U> r) => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);", "True", "Row[U] = ", "Row[U?] = ")
-    @InlineData("static string RunU<U>(Row<U> r) where U : notnull => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });", "False", "Row[U] = ", "Row[U?] = ")
-    @InlineData("static string RunU<U>(Row<U?> r) where U : class => Ext.Touch5<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);", "True", "Row[U?] = ", "Row[U] = ")
-    @InlineData("public static string Run() => Ext.Touch6<int>(new Row<int>(), $\"x{1}\");", "False", "Row[int32] = ", "Row[int32?] = ")
-    @InlineData("static Row<string?> F; public static string Run() => Ext.Touch5<string>(F, $\"x{1}\");", "True", "Row[string?] = ", "Row[string] = ")
-    @InlineData("public static string Run() => Ext.Touch6<int?>(new Row<int?>(), $\"x{1}\");", "True", "Row[int32?] = ", "Row[int32??] = ")
+    @InlineData(
+        "static string RunU<U>(Row<U> r) => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);",
+        "True",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U> r) where U : notnull => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });",
+        "False",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U?> r) where U : class => Ext.Touch5<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);",
+        "True",
+        "Row[U?] = ",
+        "Row[U] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<int>(new Row<int>(), $\"x{1}\");",
+        "False",
+        "Row[int32] = ",
+        "Row[int32?] = "
+    )
+    @InlineData(
+        "static Row<string?> F; public static string Run() => Ext.Touch5<string>(F, $\"x{1}\");",
+        "True",
+        "Row[string?] = ",
+        "Row[string] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<int?>(new Row<int?>(), $\"x{1}\");",
+        "True",
+        "Row[int32?] = ",
+        "Row[int32??] = "
+    )
     func AnnotatedTypeParameterSlot_FollowsTheDeclarationAnnotationRule(
         demo string,
         expected string,

@@ -110,6 +110,58 @@ namespace Demo
     }
 
     @Fact
+    func StatementFallback_IsAnEmptyArm() {
+        let printed = TranslateAndValidate(`using System.Text;
+
+namespace Demo
+{
+    public enum Variance { None, Out, In }
+
+    public sealed class TypeParameter
+    {
+        public TypeParameter(string name, Variance variance)
+        {
+            Name = name;
+            Variance = variance;
+        }
+
+        public string Name { get; }
+
+        public Variance Variance { get; }
+    }
+
+    public static class C
+    {
+        public static string RenderTypeParameter(TypeParameter typeParameter)
+        {
+            var sb = new StringBuilder();
+            switch (typeParameter.Variance)
+            {
+                case Variance.Out:
+                    sb.Append("out ");
+                    break;
+                case Variance.In:
+                    sb.Append("in ");
+                    break;
+            }
+
+            sb.Append(typeParameter.Name);
+            return sb.ToString();
+        }
+    }
+}`)
+        Assert.Matches("default \\{\\s*\\}", printed)
+        Assert.DoesNotContain("let _", printed, StringComparison.Ordinal)
+        Assert.Equal(
+            "T;out T;in T",
+            CompileAndRun(
+                printed,
+                "string.Join(\";\", C.RenderTypeParameter(TypeParameter(\"T\", Variance.None)), C.RenderTypeParameter(TypeParameter(\"T\", Variance.Out)), C.RenderTypeParameter(TypeParameter(\"T\", Variance.In)))"
+            ).Trim()
+        )
+    }
+
+    @Fact
     func SourceEnumFallback_PreservesBreakAndExplicitDefault() {
         let printed = TranslateAndValidate(`namespace Demo
 {
