@@ -7346,9 +7346,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                     if node.Parent is BlockSyntax block {
                         for statement in block.Statements.TakeWhile((candidate StatementSyntax) -> candidate != node) {
                             if statement is LocalDeclarationStatementSyntax declaration &&
-                                declaration.Declaration.Variables.Any(
-                                    (variable VariableDeclaratorSyntax) -> variable.Identifier.ValueText == name
-                                ) {
+                                declaration
+                                    .Declaration
+                                    .Variables
+                                    .Any((variable VariableDeclaratorSyntax) -> variable.Identifier.ValueText == name) {
                                 return true
                             }
                         }
