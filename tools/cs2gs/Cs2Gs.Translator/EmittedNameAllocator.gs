@@ -803,15 +803,21 @@ internal class EmittedNameAllocator {
                             .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
                             property.ExpressionBody == nil &&
                             property.AccessorList != nil &&
-                            property.AccessorList!!.Accessors.All(
-                                (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
-                                    accessor.ExpressionBody == nil
-                            ) &&
-                            property.AccessorList!!.Accessors.Any(
-                                (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
-                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                            property
+                                .AccessorList!!
+                                .Accessors
+                                .All(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
+                                        accessor.ExpressionBody == nil
+                                ) &&
+                            property
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
+                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                    )
                                 )
-                            )
                     )
                     .Select(
                         (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> (

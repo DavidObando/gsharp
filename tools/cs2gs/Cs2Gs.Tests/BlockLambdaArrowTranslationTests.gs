@@ -271,10 +271,10 @@ namespace Demo
         using let csharpImage = MemoryStream()
         Assert.True(project.Compilation.Emit(csharpImage).Success)
         let baseline = Assembly.Load(csharpImage.ToArray())
-        let expected = baseline.GetType("Demo.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-            nil,
-            []object? {"hello", true}
-        )
+        let expected = baseline
+            .GetType("Demo.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, []object? {"hello", true})
         let printed = TranslateUnit(source)
         Assert.Contains("Step(1)\n            return", printed, StringComparison.Ordinal)
         Assert.Contains("count = 10\n            return", printed, StringComparison.Ordinal)
@@ -286,10 +286,10 @@ namespace Demo
         let emit = compilation.Emit(gsharpImage, nil, nil, "Issue4977Translated")
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let migrated = Assembly.Load(gsharpImage.ToArray())
-        let actual = migrated.GetType("Demo.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-            nil,
-            []object? {"hello", true}
-        )
+        let actual = migrated
+            .GetType("Demo.Probe", throwOnError: true)!!
+            .GetMethod("Run")!!
+            .Invoke(nil, []object? {"hello", true})
         Assert.Equal(expected, actual)
         Assert.Equal("Action|Action|Action|Action|Action|Action|20|Action|Action|Action|Action|FuncTask|True", actual)
     }

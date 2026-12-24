@@ -272,12 +272,14 @@ public class Base { public virtual int Count(params string[] values) => values.L
 public class Derived : Base { public override int Count(string[] values) => values.Length; }
 public static class Demo { public static int Run() { Base b = new Derived(); return b.Count("a", null!); } }
 `))
-        let parent = compilation.GetTypeByMetadataName("Base")!!
+        let parent = compilation
+            .GetTypeByMetadataName("Base")!!
             .GetMembers("Count")
             .OfType[IMethodSymbol]()
             .Single()
             .Parameters[0]
-        let child = compilation.GetTypeByMetadataName("Derived")!!
+        let child = compilation
+            .GetTypeByMetadataName("Derived")!!
             .GetMembers("Count")
             .OfType[IMethodSymbol]()
             .Single()
@@ -446,12 +448,14 @@ public class Derived : Base {
 `)
         )
         let siblings = []CSharpCompilation{library, consumer}
-        let baseParameter = library.GetTypeByMetadataName("Base")!!
+        let baseParameter = library
+            .GetTypeByMetadataName("Base")!!
             .GetMembers("Accept")
             .OfType[IMethodSymbol]()
             .Single()
             .Parameters[0]
-        let childParameter = consumer.GetTypeByMetadataName("Derived")!!
+        let childParameter = consumer
+            .GetTypeByMetadataName("Derived")!!
             .GetMembers("Accept")
             .OfType[IMethodSymbol]()
             .Single()

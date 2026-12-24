@@ -639,17 +639,19 @@ public static class Use
             ("NullFirst", true, 42),
             ("NullFirst", false, 7)
         } {
-            let native = oracle.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
-                nil,
-                []object? {flag}
-            )
+            let native = oracle
+                .GetTypes()
+                .Single((type Type) -> type.Name == "Use")
+                .GetMethod(method)!!
+                .Invoke(nil, []object? {flag})
             Assert.Equal(expected, native)
             Assert.Equal(
                 native,
-                translated.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
-                    nil,
-                    []object? {flag}
-                )
+                translated
+                    .GetTypes()
+                    .Single((type Type) -> type.Name == "Use")
+                    .GetMethod(method)!!
+                    .Invoke(nil, []object? {flag})
             )
         }
     }

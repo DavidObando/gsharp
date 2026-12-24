@@ -374,7 +374,8 @@ internal shared class RepositoryMirror {
         }
         // Bootstrap projects can explicitly import Microsoft.NET.Sdk before
         // their bootstrap targets; both imports must still be replaced.
-        let bootstrapImports = project.Root!!
+        let bootstrapImports = project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase) &&
@@ -388,7 +389,8 @@ internal shared class RepositoryMirror {
         if !bootstrapProject && SdkPin.RebindProjectSdk(project.Root, sdkMoniker) {
             return
         }
-        for import_ in project.Root!!
+        for import_ in project
+            .Root!!
             .Descendants()
             .Where((element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase))
             .ToList() {
@@ -410,7 +412,8 @@ internal shared class RepositoryMirror {
             import_.Remove()
         }
         SdkPin.RebindProjectSdk(project.Root, sdkMoniker, migrateCSharpSdk: true)
-        for reference in project.Root!!
+        for reference in project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element
@@ -430,7 +433,8 @@ internal shared class RepositoryMirror {
         // `<DocumentationFile>$(IntermediateOutputPath)...</DocumentationFile>` in
         // the project body evaluates before Sdk.targets defines IntermediateOutputPath,
         // dropping the XML file into the project source directory.
-        for docFile in project.Root!!
+        for docFile in project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element
