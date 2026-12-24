@@ -902,7 +902,6 @@ internal shared class IncrementalGlobalScopeReuse {
                 returnCount++
                 if ret.Expression is LiteralExpressionSyntax literal && literal.Value != nil {
                     // Guaranteed non-null without scope lookup.
-
                 } else if isStructReturn &&
                     ret.Expression is CallExpressionSyntax call &&
                     call.Callee == nil &&

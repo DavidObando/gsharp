@@ -4748,7 +4748,6 @@ internal shared class StatementBinderHandleQueries {
                 best = proposed
             } else if proposedToBest && !bestToProposed {
                 // `currentBest` already absorbs `proposed`; keep it.
-
             } else if bestToProposed && proposedToBest {
                 // Mutually conforming candidates (e.g. `Action[string]` <-> `Action[string!]` at a delegate
                 // conformance boundary): keep `currentBest`, or join outer nullability if needed.

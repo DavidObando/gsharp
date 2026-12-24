@@ -346,7 +346,6 @@ internal class HotReloadDeltaBuilder {
             if typeName.StartsWith("<", StringComparison.Ordinal) &&
                 typeName.Contains(">d__", StringComparison.Ordinal) {
                 return false // a synthesized state machine
-
             }
             // The count excludes a trailing `Context` (ADR-0174 D7): gaining or
             // losing suspension gains or loses that parameter, and the key has to

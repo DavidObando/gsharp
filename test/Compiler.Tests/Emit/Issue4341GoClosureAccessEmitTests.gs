@@ -140,7 +140,6 @@ variantInterfaceWorker.run()`
                         process!!.Kill(entireProcessTree: true)
                     } catch (InvalidOperationException) {
                         // The process exited between the timeout and the kill.
-
                     }
                     process!!.WaitForExit()
                 }

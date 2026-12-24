@@ -221,10 +221,8 @@ shared class ProcessRunner {
             process.Kill(entireProcessTree: true)
         } catch (InvalidOperationException) {
             // Already exited between the timeout firing and the kill call.
-
         } catch (Win32Exception) {
             // The OS refused the kill (process already gone/zombie); nothing more to do.
-
         }
     }
 

@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -36,7 +37,7 @@ shared class RepositorySolutionGenerator {
         sourceRoot string?,
         destinationRoot string?,
         projectMapping IReadOnlyDictionary[string, string]?,
-        sourceFiles IReadOnlyList[string]? = nil,
+        sourceFiles IReadOnlyList[RelativePath]? = nil,
         excludedScope RepositoryExcludedScope? = nil
     ) IReadOnlyList[string] {
         if string.IsNullOrWhiteSpace(sourceRoot) {
@@ -61,15 +62,14 @@ shared class RepositorySolutionGenerator {
         // because only the XML format can type-tag a `.gsproj`.
         // Issue #4897: template payload `.sln` files and `.sln` files under an
         // excluded scope stay `.sln` only, without a stray `.slnx` twin.
-        let plans = List[(SourcePath string, RelativeDestinationPath string)]()
+        let plans = List[(SourcePath string, RelativeDestinationPath RelativePath)]()
         for sourcePath in DiscoverSolutions(fullSourceRoot, sourceFiles) {
-            let relativePath = Path.GetRelativePath(fullSourceRoot, sourcePath)
+            let relativePath = RepositoryPaths.PathBelow(fullSourceRoot, sourcePath)
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(relativePath)) ||
                 SdkPin.IsTemplatePayload(sourcePath, fullSourceRoot)
-            if Path.GetExtension(sourcePath).Equals(".sln", StringComparison.OrdinalIgnoreCase) &&
-                !isTemplateOrExcluded {
+            if relativePath.HasExtension(".sln") && !isTemplateOrExcluded {
                 plans.Add((sourcePath, relativePath))
-                plans.Add((sourcePath, Path.ChangeExtension(relativePath, ".slnx")))
+                plans.Add((sourcePath, relativePath.WithExtension(".slnx")))
             } else {
                 plans.Add((sourcePath, relativePath))
             }
@@ -87,7 +87,7 @@ shared class RepositorySolutionGenerator {
         }
         let writtenPaths = List[string](plans.Count)
         for (sourcePath, relativeDestinationPath) in plans {
-            let destinationPath = Path.GetFullPath(Path.Combine(fullDestinationRoot, relativeDestinationPath))
+            let destinationPath = Path.GetFullPath(relativeDestinationPath.LocationIn(fullDestinationRoot))
             let destinationDirectory string? = Path.GetDirectoryName(destinationPath)
             Directory.CreateDirectory(destinationDirectory!!)
             if Path.GetExtension(destinationPath).Equals(".sln", StringComparison.OrdinalIgnoreCase) {
@@ -134,14 +134,11 @@ shared class RepositorySolutionGenerator {
         )
     }
 
-    private func DiscoverSolutions(sourceRoot string, sourceFiles IReadOnlyList[string]?) List[string] {
+    private func DiscoverSolutions(sourceRoot string, sourceFiles IReadOnlyList[RelativePath]?) List[string] {
         if sourceFiles != nil {
             return sourceFiles
-                .Where(
-                    (path string) -> Path.GetExtension(path).Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
-                        Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
-                )
-                .Select((path string) -> Path.GetFullPath(Path.Combine(sourceRoot, path)))
+                .Where((path RelativePath) -> path.HasExtension(".sln") || path.HasExtension(".slnx"))
+                .Select((path RelativePath) -> Path.GetFullPath(path.LocationIn(sourceRoot)))
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToList()
         }
@@ -169,8 +166,10 @@ shared class RepositorySolutionGenerator {
         return solutions
     }
 
-    private func DetectDestinationCollisions(plans IReadOnlyList[(SourcePath string, RelativeDestinationPath string)]) {
-        let destinations = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
+    private func DetectDestinationCollisions(
+        plans IReadOnlyList[(SourcePath string, RelativeDestinationPath RelativePath)]
+    ) {
+        let destinations = Dictionary[RelativePath, string]()
         for (sourcePath, relativeDestinationPath) in plans {
             if destinations.TryGetValue(relativeDestinationPath, out var previousSource) {
                 throw InvalidOperationException(

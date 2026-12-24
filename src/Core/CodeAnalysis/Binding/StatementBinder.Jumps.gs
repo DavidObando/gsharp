@@ -2323,7 +2323,6 @@ internal partial class StatementBinder {
             // ADR-0058 / issue #376 / #6393: by-value ref struct return and store
             // escape checks run after the full body finishes binding in
             // ValidateByRefLikeEscapes (invoked by ValidateRefReturnEscapes).
-
         }
         // Issue #490: convert a `return ref <lvalue>` into a BoundAddressOfExpression so the
         // emitter knows to take the address (ldloca / ldarga / ldflda / ldelema) and the

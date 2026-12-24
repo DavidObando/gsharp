@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -44,7 +45,7 @@ class CorpusApp {
         testsBaselinePath string? = nil,
         allowUnsafeIl bool = false,
         allowUnsafeIlTypes IReadOnlyList[string]? = nil,
-        relativeProjectPath string? = nil
+        relativeProjectPath RelativePath? = nil
     ) {
         this.Id = id ?? throw ArgumentNullException("id")
         this.ProjectPath = projectPath ?? throw ArgumentNullException("projectPath")
@@ -113,7 +114,7 @@ class CorpusApp {
 
     /// Gets the project path relative to the repository root in repository
     /// layout, or `null` for legacy corpus descriptors.
-    prop RelativeProjectPath string? {
+    internal prop RelativeProjectPath RelativePath? {
         get;
     }
 }

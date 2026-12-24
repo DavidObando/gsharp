@@ -94,7 +94,6 @@ class Issue5137EmitPoolingTests {
         for var i = 0; i < 20000; i++ {
             big.WriteByte(uint8(0x17)) // ldc.i4.1
             big.WriteByte(uint8(0x26)) // pop
-
         }
         let il = InstructionEncoder(big)
         let _ = MaxStackTracker.ComputeMaxStack(il)

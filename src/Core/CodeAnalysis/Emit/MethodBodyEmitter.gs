@@ -388,7 +388,6 @@ internal partial class MethodBodyEmitter {
                             LocalVariableSymbol{CanInlineConstantValue: true}
                     ) {
                     break // value inlined at read sites; initializer is a side-effect-free literal
-
                 }
                 let initializer = Invariant.Required(
                     decl.Initializer,
