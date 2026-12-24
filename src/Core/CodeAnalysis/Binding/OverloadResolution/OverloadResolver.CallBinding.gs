@@ -1058,7 +1058,18 @@ internal partial class OverloadResolver {
             if resolvedType == nil { PrefixCallKind.Name } else { PrefixCallKind.Member }
         )
         try {
-            var bound = BindCallExpressionCore(syntax, resolvedType)
+            // Issue #6805: overload resolution binds a function literal argument against each candidate, so each
+            // literal binds once per target for the whole call and nested literals cost linear work.
+            let startedLiteralCache = syntax.Arguments.Any(
+                (argument ExpressionSyntax) -> GetLambdaArgumentSyntax(UnwrapNamedArgumentValue(argument)) != nil
+            ) &&
+                binderCtx.BeginRetriedBindingCaches()
+            var bound BoundExpression
+            try {
+                bound = BindCallExpressionCore(syntax, resolvedType)
+            } finally {
+                binderCtx.EndRetriedBindingCaches(startedLiteralCache)
+            }
             if verifyCallArgumentsAfterConversions != nil {
                 bound = verifyCallArgumentsAfterConversions(
                     syntax.Arguments,

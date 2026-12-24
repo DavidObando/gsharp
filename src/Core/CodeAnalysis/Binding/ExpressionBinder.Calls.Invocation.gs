@@ -1741,11 +1741,15 @@ internal partial class ExpressionBinder {
         for var i = 0; i < boundArgs.Length; i++ {
             baseArgs[i + offset] = boundArgs[i].Type
         }
-        let Rank = func(methods List[MethodInfo], symbolicArgs []TypeSymbol) ClrOverloadResolution.Result[MethodInfo] {
+        let Rank = func(
+            methods List[MethodInfo],
+            symbolicArgs []TypeSymbol,
+            typeArgs []?Type
+        ) ClrOverloadResolution.Result[MethodInfo] {
             return ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,
-                explicitTypeArgs,
+                typeArgs,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: argumentNames,
                 symbolicArgTypes: symbolicArgs,
@@ -1754,7 +1758,6 @@ internal partial class ExpressionBinder {
                     deferredIndices.Contains(index - offset)
             )
         }
-        let survivorMethods = List[MethodInfo]()
         let survivorShapes = List[MethodInfo]()
         for method in candidates {
             // A generic candidate takes part once the other arguments (or explicit type arguments) close it. One
@@ -1762,7 +1765,7 @@ internal partial class ExpressionBinder {
             // could crown a candidate it beats (`M[T](Func[int32, T])` over `M(Func[int32, int64])`).
             var shape = method
             if method.IsGenericMethod {
-                let closed = Rank(List[MethodInfo]{method}, baseArgs)
+                let closed = Rank(List[MethodInfo]{method}, baseArgs, explicitTypeArgs)
                 if closed.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                     closed.Best is not{} closedMethod ||
                     closedMethod.ContainsGenericParameters {
@@ -1803,7 +1806,6 @@ internal partial class ExpressionBinder {
             }
             if applicable {
                 survivors.Add(targets)
-                survivorMethods.Add(method)
                 survivorShapes.Add(shape)
             }
         }
@@ -1830,12 +1832,6 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        let Definition = func(m MethodInfo) MethodInfo {
-            if m.IsGenericMethod {
-                return m.GetGenericMethodDefinition()
-            }
-            return m
-        }
         var winner = 0
         if survivors.Count > 1 {
             // The other arguments decide applicability; better conversion from a literal is then pairwise
@@ -1843,7 +1839,7 @@ internal partial class ExpressionBinder {
             // that pair shares, and the winner must beat every other applicable candidate.
             let applicable = List[int32]()
             for var c = 0; c < survivors.Count; c++ {
-                if Rank(List[MethodInfo]{survivorMethods[c]}, baseArgs).Outcome ==
+                if Rank(List[MethodInfo]{survivorShapes[c]}, baseArgs, nil).Outcome ==
                 ClrOverloadResolution.ResolutionOutcome.Resolved {
                     applicable.Add(c)
                 }
@@ -1872,10 +1868,11 @@ internal partial class ExpressionBinder {
                             pairArgs[idx + offset] = inferred
                         }
                     }
-                    let pair = Rank(List[MethodInfo]{survivorMethods[w], survivorMethods[o]}, pairArgs)
+                    // Rank on the closed shapes that passed applicability, so the pair is not inferred again.
+                    let pair = Rank(List[MethodInfo]{survivorShapes[w], survivorShapes[o]}, pairArgs, nil)
                     if pair.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                         pair.Best is not{} best ||
-                        !object.ReferenceEquals(Definition(best), Definition(survivorMethods[w])) {
+                        !object.Equals(best, survivorShapes[w]) {
                         beatsAll = false
                         break
                     }

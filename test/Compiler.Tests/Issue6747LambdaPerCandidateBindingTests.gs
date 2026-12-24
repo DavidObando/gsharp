@@ -4,10 +4,14 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Tests
 import System
+import System.IO
 import System.Linq
+import System.Threading
 import Xunit
 
 // Issues #6747 / #6748: overload resolution binds a lambda against each candidate's delegate, so an
@@ -15,6 +19,7 @@ import Xunit
 open class Issue6747LambdaPerCandidateBindingTests {
     const ImportedApi = `namespace PerCandidate6747 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     public static class Api {
         public static string M(Func<uint, long?> f) => "M long? " + f(5);
@@ -48,6 +53,18 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string H(int a, Func<int, int> f) => "H int";
         public static string K<T>(T a, Func<uint, long> f) => "K generic long " + f(5);
         public static string K(int a, Func<uint, ulong> f) => "K ulong";
+        public static string LG<T>(List<T> a, Func<int, long> f) => "LG generic";
+        public static string LG(object a, Func<int, int> f) => "LG object";
+        public static string LT<T>(T a, Func<int, long> f) => "LT generic";
+        public static string LT(object a, Func<int, int> f) => "LT object";
+        public static string L<T>(List<T> a, Func<int, T> f) => "L generic";
+        public static string L(object a, Func<int, int> f) => "L object";
+        public static string LN(List<long> a, Func<int, long> f) => "LN list";
+        public static string LN(object a, Func<int, int> f) => "LN object";
+        public static string F<T>(List<T> a, long b) => "F generic";
+        public static string F(object a, int b) => "F object";
+        public static int R(Func<int> f) => f();
+        public static long R(Func<long> f) => f();
     }
 }`
 
@@ -242,6 +259,85 @@ import PerCandidate6747
 Console.WriteLine(Api.H(1, x -> x.Length))
 Console.WriteLine(Api.K(0, x -> x))`, "percandidate6747generic", true, "/r:" + producer)
         Assert.Equal("H generic 3\nK generic long 5\n", fixture.Run(consumer))
+    }
+
+    // A generic candidate ranks on the shape that the other arguments close, so each position prefers a different
+    // candidate, and being generic only breaks a tie between the same argument targets. Roslyn: CS0121 for each
+    // call.
+    @Theory
+    @InlineData("Api.LG(List[int64](), y -> y)", MetadataModelMode.Mlc)
+    @InlineData("Api.LG(List[int64](), y -> y)", MetadataModelMode.Handles)
+    @InlineData("Api.LT(List[int64](), y -> y)", MetadataModelMode.Mlc)
+    @InlineData("Api.LT(List[int64](), y -> y)", MetadataModelMode.Handles)
+    @InlineData("Api.L(List[int64](), y -> y)", MetadataModelMode.Mlc)
+    @InlineData("Api.L(List[int64](), y -> y)", MetadataModelMode.Handles)
+    @InlineData("Api.LN(List[int64](), y -> y)", MetadataModelMode.Mlc)
+    @InlineData("Api.LN(List[int64](), y -> y)", MetadataModelMode.Handles)
+    @InlineData("Api.F(List[int64](), 1)", MetadataModelMode.Mlc)
+    @InlineData("Api.F(List[int64](), 1)", MetadataModelMode.Handles)
+    func ImportedLambda_ClosedGenericCandidate_CrossedPreferences_AreAmbiguous(call string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let (code, output) = fixture.TryCompile(
+            "import System.Collections.Generic\nimport PerCandidate6747\nlet r = " + call,
+            "percandidate6747closedgeneric",
+            true,
+            "/r:" + producer
+        )
+        Assert.NotEqual(0, code)
+        AssertDiagnosticAt(output, "(3,13,", "GS0160")
+    }
+
+    // Each nested literal binds once per target for the whole call, so the binds grow linearly with the depth.
+    @Fact
+    func SourceNestedLambdaOverloads_BindCountIsLinearInDepth() {
+        let declarations = "func R(f Func[int32]) int32 -> f()\nfunc R(f Func[int64]) int64 -> f()\n"
+        let shallow = CountNestedLiteralBinds(declarations, "R", 6, "")
+        let deep = CountNestedLiteralBinds(declarations, "R", 12, "")
+        Assert.True(deep <= 2 * shallow, "depth 6: ${shallow} binds, depth 12: ${deep} binds")
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedNestedLambdaOverloads_BindCountIsLinearInDepth(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        let shallow = CountNestedLiteralBinds("import PerCandidate6747\n", "Api.R", 6, ImportedApi)
+        let deep = CountNestedLiteralBinds("import PerCandidate6747\n", "Api.R", 12, ImportedApi)
+        Assert.True(deep <= 2 * shallow, "depth 6: ${shallow} binds, depth 12: ${deep} binds")
+    }
+
+    private func CountNestedLiteralBinds(prefix string, callee string, depth int32, csharp string) int32 {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        var extra = []string{}
+        if csharp.Length > 0 {
+            extra = []string{"/r:" + fixture.CompileCSharp(csharp, "PerCandidate6747")}
+        }
+        var expression = "0"
+        for var i = 0; i < depth; i++ {
+            expression = "${callee}(() -> ${expression} + 1)"
+        }
+        let name = "percandidate6747nested${depth}"
+        let file = Path.Combine(fixture.Directory, name + ".gs")
+        let binds = [1]int32
+        LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
+            if syntax.Location.FileName == file {
+                Interlocked.Increment(&binds[0])
+            }
+        }
+        try {
+            let program = fixture.Compile(
+                "import System\n" + prefix + "Console.WriteLine(" + expression + ")",
+                name,
+                true,
+                extra
+            )
+            Assert.Equal("${depth}\n", fixture.Run(program))
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        return binds[0]
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {
