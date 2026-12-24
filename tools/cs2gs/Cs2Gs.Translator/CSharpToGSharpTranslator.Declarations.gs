@@ -462,8 +462,13 @@ partial class CSharpToGSharpTranslator {
         // body, so these lower to a synthesized private backing field plus an
         // arrow getter instead of gaining an ABI-visible `init` setter.
         // Issue #6839: an initialized explicit implementation is included, since it
-        // has no bare name a constructor assignment could target.
-        private func IsBackingFieldLoweredGetOnlyAutoProperty(property IPropertySymbol?) bool {
+        // has no bare name a constructor assignment could target. Its initializer
+        // still moves into the constructors with the other get-only initializers,
+        // so (cref:IsConstructorMovedPropertyInitializer) excludes that reason.
+        private func IsBackingFieldLoweredGetOnlyAutoProperty(
+            property IPropertySymbol?,
+            includeInitializedExplicitImplementation bool = true
+        ) bool {
             if property!!.SetMethod != nil ||
                 property!!.GetMethod == nil ||
                 property!!.IsAbstract ||
@@ -484,7 +489,11 @@ partial class CSharpToGSharpTranslator {
                                 property!!.IsVirtual ||
                                 property!!.IsOverride ||
                                 (property!!.ContainingType?.IsRecord == true && syntax.Initializer != nil) ||
-                                (property!!.ExplicitInterfaceImplementations.Length > 0 && syntax.Initializer != nil) ||
+                                (
+                                    includeInitializedExplicitImplementation &&
+                                        property!!.ExplicitInterfaceImplementations.Length > 0 &&
+                                        syntax.Initializer != nil
+                                ) ||
                                 IsExplicitPositionalAutoProperty(syntax, property)
                         )
                 )
@@ -763,7 +772,8 @@ partial class CSharpToGSharpTranslator {
             // A virtual/override get-only auto-property lowers to a backing
             // field + computed arrow (see TranslateProperty); its
             // initializer seeds the field, not a constructor assignment.
-            return symbol == nil || !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol)
+            return symbol == nil ||
+                !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol, includeInitializedExplicitImplementation: false)
         }
 
         /// Collects the inline initializers of get-only/get+init auto-properties
@@ -790,8 +800,14 @@ partial class CSharpToGSharpTranslator {
                 // member of a nullability-OBLIVIOUS assembly is imported by gsc
                 // as `T?` (#1354) — bridge with `!!` like the field-initializer
                 // paths do.
+                // Issue #6839: an explicit implementation is seeded through its backing field.
+                let target = if symbol != nil && this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol) {
+                    this.RegisterSynthesizedPropertyBackingField(symbol, primaryCtorParamNames: nil)
+                } else {
+                    this.EmittedName(symbol, prop.Identifier.ValueText)
+                }
                 let assignment = AssignmentStatement(
-                    IdentifierExpression(this.EmittedName(symbol, prop.Identifier.ValueText)),
+                    IdentifierExpression(target),
                     this.ForgiveNullableReferenceValue(
                         prop.Initializer!!.Value,
                         this.TranslateNullSeamExpression(prop.Initializer!!.Value),

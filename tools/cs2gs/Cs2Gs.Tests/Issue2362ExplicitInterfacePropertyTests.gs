@@ -674,9 +674,52 @@ public static class Demo
     }
 }
 `, strictIl: true, expectedOutput: "4|123")
-        Assert.DoesNotContain("V = 4", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(" V = 4", printed, StringComparison.Ordinal)
+        Assert.Contains("_iR_V = 4", printed, StringComparison.Ordinal)
         Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
         Assert.Contains("_iQ_V", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6839: an initialized get-only explicit implementation runs its
+    /// initializer in source order with the other moved auto-property initializers.
+    @Fact
+    func Issue6839_GetOnlyExplicitAutoPropertyInitializers_RunInSourceOrder() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public static class Log
+{
+    public static string Text = "";
+    public static int Add(string s, int value) { Text += s; return value; }
+}
+public class Order : IR
+{
+    private int f = Log.Add("f", 3);
+    public int A { get; } = Log.Add("A", 1);
+    int IR.V { get; } = Log.Add("V", 2);
+    public Order() { Log.Add("ctor", 0); }
+    public int F => f;
+}
+public class Order2 : IR
+{
+    public int A { get; } = Log.Add("a", 4);
+    int IR.V { get; } = Log.Add("v", 5);
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var o = new Order();
+        IR r = o;
+        var first = Log.Text + ":" + o.A + r.V + o.F;
+        Log.Text = "";
+        var o2 = new Order2();
+        IR r2 = o2;
+        return first + "|" + Log.Text + ":" + o2.A + r2.V;
+    }
+}
+`, strictIl: true, expectedOutput: "fAVctor:123|av:45")
+        Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
     }
 
     /// Issue #6839: two interfaces with the same property name, and two
