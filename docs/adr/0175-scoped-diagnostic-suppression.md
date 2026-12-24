@@ -300,9 +300,12 @@ Roslyn suppressed:
   explicit when the class has none. The constructor is `protected` in an
   abstract class. The type is annotated only when the region covers the
   whole declaration, because a type annotation would otherwise also hide
-  unsuppressed uses in its other members. For a partial class, only the
-  first declaring part (the part where Roslyn reports the use) gets the
-  constructor. cs2gs never synthesizes the constructor in more than one part.
+  unsuppressed uses in its other members. For a partial class, one part
+  owns the constructor: the first declaring part with a property
+  initializer that cs2gs moves into the constructor (when partial parts are
+  preserved), otherwise the first declaring part. The owner collects the
+  suppressed implicit base uses of every part. cs2gs never synthesizes the
+  constructor in more than one part.
   The base constructor is the one that Roslyn binds for an explicit
   `base()` call; cs2gs does not resolve overloads itself. A use belongs
   only to the class that declares it, not to an enclosing class. The use
