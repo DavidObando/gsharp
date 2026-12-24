@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -18,7 +19,7 @@ internal shared class RepositoryMirror {
         destinationRoot string?,
         generatedProjectPaths IReadOnlyDictionary[string, string]? = nil,
         excludedScope RepositoryExcludedScope? = nil
-    ) IReadOnlyList[string] {
+    ) IReadOnlyList[RelativePath] {
         let source = Path.GetFullPath(sourceRoot!!)
         let destination = Path.GetFullPath(destinationRoot!!)
         ValidateDestination(source, destination)
@@ -28,16 +29,15 @@ internal shared class RepositoryMirror {
         ValidateCollisions(files, verbatim, copyAndTranslate, source, excludedScope)
         RepositoryGitMetadata.Prepare(source, destination)
         for relativePath in files {
-            let extension = Path.GetExtension(relativePath)
-            if (extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(relativePath)) ||
-                extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
-                extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
-                extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase) {
+            if (relativePath.HasExtension(".cs") && !verbatim.Contains(relativePath)) ||
+                relativePath.HasExtension(".csproj") ||
+                relativePath.HasExtension(".sln") ||
+                relativePath.HasExtension(".slnx") {
                 continue
             }
-            let target = Path.Combine(destination, relativePath)
+            let target = relativePath.LocationIn(destination)
             Directory.CreateDirectory(Path.GetDirectoryName(target)!!)
-            CopyFile(Path.Combine(source, relativePath), target, source, destination, generatedProjectPaths)
+            CopyFile(relativePath.LocationIn(source), target, source, destination, generatedProjectPaths)
         }
         return files
     }
@@ -68,45 +68,36 @@ internal shared class RepositoryMirror {
     internal func MirrorExcludedProjects(
         sourceRoot string?,
         destinationRoot string?,
-        sourceFiles IReadOnlyList[string]?,
+        sourceFiles IReadOnlyList[RelativePath]?,
         excludedScope RepositoryExcludedScope?,
         generatedProjectPaths IReadOnlyDictionary[string, string]?,
         sdkMoniker string
-    ) IReadOnlyList[string] {
+    ) IReadOnlyList[RelativePath] {
         var excludedScope = excludedScope
         excludedScope ??= RepositoryExcludedScope.None
         let source = Path.GetFullPath(sourceRoot!!)
         let destination = Path.GetFullPath(destinationRoot!!)
-        let csharpSourceDirectories = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        for path in sourceFiles!! {
-            if Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase) {
-                var directory = DirectoryOf(path)
-                while directory.Length > 0 {
-                    if !csharpSourceDirectories.Add(directory) {
-                        break
-                    }
-                    directory = DirectoryOf(directory)
-                }
+        let csharpSourceDirectories = HashSet[RelativePath]()
+        for path in sourceFiles!!.Where((path RelativePath) -> path.HasExtension(".cs")) {
+            var directory = path.Directory
+            while directory.Value.Length > 0 && csharpSourceDirectories.Add(directory) {
+                directory = directory.Directory
             }
         }
-        let written = List[string]()
+        let written = List[RelativePath]()
         for path in sourceFiles!! {
-            let extension = Path.GetExtension(path)
-            if !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+            if !path.HasExtension(".csproj") ||
                 !excludedScope.IsExcluded(path) ||
-                csharpSourceDirectories.Contains(DirectoryOf(path)) {
+                csharpSourceDirectories.Contains(path.Directory) {
                 continue
             }
-            let target = Path.Combine(destination, path.Replace('/', Path.DirectorySeparatorChar))
+            let target = path.LocationIn(destination)
             Directory.CreateDirectory(Path.GetDirectoryName(target)!!)
-            let project = XDocument.Load(
-                Path.Combine(source, path.Replace('/', Path.DirectorySeparatorChar)),
-                LoadOptions.PreserveWhitespace
-            )
+            let project = XDocument.Load(path.LocationIn(source), LoadOptions.PreserveWhitespace)
             RetargetProjectReferences(project, source, destination, path, generatedProjectPaths)
             RebindToPinnedSdk(project, sdkMoniker)
             project.Save(target, SaveOptions.DisableFormatting)
-            written.Add(path.Replace('/', Path.DirectorySeparatorChar))
+            written.Add(path)
         }
         return written
     }
@@ -122,35 +113,33 @@ internal shared class RepositoryMirror {
     internal func MirrorPassthroughProjects(
         sourceRoot string?,
         destinationRoot string?,
-        sourceFiles IReadOnlyList[string]?,
+        sourceFiles IReadOnlyList[RelativePath]?,
         passthroughScope RepositoryExcludedScope?,
         generatedProjectPaths IReadOnlyDictionary[string, string]?
-    ) IReadOnlyList[string] {
+    ) IReadOnlyList[RelativePath] {
         var passthroughScope = passthroughScope
         passthroughScope ??= RepositoryExcludedScope.None
         let source = Path.GetFullPath(sourceRoot!!)
         let destination = Path.GetFullPath(destinationRoot!!)
-        let written = List[string]()
+        let written = List[RelativePath]()
         for path in sourceFiles!! {
             if !passthroughScope.IsExcluded(path) {
                 continue
             }
-            let extension = Path.GetExtension(path)
-            if !extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
-                !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) {
+            if !path.HasExtension(".cs") && !path.HasExtension(".csproj") {
                 continue
             }
-            let sourcePath = Path.Combine(source, path.Replace('/', Path.DirectorySeparatorChar))
-            let targetPath = Path.Combine(destination, path.Replace('/', Path.DirectorySeparatorChar))
+            let sourcePath = path.LocationIn(source)
+            let targetPath = path.LocationIn(destination)
             Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!!)
-            if extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) {
+            if path.HasExtension(".csproj") {
                 let project = XDocument.Load(sourcePath, LoadOptions.PreserveWhitespace)
                 RetargetProjectReferences(project, source, destination, path, generatedProjectPaths)
                 project.Save(targetPath, SaveOptions.DisableFormatting)
             } else {
                 File.Copy(sourcePath, targetPath, overwrite: true)
             }
-            written.Add(path.Replace('/', Path.DirectorySeparatorChar))
+            written.Add(path)
         }
         return written
     }
@@ -166,7 +155,7 @@ internal shared class RepositoryMirror {
     ) {
         let fullDest = Path.GetFullPath(destinationRoot!!)
         for path in SdkPin.BuildableSdkFilePaths(destinationRoot) {
-            if excludedScope != nil && excludedScope.IsExcluded(Path.GetRelativePath(fullDest, path)) {
+            if excludedScope != nil && excludedScope.IsExcluded(RepositoryPaths.PathBelow(fullDest, path)) {
                 continue
             }
             let project = XDocument.Load(path, LoadOptions.PreserveWhitespace)
@@ -184,8 +173,8 @@ internal shared class RepositoryMirror {
     internal func ValidateCompleted(
         sourceRoot string?,
         destinationRoot string?,
-        sourceFiles IReadOnlyList[string]?,
-        additionalFiles IEnumerable[string]? = nil,
+        sourceFiles IReadOnlyList[RelativePath]?,
+        additionalFiles IEnumerable[RelativePath]? = nil,
         excludedScope RepositoryExcludedScope? = nil,
         translatedSourceFiles IEnumerable[string]? = nil
     ) {
@@ -198,28 +187,23 @@ internal shared class RepositoryMirror {
         excludedScope ??= RepositoryExcludedScope.None
         let verbatim = RepositoryVerbatimSources.Compute(sourceRoot, sourceFiles)
         let copyAndTranslate = RepositoryVerbatimSources.ComputeCopyAndTranslate(sourceRoot, sourceFiles)
-        let expected = HashSet[string](
-            sourceFiles!!
-                .Where(
-                    (path string) -> {
-                        let extension = Path.GetExtension(path)
-                        let translated = (
-                            extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(path)
-                        ) ||
-                            extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
-                        return !translated || !excludedScope!!.IsExcluded(path)
-                    }
-                )
-                .SelectMany(
-                    func(path string) IEnumerable[string] {
-                        return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
-                    }
-                ),
-            StringComparer.OrdinalIgnoreCase
-        )
+        let expected = sourceFiles!!
+            .Where(
+                (path RelativePath) -> {
+                    let translated = (path.HasExtension(".cs") && !verbatim.Contains(path)) ||
+                        path.HasExtension(".csproj")
+                    return !translated || !excludedScope!!.IsExcluded(path)
+                }
+            )
+            .SelectMany(
+                func(path RelativePath) IEnumerable[RelativePath] {
+                    return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
+                }
+            )
+            .ToHashSet()
         if additionalFiles != nil {
             expected.UnionWith(
-                additionalFiles.Where((path string) -> !RepositoryFileInventory.HasExcludedDirectory(path))
+                additionalFiles.Where((path RelativePath) -> !RepositoryFileInventory.HasExcludedDirectory(path.Value))
             )
         }
         // Issue #3993: an excluded project may link a shared source that an
@@ -229,35 +213,31 @@ internal shared class RepositoryMirror {
             let source = Path.GetFullPath(sourceRoot!!)
             expected.UnionWith(
                 translatedSourceFiles
-                    .Select((path string) -> Path.GetRelativePath(source, Path.GetFullPath(path)))
-                    .Where((path string) -> !RepositoryFileInventory.HasExcludedDirectory(path))
+                    .Select((path string) -> RepositoryPaths.PathBelow(source, Path.GetFullPath(path)))
+                    .Where((path RelativePath) -> !RepositoryFileInventory.HasExcludedDirectory(path.Value))
                     .SelectMany(
-                        func(path string) IEnumerable[string] {
+                        func(path RelativePath) IEnumerable[RelativePath] {
                             return DestinationRelativePaths(path, nil)
                         }
                     )
             )
         }
-        if !sourceFiles!!.Any(
-            (path string) -> Path.GetExtension(path).Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
-        ) {
-            expected.Add(DirectoryInfo(Path.GetFullPath(sourceRoot!!)).Name + ".slnx")
+        if !sourceFiles!!.Any((path RelativePath) -> path.HasExtension(".sln") || path.HasExtension(".slnx")) {
+            expected.Add(RepositoryPaths.PathOf(DirectoryInfo(Path.GetFullPath(sourceRoot!!)).Name + ".slnx"))
         }
         // Issue #3580: compiling the mirrored projects (the via-sdk stage
         // builds INSIDE the destination) leaves bin/obj build outputs there.
         // The source inventory never lists those directories, so the
         // destination walk must skip them by the same rule or every build
         // artifact reads as "unexpected".
-        let actual = HashSet[string](
-            Directory
-                .EnumerateFiles(destinationRoot!!, "*", SearchOption.AllDirectories)
-                .Select((path string) -> Path.GetRelativePath(destinationRoot!!, path))
-                .Where((path string) -> !RepositoryFileInventory.HasExcludedDirectory(path)),
-            StringComparer.OrdinalIgnoreCase
-        )
+        let actual = Directory
+            .EnumerateFiles(destinationRoot!!, "*", SearchOption.AllDirectories)
+            .Select((path string) -> RepositoryPaths.PathBelow(destinationRoot!!, path))
+            .Where((path RelativePath) -> !RepositoryFileInventory.HasExcludedDirectory(path.Value))
+            .ToHashSet()
         let missing string? = expected
-            .Except(actual, StringComparer.OrdinalIgnoreCase)
+            .Except(actual)
+            .Select((path RelativePath) -> path.Value)
             .OrderBy((x string) -> x)
             .FirstOrDefault()
         if missing != nil {
@@ -267,7 +247,8 @@ internal shared class RepositoryMirror {
             )
         }
         let unexpected string? = actual
-            .Except(expected, StringComparer.OrdinalIgnoreCase)
+            .Except(expected)
+            .Select((path RelativePath) -> path.Value)
             .OrderBy((x string) -> x)
             .FirstOrDefault()
         if unexpected != nil {
@@ -291,17 +272,16 @@ internal shared class RepositoryMirror {
     }
 
     private func ValidateCollisions(
-        files IEnumerable[string],
-        verbatim ISet[string],
-        copyAndTranslate ISet[string]? = nil,
+        files IEnumerable[RelativePath],
+        verbatim ISet[RelativePath],
+        copyAndTranslate ISet[RelativePath]? = nil,
         sourceRoot string? = nil,
         excludedScope RepositoryExcludedScope? = nil
     ) {
-        let destinations = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
+        let destinations = Dictionary[RelativePath, RelativePath]()
         for source in files {
             for destination in DestinationRelativePaths(source, verbatim, copyAndTranslate, sourceRoot, excludedScope) {
-                if destinations.TryGetValue(destination, out var prior) &&
-                    !string.Equals(prior, source, StringComparison.OrdinalIgnoreCase) {
+                if destinations.TryGetValue(destination, out var prior) && !prior.Equals(source) {
                     throw InvalidOperationException(
                         "Migration output collision: '$prior' and '$source' both map to '$destination'."
                     )
@@ -311,27 +291,18 @@ internal shared class RepositoryMirror {
         }
     }
 
-    private func DirectoryOf(relativePath string) string {
-        let separator = relativePath.LastIndexOfAny([]char{'/', Path.DirectorySeparatorChar})
-        return if separator < 0 { string.Empty } else { relativePath.Substring(0, separator) }
-    }
-
     private func RetargetProjectReferences(
         project XDocument,
         sourceRoot string,
         destinationRoot string,
-        relativeProjectPath string,
+        relativeProjectPath RelativePath,
         generatedProjectPaths IReadOnlyDictionary[string, string]?
     ) {
         if generatedProjectPaths == nil || generatedProjectPaths.Count == 0 {
             return
         }
-        let sourceDirectory string? = Path.GetDirectoryName(
-            Path.Combine(sourceRoot, relativeProjectPath.Replace('/', Path.DirectorySeparatorChar))
-        )
-        let destinationDirectory string? = Path.GetDirectoryName(
-            Path.Combine(destinationRoot, relativeProjectPath.Replace('/', Path.DirectorySeparatorChar))
-        )
+        let sourceDirectory string? = Path.GetDirectoryName(relativeProjectPath.LocationIn(sourceRoot))
+        let destinationDirectory string? = Path.GetDirectoryName(relativeProjectPath.LocationIn(destinationRoot))
         let mappedExpressions = GSharpProjectTransformer.RewriteDeclaredProjectPathExpressions(
             project,
             sourceDirectory,
@@ -403,7 +374,8 @@ internal shared class RepositoryMirror {
         }
         // Bootstrap projects can explicitly import Microsoft.NET.Sdk before
         // their bootstrap targets; both imports must still be replaced.
-        let bootstrapImports = project.Root!!
+        let bootstrapImports = project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase) &&
@@ -417,7 +389,8 @@ internal shared class RepositoryMirror {
         if !bootstrapProject && SdkPin.RebindProjectSdk(project.Root, sdkMoniker) {
             return
         }
-        for import_ in project.Root!!
+        for import_ in project
+            .Root!!
             .Descendants()
             .Where((element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase))
             .ToList() {
@@ -439,7 +412,8 @@ internal shared class RepositoryMirror {
             import_.Remove()
         }
         SdkPin.RebindProjectSdk(project.Root, sdkMoniker, migrateCSharpSdk: true)
-        for reference in project.Root!!
+        for reference in project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element
@@ -459,7 +433,8 @@ internal shared class RepositoryMirror {
         // `<DocumentationFile>$(IntermediateOutputPath)...</DocumentationFile>` in
         // the project body evaluates before Sdk.targets defines IntermediateOutputPath,
         // dropping the XML file into the project source directory.
-        for docFile in project.Root!!
+        for docFile in project
+            .Root!!
             .Descendants()
             .Where(
                 (element XElement) -> element
@@ -549,52 +524,38 @@ internal shared class RepositoryMirror {
     // Issue #4850: a `.cs` file in `verbatim` (RepositoryVerbatimSources) is
     // copied as itself, not translated to `.gs`.
     private func DestinationRelativePaths(
-        source string,
-        verbatim ISet[string]?,
-        copyAndTranslate ISet[string]? = nil,
+        source RelativePath,
+        verbatim ISet[RelativePath]?,
+        copyAndTranslate ISet[RelativePath]? = nil,
         sourceRoot string? = nil,
         excludedScope RepositoryExcludedScope? = nil
-    ) sequence[string] {
-        let extension = Path.GetExtension(source)
-        if extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
-            copyAndTranslate != nil &&
-            copyAndTranslate.Contains(source) {
+    ) sequence[RelativePath] {
+        if source.HasExtension(".cs") && copyAndTranslate != nil && copyAndTranslate.Contains(source) {
             yield source
             if excludedScope == nil || !excludedScope.IsExcluded(source) {
-                yield Path.ChangeExtension(source, ".gs")
+                yield source.WithExtension(".gs")
             }
             yield break
         }
-        if extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && verbatim != nil && verbatim.Contains(source) {
+        if source.HasExtension(".cs") && verbatim != nil && verbatim.Contains(source) {
             yield source
             yield break
         }
-        if extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) {
-            yield Path.ChangeExtension(source, ".gs")
+        if source.HasExtension(".cs") {
+            yield source.WithExtension(".gs")
             yield break
         }
-        if extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) {
-            yield Path.ChangeExtension(source, ".gsproj")
+        if source.HasExtension(".csproj") {
+            yield source.WithExtension(".gsproj")
             yield break
         }
-        if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) {
+        if source.HasExtension(".sln") {
             yield source
             let fullRoot string? = if sourceRoot == nil { default(string?) } else { Path.GetFullPath(sourceRoot) }
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(source)) ||
-                (
-                    fullRoot != nil &&
-                        SdkPin.IsTemplatePayload(
-                            Path.GetFullPath(
-                                Path.Combine(
-                                    fullRoot,
-                                    source.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar)
-                                )
-                            ),
-                            fullRoot
-                        )
-                )
+                (fullRoot != nil && SdkPin.IsTemplatePayload(Path.GetFullPath(source.LocationIn(fullRoot)), fullRoot))
             if !isTemplateOrExcluded {
-                yield Path.ChangeExtension(source, ".slnx")
+                yield source.WithExtension(".slnx")
             }
             yield break
         }

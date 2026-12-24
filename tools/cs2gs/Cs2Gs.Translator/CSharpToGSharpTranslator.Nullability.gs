@@ -3187,7 +3187,8 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    let decisions = source.frozenRefStorageContracts!!
+                    let decisions = source
+                        .frozenRefStorageContracts!!
                         .Select(
                             (contract KeyValuePair[ISymbol, HashSet[int32]]) -> (
                                 Symbol: contract.Key,
@@ -3406,7 +3407,8 @@ partial class CSharpToGSharpTranslator {
 
         private func FreezeRefStorageContracts() {
             // A fixed argument can freeze the generic declaration before any document emits it.
-            let roots = this.refStorageSlots!!
+            let roots = this
+                .refStorageSlots!!
                 .Values
                 .SelectMany((positions Dictionary[int32, RefStorageSlot]) -> positions.Values)
                 .Select((slot RefStorageSlot) -> slot.Root())
@@ -11149,11 +11151,16 @@ partial class CSharpToGSharpTranslator {
                                 if !part.IsPartialDefinition &&
                                     propDecl.ExpressionBody == nil &&
                                     propDecl.AccessorList != nil &&
-                                    propDecl.AccessorList!!.Accessors.Any(
-                                        (a AccessorDeclarationSyntax) -> a.IsKind(SyntaxKind.GetAccessorDeclaration) &&
-                                            a.Body == nil &&
-                                            a.ExpressionBody == nil
-                                    ) {
+                                    propDecl
+                                        .AccessorList!!
+                                        .Accessors
+                                        .Any(
+                                            (a AccessorDeclarationSyntax) -> a.IsKind(
+                                                SyntaxKind.GetAccessorDeclaration
+                                            ) &&
+                                                a.Body == nil &&
+                                                a.ExpressionBody == nil
+                                        ) {
                                     isAutoProperty = true
                                 }
                             }

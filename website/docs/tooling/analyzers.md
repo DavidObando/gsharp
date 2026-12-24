@@ -15,6 +15,8 @@ If you have written a Roslyn analyzer before, everything here will feel familiar
 
 A normal Roslyn `DiagnosticAnalyzer` cannot inspect G# syntax because it runs against the Roslyn C# semantic model. The SDK still resolves those packages so their source generators can run, but it does not execute analyzer rules against `.gs` source. A build reports this limitation once with an informational message. Set `<GsharpSuppressRoslynAnalyzerNotice>true</GsharpSuppressRoslynAnalyzerNotice>` to hide it.
 
+The [Roslyn analyzer rules](./roslyn-analyzer-rules.md) page lists the .NET code-analysis (`CA*`) and `xunit.analyzers` rules at a pinned upstream version. It shows how each rule is built and whether a G# equivalent could exist. No rule from those packages is supported yet.
+
 G# natively enforces `ExperimentalAttribute` use sites and the build-time trim/AOT attributes `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles`. These diagnostics use the normal `<NoWarn>`, `.editorconfig`, and scoped-suppression controls.
 
 Member checks include the selected property, indexer, or event accessor. Unused accessors do not add requirements. Attribute messages remain literal text, including braces.
@@ -73,7 +75,7 @@ dotnet_diagnostic.MY0003.severity = none
 
 Valid severities are `error`, `warning`, `suggestion` (rendered as an informational message), `silent` (kept for tooling but not shown), and `none` (fully disabled). Standard editorconfig layering applies: files closer to the source override files above them, and `root = true` stops the upward search. Sections apply when they can match `.gs` files — `[*]`, `[*.gs]`, and brace lists like `[*.{cs,gs}]`.
 
-The language server reads these settings from the build's response file, so after a build the editor shows analyzer diagnostics with the same severities as the command line.
+The language server reads these settings from the build's response file, so after a build the editor shows compiler and analyzer diagnostics with the same severities as the command line. A compiler diagnostic keeps its phase code (`Syntax`, `Semantic` or `Binding`) in the editor; the settings still use its GS ID.
 
 To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. `[SuppressMessage]` and `GlobalSuppressions` targets also suppress it, as described below.
 
