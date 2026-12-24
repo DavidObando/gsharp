@@ -94,6 +94,7 @@ const sidebars: SidebarsConfig = {
     'tooling/gsfmt',
     'tooling/debugging',
     'tooling/analyzers',
+    'tooling/roslyn-analyzer-rules',
     'tooling/gsgen',
     'tooling/cs2gs',
     'tooling/go2gs',
