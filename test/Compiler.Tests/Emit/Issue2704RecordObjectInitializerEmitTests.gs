@@ -78,10 +78,9 @@ Console.WriteLine(item.Narrators[0])`
                     "$name setter must carry modreq(IsExternalInit)."
                 )
             }
-            let mapBook = assembly.GetType("Oahu.Cli.App.Models.CoreLibraryService", throwOnError: true)!!.GetMethod(
-                "MapBook",
-                BindingFlags.Public | BindingFlags.Static
-            )!!
+            let mapBook = assembly
+                .GetType("Oahu.Cli.App.Models.CoreLibraryService", throwOnError: true)!!
+                .GetMethod("MapBook", BindingFlags.Public | BindingFlags.Static)!!
             let il = mapBook.GetMethodBody()!!.GetILAsByteArray()!!
             Assert.DoesNotContain(unchecked(uint8(OpCodes.Stfld.Value)), il)
             Assert.Equal(4, il.Count((b uint8) -> b == unchecked(uint8(OpCodes.Callvirt.Value))))
