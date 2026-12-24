@@ -666,9 +666,19 @@ public static class P {
             printed string,
             compiled ProcessRunResult
         ) -> {
-            Assert.Contains(expected, printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|1|True")
+            Assert.Contains(
+                expected,
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1|True"
+            )
         }, "1|1|True")
     }
 

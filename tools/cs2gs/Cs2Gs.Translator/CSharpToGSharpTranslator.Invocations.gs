@@ -14358,8 +14358,7 @@ partial class CSharpToGSharpTranslator {
         ) GTypeReference {
             switch declared {
                 case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind ==
-                    TypeParameterKind.Method &&
-                    typeParameter.Ordinal < emitted.Count {
+                TypeParameterKind.Method && typeParameter.Ordinal < emitted.Count {
                     return emitted[typeParameter.Ordinal]
                 }
                 case array is IArrayTypeSymbol {
@@ -14394,7 +14393,11 @@ partial class CSharpToGSharpTranslator {
                         let arguments = List[GTypeReference]()
                         for var i = 0; i < named.TypeArguments.Length; i++ {
                             arguments.Add(
-                                this.SubstituteMethodTypeArguments(named.TypeArguments[i], mappedNamed.TypeArguments[i], emitted)
+                                this.SubstituteMethodTypeArguments(
+                                    named.TypeArguments[i],
+                                    mappedNamed.TypeArguments[i],
+                                    emitted
+                                )
                             )
                         }
                         let containing = if mappedNamed.ContainingType is {} mappedContaining {
