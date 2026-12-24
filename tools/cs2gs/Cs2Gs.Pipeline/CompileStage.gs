@@ -570,10 +570,10 @@ class CompileStage : IMigrationStage {
                     return true
                 }
                 if context.Options.GeneratedProjectPaths != nil &&
-                    context.Options.GeneratedProjectPaths!!.TryGetValue(
-                        fullReferencedPath,
-                        out var generatedProjectPath
-                    ) &&
+                    context
+                        .Options
+                        .GeneratedProjectPaths!!
+                        .TryGetValue(fullReferencedPath, out var generatedProjectPath) &&
                     !string.IsNullOrEmpty(generatedProjectPath) &&
                     string.Equals(
                         suffixProjectPath,

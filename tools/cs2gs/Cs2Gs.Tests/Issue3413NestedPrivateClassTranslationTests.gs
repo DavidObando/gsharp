@@ -845,13 +845,15 @@ async
         Assert.Equal(2, genericArguments.Length)
         Assert.Equal(
             0,
-            genericHelper.GetMethod("EchoOuter", BindingFlags.NonPublic | BindingFlags.Instance)!!
+            genericHelper
+                .GetMethod("EchoOuter", BindingFlags.NonPublic | BindingFlags.Instance)!!
                 .ReturnType
                 .GenericParameterPosition
         )
         Assert.Equal(
             1,
-            genericHelper.GetMethod("EchoInner", BindingFlags.NonPublic | BindingFlags.Instance)!!
+            genericHelper
+                .GetMethod("EchoInner", BindingFlags.NonPublic | BindingFlags.Instance)!!
                 .ReturnType
                 .GenericParameterPosition
         )
