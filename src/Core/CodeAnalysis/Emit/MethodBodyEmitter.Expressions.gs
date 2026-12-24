@@ -1019,7 +1019,7 @@ internal partial class MethodBodyEmitter {
     // ADR-0124 / issues #1024, #1057, #1041: emits a `stackalloc [n]T`
     // expression as a CIL `localloc` over `n * sizeof(T)` bytes. The element
     // count is evaluated once into a pre-allocated int32 scratch slot
-    // (receiverSpillSlots[node]), then read back for the byte-size computation
+    // (stackAllocCountSlots[node]), then read back for the byte-size computation
     // and — for the safe Span<T> form — the `Span<T>(void*, int)` length
     // argument. When an initializer is present, each element is stored into the
     // block through the `localloc` pointer via a scaled indirect write
@@ -1051,7 +1051,7 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitStackAllocCore(node BoundStackAllocExpression) {
-        if !this.receiverSpillSlots.TryGetValue(node, out var countSlot) {
+        if !this.stackAllocCountSlots.TryGetValue(node, out var countSlot) {
             throw InvalidOperationException(
                 "stackalloc count scratch slot was not pre-allocated by the method-body planner."
             )
