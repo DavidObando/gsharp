@@ -287,6 +287,18 @@ public static class Demo {
         "Row[C] = ",
         "Row[C?] = "
     )
+    @InlineData(
+        "public static string Run() => Ext.Touch6(new Row<string>(), $\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
+    @InlineData(
+        "public static string Run() => new Row<string>().ETouch6($\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
     func AnnotatedTypeParameterSlot_FollowsTheDeclarationAnnotationRule(
         demo string,
         expected string,
@@ -316,6 +328,8 @@ public static class Ext {
         => handler.Missing.ToString();
     public static string Touch6<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler6<T> handler)
         => handler.Missing.ToString();
+    public static string ETouch6<T>(this Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler6<T> handler)
+        => handler.Missing.ToString();
 }
 public static class Demo {
     ` + demo + `
@@ -323,6 +337,40 @@ public static class Demo {
 `, strictIl: true, expectedOutput: expected)
         Assert.Contains(emitted, printed)
         Assert.DoesNotContain(notEmitted, printed)
+    }
+
+    // Issue #6750: the hoisted handler-argument temp and the handler take their structure from
+    // the call-site parameter type, so the containing type's type arguments are substituted too.
+    @Theory
+    @InlineData("Box<string>.Touch<int>(new Row<string>(), 1, $\"x{1}\")")
+    @InlineData("new Inst<string>().Touch<int>(new Row<string>(), 1, $\"x{1}\")")
+    func ContainingTypeArguments_AreSubstitutedIntoTheHandlerArgumentTemp(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct HandlerG<C, T> {
+    public readonly bool Missing;
+    public HandlerG(int literalLength, int formattedCount, Row<C> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Box<C> {
+    public static string Touch<T>(Row<C> row, T t, [InterpolatedStringHandlerArgument("row")] HandlerG<C, T> h)
+        => h.Missing.ToString();
+}
+public sealed class Inst<C> {
+    public string Touch<T>(Row<C> row, T t, [InterpolatedStringHandlerArgument("row")] HandlerG<C, T> h)
+        => h.Missing.ToString();
+}
+public static class Demo {
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Row[string] = ", printed)
+        Assert.DoesNotContain("Row[C]", printed.Substring(printed.IndexOf("class Demo")))
+        Assert.Contains("HandlerG[string, int32](", printed)
     }
 
     /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler

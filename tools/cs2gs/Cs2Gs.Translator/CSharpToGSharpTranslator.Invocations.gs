@@ -14330,131 +14330,199 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        // Issue #6750: the one projection of a call parameter's type through the type
-        // arguments the call emits (EmittedCallTypeArguments), shared by the coordinated
-        // handler construction and the temps that hoist the handler's arguments.
+        // Issue #6750: the one projection of a call parameter's type through the call, shared by
+        // the coordinated handler construction and the temps that hoist the handler's arguments.
+        // The type structure comes from the call-site parameter type, which Roslyn has already
+        // substituted for both the containing type's and the method's type arguments; only the
+        // nullable annotation of a type-parameter slot comes from the callee's declaration.
         private func ProjectThroughCallTypeArguments(
             mapped GTypeReference?,
             parameter IParameterSymbol,
             call IInvocationOperation
         ) GTypeReference? {
-            if mapped != nil &&
-                call.TargetMethod is {IsGenericMethod: true} method &&
-                SymbolEqualityComparer.Default.Equals(
+            if mapped == nil ||
+                !SymbolEqualityComparer.Default.Equals(
                     parameter.ContainingSymbol?.OriginalDefinition,
-                    method.OriginalDefinition
-                ) &&
-                call.Syntax is InvocationExpressionSyntax invocation &&
-                this.EmittedCallTypeArguments(invocation) is {} emitted &&
-                emitted.Count == method.TypeParameters.Length {
-                let declared = TranslationContext.GetRawCSharpParameterType(
-                    parameter.OriginalDefinition,
-                    RawRoslynTypeReason.OverloadResolution
-                )
-                // The temp's type is the callee's declared G# parameter type with the call's
-                // type arguments substituted, so substitute into the mapped declaration.
-                let declaredMapped = this.typeMapper.Map(declared, this.context, call.Syntax.GetLocation()) ?? mapped
-                let substituted = this.SubstituteMethodTypeArguments(
-                    declared,
-                    declaredMapped,
-                    emitted,
-                    call.TargetMethod.TypeArguments
-                )
-                return if declared is not ITypeParameterSymbol && mapped.IsNullable && !substituted.IsNullable {
-                    CSharpTypeMapper.WithNullable(substituted, true)
-                } else {
-                    substituted
-                }
+                    call.TargetMethod.OriginalDefinition
+                ) {
+                return mapped
             }
-            return mapped
+            let declared = TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) {
+                return mapped
+            }
+            let location = call.Syntax.GetLocation()
+            let declaredMapped = this.typeMapper.Map(declared, this.context, location)
+            let siteMapped = this.typeMapper.Map(site, this.context, location)
+            if declaredMapped == nil || siteMapped == nil {
+                return mapped
+            }
+            let emitted = if call.TargetMethod.IsGenericMethod && call.Syntax is InvocationExpressionSyntax invocation {
+                this.EmittedCallTypeArguments(invocation)
+            } else {
+                nil
+            }
+            let projected = this.ProjectDeclarationAnnotations(
+                declared,
+                site,
+                declaredMapped,
+                siteMapped,
+                call.TargetMethod,
+                if emitted?.Count == call.TargetMethod.TypeParameters.Length { emitted } else { nil }
+            )
+            return if declared is not ITypeParameterSymbol && mapped.IsNullable && !projected.IsNullable {
+                CSharpTypeMapper.WithNullable(projected, true)
+            } else {
+                projected
+            }
         }
 
-        // Issue #6750: replaces every method type parameter that [`declared`](paramref)
-        // mentions, at any depth, by the type argument the call emits; [`mapped`](paramref)
-        // is the mapped declaration type and supplies the rest of the emitted shape. A `T?`
-        // slot keeps its `?` only when the mapped declaration kept it and the declaration
-        // mapping could annotate the type argument; otherwise it stays as is.
-        private func SubstituteMethodTypeArguments(
+        // Issue #6750: walks the declared parameter type beside its call-site substitution. A
+        // type-parameter slot takes the call's type argument (for a method type parameter, the
+        // one the call emits) and is annotated when that argument already is, or when the
+        // declaration annotated the slot and the declaration mapping could annotate the
+        // argument. Every other node keeps the call-site structure with the declaration's `?`.
+        private func ProjectDeclarationAnnotations(
             declared ITypeSymbol?,
-            mapped GTypeReference,
-            emitted IReadOnlyList[GTypeReference],
-            typeArguments ImmutableArray[ITypeSymbol]
+            site ITypeSymbol?,
+            declaredMapped GTypeReference,
+            siteMapped GTypeReference,
+            target IMethodSymbol,
+            emitted IReadOnlyList[GTypeReference]?
         ) GTypeReference {
             switch declared {
-                case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind ==
-                TypeParameterKind.Method && typeParameter.Ordinal < emitted.Count {
-                    let substituted = emitted[typeParameter.Ordinal]
-                    return if mapped.IsNullable &&
-                        typeParameter.Ordinal < typeArguments.Length &&
-                        CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArguments[typeParameter.Ordinal]) {
-                        CSharpTypeMapper.WithNullable(substituted, true)!!
+                case typeParameter is ITypeParameterSymbol {
+                    let typeArgument = this.CallTypeArgument(typeParameter, target)
+                    let argument = if typeParameter.TypeParameterKind == TypeParameterKind.Method &&
+                        emitted != nil &&
+                        typeParameter.Ordinal < emitted.Count {
+                        emitted[typeParameter.Ordinal]
+                    } else if typeArgument != nil {
+                        this.typeMapper.Map(typeArgument, this.context, nil) ?? siteMapped
                     } else {
-                        substituted
+                        siteMapped
+                    }
+                    return if !argument.IsNullable &&
+                        declaredMapped.IsNullable &&
+                        typeArgument != nil &&
+                        CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArgument) {
+                        CSharpTypeMapper.WithNullable(argument, true)!!
+                    } else {
+                        argument
                     }
                 }
                 case array is IArrayTypeSymbol {
-                    if mapped is ArrayTypeReference mappedArray {
+                    if site is IArrayTypeSymbol siteArray &&
+                        declaredMapped is ArrayTypeReference declaredArray &&
+                        siteMapped is ArrayTypeReference siteMappedArray {
                         return ArrayTypeReference(
-                            this.SubstituteMethodTypeArguments(
+                            this.ProjectDeclarationAnnotations(
                                 array.ElementType,
-                                mappedArray.ElementType,
-                                emitted,
-                                typeArguments
+                                siteArray.ElementType,
+                                declaredArray.ElementType,
+                                siteMappedArray.ElementType,
+                                target,
+                                emitted
                             ),
-                            mappedArray.Rank
-                        ){IsNullable = mappedArray.IsNullable}
+                            siteMappedArray.Rank
+                        ){IsNullable = declaredArray.IsNullable}
                     }
                 }
                 case named is INamedTypeSymbol {
+                    if site is not INamedTypeSymbol siteNamed {
+                        return siteMapped
+                    }
                     if named.IsTupleType &&
-                        mapped is TupleTypeReference tuple &&
-                        tuple.ElementTypes.Count == named.TupleElements.Length {
+                        siteNamed.IsTupleType &&
+                        declaredMapped is TupleTypeReference declaredTuple &&
+                        siteMapped is TupleTypeReference siteTuple &&
+                        siteTuple.ElementTypes.Count == named.TupleElements.Length &&
+                        declaredTuple.ElementTypes.Count == siteTuple.ElementTypes.Count &&
+                        siteNamed.TupleElements.Length == named.TupleElements.Length {
                         let elements = List[GTypeReference]()
-                        for var i = 0; i < tuple.ElementTypes.Count; i++ {
+                        for var i = 0; i < siteTuple.ElementTypes.Count; i++ {
                             elements.Add(
-                                this.SubstituteMethodTypeArguments(
+                                this.ProjectDeclarationAnnotations(
                                     TranslationContext.GetRawCSharpFieldType(
                                         named.TupleElements[i],
                                         RawRoslynTypeReason.OverloadResolution
                                     ),
-                                    tuple.ElementTypes[i],
-                                    emitted,
-                                    typeArguments
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        siteNamed.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    declaredTuple.ElementTypes[i],
+                                    siteTuple.ElementTypes[i],
+                                    target,
+                                emitted
                                 )
                             )
                         }
-                        return TupleTypeReference(elements, tuple.ElementNames){IsNullable = tuple.IsNullable}
+                        return TupleTypeReference(elements, siteTuple.ElementNames){IsNullable = declaredTuple.IsNullable}
                     }
-                    if mapped is NamedTypeReference mappedNamed &&
-                        mappedNamed.TypeArguments.Count == named.TypeArguments.Length {
+                    if declaredMapped is NamedTypeReference declaredNamed &&
+                        siteMapped is NamedTypeReference siteMappedNamed &&
+                        siteMappedNamed.TypeArguments.Count == named.TypeArguments.Length &&
+                        declaredNamed.TypeArguments.Count == named.TypeArguments.Length &&
+                        siteNamed.TypeArguments.Length == named.TypeArguments.Length {
                         let arguments = List[GTypeReference]()
                         for var i = 0; i < named.TypeArguments.Length; i++ {
                             arguments.Add(
-                                this.SubstituteMethodTypeArguments(
+                                this.ProjectDeclarationAnnotations(
                                     named.TypeArguments[i],
-                                    mappedNamed.TypeArguments[i],
-                                    emitted,
-                                    typeArguments
+                                    siteNamed.TypeArguments[i],
+                                    declaredNamed.TypeArguments[i],
+                                    siteMappedNamed.TypeArguments[i],
+                                    target,
+                                emitted
                                 )
                             )
                         }
-                        let containing = if mappedNamed.ContainingType is {} mappedContaining {
-                            this.SubstituteMethodTypeArguments(
+                        let containing = if declaredNamed.ContainingType is {} declaredContaining &&
+                            siteMappedNamed.ContainingType is {} siteContaining {
+                            this.ProjectDeclarationAnnotations(
                                 named.ContainingType,
-                                mappedContaining,
-                                emitted,
-                                typeArguments
+                                siteNamed.ContainingType,
+                                declaredContaining,
+                                siteContaining,
+                                target,
+                                emitted
                             )
                         } else {
-                            default(GTypeReference?)
+                            siteMappedNamed.ContainingType
                         }
-                        return NamedTypeReference(mappedNamed.Name, arguments, containing){
-                            IsNullable = mappedNamed.IsNullable
+                        return NamedTypeReference(siteMappedNamed.Name, arguments, containing){
+                            IsNullable = declaredNamed.IsNullable
                         }
                     }
                 }
             }
-            return mapped
+            return siteMapped
+        }
+
+        // The type argument that the call's target supplies for a declared type parameter of
+        // the method or of one of its containing types.
+        private func CallTypeArgument(typeParameter ITypeParameterSymbol, target IMethodSymbol) ITypeSymbol? {
+            if typeParameter.TypeParameterKind == TypeParameterKind.Method {
+                return if typeParameter.Ordinal < target.TypeArguments.Length {
+                    target.TypeArguments[typeParameter.Ordinal]
+                } else {
+                    nil
+                }
+            }
+            var owner INamedTypeSymbol? = target.ContainingType
+            while owner != nil {
+                if SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, typeParameter.ContainingSymbol) &&
+                    typeParameter.Ordinal < owner.TypeArguments.Length {
+                    return owner.TypeArguments[typeParameter.Ordinal]
+                }
+                owner = owner.ContainingType
+            }
+            return nil
         }
 
         private func EmitInterpolatedStringHandlerStatements(
