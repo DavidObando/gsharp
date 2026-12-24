@@ -121,10 +121,7 @@ partial class CSharpToGSharpTranslator {
                 value,
                 targetSymbol,
                 justification ??
-                    this.ClassifyInsertedNullAssertion(
-                        value,
-                        nullableConversionResult || (!operatorInput && this.UserDefinedConversionResultMayBeNull(value))
-                    )
+                    this.ClassifyInsertedNullAssertion(value, operatorInput, convertedResult: nullableConversionResult)
             )
             if projection == nil && targetSymbol is IParameterSymbol parameter {
                 this.ReportImportedNonNullBridge(
@@ -196,16 +193,20 @@ partial class CSharpToGSharpTranslator {
             justification != InsertedNullAssertionJustification.AnalyzerOperandOnly &&
             justification != InsertedNullAssertionJustification.NoNullEvidence
 
-        /// Issue #6702: why cs2gs inserts a `!!` on [`value`](paramref), decided once at insertion.
-        /// [`assertsNullableConversionResult`](paramref) says the assertion guards a user-defined
-        /// conversion's nullable result rather than [`value`](paramref) itself. Without a C# flow
-        /// state (nullable warnings disabled), a nullable declaration, an authored null branch or a
-        /// null producer that reaches the value (oblivious taint) decides.
+        /// Issue #6702: why cs2gs inserts a `!!` on [`value`](paramref), decided once at insertion and
+        /// the one classification every insertion site calls. Unless [`operatorInput`](paramref) says
+        /// the assertion guards a conversion operator's input, a `!!` on a value that reaches its store
+        /// through a user-defined conversion whose result is not declared non-null asserts that result,
+        /// as does one the caller saw materialized ([`convertedResult`](paramref)); the operator's
+        /// `[return: NotNull]` then proves it non-null. Without a C# flow state (nullable warnings
+        /// disabled), a nullable declaration, an authored null branch or a null producer that reaches
+        /// the value (oblivious taint) decides.
         private func ClassifyInsertedNullAssertion(
             value ExpressionSyntax,
-            assertsNullableConversionResult bool
+            operatorInput bool,
+            convertedResult bool = false
         ) InsertedNullAssertionJustification {
-            if assertsNullableConversionResult {
+            if !operatorInput && (convertedResult || this.UserDefinedConversionResultIsNotDeclaredNonNull(value)) {
                 return if this.UserDefinedConversionReturnsNotNull(value) {
                     InsertedNullAssertionJustification.FlowProvenNonNull
                 } else {
@@ -266,7 +267,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if leaf != nil {
-                return this.ClassifyInsertedNullAssertion(leaf, this.UserDefinedConversionResultMayBeNull(leaf))
+                return this.ClassifyInsertedNullAssertion(leaf, operatorInput: false)
             }
             if this.SourceTupleElementIsAnnotatedNullable(value, path) {
                 return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
@@ -279,8 +280,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Whether [`value`](paramref) reaches its store through a user-defined conversion whose
-        /// result C# does not declare non-null.
-        private func UserDefinedConversionResultMayBeNull(value ExpressionSyntax) bool {
+        /// result type C# does not declare non-null.
+        private func UserDefinedConversionResultIsNotDeclaredNonNull(value ExpressionSyntax) bool {
             let conversion = this.context.SemanticModel.GetConversion(value)
             if !conversion.IsUserDefined || conversion.MethodSymbol is not{} conversionOperator {
                 return false
@@ -289,9 +290,7 @@ partial class CSharpToGSharpTranslator {
                 conversionOperator,
                 RawRoslynTypeReason.CSharpConversionClassification
             )
-            return resultType?.IsValueType != true &&
-                !NullabilityImportAdapter.IsDeclaredNonNull(resultType) &&
-                !this.UserDefinedConversionReturnsNotNull(value)
+            return resultType?.IsValueType != true && !NullabilityImportAdapter.IsDeclaredNonNull(resultType)
         }
 
         /// Whether the user-defined conversion applied to [`value`](paramref) has a `[return: NotNull]`

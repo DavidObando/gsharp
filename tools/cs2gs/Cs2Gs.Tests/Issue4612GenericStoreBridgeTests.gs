@@ -1192,6 +1192,37 @@ public static class C
         Assert.Empty(sites)
     }
 
+    /// Issue #6702: with a `string?` operand the `!!` still asserts the conversion result, which
+    /// `[return: NotNull]` proves non-null, at a field store and at a generic store alike.
+    @Fact
+    func InsertedNullAssertion_NotNullReturnConversionOfNullableOperand_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    [return: NotNull]
+    public static implicit operator Box?(string? value) => new Box();
+}
+
+public sealed class Holder
+{
+    public Box F = new Box();
+}
+
+public static class C
+{
+    public static int Run(Holder h, List<Box> list, string? value)
+    {
+        h.F = value;
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("list.Add(Box?(value)!!)", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
     /// Issue #6702: a tuple leaf is classified by its own nullability, so the `Item1` of a
     /// `(string?, int)` stored into a `(string, int)` slot is reported.
     @Fact

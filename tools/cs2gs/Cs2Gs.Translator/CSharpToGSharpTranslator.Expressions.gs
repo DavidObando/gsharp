@@ -13556,10 +13556,7 @@ partial class CSharpToGSharpTranslator {
                 this.ReportInsertedNullAssertion(
                     value,
                     targetSymbol,
-                    this.ClassifyInsertedNullAssertion(
-                        value,
-                        !operatorInput && this.UserDefinedConversionResultMayBeNull(value)
-                    )
+                    this.ClassifyInsertedNullAssertion(value, operatorInput)
                 )
             }
             return asserted
