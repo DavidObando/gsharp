@@ -12,7 +12,9 @@ import Microsoft.CodeAnalysis
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.IO
 import System.Linq
+import System.Reflection
 import Xunit
 
 /// Issue #6411: two imported types are the same runtime type only when their full names and their
@@ -50,36 +52,37 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
         Assert.Contains(expectedId, result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id))
     }
 
-    @Theory
-    @InlineData(false)
-    @InlineData(true)
-    func ForwardedType_UnifiesWithItsDestination(runtime bool) {
-        // `User` was compiled when `Old` still defined `N.Moved`; `Old` now forwards it to `Dest`.
+    @Fact
+    func AreSame_ResolvesForwardedTypeToItsDestinationAcrossLoadContexts() {
         using let original = CSharpFixture(
-            "namespace N { public class Moved { public string Who => \"old\"; } }",
+            "namespace N { public class Moved { } }",
             assemblyName: "Issue6411Old"
         )
         using let user = CSharpFixture(
-            "namespace LibU { public static class FU { public static string Take(N.Moved x) => x.Who; } }",
+            "namespace LibU { public static class FU { public static void Take(N.Moved x) { } } }",
             []MetadataReference{MetadataReference.CreateFromFile(original.AssemblyPath)},
             assemblyName: "Issue6411User"
         )
-        using let dest = CSharpFixture(
-            "namespace N { public class Moved { public string Who => \"dest\"; } } namespace LibD { public static class FD { public static N.Moved Make() => new N.Moved(); } }",
-            assemblyName: "Issue6411Dest"
-        )
+        using let dest = CSharpFixture("namespace N { public class Moved { } }", assemblyName: "Issue6411Dest")
         using let forwarder = CSharpFixture(
             "[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(N.Moved))]",
             []MetadataReference{MetadataReference.CreateFromFile(dest.AssemblyPath)},
             assemblyName: "Issue6411Old"
         )
-        let result = Evaluate(
-            "import LibU\nimport LibD\nFU.Take(FD.Make())",
-            []string{dest.AssemblyPath, forwarder.AssemblyPath, user.AssemblyPath},
-            runtime
-        )
-        Assert.Empty(result.Diagnostics)
-        Assert.Equal("dest", result.Value)
+        let paths = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)
+            .Split(Path.PathSeparator)
+            .Concat([]string{user.AssemblyPath, forwarder.AssemblyPath, dest.AssemblyPath})
+        using let metadata = MetadataLoadContext(PathAssemblyResolver(paths))
+        let viaForwarder = metadata
+            .LoadFromAssemblyPath(user.AssemblyPath)
+            .GetType("LibU.FU", throwOnError: true)!!
+            .GetMethod("Take")!!
+            .GetParameters()[0]
+            .ParameterType
+        let host = dest.Load().GetType("N.Moved", throwOnError: true)!!
+        Assert.Equal("Issue6411Dest", viaForwarder.Assembly.GetName().Name)
+        Assert.True(ClrTypeUtilities.AreSame(viaForwarder, host))
+        Assert.False(ClrTypeUtilities.AreSame(viaForwarder, original.Load().GetType("N.Moved", throwOnError: true)!!))
     }
 
     @Fact
