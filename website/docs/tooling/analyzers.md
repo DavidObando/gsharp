@@ -42,7 +42,6 @@ Each rule keeps its upstream ID, title, message and default severity. Configure 
 Limitations:
 
 - There are no code fixes.
-- `[SuppressMessage]` doesn't suppress these rules. Use `@SuppressDiagnostic` or `.editorconfig`.
 - Abstract and interface functions aren't analyzed, because the analyzer driver visits only functions that have a body.
 - xUnit1001 registers one symbol action for functions and does no body, syntax or operation work: it runs once per declared function and reads only its parameter count and attributes.
 
