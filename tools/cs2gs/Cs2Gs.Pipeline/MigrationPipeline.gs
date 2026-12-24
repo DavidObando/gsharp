@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -122,7 +123,7 @@ class MigrationPipeline {
         } else {
             default(RepositoryExcludedScope?)
         }
-        var repositoryFiles IReadOnlyList[string]? = nil
+        var repositoryFiles IReadOnlyList[RelativePath]? = nil
         if repositoryLayout {
             repositoryFiles = RepositoryMirror.Prepare(
                 this.options.SourceRoot,
@@ -138,8 +139,8 @@ class MigrationPipeline {
             this
                 .options
                 .RepositorySourceFiles = repositoryFiles
-                .Where((path string) -> Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase))
-                .Select((path string) -> Path.GetFullPath(Path.Combine(this.options.SourceRoot!!, path)))
+                .Where((path RelativePath) -> path.HasExtension(".cs"))
+                .Select((path RelativePath) -> Path.GetFullPath(path.LocationIn(this.options.SourceRoot!!)))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
             this.options.RepositoryTranslations = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
             this
@@ -147,7 +148,7 @@ class MigrationPipeline {
                 .RepositoryEmittedOutputs = Dictionary[string, (Source string, Text string)](
                     StringComparer.OrdinalIgnoreCase
                 )
-            this.options.RepositoryAdditionalFiles = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            this.options.RepositoryAdditionalFiles = HashSet[RelativePath]()
         }
         Directory.CreateDirectory(runDir)
         let evaluatedProjectReferences = await this
@@ -195,10 +196,10 @@ class MigrationPipeline {
             }
             if this.options.SdkPinLocation == SdkPinLocation.GlobalJson {
                 if SdkPin.WriteGlobalJsonPin(destinationRoot, sdkVersion) {
-                    this.options.RepositoryAdditionalFiles!!.Add(SdkPin.GlobalJsonFileName)
+                    this.options.RepositoryAdditionalFiles!!.Add(RepositoryPaths.PathOf(SdkPin.GlobalJsonFileName))
                 }
                 for nestedGlobalJson in SdkPin.EnumerateNestedGlobalJson(destinationRoot, repositoryFiles) {
-                    SdkPin.WriteGlobalJsonPinFile(Path.Combine(destinationRoot!!, nestedGlobalJson), sdkVersion)
+                    SdkPin.WriteGlobalJsonPinFile(nestedGlobalJson.LocationIn(destinationRoot!!), sdkVersion)
                 }
             } else {
                 let mirroredGlobalJsonPin string? = SdkPin.ReadGlobalJsonScopePin(destinationRoot)
@@ -961,13 +962,9 @@ class MigrationPipeline {
                     return Path.GetFullPath(app.ProjectPath)
                 },
                 (app CorpusApp) -> if repositoryLayout {
-                    Path.Combine(
-                        destinationRoot!!,
-                        Path.ChangeExtension(
-                            app.RelativeProjectPath ?? Path.GetRelativePath(sourceRoot!!, app.ProjectPath),
-                            ".gsproj"
-                        )
-                    )
+                    (app.RelativeProjectPath ?? RepositoryPaths.PathBelow(sourceRoot!!, app.ProjectPath))
+                        .WithExtension(".gsproj")
+                        .LocationIn(destinationRoot!!)
                 } else {
                     Path.Combine(
                         runDir,
@@ -980,7 +977,7 @@ class MigrationPipeline {
             if repositoryLayout && passthroughProjectPaths != nil {
                 for passthroughProjectPath in passthroughProjectPaths {
                     let fullPath = Path.GetFullPath(passthroughProjectPath)
-                    paths[fullPath] = Path.Combine(destinationRoot!!, Path.GetRelativePath(sourceRoot!!, fullPath))
+                    paths[fullPath] = RepositoryPaths.PathBelow(sourceRoot!!, fullPath).LocationIn(destinationRoot!!)
                 }
             }
             return paths
