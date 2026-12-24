@@ -4,9 +4,14 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Immutable
+import System.Linq
 import Xunit
 
 /// Issue #6786: explicit-layout measurements read a target pointer size, never the pointer size of the
@@ -67,10 +72,89 @@ open class Issue6786TargetPointerSizeTests {
         }
     }
 
+    @Theory
+    @InlineData(int32(4), int32(4))
+    @InlineData(int32(8), int32(8))
+    func AStructThatContainsANativeSizedField_MeasuresWithTheRequestedTargetPointerSize(
+        pointerSize int32,
+        expected int32
+    ) {
+        // PR #6820 review: the nested-struct branch measured with the host's pointers, so a 64-bit host
+        // reported 8 bytes even when asked for a 32-bit target.
+        const source = `
+package P
+
+struct Inner6786 {
+    var P nint
+}
+`
+        let scope_ = BindSource(source)
+        let inner = scope_.Structs.Single((t StructSymbol) -> t.Name == "Inner6786")
+        Assert.True(StructLayoutBinder.TryGetStorageSize(inner, out var size, pointerSize))
+        Assert.Equal(expected, size)
+    }
+
+    @Theory
+    @InlineData(int32(4), int32(8))
+    @InlineData(int32(8), int32(16))
+    func ANullableNativeSizedType_MeasuresWithTheRequestedTargetPointerSize(pointerSize int32, expected int32) {
+        // PR #6820 review: the nullable branch resolved a host type and measured it with reflection.
+        Assert.True(
+            StructLayoutBinder.TryGetStorageSize(NullableTypeSymbol.Get(TypeSymbol.NInt), out var size, pointerSize)
+        )
+        Assert.Equal(expected, size)
+    }
+
+    @Fact
+    func AnExplicitLayoutOverlapThatOnlyA64BitTargetHas_IsReported() {
+        // Issue #6786: `Inner6786` is four bytes on a 32-bit target and eight on a 64-bit one, so the
+        // reference at offset 8 only overlaps it on the 64-bit target. gsc emits AnyCPU images, so the
+        // layout must hold for every target.
+        const source = `
+package P
+import System.Runtime.InteropServices
+
+struct Inner6786 {
+    var P nint
+}
+
+@StructLayout(LayoutKind.Explicit, Size: 24)
+struct Overlap6786 {
+    @FieldOffset(4) var Value Inner6786
+    @FieldOffset(8) var Reference object
+}
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0518")
+    }
+
+    @Fact
+    func AnExplicitLayoutOverlapWithANullableNativeSizedField_IsReported() {
+        // PR #6820 review: `nint?` was measured through host reflection, which fails for an unresolved
+        // host type and silently skipped the overlap.
+        const source = `
+package P
+import System.Runtime.InteropServices
+
+@StructLayout(LayoutKind.Explicit, Size: 24)
+struct NullableOverlap6786 {
+    @FieldOffset(0) var Value nint?
+    @FieldOffset(8) var Reference object
+}
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0518")
+    }
+
     @Fact
     func TheDefaultPointerSize_MeasuresWithTheHostsPointers_ForComparisonsAgainstReflection() {
         Assert.True(StructLayoutBinder.TryGetStorageSize(TypeSymbol.NInt, out var size))
         Assert.Equal(LayoutPointerSize.Host, size)
         Assert.Equal(nint.Size, LayoutPointerSize.Host)
+    }
+
+    private func BindSource(source string) BoundGlobalScope {
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        return Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
     }
 }

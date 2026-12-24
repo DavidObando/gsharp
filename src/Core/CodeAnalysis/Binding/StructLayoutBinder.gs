@@ -237,16 +237,17 @@ internal shared class StructLayoutBinder {
         size = 0
         let effectivePointerSize = if pointerSize == 0 { LayoutPointerSize.Host } else { pointerSize }
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return TryGetStorageSize(annotatedBase, out size, effectivePointerSize)
+            return TryGetStorageSize(annotatedBase, out size, pointerSize)
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return TryGetStorageSize(platformUnderlying, out size, effectivePointerSize)
+            return TryGetStorageSize(platformUnderlying, out size, pointerSize)
         }
         if type.IsStatedNullable {
-            return TryGetClrStorageSize(LayoutHostTypes.TryResolveHostType(type), out size)
+            return TryGetSymbolicStorageSize(type, out size, pointerSize) ||
+                (pointerSize == 0 && TryGetClrStorageSize(LayoutHostTypes.TryResolveHostType(type), out size))
         }
         if type is EnumSymbol enumType {
-            return TryGetStorageSize(enumType.UnderlyingType, out size, effectivePointerSize)
+            return TryGetStorageSize(enumType.UnderlyingType, out size, pointerSize)
         }
         if type is PointerTypeSymbol ||
             type is ByRefTypeSymbol ||
@@ -259,22 +260,53 @@ internal shared class StructLayoutBinder {
             return true
         }
         if type is StructSymbol structType {
-            return !structType.IsClass &&
-                (
-                    (
-                        MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
-                            TryGetClrStorageSize(structClr, out size)
-                    ) ||
-                        StructValue.TryGetStorageSize(structType, out size)
-                )
+            if structType.IsClass {
+                return false
+            }
+            // ADR-0209 sections 8 and 15: a runtime-backed imported aggregate keeps its declared size
+            // only in its CLR type, so it is still measured there; its size does not depend on the
+            // target pointer size either way. A source struct is measured symbolically (issue #6786),
+            // since its native-sized fields do.
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
+                TryGetClrStorageSize(structClr, out size) {
+                return true
+            }
+            return TryGetSymbolicStorageSize(structType, out size, pointerSize) ||
+                (pointerSize == 0 && StructValue.TryGetStorageSize(structType, out size))
         }
         // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
         // handle-backed imported types keep the same false result until PR 6 symbolic layout.
         if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+            return TryGetSymbolicStorageSize(type, out size, pointerSize)
+        }
+        return TryGetSymbolicStorageSize(type, out size, pointerSize) ||
+            (
+                pointerSize == 0 &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
+                    TryGetClrStorageSize(legacyClr, out size)
+            )
+    }
+
+    /// Issue #6786 / PR #6820 review: measures [`type`](paramref) for the target without the host's
+    /// pointers, so a 32-bit host and a 64-bit host report the same explicit-layout diagnostics.
+    /// @param type The field type to measure.
+    /// @param size The storage size on success.
+    /// @param pointerSize Target pointer size in bytes, or `0` for the host comparison, which keeps
+    /// reading host reflection so that it compares like with like.
+    /// @returns Whether the type has a deterministic storage size at that pointer size.
+    private func TryGetSymbolicStorageSize(type TypeSymbol, out size int32, pointerSize int32) bool {
+        size = 0
+        if pointerSize == 0 {
             return false
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
-            TryGetClrStorageSize(legacyClr, out size)
+        if !MetadataStructLayout.TryComputeUnmanagedLayout(type, out var layout, pointerSize: pointerSize) {
+            return false
+        }
+        if layout is {} computed {
+            size = computed.Size
+            return true
+        }
+        return false
     }
 
     private func TryGetClrStorageSize(type Type?, out size int32) bool {

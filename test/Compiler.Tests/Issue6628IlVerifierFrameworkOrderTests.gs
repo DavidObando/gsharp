@@ -39,6 +39,16 @@ class Issue6628IlVerifierFrameworkOrderTests {
         )
     }
 
+    @Fact
+    func ByDescendingFrameworkVersion_IgnoresBuildMetadata() {
+        // PR #6820 review: build metadata is not part of precedence (SemVer 2.0.0 rule 10). Reading it
+        // as part of the version dropped `11.0.1+b` entirely and sorted `rc.10+b` below `rc.9+b`.
+        let ordered = IlVerifier.ByDescendingFrameworkVersion(
+            []string{"/d/11.0.0-rc.9+b", "/d/11.0.1+b", "/d/11.0.0-rc.10+b", "/d/11.0.0"}
+        )
+        Assert.Equal([]string{"/d/11.0.1+b", "/d/11.0.0", "/d/11.0.0-rc.10+b", "/d/11.0.0-rc.9+b"}, ordered.ToArray())
+    }
+
     @Theory
     @InlineData("", "rc.1", 1)
     @InlineData("rc.1", "", -1)
@@ -48,6 +58,11 @@ class Issue6628IlVerifierFrameworkOrderTests {
     @InlineData("rc", "rc.1", -1)
     @InlineData("rc.1", "rc.alpha", -1)
     @InlineData("preview.3", "rc.1", -1)
+    // PR #6820 review: an identifier is numeric only when every character is a digit, and a numeric
+    // identifier longer than `int32` must still compare numerically.
+    @InlineData("rc.99999999999999999999", "rc.2", 1)
+    @InlineData("rc.-1", "rc.1", 1)
+    @InlineData("rc. 1", "rc.1", 1)
     func ComparePrereleasePrecedence_FollowsSemVerRule11(left string, right string, expected int32) {
         Assert.Equal(expected, int32.Sign(IlVerifier.ComparePrereleasePrecedence(left, right)))
     }

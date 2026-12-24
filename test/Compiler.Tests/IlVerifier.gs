@@ -678,14 +678,18 @@ internal shared class IlVerifier {
     /// parsed version, so `11.0.10` sorts above `11.0.9` (an ordinal sort puts it below). A directory
     /// whose leaf is not a version is dropped; a release sorts above a prerelease of the same version,
     /// prereleases of the same version are ordered by SemVer precedence (`rc.10` above `rc.9`, and a
-    /// numeric identifier below an alphanumeric one), and equal precedence falls back to an ordinal
-    /// path compare so the choice is deterministic.
+    /// numeric identifier below an alphanumeric one), build metadata (`+b`) takes no part in precedence,
+    /// and equal precedence falls back to an ordinal path compare so the choice is deterministic.
     /// @param directories The candidate directories.
     /// @returns The directories, newest first.
     internal func ByDescendingFrameworkVersion(directories IEnumerable[string]) IReadOnlyList[string] {
         let parsed = List[(Path string, Version Version, Prerelease string)]()
         for directory in directories {
-            let leaf = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            let name = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            // SemVer 2.0.0 rule 10: build metadata is not part of precedence, so it is removed before
+            // the version and the prerelease label are read.
+            let plus = name.IndexOf('+')
+            let leaf = if plus < 0 { name } else { name.Substring(0, plus) }
             let dash = leaf.IndexOf('-')
             let numeric = if dash < 0 { leaf } else { leaf.Substring(0, dash) }
             if Version.TryParse(numeric, out var version) {
@@ -728,11 +732,17 @@ internal shared class IlVerifier {
         while index < leftParts.Length && index < rightParts.Length {
             let leftPart = leftParts[index]
             let rightPart = rightParts[index]
-            let leftIsNumeric = int32.TryParse(leftPart, out var leftNumber)
-            let rightIsNumeric = int32.TryParse(rightPart, out var rightNumber)
+            let leftIsNumeric = IsNumericIdentifier(leftPart)
+            let rightIsNumeric = IsNumericIdentifier(rightPart)
             if leftIsNumeric && rightIsNumeric {
-                if leftNumber != rightNumber {
-                    return leftNumber.CompareTo(rightNumber)
+                // Numeric identifiers have no leading zeroes, so the longer one is the larger one and
+                // equal lengths compare as text. Parsing would overflow on a long identifier.
+                if leftPart.Length != rightPart.Length {
+                    return leftPart.Length.CompareTo(rightPart.Length)
+                }
+                let numeric = string.CompareOrdinal(leftPart, rightPart)
+                if numeric != 0 {
+                    return numeric
                 }
             } else if leftIsNumeric {
                 return -1
@@ -747,6 +757,22 @@ internal shared class IlVerifier {
             index = index + 1
         }
         return leftParts.Length.CompareTo(rightParts.Length)
+    }
+
+    /// Whether [`identifier`](paramref) is a SemVer numeric identifier: one or more digits and nothing
+    /// else, so a sign, whitespace or a digit-like character does not qualify.
+    /// @param identifier The dot-separated prerelease identifier.
+    /// @returns Whether every character is an ASCII digit.
+    private func IsNumericIdentifier(identifier string) bool {
+        if identifier.Length == 0 {
+            return false
+        }
+        for character in identifier {
+            if character < '0' || character > '9' {
+                return false
+            }
+        }
+        return true
     }
 
     /// Locates the reference assemblies for [`major`](paramref): the installed shared framework of that
