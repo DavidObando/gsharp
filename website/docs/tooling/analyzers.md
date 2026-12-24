@@ -75,9 +75,9 @@ dotnet_diagnostic.MY0003.severity = none
 
 Valid severities are `error`, `warning`, `suggestion` (rendered as an informational message), `silent` (kept for tooling but not shown), and `none` (fully disabled). Standard editorconfig layering applies: files closer to the source override files above them, and `root = true` stops the upward search. Sections apply when they can match `.gs` files — `[*]`, `[*.gs]`, and brace lists like `[*.{cs,gs}]`.
 
-The language server reads these settings from the build's response file, so after a build the editor shows compiler and analyzer diagnostics with the same severities as the command line. A compiler diagnostic keeps its phase code (`Syntax`, `Semantic` or `Binding`) in the editor; the settings still use its GS ID.
+The language server reads these settings from the build's response file, so after a build the editor shows compiler and analyzer diagnostics with the same severities as the command line. The editor shows each compiler diagnostic with its GS ID, the ID that these settings use.
 
-To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. The `[SuppressMessage]` attribute and `GlobalSuppressions` files do not suppress G# analyzer diagnostics; the diagnostic is still reported.
+To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. `[SuppressMessage]` and `GlobalSuppressions` targets also suppress it, as described below.
 
 ### Command-line usage
 
@@ -122,6 +122,28 @@ let allDiagnostics = withAnalyzers.GetAllDiagnostics(cancellationToken)
 ```
 
 Hosts without a `.rsp` file can build severity options directly with `DiagnosticSeverityOptions.FromEditorConfig(projectDir)` and `.WithTreatWarningsAsErrors(...)`, `.WithNoWarn(...)`, `.WithWarningsAsErrors(...)`, `.WithWarningsNotAsErrors(...)`, and `.WithDiagnosticOption(...)`, then bind analyzers with `compilation.WithAnalyzers(analyzers, CompilationWithAnalyzersOptions(severityOptions: severity))`.
+
+### Suppressing in source
+
+`@SuppressDiagnostic("MY0001")` suppresses a rule inside the annotated declaration or block. `SuppressMessage` from `System.Diagnostics.CodeAnalysis` also suppresses analyzer diagnostics, with the same rules as in C#:
+
+```gsharp
+import System.Diagnostics.CodeAnalysis
+
+@assembly:SuppressMessage("Naming", "MY0001", Scope = "member", Target = "~M:App.Legacy_Name")
+
+@SuppressMessage("Naming", "MY0002:Rule title")
+class Widget {
+    // MY0002 is suppressed in every member of Widget.
+}
+```
+
+- On a declaration, it suppresses the rule in that declaration, including nested members. `Scope` and `Target` are not read.
+- As an `@assembly:` or `@module:` annotation, it suppresses the rule in the whole compilation when it has no `Target` and no `Scope` (or `Scope = "module"`). With `Scope = "type"` or `"member"`, it suppresses the rule in the declaration whose documentation ID is the `Target` (with or without a leading `~`). With `Scope = "namespaceanddescendants"`, it suppresses the rule in the package that `Target` names (`~N:App`) and in its subpackages.
+- The `checkId` matches up to the first `:`, and the category is not compared. `Scope = "namespace"`, `"resource"`, unknown scopes, and targets that name no declaration suppress nothing, and no diagnostic reports them.
+- `Target` must be a documentation ID. The legacy FxCop format (such as `App.Widget.#Run(System.String)`) is not supported.
+- It applies to analyzer diagnostics only. Compiler `GS` diagnostics need `@SuppressDiagnostic`.
+- `UnconditionalSuppressMessage` does not suppress analyzer diagnostics. It applies only to the trim, AOT and single-file use-site warnings described above.
 
 `AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered type metadata by canonical path, file size, and UTC last-write timestamp, while creating isolated analyzer instances per load. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
 

@@ -7,7 +7,7 @@
 #   - a direct call of the package gsc copies the portable runtime file when GSHARP_SDK_TOOLS_DIR is
 #     set, and copies nothing when it is not;
 #   - the SDK and the RID package can sit in different package roots (restore --packages).
-# On a host RID outside the six (for example linux-musl-x64) it checks that the IL compiler is used.
+# On a host RID outside the five (for example linux-musl-x64) it checks that the IL compiler is used.
 #
 # Packages: when GSHARP_R2R_NUPKG_DIR names a folder with the nupkgs of one build (the CI smoke on
 # each OS does this with the artifact built on Linux), those are used. Otherwise the script builds them.
@@ -62,10 +62,10 @@ FEED="$WORK/feed"
 mkdir -p "$FEED"
 cp "$PKGS"/Gsharp.NET.Sdk."$VER".nupkg "$FEED"/
 for pkg in "$PKGS"/Gsharp.NET.Sdk.Compiler.*."$VER".nupkg; do cp "$pkg" "$FEED"/; done
-[[ $(ls "$FEED"/Gsharp.NET.Sdk.Compiler.*.nupkg | wc -l) -eq 6 ]] || fail "expected six Gsharp.NET.Sdk.Compiler.<rid> packages for $VER"
+[[ $(ls "$FEED"/Gsharp.NET.Sdk.Compiler.*.nupkg | wc -l) -eq 5 ]] || fail "expected five Gsharp.NET.Sdk.Compiler.<rid> packages for $VER"
 
-SIX=" linux-x64 linux-arm64 win-x64 win-arm64 osx-x64 osx-arm64 "
-if [[ "$SIX" == *" $RID "* ]]; then EXPECT=r2r; else EXPECT=il; fi
+SUPPORTED=" linux-x64 linux-arm64 win-x64 win-arm64 osx-arm64 "
+if [[ "$SUPPORTED" == *" $RID "* ]]; then EXPECT=r2r; else EXPECT=il; fi
 
 write_project_files() {
     local dir="$1"
@@ -114,7 +114,7 @@ if [[ "$EXPECT" == r2r ]]; then
     [[ "$PACKS" -eq 1 && -d "$PK/gsharp.net.sdk.compiler.$RID" ]] \
         || { ls "$PK"; fail "restore must fetch only the host RID package ($RID)"; }
 else
-    echo "$LOG" | grep -q "G# compiler: IL from" || fail "host RID $RID is outside the six: the IL compiler must be used"
+    echo "$LOG" | grep -q "G# compiler: IL from" || fail "host RID $RID is outside the five: the IL compiler must be used"
     [[ $(ls "$PK" | grep -c '^gsharp\.net\.sdk\.compiler\.' || true) -eq 0 ]] || fail "no RID package may be restored for $RID"
 fi
 APP_OUT="$APP/bin/Debug/$TFM"

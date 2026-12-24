@@ -60,6 +60,7 @@ internal partial class MethodBodyEmitter {
     private let channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)]
     private let receiverSpillSlots Dictionary[BoundExpression, int32]
     private let stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]
+    private let stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32]
     private let materializedStackAllocs HashSet[BoundStackAllocExpression] = HashSet[BoundStackAllocExpression]()
 
     // Issue #2283: a `<-ch` channel-receive expression emits its own inline
@@ -171,6 +172,7 @@ internal partial class MethodBodyEmitter {
         constValues Dictionary[VariableSymbol, object]? = nil,
         enclosingClosure ClosureEmitter.ClosureInfo? = nil,
         stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]? = nil,
+        stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32]? = nil,
         hasFixedReturns bool = false,
         fixedReturnSlot int32 = -1,
         recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil,
@@ -203,6 +205,7 @@ internal partial class MethodBodyEmitter {
         this.constValues = constValues
         this.enclosingClosure = enclosingClosure
         this.stackAllocResultSlots = stackAllocResultSlots ?? Dictionary[BoundStackAllocExpression, int32]()
+        this.stackAllocCountSlots = stackAllocCountSlots ?? Dictionary[BoundStackAllocExpression, int32]()
         this.hasFixedReturns = hasFixedReturns
         this.fixedReturnSlot = fixedReturnSlot
         this.isRuntimeAsync = isRuntimeAsync
