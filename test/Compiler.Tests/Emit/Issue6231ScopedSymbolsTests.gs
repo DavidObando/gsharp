@@ -370,7 +370,8 @@ Console.Write(data[0])`
         let locals = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "Consumer")
-            .GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!.GetMethodBody()!!
+            .GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+            .GetMethodBody()!!
             .LocalVariables
             .Select((local LocalVariableInfo) -> local.LocalType.FullName ?? "")
             .ToArray()

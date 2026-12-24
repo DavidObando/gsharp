@@ -409,7 +409,7 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateConstructor(
             node Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)]?
+            propertyCtorInits IReadOnlyList[GStatement]?
         ) GMember? {
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             if node.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
@@ -462,13 +462,7 @@ partial class CSharpToGSharpTranslator {
                 // the original constructor body runs, matching C# member-initializer
                 // ordering. Delegating (`: this(...)`) constructors are skipped — the
                 // designated target already runs the initializers.
-                let statements = propertyCtorInits
-                    .Select(
-                        (p(Name string, Value GExpression)) -> cast[GStatement](
-                            AssignmentStatement(IdentifierExpression(p.Name), p.Value)
-                        )
-                    )
-                    .ToList()
+                let statements = List[GStatement](propertyCtorInits)
                 statements.AddRange(body.Statements)
                 body = BlockStatement(statements)
             }
@@ -1832,7 +1826,8 @@ partial class CSharpToGSharpTranslator {
                     let elements = if arrayCreation.Initializer == nil {
                         List[GExpression]()
                     } else {
-                        arrayCreation.Initializer!!
+                        arrayCreation
+                            .Initializer!!
                             .Expressions
                             .Select(
                                 (element Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
@@ -3629,7 +3624,12 @@ partial class CSharpToGSharpTranslator {
                 if CanWrapSuppressedStatementRun(ordered, index, end, runStatements) {
                     statements.Add(BlockStatement(runStatements){SuppressedDiagnostics = gsaIds})
                     for var k = index; k <= end; k++ {
-                        this.RecordConsumedGsaPragmas(ordered[k].SyntaxTree, runDirectives[k - index], ordered[k].Span)
+                        this.RecordConsumedGsaPragmas(
+                            ordered[k].SyntaxTree,
+                            runDirectives[k - index],
+                            ordered[k].Span,
+                            gsaIds
+                        )
                     }
                 } else {
                     for var k = index; k <= end; k++ {
@@ -3638,7 +3638,7 @@ partial class CSharpToGSharpTranslator {
                         let directiveMap = runDirectives[k - index]
                         if CanWrapSuppressedStatementRun(ordered, k, k, translated) {
                             statements.Add(BlockStatement(translated){SuppressedDiagnostics = gsaIds})
-                            this.RecordConsumedGsaPragmas(current.SyntaxTree, directiveMap, current.Span)
+                            this.RecordConsumedGsaPragmas(current.SyntaxTree, directiveMap, current.Span, gsaIds)
                         } else if CanAnnotateLocalDeclarationsInPlace(current, translated) {
                             for item in translated {
                                 if item is LocalDeclarationStatement local {
@@ -3649,7 +3649,7 @@ partial class CSharpToGSharpTranslator {
                                 }
                             }
                             statements.AddRange(translated)
-                            this.RecordConsumedGsaPragmas(current.SyntaxTree, directiveMap, current.Span)
+                            this.RecordConsumedGsaPragmas(current.SyntaxTree, directiveMap, current.Span, gsaIds)
                         } else {
                             statements.AddRange(translated)
                             this.RecordDroppedGsaPragmas(current.SyntaxTree, directiveMap)
@@ -5234,9 +5234,7 @@ partial class CSharpToGSharpTranslator {
                             statements.Add(RawStatement(if text.Length == 0 { "//" } else { "// $text" }))
                         }
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
             }
         }
@@ -5868,9 +5866,7 @@ partial class CSharpToGSharpTranslator {
                                 ((if lines == nil { (lines = List[string]()) } else { lines })!!).AddRange(converted)
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 if lines == nil {

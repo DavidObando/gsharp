@@ -31,7 +31,7 @@ partial class CSharpToGSharpTranslator {
             member MemberDeclarationSyntax,
             ownerKind TypeDeclarationKind,
             lift ConstructorLift,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)],
+            propertyCtorInits IReadOnlyList[GStatement],
             primaryCtorParamNames IReadOnlyCollection[string]? = nil,
             callSiteLoweredStructConstructors IReadOnlyCollection[ConstructorDeclarationSyntax]? = nil,
             ownedExtensionTarget INamedTypeSymbol? = nil
@@ -1332,7 +1332,8 @@ partial class CSharpToGSharpTranslator {
                         (parameter IParameterSymbol, index int32) -> this.MapParameter(
                             parameter,
                             node.ParameterList,
-                            spellingLocation: symbol!!.PartialDefinitionPart!!
+                            spellingLocation: symbol!!
+                                .PartialDefinitionPart!!
                                 .Parameters[index]
                                 .Locations
                                 .FirstOrDefault()
@@ -2147,13 +2148,16 @@ partial class CSharpToGSharpTranslator {
             // implementation types, but its imported extension remains external.
             let assemblyName string? = original!!.ContainingAssembly?.Identity.GetDisplayName()
             return assemblyName != nil &&
-                this.context.SiblingCompilations!!.Any(
-                    (compilation CSharpCompilation) -> string.Equals(
-                        compilation.Assembly.Identity.GetDisplayName(),
-                        assemblyName,
-                        StringComparison.Ordinal
+                this
+                    .context
+                    .SiblingCompilations!!
+                    .Any(
+                        (compilation CSharpCompilation) -> string.Equals(
+                            compilation.Assembly.Identity.GetDisplayName(),
+                            assemblyName,
+                            StringComparison.Ordinal
+                        )
                     )
-                )
         }
 
         /// Translates a C# operator overload (`public static X operator +(X a, X b)`)
@@ -2483,10 +2487,13 @@ partial class CSharpToGSharpTranslator {
                     case declaration is PropertyDeclarationSyntax {
                         if declaration.ExpressionBody != nil ||
                             declaration.AccessorList == nil ||
-                            declaration.AccessorList!!.Accessors.Any(
-                                (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
-                                    accessor.ExpressionBody != nil
-                            ) ||
+                            declaration
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
+                                        accessor.ExpressionBody != nil
+                                ) ||
                             IsInitializedStaticAutoProperty(declaration) ||
                             this.LowersAutoPropertyToBackingField(declaration, property) {
                             return false

@@ -59,7 +59,8 @@ open class Issue4445DefaultDeconstructionNullabilityTests {
                         .DescendantNodes()
                         .OfType[VariableDeclaratorSyntax]()
                         .Single((node VariableDeclaratorSyntax) -> node.Identifier.ValueText == "direct")
-                        .Initializer!!.Value
+                        .Initializer!!
+                        .Value
                 )
                 .Nullability
                 .FlowState
@@ -3237,11 +3238,14 @@ public static class Defaults
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             // Issue #4612: a `default!` on a type parameter is reported as a
-            // generic-store bridge; that report is expected here.
+            // generic-store bridge; that report is expected here. Issue #6702: a
+            // maybe-null C# value (`default`, `T?`, `[MaybeNull]`) that cs2gs asserts
+            // into non-null storage is reported as an inserted null assertion.
             Assert.DoesNotContain(
                 context.Diagnostics,
                 (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
-                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
             return printed
         }

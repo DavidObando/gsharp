@@ -760,6 +760,34 @@ removing the cache-taking `BindProgram` overloads and `TryInferExpressionType`).
   name, declaration by name ignoring shadowing, message-text parsing) and
   widens the public surface instead of narrowing it.
 
+## Amendment (2026-12-24): the GS ID is the wire code of a compiler diagnostic (#6816)
+
+- **Status**: Accepted (maintainer decision, 2026-12-24, on
+  [#6816](https://github.com/DavidObando/gsharp/issues/6816)).
+- **Change.** Slice S6 published a compiler diagnostic with its phase as the
+  LSP `code` (`Syntax`, `Semantic` or `Binding`), so the editor never showed
+  the GS ID that `/nowarn`, `/warnaserror`, `/gsdiag` and
+  `dotnet_diagnostic.<id>.severity` use (#6802). The server now publishes
+  the diagnostic's own ID (`GS0303`) as `code`, as it already did for
+  documentation and analyzer diagnostics.
+- **Where the phase goes.** The phase moves to `data` as
+  `{"phase": "Syntax" | "Semantic" | "Binding"}`, not to `source`. LSP
+  defines `source` as a human-readable producer name (`typescript`), which
+  editors show beside the message; it stays `gsharp`. `data` is the field LSP
+  reserves for server information that the client preserves and does not
+  interpret. Documentation and analyzer diagnostics have no phase and omit
+  `data`. The phase is still the query whose result holds the instance (parse,
+  declaration, body), and the order parse, declaration, body is unchanged.
+- **Result ID.** `LspServer.ComputeResultId` hashes the code and the phase,
+  so a report whose GS IDs or phases change gets a new result ID.
+- **Consumers.** No client reads the code: the VS Code extension sets `code`
+  only on its own build-output diagnostics (`source` `gsharp-build`), and the
+  Visual Studio extension does not read diagnostics.
+- **Tests.** `DocumentSyncHandlerTests.ComputeDiagnostics_PublishesTheGsIdsAndThePhasesInTheOrderOfTheirSources`
+  (renamed from `…KeepsThePhaseCodesAndTheOrderOfTheirSources`) pins the IDs,
+  the phases and their order; `…SendsTheGsIdAsCodeAndThePhaseAsData` pins the
+  JSON wire shape.
+
 ## References and reproducibility
 
 - Site inventories were taken by reading the files named in sections 2 to 4

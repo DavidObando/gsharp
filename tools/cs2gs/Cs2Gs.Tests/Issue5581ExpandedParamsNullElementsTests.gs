@@ -182,7 +182,8 @@ public static class P { public static void Main() { new Holder().Clear(); Consol
                 .GetAwaiter()
                 .GetResult()
             let compilation = loaded.Compilation
-            let stored = compilation.GetTypeByMetadataName("Holder")!!
+            let stored = compilation
+                .GetTypeByMetadataName("Holder")!!
                 .GetMembers("Stored")
                 .OfType[IFieldSymbol]()
                 .Single()
@@ -330,6 +331,11 @@ public static class P {
             printed string,
             compiled ProcessRunResult
         ) -> {
+            // Issue #6702: the C# return has no `!`, so no assertion is inserted.
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
             Assert.DoesNotContain(
                 "List[string?]",
                 printed
@@ -544,6 +550,39 @@ public static class P {
                     compiled.Output
                 )
         })
+    }
+
+    /// Issue #6702: every branch converts through a source operator with a non-null result, so
+    /// the return needs no `!!` (gsc would report it redundant).
+    @Fact
+    func Issue6702_UserDefinedBranchConversion_InsertsNoAssertion() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) =>
+        outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+    public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|0"
+            )
+        }, "1|0")
     }
 
     @Fact

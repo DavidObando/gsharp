@@ -742,6 +742,27 @@ partial class CSharpToGSharpTranslator {
             return this.semanticOnlyAbstractTypes.TryGetValue(SemanticAbstractTypeKey.Of(type), out declaredOpen)
         }
 
+        /// Tells whether [`prop`](paramref)'s inline initializer moves into the
+        /// type's constructors (see (cref:CollectGetOnlyAutoPropertyInitializers)).
+        internal func IsConstructorMovedPropertyInitializer(
+            prop Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+        ) bool {
+            if prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
+                prop.Initializer == nil ||
+                !IsGetOnlyAutoProperty(prop) {
+                return false
+            }
+            using let modelScope = this.context.UseSemanticModelFor(prop.SyntaxTree)
+            let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(prop) as IPropertySymbol
+            if symbol != nil && (symbol.IsAbstract || symbol.ContainingType?.TypeKind == TypeKind.Interface) {
+                return false
+            }
+            // A virtual/override get-only auto-property lowers to a backing
+            // field + computed arrow (see TranslateProperty); its
+            // initializer seeds the field, not a constructor assignment.
+            return symbol == nil || !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol)
+        }
+
         /// Collects the inline initializers of get-only/get+init auto-properties
         /// (`public List<T> Items { get; } = new();`,
         /// `public string Text { get; init; } = "empty";`). G# has no property
@@ -750,43 +771,50 @@ partial class CSharpToGSharpTranslator {
         /// class/struct that keeps an explicit constructor (not a lifted primary
         /// constructor, not a record).
         private func CollectGetOnlyAutoPropertyInitializers(members IReadOnlyList[MemberDeclarationSyntax]) List[
-            (Name string?, Value GExpression?)
+            GStatement
         ] {
-            let result = List[(Name string?, Value GExpression?)]()
+            let result = List[GStatement]()
             for prop in members.OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
-                if prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
-                    prop.Initializer == nil ||
-                    !IsGetOnlyAutoProperty(prop) {
+                if !this.IsConstructorMovedPropertyInitializer(prop) {
                     continue
                 }
                 // Issue #1910: a merged-in property from another partial part
                 // lives in a different `SyntaxTree`.
                 using let modelScope = this.context.UseSemanticModelFor(prop.SyntaxTree)
                 let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(prop) as IPropertySymbol
-                if symbol != nil && (symbol.IsAbstract || symbol.ContainingType?.TypeKind == TypeKind.Interface) {
-                    continue
-                }
-                // A virtual/override get-only auto-property lowers to a backing
-                // field + computed arrow (see TranslateProperty); its
-                // initializer seeds the field, not a constructor assignment.
-                if symbol != nil && this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol) {
-                    continue
-                }
                 // Issue #3635: the lifted constructor assignment targets the
                 // property's declared non-null `T`, but an initializer reading a
                 // member of a nullability-OBLIVIOUS assembly is imported by gsc
                 // as `T?` (#1354) — bridge with `!!` like the field-initializer
                 // paths do.
-                result.Add(
-                    (
-                        this.EmittedName(symbol, prop.Identifier.ValueText),
-                        this.ForgiveNullableReferenceValue(
-                            prop.Initializer!!.Value,
-                            this.TranslateNullSeamExpression(prop.Initializer!!.Value),
-                            this.context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch),
-                            symbol
-                        )
+                let assignment = AssignmentStatement(
+                    IdentifierExpression(this.EmittedName(symbol, prop.Identifier.ValueText)),
+                    this.ForgiveNullableReferenceValue(
+                        prop.Initializer!!.Value,
+                        this.TranslateNullSeamExpression(prop.Initializer!!.Value),
+                        this.context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                        symbol
                     )
+                )
+                // Issue #6665: the initializer's suppressions go with it into the
+                // constructors, not onto the property it no longer belongs to.
+                let suppressions = this.MoveIntoConstructors(
+                    prop.Initializer!!.Value,
+                    symbol?.ContainingType,
+                    out var activeDirectives
+                )
+                result.Add(
+                    if suppressions.Count == 0 {
+                        cast[GStatement](assignment)
+                    } else {
+                        BlockStatement(List[GStatement]{assignment}){SuppressedDiagnostics = suppressions}
+                    }
+                )
+                this.RecordConsumedGsaPragmas(
+                    prop.Initializer!!.Value.SyntaxTree,
+                    activeDirectives,
+                    prop.Initializer!!.Value.Span,
+                    suppressions
                 )
             }
             return result
@@ -1269,7 +1297,7 @@ partial class CSharpToGSharpTranslator {
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
                 this.CollectGetOnlyAutoPropertyInitializers(mergedMembers)
             } else {
-                List[(Name string?, Value GExpression?)]()
+                List[GStatement]()
             }
             // Issue #1729 (mode 4): staticFieldInitializers is one shared dictionary
             // reused across the whole recursive VisitAggregate walk. Snapshot the
@@ -1365,7 +1393,10 @@ partial class CSharpToGSharpTranslator {
                             AttachPragmaSuppressions(translated, member)
                         }
                         attachedMemberComments = true
-                    } else if member is FieldDeclarationSyntax && translated is FieldDeclaration {
+                    } else if translated != nil && translated is not TypeDeclaration {
+                        // Issue #6665: every member that a declaration lowers to
+                        // (split fields, a `field` backing field beside its
+                        // property) emits part of the covered code.
                         AttachPragmaSuppressions(translated, member)
                     }
                     AttachExpressionBodySuppressions(translated, member, memberSuppressions)
@@ -1477,13 +1508,7 @@ partial class CSharpToGSharpTranslator {
             if propertyCtorInits.Count > 0 &&
                 kind == TypeDeclarationKind.Class &&
                 !HasDesignatedInstanceConstructor(mergedMembers) {
-                var initStatements List[GStatement]? = propertyCtorInits
-                    .Select(
-                        (p(Name string, Value GExpression)) -> cast[GStatement](
-                            AssignmentStatement(IdentifierExpression(p.Name), p.Value)
-                        )
-                    )
-                    .ToList()
+                var initStatements List[GStatement]? = List[GStatement](propertyCtorInits)
                 // Issue #3770: when the type ALSO carries a C# 12 primary
                 // constructor, a *parameterless* `init()` is unreachable — every
                 // construction goes through the primary constructor, so the
@@ -1868,6 +1893,13 @@ partial class CSharpToGSharpTranslator {
                             )
                         )
                 )
+            this.AttachImplicitBaseConstructorSuppressions(
+                node,
+                symbol,
+                members,
+                typeScopeAttached: otherParts == nil || otherParts.Count == 0,
+                mergedParts: otherParts != nil
+            )
             let attributes = this.MapAttributes(mergedAttributeLists)
             let translated = TypeDeclaration(
                 kind!!,
@@ -2090,14 +2122,18 @@ partial class CSharpToGSharpTranslator {
                     ) &&
                         p.ExpressionBody == nil &&
                         p.AccessorList != nil &&
-                        p.AccessorList!!.Accessors.All(
-                            (a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil
-                        ) &&
-                        p.AccessorList!!.Accessors.Any(
-                            (a AccessorDeclarationSyntax) -> a.IsKind(
-                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                        p
+                            .AccessorList!!
+                            .Accessors
+                            .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
+                        p
+                            .AccessorList!!
+                            .Accessors
+                            .Any(
+                                (a AccessorDeclarationSyntax) -> a.IsKind(
+                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                )
                             )
-                        )
                 )
                 .ToList()
             if eligible.Count == 0 {
@@ -2814,9 +2850,7 @@ partial class CSharpToGSharpTranslator {
                                 return true
                             }
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
@@ -2867,9 +2901,7 @@ partial class CSharpToGSharpTranslator {
                         case SymbolKind.Method, SymbolKind.Property, SymbolKind.Event {
                             return true
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
                 return false
@@ -2946,14 +2978,18 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             p.ExpressionBody == nil &&
                             p.AccessorList != nil &&
-                            p.AccessorList!!.Accessors.All(
-                                (a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil
-                            ) &&
-                            p.AccessorList!!.Accessors.Any(
-                                (a AccessorDeclarationSyntax) -> a.IsKind(
-                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                            p
+                                .AccessorList!!
+                                .Accessors
+                                .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
+                            p
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (a AccessorDeclarationSyntax) -> a.IsKind(
+                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                    )
                                 )
-                            )
                     )
             }
 
@@ -3026,9 +3062,10 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             (
                                 c.Initializer == nil ||
-                                    c.Initializer!!.ThisOrBaseKeyword.IsKind(
-                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.BaseKeyword
-                                    )
+                                    c
+                                        .Initializer!!
+                                        .ThisOrBaseKeyword
+                                        .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.BaseKeyword)
                             )
                     )
             }

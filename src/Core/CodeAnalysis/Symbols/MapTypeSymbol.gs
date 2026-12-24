@@ -243,6 +243,14 @@ class MapTypeSymbol : TypeSymbol {
             ReferenceProjectors.AddOrUpdate(assembly, project)
         }
 
+        /// Gets the reference-set projector registered for [`assembly`](paramref), or `null`.
+        internal func GetReferenceProjector(assembly Assembly?)((Type?) -> Type?)? -> if assembly != nil &&
+            ReferenceProjectors.TryGetValue(assembly, out var project) {
+            project
+        } else {
+            nil
+        }
+
         internal func RegisterReferenceProjectionScope(assembly Assembly?, getScope(() -> object?)?) {
             if assembly == nil || getScope == nil {
                 return
