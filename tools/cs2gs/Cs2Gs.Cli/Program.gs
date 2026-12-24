@@ -10,6 +10,7 @@ import Cs2Gs.Translator
 import GSharp.CommandLine
 import System
 import System.Collections.Generic
+import System.Globalization
 import System.IO
 import System.Linq
 import System.Threading.Tasks
@@ -38,7 +39,8 @@ internal shared class Program {
         BaselineStrict bool,
         TranslateOnly bool,
         AllowListPath string?,
-        StopAfter MigrationStageKind?
+        StopAfter MigrationStageKind?,
+        ExpectedApps int32?
     ) : IEquatable[MigrateArguments] { }
 
     /// Sentinel exception thrown by (cref:NextValue) when an option's
@@ -215,7 +217,17 @@ internal shared class Program {
         if parsed == nil {
             return if helpRequested { 0 } else { 1 }
         }
-        var (corpus, appIds, options, baselinePath, baselineStrict, translateOnly, allowListPath, stopAfter) = parsed
+        var (
+            corpus,
+            appIds,
+            options,
+            baselinePath,
+            baselineStrict,
+            translateOnly,
+            allowListPath,
+            stopAfter,
+            expectedApps
+        ) = parsed
         // Issue #3732: canonicalize, not merely absolutize. A root reached
         // through a symlink (`/tmp` and `$TMPDIR` are both links on macOS)
         // splits every mirrored project's NuGet identity between the link
@@ -300,6 +312,12 @@ internal shared class Program {
         }
         if apps.Count == 0 {
             Console.Error.WriteLine("cs2gs: no corpus apps discovered under $corpus.")
+            return 1
+        }
+        // Issue #6640: a corpus that silently shrinks (its C# projects migrated away, a wrong root) still
+        // runs green over what is left. --expect-apps makes the discovered count part of the gate.
+        if expectedApps is int32 expected && apps.Count != expected {
+            Console.Error.WriteLine("cs2gs: expected $expected corpus app(s) under $corpus, discovered ${apps.Count}.")
             return 1
         }
         if translateOnly && options.OutputLayout != MigrationOutputLayout.Repository {
@@ -556,6 +574,7 @@ internal shared class Program {
         var baselineStrict = false
         var translateOnly = false
         var stopAfter MigrationStageKind? = nil
+        var expectedApps int32? = nil
         var sdkPinSpecified = false
         let appIds = List[string]()
         let options = PipelineOptions{OutputLayout: MigrationOutputLayout.Repository}
@@ -620,6 +639,22 @@ internal shared class Program {
                     }
                     case "baseline-strict" {
                         baselineStrict = true
+                    }
+                    case "expect-apps" {
+                        let expectedText = NextValue(args, &i, arg)
+                        if !int32.TryParse(
+                            expectedText,
+                            NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,
+                            out var expectedCount
+                        ) ||
+                            expectedCount < 1 {
+                            Console.Error.WriteLine(
+                                "cs2gs: --expect-apps expects a positive count, not '$expectedText'."
+                            )
+                            return nil
+                        }
+                        expectedApps = expectedCount
                     }
                     case "translate-only" {
                         translateOnly = true
@@ -706,7 +741,8 @@ internal shared class Program {
             baselineStrict,
             translateOnly,
             allowListPath,
-            stopAfter
+            stopAfter,
+            expectedApps
         )
     }
 
