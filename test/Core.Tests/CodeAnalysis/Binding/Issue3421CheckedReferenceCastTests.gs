@@ -99,11 +99,14 @@ Cast3421(value)`)
         Assert.Empty(result.Diagnostics)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
-            result.Assembly!!.GetTypes().SelectMany(
-                func(type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods()
-                }
-            ),
+            result
+                .Assembly!!
+                .GetTypes()
+                .SelectMany(
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods()
+                    }
+                ),
             (candidate MethodInfo) -> candidate.Name == "Cast3421"
         )
         let body MethodBody? = method.GetMethodBody()
@@ -122,11 +125,14 @@ Construct3421("payload")`)
         Assert.Empty(result.Diagnostics)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
-            result.Assembly!!.GetTypes().SelectMany(
-                func(type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods()
-                }
-            ),
+            result
+                .Assembly!!
+                .GetTypes()
+                .SelectMany(
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods()
+                    }
+                ),
             (candidate MethodInfo) -> candidate.Name == "Construct3421"
         )
         let body MethodBody? = method.GetMethodBody()
@@ -164,11 +170,14 @@ try {
         Assert.Equal(string.Empty, result.ErrorOutput)
         Assert.Equal(0, result.ExitCode)
         let method = Assert.Single(
-            result.Assembly!!.GetTypes().SelectMany(
-                func(type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods()
-                }
-            ),
+            result
+                .Assembly!!
+                .GetTypes()
+                .SelectMany(
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods()
+                    }
+                ),
             (candidate MethodInfo) -> candidate.Name == "Cast3421"
         )
         let il = method.GetMethodBody()!!.GetILAsByteArray()!!

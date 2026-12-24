@@ -444,10 +444,10 @@ class Generated {
         let pdb = File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
         Assert.Contains(destination.Replace(",,", ",") + "Lib.gs", ReadDocumentNames(pdb))
 
-        xml.Root!!.Element("PropertyGroup")!!.SetElementValue(
-            "PathMap",
-            ",,unrelated=/unused/," + escapedDir + "/=" + destination
-        )
+        xml
+            .Root!!
+            .Element("PropertyGroup")!!
+            .SetElementValue("PathMap", ",,unrelated=/unused/," + escapedDir + "/=" + destination)
         xml.Save(project)
         let escapedResult = RunDotnet(
             dir,

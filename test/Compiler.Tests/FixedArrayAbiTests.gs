@@ -304,7 +304,9 @@ using System.Reflection;
         let loaded = EmittedFixture.LoadTogether(runtime, producer, consumer, client)
         let abi = FixedArrayAbi(loaded[0])
         for var length = 0; length <= 32; length++ {
-            let exported = loaded[1].GetType("FixedProducer.Producer")!!.GetMethod("Make" + length.ToString())!!
+            let exported = loaded[1]
+                .GetType("FixedProducer.Producer")!!
+                .GetMethod("Make" + length.ToString())!!
                 .ReturnType
                 .GetGenericArguments()[0]
             Assert.Equal(exported, abi.Encode(typeof(int32), length))

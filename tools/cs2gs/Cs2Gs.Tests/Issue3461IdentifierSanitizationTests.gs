@@ -83,7 +83,8 @@ public int Read(int @scope) => @scope;
         let emitted = EmittedOracle.Evaluate(rendered + Environment.NewLine + "1")
         Assert.Empty(emitted.Diagnostics)
         Assert.NotNull(emitted.Assembly)
-        let read MethodInfo? = emitted.Assembly!!
+        let read MethodInfo? = emitted
+            .Assembly!!
             .GetTypes()
             .Single((type Type) -> type.Name == "ScopeParameter")
             .GetMethod("Read")
@@ -129,7 +130,8 @@ public int Read(int @scope) => @scope;
         Assert.Equal(7, closedType.GetMethod("Identity")!!.Invoke(instance, []object? {7}))
         Assert.Equal(
             "ok",
-            closedType.GetMethod("Echo")!!
+            closedType
+                .GetMethod("Echo")!!
                 .MakeGenericMethod(typeof(int32), typeof(string))
                 .Invoke(instance, []object? {3, "ok"})
         )
