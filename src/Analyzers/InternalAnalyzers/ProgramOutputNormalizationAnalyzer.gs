@@ -190,7 +190,8 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                         return IsProcessStream(call.Receiver)
                     }
                     case "Trim", "TrimEnd", "TrimStart" {
-                        return call.Method.DeclaringType == typeof(string) &&
+                        // Compare by name: imported methods come from a MetadataLoadContext in real builds.
+                        return call.Method.DeclaringType?.FullName == "System.String" &&
                             IsRawOutput(call.Receiver, sources, visited)
                     }
                     default {

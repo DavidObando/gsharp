@@ -122,6 +122,37 @@ async func U(process Process) {
         "GSA0011"
     )
 
+    /// In a real build, `string` comes from a MetadataLoadContext, so the `Trim` check must not compare
+    /// runtime `Type` identity.
+    @Fact
+    func ReportsTrimmedRawOutput_WithReferencePackReferences() {
+        let produced = AnalyzerTestHelper.RunWithReferencePack(
+            ProgramOutputNormalizationAnalyzer(),
+            Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import Xunit
+
+func T() {
+    let result = EmittedOracle.Evaluate("")
+    Assert.Equal("99\n", result.Output.TrimStart())
+    Assert.Equal("1\n2", result.Output.Trim())
+    Assert.StartsWith("a\nb", result.Output.TrimEnd())
+    Assert.Equal("5", result.Output.Trim())
+    Assert.Equal("5\n", ProgramOutput.Text(result.Output).Trim())
+}
+`
+        )
+        Assert.Equal(
+            []string{
+                "GSA0011 result.Output.TrimStart()",
+                "GSA0011 result.Output.Trim()",
+                "GSA0011 result.Output.TrimEnd()"
+            },
+            produced
+        )
+    }
+
     @Fact
     func IgnoresNormalizedOutput_NewlineFreeExpectations_AndOtherStrings() Task -> AnalyzerTestHelper
         .AssertDiagnosticsAsync(ProgramOutputNormalizationAnalyzer(), Stubs + `package GSharp.Tests.Sample
