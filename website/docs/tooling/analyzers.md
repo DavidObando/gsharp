@@ -141,7 +141,9 @@ class Widget {
 - On a declaration, it suppresses the rule in that declaration, including nested members. `Scope` and `Target` are not read.
 - As an `@assembly:` or `@module:` annotation, it suppresses the rule in the whole compilation when it has no `Target` and no `Scope` (or `Scope = "module"`). With `Scope = "type"` or `"member"`, it suppresses the rule in the declaration whose documentation ID is the `Target` (with or without a leading `~`). With `Scope = "namespaceanddescendants"`, it suppresses the rule in the package that `Target` names (`~N:App`) and in its subpackages.
 - The `checkId` matches up to the first `:`, and the category is not compared. `Scope = "namespace"`, `"resource"`, unknown scopes, and targets that name no declaration suppress nothing, and no diagnostic reports them.
+- `Target` must be a documentation ID. The legacy FxCop format (such as `App.Widget.#Run(System.String)`) is not supported.
 - It applies to analyzer diagnostics only. Compiler `GS` diagnostics need `@SuppressDiagnostic`.
+- `UnconditionalSuppressMessage` does not suppress analyzer diagnostics. It applies only to the trim, AOT and single-file use-site warnings described above.
 
 `AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered type metadata by canonical path, file size, and UTC last-write timestamp, while creating isolated analyzer instances per load. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
 
