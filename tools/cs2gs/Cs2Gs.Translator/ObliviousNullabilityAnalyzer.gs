@@ -7542,10 +7542,11 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     // Issue #6702: whether a branch of [`value`](paramref) that the branch walk reaches
-    // is an authored null (`null` or a reference-type `default`).
+    // is an authored null (`null` or a reference-type `default`). A `??` left operand
+    // that the coalesce eliminates when null is never the value.
     func HasAuthoredNullBranch(value ExpressionSyntax, model SemanticModel) bool {
-        for (leaf, _) in NullArgumentBranchLeaves(value, model) {
-            if IsAuthoredNullValue(model, leaf) {
+        for (leaf, _, eliminated) in NullArgumentBranchLeaves(value, model) {
+            if !eliminated && IsAuthoredNullValue(model, leaf) {
                 return true
             }
         }
