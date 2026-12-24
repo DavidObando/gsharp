@@ -116,7 +116,11 @@ class SdkCompileRunner {
                 projectNugetConfig,
                 warningsNotAsErrors
             )
-            let buildEnvironment = IsolatedNugetEnvironment(SharedMirroredNugetRoot(artifactDirectory))
+            let buildTemporaryDirectory = CreateBuildTemporaryDirectory(SharedMirroredNugetRoot(artifactDirectory))
+            let buildEnvironment = IsolatedNugetEnvironment(
+                SharedMirroredNugetRoot(artifactDirectory),
+                buildTemporaryDirectory
+            )
             let buildWorkingDirectory = BuildWorkingDirectory(repoRoot, projectDirectory!!)
             let result = ProcessRunner.Run(
                 "dotnet",
@@ -125,9 +129,8 @@ class SdkCompileRunner {
                 MirroredBuildTimeout,
                 buildEnvironment
             )
-            let workerFailures = CollectWorkerFailureReports(
-                BuildTemporaryDirectory(SharedMirroredNugetRoot(artifactDirectory))
-            )
+            let workerFailures = CollectWorkerFailureReports(buildTemporaryDirectory)
+            DeleteBuildTemporaryDirectory(buildTemporaryDirectory)
             File.WriteAllText(
                 Path.Combine(artifactDirectory, "sdk.build.log"),
                 ComposeBuildLog(args, buildWorkingDirectory, workerFailures, result)
@@ -140,20 +143,13 @@ class SdkCompileRunner {
                 buildEnvironment,
                 result
             )
-            var diagnostics = GscInvoker.ParseDiagnostics(result.Output)
-            if result.ExitCode != 0 && !diagnostics.Any((d GscDiagnostic) -> d.IsError) {
-                // Issue #3634: surface MSBuild-relayed GSxxxx errors (.targets-
-                // or gsgen-anchored lines the source-anchored parser misses)
-                // instead of letting the caller synthesize an opaque GS9999.
-                // Issue #3672: when the build failed without any GSxxxx line at
-                // all — an MSBuild/NuGet/csc-level failure such as MSB3202 —
-                // relay THAT verbatim for the same reason.
-                var relayed = ParseRelayedGsErrors(result.Output)
-                if relayed.Count == 0 {
-                    relayed = ParseRelayedBuildErrors(result.Output)
-                }
-                diagnostics = diagnostics.Concat(relayed).ToList()
-            }
+            var diagnostics = AppendFallbackDiagnostics(
+                result,
+                GscInvoker.ParseDiagnostics(result.Output),
+                []string{generatedProjectPath},
+                workerFailures,
+                relayBuildErrors: true
+            )
             let assemblyPath string? = if result.ExitCode == 0 {
                 ResolveTargetPath(
                     generatedProjectPath,
@@ -363,7 +359,8 @@ class SdkCompileRunner {
             // restore/build alike (mirrors GsharpTestProjectRunner.Run).
             args.Add("-p:RestoreConfigFile=" + repoNugetConfig)
         }
-        let buildEnvironment = IsolatedNugetEnvironment(appRunDir)
+        let buildTemporaryDirectory = CreateBuildTemporaryDirectory(appRunDir)
+        let buildEnvironment = IsolatedNugetEnvironment(appRunDir, buildTemporaryDirectory)
         let buildWorkingDirectory = BuildWorkingDirectory(repoRoot, appRunDir)
         let result = ProcessRunner.Run(
             "dotnet",
@@ -372,27 +369,20 @@ class SdkCompileRunner {
             TimeSpan.FromMinutes(10),
             buildEnvironment
         )
-        let workerFailures = CollectWorkerFailureReports(BuildTemporaryDirectory(appRunDir))
+        let workerFailures = CollectWorkerFailureReports(buildTemporaryDirectory)
+        DeleteBuildTemporaryDirectory(buildTemporaryDirectory)
         File.WriteAllText(
             Path.Combine(appRunDir, "sdk.build.log"),
             ComposeBuildLog(args, buildWorkingDirectory, workerFailures, result)
         )
         this.CaptureFailureArtifacts(appRunDir, args, buildWorkingDirectory, sdkVersion, buildEnvironment, result)
-        var diagnostics = GscInvoker.ParseDiagnostics(result.Output)
-        if result.ExitCode != 0 && diagnostics.Count((d GscDiagnostic) -> d.IsError) == 0 {
-            // Issue #3634: before synthesizing an opaque fallback, surface any
-            // MSBuild-relayed GSxxxx errors (.targets- or gsgen-anchored) that
-            // the source-anchored parser cannot see.
-            let relayed = ParseRelayedGsErrors(result.Output)
-            if relayed.Count > 0 {
-                diagnostics = diagnostics.Concat(relayed).ToList()
-            } else {
-                let synthetic GscDiagnostic? = SynthesizeFallbackDiagnostic(result, gsFilePaths, workerFailures)
-                if synthetic != nil {
-                    diagnostics = diagnostics.Append(synthetic).ToList()
-                }
-            }
-        }
+        var diagnostics = AppendFallbackDiagnostics(
+            result,
+            GscInvoker.ParseDiagnostics(result.Output),
+            gsFilePaths,
+            workerFailures,
+            relayBuildErrors: false
+        )
         let assemblyPath string? = FindEmittedAssembly(appRunDir, projectName, config, assemblyName)
         if result.ExitCode == 0 && string.IsNullOrEmpty(assemblyPath) {
             let expectedName string? = if string.IsNullOrEmpty(assemblyName) { projectName } else { assemblyName }
@@ -604,7 +594,18 @@ class SdkCompileRunner {
             // stage can only synthesize GS9999. A per-build temporary directory keeps the
             // crash report attributable to this build, and disabling node reuse and the
             // MSBuild server stops this build from inheriting a dead one.
-            let temporaryDirectory = BuildTemporaryDirectory(root)
+            return IsolatedNugetEnvironment(root, CreateBuildTemporaryDirectory(root))
+        }
+
+        /// Issue #6823 / PR #6841 review: the same environment with a temporary directory the caller
+        /// owns, so it can read this build's crash reports and then remove them.
+        /// @param root The run or artifact directory that owns the invocation.
+        /// @param temporaryDirectory The directory from (cref:CreateBuildTemporaryDirectory).
+        /// @returns The build environment variables.
+        internal func IsolatedNugetEnvironment(root string, temporaryDirectory string) IReadOnlyDictionary[
+            string,
+            string
+        ] {
             Directory.CreateDirectory(temporaryDirectory)
             return Dictionary[string, string]{
                 ["NUGET_PACKAGES"] = Path.Combine(root, ".nuget-packages"),
@@ -622,6 +623,32 @@ class SdkCompileRunner {
         /// @param root The run or artifact directory that owns the invocation.
         /// @returns The per-build temporary directory path.
         internal func BuildTemporaryDirectory(root string) string -> Path.Combine(root, ".build-temp")
+
+        /// Issue #6823 / PR #6841 review: every build gets its OWN temporary directory under
+        /// (cref:BuildTemporaryDirectory). In the repository layout the root is shared by every app in
+        /// the run, so a single directory let one app's node-startup crash report be read, and
+        /// reported, by every later app and every later polish round. The leaf is a fresh identity
+        /// rather than a deterministic one: it names a temporary directory, never emitted output.
+        /// @param root The run or artifact directory that owns the invocation.
+        /// @returns The newly created temporary directory for this build.
+        internal func CreateBuildTemporaryDirectory(root string) string {
+            let directory = Path.Combine(BuildTemporaryDirectory(root), Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(directory)
+            return directory
+        }
+
+        /// Issue #6823 / PR #6841 review: removes a build's temporary directory once its crash reports
+        /// have been read, so the reports cannot outlive the build that produced them. A directory the
+        /// operating system still holds open is left in place rather than failing the build.
+        /// @param temporaryDirectory The directory from (cref:CreateBuildTemporaryDirectory).
+        internal func DeleteBuildTemporaryDirectory(temporaryDirectory string?) {
+            if string.IsNullOrEmpty(temporaryDirectory) || !Directory.Exists(temporaryDirectory) {
+                return
+            }
+            try {
+                Directory.Delete(temporaryDirectory, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
 
         /// Issue #6823: reads the MSBuild node-startup crash reports a build left behind.
         /// The order is ordinal by path so the composed log is deterministic.
@@ -2078,7 +2105,39 @@ class SdkCompileRunner {
             Version string
         )? -> GsharpTestProjectRunner.ResolveLocalFeedPackage(repoRoot, packageId)
 
-        private func SynthesizeFallbackDiagnostic(
+        /// Issue #3634 / #3672 / #6823, PR #6841 review: the ONE place a failed build without a
+        /// parseable error gets its diagnostic. The repository (mirrored) layout and the app layout
+        /// both call it, so a silent MSBuild worker crash produces the same GS9999 text in either.
+        /// @param result The build result.
+        /// @param diagnostics The diagnostics the source-anchored parser found.
+        /// @param files The build's input files, used to anchor the fallback diagnostic.
+        /// @param workerFailures The MSBuild node-startup crash reports of this build.
+        /// @param relayBuildErrors Whether a non-`GSxxxx` build error (such as MSB3202) may be relayed.
+        /// @returns The diagnostics, with a relayed or synthesized error added when one is needed.
+        internal func AppendFallbackDiagnostics(
+            result ProcessRunResult,
+            diagnostics IReadOnlyList[GscDiagnostic],
+            files IReadOnlyList[string],
+            workerFailures IReadOnlyList[(Path string, Text string)],
+            relayBuildErrors bool
+        ) IReadOnlyList[GscDiagnostic] {
+            if result.ExitCode == 0 || diagnostics.Any((d GscDiagnostic) -> d.IsError) {
+                return diagnostics
+            }
+            // Issue #3634: surface MSBuild-relayed GSxxxx errors (.targets- or gsgen-anchored lines the
+            // source-anchored parser misses) instead of an opaque GS9999. Issue #3672: when the build
+            // failed without any GSxxxx line at all, relay THAT verbatim for the same reason.
+            var relayed = ParseRelayedGsErrors(result.Output)
+            if relayed.Count == 0 && relayBuildErrors {
+                relayed = ParseRelayedBuildErrors(result.Output)
+            }
+            if relayed.Count == 0 {
+                relayed = List[GscDiagnostic]{SynthesizeFallbackDiagnostic(result, files, workerFailures)}
+            }
+            return diagnostics.Concat(relayed).ToList()
+        }
+
+        internal func SynthesizeFallbackDiagnostic(
             result ProcessRunResult,
             gsFilePaths IReadOnlyList[string],
             workerFailures IReadOnlyList[(Path string, Text string)]

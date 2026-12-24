@@ -22,9 +22,13 @@ open class Issue6823SilentBuildFailureTests {
     func IsolatedNugetEnvironment_IsolatesTheBuildTemporaryDirectoryAndDisablesNodeReuse() {
         let root = CreateRoot()
         try {
-            let environment = SdkCompileRunner.IsolatedNugetEnvironment(root)
-            let temporaryDirectory = SdkCompileRunner.BuildTemporaryDirectory(root)
-            Assert.Equal(Path.Combine(root, ".build-temp"), temporaryDirectory)
+            let temporaryDirectory = SdkCompileRunner.CreateBuildTemporaryDirectory(root)
+            let environment = SdkCompileRunner.IsolatedNugetEnvironment(root, temporaryDirectory)
+            Assert.Equal(Path.Combine(root, ".build-temp"), SdkCompileRunner.BuildTemporaryDirectory(root))
+            Assert.Equal(
+                SdkCompileRunner.BuildTemporaryDirectory(root),
+                Path.GetDirectoryName(temporaryDirectory.TrimEnd(Path.DirectorySeparatorChar))
+            )
             Assert.True(Directory.Exists(temporaryDirectory))
             for variable in[]string{"TMPDIR", "TMP", "TEMP"} {
                 Assert.Equal(temporaryDirectory, environment[variable])
@@ -141,6 +145,85 @@ open class Issue6823SilentBuildFailureTests {
         Assert.Equal(
             string.Empty,
             SdkCompileRunner.DescribeWorkerFailures(ProcessRunResult(1, "error MSB1234", string.Empty, false), empty)
+        )
+    }
+
+    @Fact
+    func ASecondBuild_DoesNotReadTheFirstBuildsCrashReport() {
+        // PR #6841 review: every app in a repository-layout run shares the artifact root, so one
+        // temporary directory let a crash report from one build be reported against every later
+        // build and every later polish round.
+        let root = CreateRoot()
+        try {
+            let first = SdkCompileRunner.CreateBuildTemporaryDirectory(root)
+            WriteReport(first, "MSBuildTempA", "MSBuild_pid-3_a.failure.txt", "first build crash")
+            Assert.Single(SdkCompileRunner.CollectWorkerFailureReports(first))
+            let second = SdkCompileRunner.CreateBuildTemporaryDirectory(root)
+            Assert.NotEqual(first, second)
+            Assert.Empty(SdkCompileRunner.CollectWorkerFailureReports(second))
+            SdkCompileRunner.DeleteBuildTemporaryDirectory(first)
+            Assert.False(Directory.Exists(first))
+            Assert.Empty(SdkCompileRunner.CollectWorkerFailureReports(first))
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func AppendFallbackDiagnostics_NamesTheCrashReportInEveryLayout(relayBuildErrors bool) {
+        // PR #6841 review: the repository (mirrored) layout CI uses never synthesized a fallback
+        // diagnostic, so a silent worker crash reached the corpus report as a bare exit code. Both
+        // layouts now go through one function, so the GS9999 text is identical.
+        let root = CreateRoot()
+        try {
+            let temporaryDirectory = SdkCompileRunner.CreateBuildTemporaryDirectory(root)
+            WriteReport(
+                temporaryDirectory,
+                "MSBuildTempA",
+                "MSBuild_pid-9_z.failure.txt",
+                "UNHANDLED EXCEPTIONS FROM PROCESS 9:\nSystem.IO.DirectoryNotFoundException: gone.\n"
+            )
+            let diagnostics = SdkCompileRunner.AppendFallbackDiagnostics(
+                ProcessRunResult(1, string.Empty, string.Empty, false),
+                Array.Empty[GscDiagnostic](),
+                []string{Path.Combine(root, "App.gsproj")},
+                SdkCompileRunner.CollectWorkerFailureReports(temporaryDirectory),
+                relayBuildErrors
+            )
+            let diagnostic = Assert.Single(diagnostics)
+            Assert.Equal("GS9999", diagnostic.Id)
+            Assert.Equal("App.gsproj", diagnostic.File)
+            Assert.Contains("An MSBuild node failed to start", diagnostic.Message, StringComparison.Ordinal)
+            Assert.Contains("MSBuild_pid-9_z.failure.txt", diagnostic.Message, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Fact
+    func AppendFallbackDiagnostics_KeepsAParsedErrorAndASuccessfulBuildUntouched() {
+        let parsed = []GscDiagnostic{GscDiagnostic("GS0001", "boom", "error", "App.gs", 1, 1)}
+        let empty = SdkCompileRunner.CollectWorkerFailureReports(nil)
+        Assert.Same(
+            parsed,
+            SdkCompileRunner.AppendFallbackDiagnostics(
+                ProcessRunResult(1, string.Empty, string.Empty, false),
+                parsed,
+                []string{"App.gs"},
+                empty,
+                relayBuildErrors: true
+            )
+        )
+        Assert.Empty(
+            SdkCompileRunner.AppendFallbackDiagnostics(
+                ProcessRunResult(0, "App -> App.dll", string.Empty, false),
+                Array.Empty[GscDiagnostic](),
+                []string{"App.gs"},
+                empty,
+                relayBuildErrors: true
+            )
         )
     }
 
