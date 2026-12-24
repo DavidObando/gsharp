@@ -2,7 +2,12 @@
   <PropertyGroup>
     <_GsharpSdkPublishDirOverridden Condition="'$(PublishDir)' != ''">true</_GsharpSdkPublishDirOverridden>
   </PropertyGroup>
-  <!-- Build and Publish use the same project instance and global properties.
+  <!-- The pack of a tool turns BuildProjectReferences off in this instance after the references are built. An item keeps
+       the value of the caller, because MSBuild evaluates items after the properties of all imports, and before targets. -->
+  <ItemGroup>
+    <_GsharpSdkCaller Include="$(MSBuildProjectName)" BuildProjectReferences="$(BuildProjectReferences)" />
+  </ItemGroup>
+  <!-- Build and Publish use the same project instance and global properties, except for a tool package.
        Only the publish destination changes after Build completes. -->
   <Target Name="_GsharpPrepareSdkPublish">
     <PropertyGroup>
@@ -16,6 +21,7 @@
       <_GsharpSdkEffectivePublishDir>$([MSBuild]::NormalizeDirectory('$(PublishDir)'))</_GsharpSdkEffectivePublishDir>
       <_GsharpSdkPublishDestinationCompatible Condition="'$(UseArtifactsOutput)' != 'true' and
                                                         $([System.String]::CompareOrdinal('$(_GsharpSdkDefaultPublishDir)', '$(_GsharpSdkEffectivePublishDir)')) == 0">true</_GsharpSdkPublishDestinationCompatible>
+      <_GsharpSdkCallerBuildProjectReferences>@(_GsharpSdkCaller->'%(BuildProjectReferences)')</_GsharpSdkCallerBuildProjectReferences>
       <_GsharpSdkPublishCompatible Condition="'$(TargetFramework)' == '$(GsharpCompilerPackageTargetFramework)' and
                                              '$(SelfContained)' != 'true' and
                                              '$(PublishReadyToRun)' != 'true' and
@@ -25,23 +31,36 @@
                                              '$(_GsharpSdkPublishDirOverridden)' != 'true' and
                                              '$(_GsharpSdkPublishDestinationCompatible)' == 'true' and
                                              '$(NoBuild)' != 'true' and
-                                             '$(BuildProjectReferences)' != 'false' and
+                                             '$(_GsharpSdkCallerBuildProjectReferences)' != 'false' and
                                              '$(ImportDirectoryBuildProps)' != 'false'">true</_GsharpSdkPublishCompatible>
+      <_GsharpSdkPublishStep>_GsharpClearSdkPublishDir;Publish</_GsharpSdkPublishStep>
+      <_GsharpSdkPublishStep Condition="'$(PackAsTool)' == 'true'">_GsharpPublishSdkTool</_GsharpSdkPublishStep>
     </PropertyGroup>
     <Message Importance="High" Condition="'$(_GsharpSdkPublishCompatible)' != 'true'"
-             Text="SDK staging uses an isolated Publish graph for $(MSBuildProjectName): TargetFramework=$(TargetFramework), package framework=$(GsharpCompilerPackageTargetFramework), SelfContained=$(SelfContained), PublishReadyToRun=$(PublishReadyToRun), PublishSingleFile=$(PublishSingleFile), PublishAot=$(PublishAot), PublishTrimmed=$(PublishTrimmed), PublishDir=$(PublishDir), default PublishDir=$(_GsharpSdkDefaultPublishDir), UseArtifactsOutput=$(UseArtifactsOutput), NoBuild=$(NoBuild), BuildProjectReferences=$(BuildProjectReferences)." />
+             Text="SDK staging uses an isolated Publish graph for $(MSBuildProjectName): TargetFramework=$(TargetFramework), package framework=$(GsharpCompilerPackageTargetFramework), SelfContained=$(SelfContained), PublishReadyToRun=$(PublishReadyToRun), PublishSingleFile=$(PublishSingleFile), PublishAot=$(PublishAot), PublishTrimmed=$(PublishTrimmed), PublishDir=$(PublishDir), default PublishDir=$(_GsharpSdkDefaultPublishDir), UseArtifactsOutput=$(UseArtifactsOutput), NoBuild=$(NoBuild), BuildProjectReferences=$(_GsharpSdkCallerBuildProjectReferences)." />
   </Target>
 
   <Target Name="_GsharpSetSdkPublishDir" DependsOnTargets="Build">
     <PropertyGroup>
       <PublishDir>$([MSBuild]::NormalizeDirectory('$(IntermediateOutputPath)', 'sdk-publish'))</PublishDir>
     </PropertyGroup>
+  </Target>
+
+  <Target Name="_GsharpClearSdkPublishDir">
     <RemoveDir Directories="$(PublishDir)" Condition="Exists('$(PublishDir)')" />
+  </Target>
+
+  <!-- The build of a tool package packs the tool, which runs the steps of Publish for the default folder. MSBuild runs each
+       target once per project instance, so Publish needs another instance. The project and its references are built, so
+       this instance does not build the references or pack again, and compiles nothing. It also clears the folder,
+       because callers with other global properties can share it, and MSBuild then runs its targets only once. -->
+  <Target Name="_GsharpPublishSdkTool">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_GsharpClearSdkPublishDir;Publish" Properties="BuildProjectReferences=false;GeneratePackageOnBuild=false;PublishDir=$([MSBuild]::Escape('$(PublishDir)'))" />
   </Target>
 
   <Target Name="_GsharpPublishSdkPayload"
           Condition="'$(_GsharpSdkPublishCompatible)' == 'true'"
-          DependsOnTargets="_GsharpSetSdkPublishDir;Publish">
+          DependsOnTargets="_GsharpSetSdkPublishDir;$(_GsharpSdkPublishStep)">
     <ItemGroup>
       <_GsharpSdkPublishPayload Include="$(PublishDir)**/*">
         <GsharpSdkPublishRoot>$(PublishDir)</GsharpSdkPublishRoot>

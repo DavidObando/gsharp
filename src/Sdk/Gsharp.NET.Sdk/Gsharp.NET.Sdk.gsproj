@@ -105,7 +105,7 @@
   </Target>
 
   <!-- Publish in the normal reference instance after Build, with a separate
-       destination. Incompatible publish settings retain isolated build outputs. -->
+       destination; a tool package publishes in a second instance. Incompatible publish settings retain isolated build outputs. -->
   <Target Name="PackGsharpCompiler" BeforeTargets="_GetPackageFiles" DependsOnTargets="ResolveProjectReferences">
     <PropertyGroup>
       <_GsharpCompilerPublishDir>$(IntermediateOutputPath)gsc-publish\</_GsharpCompilerPublishDir>
