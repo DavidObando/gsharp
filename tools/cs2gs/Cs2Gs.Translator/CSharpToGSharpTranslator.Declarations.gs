@@ -1347,7 +1347,9 @@ partial class CSharpToGSharpTranslator {
             // the constructor body — G# has no property member initializer.
             let propertyCtorInits = if !lift.DropConstructor &&
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
-                this.CollectGetOnlyAutoPropertyInitializers(this.ConstructorMovedInitializerMembers(node, symbol, mergedMembers))
+                this.CollectGetOnlyAutoPropertyInitializers(
+                    this.ConstructorMovedInitializerMembers(node, symbol, mergedMembers)
+                )
             } else {
                 List[GStatement]()
             }
