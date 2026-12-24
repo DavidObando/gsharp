@@ -461,6 +461,8 @@ partial class CSharpToGSharpTranslator {
         // `{ get; }` declares an abstract slot, and G# has no static-constructor
         // body, so these lower to a synthesized private backing field plus an
         // arrow getter instead of gaining an ABI-visible `init` setter.
+        // Issue #6839: an initialized explicit implementation is included, since it
+        // has no bare name a constructor assignment could target.
         private func IsBackingFieldLoweredGetOnlyAutoProperty(property IPropertySymbol?) bool {
             if property!!.SetMethod != nil ||
                 property!!.GetMethod == nil ||
@@ -482,8 +484,6 @@ partial class CSharpToGSharpTranslator {
                                 property!!.IsVirtual ||
                                 property!!.IsOverride ||
                                 (property!!.ContainingType?.IsRecord == true && syntax.Initializer != nil) ||
-                                // Issue #6839: an explicit implementation has no bare name a
-                                // constructor assignment could target.
                                 (property!!.ExplicitInterfaceImplementations.Length > 0 && syntax.Initializer != nil) ||
                                 IsExplicitPositionalAutoProperty(syntax, property)
                         )
