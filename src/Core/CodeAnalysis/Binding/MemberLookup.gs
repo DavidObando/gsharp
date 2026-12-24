@@ -8167,7 +8167,23 @@ internal class MemberLookup {
             receiverType TypeSymbol?,
             closedOrOpenMethod MethodInfo,
             recovered ImmutableArray[TypeSymbol?]
+        ) ImmutableArray[TypeSymbol?] -> ValidateSymbolicMethodConstraintsWithReceiver(
+            receiverType,
+            closedOrOpenMethod,
+            recovered,
+            out _
+        )
+
+        /// Returns [`recovered`](paramref), or the (cref:SymbolicInferenceConflict) marker when the receiver's
+        /// type arguments make the method's constraints fail. [`defaultConstructorFailure`](paramref) names the
+        /// type argument when a `new()` constraint alone fails (#6797).
+        internal func ValidateSymbolicMethodConstraintsWithReceiver(
+            receiverType TypeSymbol?,
+            closedOrOpenMethod MethodInfo,
+            recovered ImmutableArray[TypeSymbol?],
+            out defaultConstructorFailure ClrOverloadResolution.DefaultConstructorConstraintFailure?
         ) ImmutableArray[TypeSymbol?] {
+            defaultConstructorFailure = nil
             if (recovered.IsDefaultOrEmpty && closedOrOpenMethod.IsGenericMethodDefinition) || receiverType == nil {
                 return recovered
             }
@@ -8203,7 +8219,8 @@ internal class MemberLookup {
                 closedOrOpenMethod,
                 recovered,
                 out var missingConstraintMethod,
-                out var missingArgHierarchyType
+                out var missingArgHierarchyType,
+                out defaultConstructorFailure
             ) {
                 if missingConstraintMethod != nil || missingArgHierarchyType != nil {
                     return recovered

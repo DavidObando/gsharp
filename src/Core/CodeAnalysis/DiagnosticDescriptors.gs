@@ -953,11 +953,6 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Optional parameter '{0}' is invalid: {1}"
     )
-    internal let AmbiguousOverloadResolution DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0266",
-        DiagnosticSeverity.Error,
-        "Call to '{0}' is ambiguous between multiple overloads. Disambiguate with explicit types or named arguments."
-    )
     internal let NoApplicableOverload DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0267",
         DiagnosticSeverity.Error,

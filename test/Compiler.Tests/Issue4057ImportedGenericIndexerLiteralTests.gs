@@ -242,7 +242,7 @@ func Probe(values AmbiguousIndexer, key int32)` + "$returnType" + ` {
     ` + "$operation" + `
 }`)
         let log = CompileExpectingFailure("ambiguous-" + access, source, LibrarySource)
-        Assert.Equal([]string{"GS0266"}, ErrorIds(log))
+        Assert.Equal([]string{"GS0160"}, ErrorIds(log))
         Assert.DoesNotContain("GS0116", log, StringComparison.Ordinal)
         Assert.Contains("ambiguous", log, StringComparison.OrdinalIgnoreCase)
     }

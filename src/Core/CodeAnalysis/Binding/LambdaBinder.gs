@@ -6215,7 +6215,7 @@ internal class LambdaBinder {
             // inference. Without this, `(x bool) -> { field = x }` was inferred as
             // `(bool) -> bool` and failed to match an `Action`-style
             // `(bool) -> void` delegate parameter during overload resolution
-            // (GS0266/GS0154). This mirrors the target-typed void-discard branch
+            // (GS0160/GS0154). This mirrors the target-typed void-discard branch
             // (issue #889) below and the value-discarding statement the emitter
             // produces (see EmitTrailingExpression). It only fires on the
             // target-less path (targetFunctionType == null); the target-typed

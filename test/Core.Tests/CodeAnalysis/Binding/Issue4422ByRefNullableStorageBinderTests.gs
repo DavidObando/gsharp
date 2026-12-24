@@ -220,7 +220,7 @@ Console.WriteLine("${s!!} ${l.Count} ${n[0]!!}")
     func Overloads_WarnOnceForTheSelectedCandidate() {
         // Both candidates take the same `ref string`, so the gate would fire
         // twice if it ran per candidate rather than on the selected one.
-        // (Overloads that differ only in a by-ref pointee type are GS0266 on
+        // (Overloads that differ only in a by-ref pointee type are GS0160 on
         // main for exact types too, so they are not the shape tested here.)
         let result = EmittedOracle.Evaluate(`
 func Pick(ref s string, n int32) { s = "int" }

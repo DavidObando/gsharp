@@ -332,7 +332,7 @@ internal partial class OverloadResolver {
             return false
         }
         // Decline recovery when at least one candidate already accepts the original
-        // arguments (genuine GS0266 overload ambiguity, not a lambda mismatch).
+        // arguments (genuine GS0160 overload ambiguity, not a lambda mismatch).
         let originalArgsBuilder = arguments.ToBuilder()
         let receiverSubstitution = if receiverType != nil && !receiverPrepended {
             TryBuildReceiverSubstitution(receiverType)
@@ -1926,7 +1926,7 @@ internal partial class OverloadResolver {
         // must be generic of matching arity (a non-generic overload cannot accept
         // type arguments). Dropping such candidates here prevents a uninferable
         // generic overload from tying with — and thus being reported ambiguous
-        // (GS0266) against — an otherwise-unique non-generic best match.
+        // (GS0160) against — an otherwise-unique non-generic best match.
         if applicable.Count > 1 {
             let filtered = List[FunctionSymbol](applicable.Count)
             for cand in applicable {
@@ -1978,11 +1978,11 @@ internal partial class OverloadResolver {
         // C# §11.6.4.2 a candidate is NOT applicable when any argument has no
         // implicit conversion to its parameter type. Without this filter a
         // wholly-inapplicable overload (e.g. F(string) for a []uint8 argument)
-        // can tie — and thus be reported ambiguous (GS0266) — with the unique
+        // can tie — and thus be reported ambiguous (GS0160) — with the unique
         // genuinely-applicable overload that merely needs an implicit
         // nullable/reference widening (e.g. []uint8 -> []?uint8). Drop such
         // non-convertible candidates here, conservatively (see skips below), so
-        // the unique applicable overload is selected without a spurious GS0266.
+        // the unique applicable overload is selected without a spurious GS0160.
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
             for cand in applicable {
@@ -2010,7 +2010,7 @@ internal partial class OverloadResolver {
                 // nullable REFERENCE argument `S?` reaching a non-nullable,
                 // non-`object` reference parameter — surface the SAME GS0154
                 // the single-candidate path emits, rather than falling through
-                // to a spurious GS0266 ambiguity or a generic
+                // to a spurious GS0160 ambiguity or a generic
                 // no-applicable-overload. This preserves null safety: the user
                 // is prompted to write `!!` (or narrow) exactly as the
                 // single-overload call already requires.
@@ -2025,7 +2025,7 @@ internal partial class OverloadResolver {
                 // this branch keeps the arity set precisely so the "pre-existing
                 // diagnostics" survive, and for a wholly non-convertible set
                 // those two candidates then TIE in the betterness ranking and
-                // the call is reported GS0266 — "ambiguous … disambiguate with
+                // the call is reported GS0160 — "ambiguous … disambiguate with
                 // explicit types" — which is not merely mis-framed but FALSE:
                 // there is no choice to disambiguate, and no explicit type makes
                 // one applicable. Measured on this branch before the fix below,
@@ -2037,7 +2037,7 @@ internal partial class OverloadResolver {
                 // caller already emits for an empty set: GS0267, no overload is
                 // applicable. Narrowly clearing the set for that case routes it
                 // there. The general wholly-unsatisfiable set is untouched and
-                // still reports GS0266 as before.
+                // still reports GS0160 as before.
                 if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) ||
                     boundArguments.Any(
                         (argument BoundExpression) -> argument != nil &&
@@ -2064,7 +2064,7 @@ internal partial class OverloadResolver {
         // imported-method overloads. This replaces the previous ad-hoc linear
         // score, under which any two candidates that both needed an implicit
         // conversion tied at score 0 (e.g. F(int64) / F(float64) called with an
-        // int32 constant) and reported a spurious GS0266 — even though one
+        // int32 constant) and reported a spurious GS0160 — even though one
         // conversion is strictly "better" per C#. Only after the per-argument
         // pairwise pass survivors are narrowed do the arity tie-breakers
         // (fewest defaulted parameters, then non-variadic, then non-generic)
@@ -2137,7 +2137,7 @@ internal partial class OverloadResolver {
             // null, so the Reference "better conversion target" tie-break could
             // not run and two variadic siblings
             // (`F(xs ...string)` / `F(refs IReadOnlyList[string]?, xs ...string)`)
-            // tied and reported a spurious GS0266 where C# picks the first.
+            // tied and reported a spurious GS0160 where C# picks the first.
             // The carrier must be CLOSED before it is compared to the argument.
             // A generic variadic candidate (`func Take[T](values ...T)`) whose
             // inference already ran declares the carrier as the open `[]T`;
@@ -2275,7 +2275,7 @@ internal partial class OverloadResolver {
                 // `(...)->TResult` overload (whose delegate return closes to
                 // the argument's actual return type) is preferred — matching
                 // C#'s "better conversion from a method group" rule — instead
-                // of tying and reporting a spurious GS0266.
+                // of tying and reporting a spurious GS0160.
                 // An async lambda's Task/ValueTask wrapper is supplied by its
                 // candidate target, so equal awaited result shapes rank equally.
                 let lambdaSyntax = if GetCallArgumentSyntax(callSyntax, i, receiverPrepended) is {} callArgSyntax {
@@ -3609,7 +3609,7 @@ internal partial class OverloadResolver {
             // fold into the Reference bucket (both are non-identity implicit
             // reference/boxing/interface conversions, e.g. Dog->object vs
             // Dog->Animal, or Type->object vs Type->Type?), the previous code tied
-            // (returned 0) and the call was reported ambiguous (GS0266) even though
+            // (returned 0) and the call was reported ambiguous (GS0160) even though
             // C# prefers the MORE DERIVED target. Apply the reference-type rule:
             // target T1 is a better conversion target than T2 when an implicit
             // conversion exists from T1 to T2 but not from T2 to T1. That makes the
@@ -3628,7 +3628,7 @@ internal partial class OverloadResolver {
             // UserDefinedImplicit for BOTH `Wrapped -> Payload` (a real
             // `op_Implicit`) and `Wrapped -> object` (where the operator is merely
             // one of several routes and boxing would do), so the two candidates
-            // landed in the same bucket, tied at 0 and reported a spurious GS0266
+            // landed in the same bucket, tied at 0 and reported a spurious GS0160
             // where C# §12.6.4.5 prefers the better conversion TARGET. Payload
             // converts implicitly to object and object does not convert back, so
             // Payload wins; genuinely unrelated targets still tie and stay
@@ -3747,7 +3747,7 @@ internal partial class OverloadResolver {
         /// into the element loop, failed `string[] -> string`, and the candidate was
         /// dropped as non-convertible. When EVERY candidate is dropped the caller
         /// keeps the unfiltered set and ranks it, so two variadic siblings tie and
-        /// the call is reported ambiguous (GS0266) instead of binding.
+        /// the call is reported ambiguous (GS0160) instead of binding.
         /// Classify the conversion instead: an identity or implicit conversion to
         /// the carrier is exactly what "the argument already is the carrier" means,
         /// and it is the same test the final argument coercion applies.
@@ -3978,7 +3978,7 @@ internal partial class OverloadResolver {
         /// bare `S`. Such a call is not a null-safety failure (dropping the
         /// annotation would not help) and it is not an ambiguity (nothing is
         /// applicable to choose between), so it belongs on the
-        /// no-applicable-overload path rather than on GS0266's.
+        /// no-applicable-overload path rather than on GS0160's.
         /// @remarks Deliberately conservative in three ways, so that only the shape the
         /// review raised is diverted. It requires an argument that actually is a
         /// nullable reference; it requires EVERY candidate to reject BOTH forms, so

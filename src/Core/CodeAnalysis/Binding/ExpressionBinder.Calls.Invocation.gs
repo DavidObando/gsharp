@@ -153,9 +153,15 @@ internal partial class ExpressionBinder {
     /// `new()` constraint, at the explicit type-argument list or, for inferred type arguments, at the method name.
     /// @returns `true` when the failure was reported.
     private func TryReportDefaultConstructorConstraintFailure(
-        failure ClrOverloadResolution.DefaultConstructorConstraintFailure?,
+        candidateFailure ClrOverloadResolution.DefaultConstructorConstraintFailure?,
         ce CallExpressionSyntax
     ) bool {
+        // #6797: a candidate path that falls through (an imported extension, for one) leaves its failure in
+        // `pendingDefaultConstructorFailures`, so whichever terminal reports this call sees it.
+        var failure = candidateFailure
+        if pendingDefaultConstructorFailures.Remove(ce, out var pendingFailure) {
+            failure ??= pendingFailure
+        }
         if failure == nil {
             return false
         }
@@ -4216,12 +4222,16 @@ internal partial class ExpressionBinder {
                 let validatedStaticTypeArgs = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
                     staticDeclaringReceiver,
                     staticFn.Method,
-                    staticTypeArgSymbolsForCall
+                    staticTypeArgSymbolsForCall,
+                    out var receiverDefaultConstructorFailure
                 )
                 if !validatedStaticTypeArgs.IsDefaultOrEmpty &&
                     validatedStaticTypeArgs.Any(
                         (symbol TypeSymbol?) -> symbol != nil && MemberLookup.IsSymbolicInferenceConflict(symbol)
                     ) {
+                    if TryReportDefaultConstructorConstraintFailure(receiverDefaultConstructorFailure, ce) {
+                        return BoundErrorExpression(ce)
+                    }
                     Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
                     return BoundErrorExpression(ce)
                 }
@@ -5195,7 +5205,8 @@ internal partial class ExpressionBinder {
                     DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart),
                     callMissingProperties
                 )
-            } else if !TryReportValueNullableByRefArgument(
+            } else if !TryReportDefaultConstructorConstraintFailure(nil, ce) &&
+                !TryReportValueNullableByRefArgument(
                 ce,
                 arguments,
                 CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
@@ -5736,8 +5747,10 @@ internal partial class ExpressionBinder {
                     let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
                         effectiveReceiverType,
                         closed,
-                        recovered
+                        recovered,
+                        out var receiverDefaultConstructorFailure
                     )
+                    instanceDefaultConstructorFailure ??= receiverDefaultConstructorFailure
                     recoveredTypeArgsCache[(closed, isExpanded)] = validated
                     return validated
                 }

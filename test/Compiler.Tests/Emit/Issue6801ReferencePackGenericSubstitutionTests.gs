@@ -26,7 +26,7 @@ import Xunit
 ///
 /// Discrimination (ADR-0154): on parent `origin/main` both modes print
 /// `k-object` / `m-object` for (cref:NestedGenericCandidate_BeatsObject_WithReferencePack)
-/// and compile `A` to `a1` instead of reporting GS0266.
+/// and compile `A` to `a1` instead of reporting GS0160.
 @Collection("Issue6801Console")
 open class Issue6801ReferencePackGenericSubstitutionTests {
     @Fact
@@ -140,7 +140,7 @@ func A[T, U](a List[List[T]]?, b U) string -> "a2"
                 StringComparison.Ordinal
             )
             Assert.Contains(
-                "GS0266",
+                "GS0160",
                 log,
                 StringComparison.Ordinal
             )
