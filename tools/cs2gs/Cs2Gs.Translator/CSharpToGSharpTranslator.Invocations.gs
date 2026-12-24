@@ -3638,7 +3638,13 @@ partial class CSharpToGSharpTranslator {
                     )
             }
             let callExpr GExpression = if assertNonNullResult {
-                this.ReportStoreBridge(expression, call, NonNullAssertionExpression(call), invoke)!!
+                this.ReportStoreBridge(
+                    expression,
+                    call,
+                    NonNullAssertionExpression(call),
+                    invoke,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
+                )!!
             } else {
                 call
             }
