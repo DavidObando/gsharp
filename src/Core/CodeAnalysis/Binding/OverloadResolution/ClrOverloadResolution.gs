@@ -9687,9 +9687,11 @@ internal shared class ClrOverloadResolution {
         return CompareTupleSpecificity(candidate, candidateOpaque, other, otherOpaque, start)
     }
 
-    private func IsSpecificityTypeParameter(
-        type TypeSymbol
-    ) bool -> GetSpecificityShape(type, out _, out _) == SpecificityKind.TypeParameter
+    private func IsSpecificityTypeParameter(type TypeSymbol) bool -> GetSpecificityShape(
+        type,
+        out _,
+        out _
+    ) == SpecificityKind.TypeParameter
 
     /// A long `ValueTuple` whose `Rest` chain ends in a non-tuple (an open
     /// `TRest`) cannot flatten; its shape is the direct elements followed by
