@@ -16326,6 +16326,22 @@ partial class Binder {
                     substitution,
                     MemberLookup.SymbolicInferenceBoundKind.Exact
                 )
+            } else if parameterType is MapTypeSymbol pm &&
+                MapTypeSymbol.TryGetMapShape(argumentType, out var argumentKey, out var argumentValue) {
+                // Issue #6828: `map[K, V]` is `Dictionary<K, V>`, which is invariant,
+                // so `K` and `V` take exact bounds from a map or Dictionary argument.
+                InferTypeArgumentsCore(
+                    pm.KeyType,
+                    argumentKey,
+                    substitution,
+                    MemberLookup.SymbolicInferenceBoundKind.Exact
+                )
+                InferTypeArgumentsCore(
+                    pm.ValueType,
+                    argumentValue,
+                    substitution,
+                    MemberLookup.SymbolicInferenceBoundKind.Exact
+                )
             } else if parameterType is ArrayTypeSymbol pa && argumentType is ArrayTypeSymbol aa {
                 InferTypeArgumentsCore(
                     pa.ElementType,
