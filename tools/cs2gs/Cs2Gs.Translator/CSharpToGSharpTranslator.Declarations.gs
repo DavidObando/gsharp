@@ -802,8 +802,7 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    default {
-                    }
+                    default { }
                 }
             }
             return result
@@ -864,14 +863,19 @@ partial class CSharpToGSharpTranslator {
         /// properties record theirs when they are translated.
         private func PlanConstructorPrologue(members IReadOnlyList[MemberDeclarationSyntax]) List[SyntaxNode] {
             let planned = HashSet[SyntaxNode]()
-            for part in members.Select((m MemberDeclarationSyntax) -> m.Parent).OfType[TypeDeclarationSyntax]().Distinct() {
+            for part in members
+                .Select((m MemberDeclarationSyntax) -> m.Parent)
+                .OfType[TypeDeclarationSyntax]()
+                .Distinct() {
                 planned.UnionWith(this.ConstructorPrologueInitializers(part))
             }
             let slots = List[SyntaxNode]()
             for member in members {
                 switch member {
                     case field is FieldDeclarationSyntax {
-                        slots.AddRange(field.Declaration.Variables.Where((v VariableDeclaratorSyntax) -> planned.Contains(v)))
+                        slots.AddRange(
+                            field.Declaration.Variables.Where((v VariableDeclaratorSyntax) -> planned.Contains(v))
+                        )
                     }
                     default {
                         if planned.Contains(member) {
@@ -967,10 +971,13 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 if prologue.Contains(member) ||
-                    (member is FieldDeclarationSyntax movedField &&
-                        movedField.Declaration.Variables.All(
-                            (v VariableDeclaratorSyntax) -> v.Initializer == nil || prologue.Contains(v)
-                        )) {
+                    (
+                        member is FieldDeclarationSyntax movedField &&
+                            movedField
+                                .Declaration
+                                .Variables
+                                .All((v VariableDeclaratorSyntax) -> v.Initializer == nil || prologue.Contains(v))
+                    ) {
                     continue
                 }
                 for identifier in member.DescendantNodesAndSelf().OfType[IdentifierNameSyntax]() {
@@ -1492,11 +1499,7 @@ partial class CSharpToGSharpTranslator {
                     member,
                     kind!!,
                     lift,
-                    if prologueSlots.Count > 0 {
-                        prologueBodies
-                    } else {
-                        nil
-                    },
+                    if prologueSlots.Count > 0 { prologueBodies } else { nil },
                     primaryCtorParamNames,
                     callSiteLoweredStructConstructors,
                     ownedExtensionTarget

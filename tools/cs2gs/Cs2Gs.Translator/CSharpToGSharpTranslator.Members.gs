@@ -984,7 +984,8 @@ partial class CSharpToGSharpTranslator {
                     if this.constructorPrologueMembers.Contains(declarator) {
                         this.RecordConstructorPrologueAssignment(
                             declarator,
-                            this.EmittedName(symbol, declarator.Identifier.ValueText) ?? declarator.Identifier.ValueText,
+                            this.EmittedName(symbol, declarator.Identifier.ValueText) ??
+                                declarator.Identifier.ValueText,
                             initializer!!,
                             symbol?.ContainingType
                         )
