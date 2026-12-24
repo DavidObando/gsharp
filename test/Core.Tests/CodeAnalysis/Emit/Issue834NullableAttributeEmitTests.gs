@@ -407,7 +407,9 @@ class Runner[T ICancellation] {
         {
             using let metadataContext = MetadataLoadContext(metadataResolver, "System.Private.CoreLib")
             let assembly = metadataContext.LoadFromAssemblyPath(libraryPath)
-            let parameter = assembly.GetType("Issue834.GenericLibrary.Runner`1")!!.GetMethod("Run")!!
+            let parameter = assembly
+                .GetType("Issue834.GenericLibrary.Runner`1")!!
+                .GetMethod("Run")!!
                 .GetParameters()
                 .Single((parameter ParameterInfo) -> parameter.Name == "callback")
             Assert.IsType[NullableTypeSymbol](ClrNullability.GetParameterTypeSymbol(parameter))

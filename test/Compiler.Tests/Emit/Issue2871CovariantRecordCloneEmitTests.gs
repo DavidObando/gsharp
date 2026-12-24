@@ -545,10 +545,10 @@ public static class Probe
                 let _ = libraryAssembly.GetTypes()
                 let consumerAssembly = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(consumerPath)))
                 return cast[string](
-                    consumerAssembly.GetType("Probe", throwOnError: true)!!.GetMethod(
-                        "Run",
-                        BindingFlags.Public | BindingFlags.Static
-                    )!!.Invoke(nil, nil)!!
+                    consumerAssembly
+                        .GetType("Probe", throwOnError: true)!!
+                        .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!!
+                        .Invoke(nil, nil)!!
                 )
             } finally {
                 loadContext.Unload()

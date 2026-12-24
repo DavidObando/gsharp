@@ -59,7 +59,8 @@ open class Issue4445DefaultDeconstructionNullabilityTests {
                         .DescendantNodes()
                         .OfType[VariableDeclaratorSyntax]()
                         .Single((node VariableDeclaratorSyntax) -> node.Identifier.ValueText == "direct")
-                        .Initializer!!.Value
+                        .Initializer!!
+                        .Value
                 )
                 .Nullability
                 .FlowState

@@ -594,9 +594,9 @@ public static class CsProbe {
             let csAsm = loaded[2]
 
             let cType = libAsm.GetType("GapCheck.C", throwOnError: true)!!
-            let ifaceType = libAsm.GetType("GapCheck.IOverloadedIndexer`1", throwOnError: true)!!.MakeGenericType(
-                []Type{typeof(string)}
-            )
+            let ifaceType = libAsm
+                .GetType("GapCheck.IOverloadedIndexer`1", throwOnError: true)!!
+                .MakeGenericType([]Type{typeof(string)})
             let explicitProps = cType
                 .GetProperties(BindingFlags.NonPublic | BindingFlags.Instance)
                 .Where((p PropertyInfo) -> p.Name == "GapCheck.IOverloadedIndexer[string].Item")
@@ -609,10 +609,10 @@ public static class CsProbe {
                 (m MethodInfo) -> Assert.StartsWith("GapCheck.IOverloadedIndexer[string].", m.Name)
             )
 
-            let gsSummary = gsAsm.GetType("Consumer.GsProbe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            ) as string
+            let gsSummary = gsAsm
+                .GetType("Consumer.GsProbe", throwOnError: true)!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil) as string
             Assert.Equal("i:1|s:k|m:2:x;new-int|new-str;g:alpha|int:7;p:10|pm:10:hi;val:42|in:42", gsSummary)
 
             let csResult = csAsm.GetType("CsProbe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil) as string
@@ -704,16 +704,16 @@ public static class CsCaller {
 }`, csLibPath, csConsumerPath, extraReferencePath: gsDllPath)
 
             let loaded = EmittedFixture.LoadTogether(csLibPath, gsDllPath, csConsumerPath)
-            let gsRes = loaded[1].GetType("GsImpl.GsHostCaller", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            ) as string
+            let gsRes = loaded[1]
+                .GetType("GsImpl.GsHostCaller", throwOnError: true)!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil) as string
             Assert.Equal("init-i|init-s|set-i|set-s|g1b|g2", gsRes)
 
-            let csRes = loaded[2].GetType("CsCaller", throwOnError: true)!!.GetMethod("Call")!!.Invoke(
-                nil,
-                nil
-            ) as string
+            let csRes = loaded[2]
+                .GetType("CsCaller", throwOnError: true)!!
+                .GetMethod("Call")!!
+                .Invoke(nil, nil) as string
             Assert.Equal("c1|c2", csRes)
         } finally {
             try {

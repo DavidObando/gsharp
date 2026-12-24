@@ -51,7 +51,8 @@ public static class P {
             .DescendantNodes()
             .OfType[VariableDeclaratorSyntax]()
             .Single((decl VariableDeclaratorSyntax) -> decl.Identifier.ValueText == "widened")
-            .Initializer!!.Value
+            .Initializer!!
+            .Value
         let convertedLiteral = resolver.GetConvertedType(intLiteral)
         Assert.Equal(SpecialType.System_Int32, convertedLiteral.RawRoslynType!!.SpecialType)
         Assert.Equal(SpecialType.System_Int64, convertedLiteral.BaselineRoslynType!!.SpecialType)
@@ -116,9 +117,8 @@ public static class P {
         let listOfNullableString = document
             .SemanticModel
             .Compilation
-            .GetTypeByMetadataName("System.Collections.Generic.List`1")!!.Construct(
-                stringType.WithNullableAnnotation(NullableAnnotation.Annotated)
-            )
+            .GetTypeByMetadataName("System.Collections.Generic.List`1")!!
+            .Construct(stringType.WithNullableAnnotation(NullableAnnotation.Annotated))
         let listRef = NamedTypeReference("List", []GTypeReference{widenedRef})
         let noOpOblivious = EffectiveType.Create(
             listOfNullableString,
@@ -540,13 +540,13 @@ public static class P {
             .DescendantNodes()
             .OfType[VariableDeclaratorSyntax]()
             .Single((decl VariableDeclaratorSyntax) -> decl.Identifier.ValueText == "converted")
-            .Initializer!!.Value
+            .Initializer!!
+            .Value
         Assert.Equal(
             SpecialType.System_Int32,
-            context.GetRawCSharpExpressionType(
-                literal,
-                RawRoslynTypeReason.CSharpConversionClassification
-            )!!.SpecialType
+            context
+                .GetRawCSharpExpressionType(literal, RawRoslynTypeReason.CSharpConversionClassification)!!
+                .SpecialType
         )
         Assert.Equal(
             SpecialType.System_Int64,
