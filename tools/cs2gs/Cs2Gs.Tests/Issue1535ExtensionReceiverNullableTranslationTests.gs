@@ -203,6 +203,33 @@ public static class Demo {
         Assert.Contains("Handler3[List[string?]](", printed)
     }
 
+    // Issue #6750: an annotated `T?` slot keeps its `?` when the call's explicit type
+    // argument is substituted into the hoisted handler-argument temp.
+    @Fact
+    func AnnotatedTypeParameterSlot_KeepsTheAnnotationUnderAnExplicitTypeArgument() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler2<T> where T : class {
+    public readonly bool Missing;
+    public Handler2(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch5<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler2<T> handler) where T : class
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => Ext.Touch5<string>(F, $"x{1}");
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.DoesNotContain("Row[string] = ", printed)
+    }
+
     /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler
     /// that takes it as an `in Row<string>` constructor argument is constructed.
     @Theory

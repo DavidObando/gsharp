@@ -14353,7 +14353,8 @@ partial class CSharpToGSharpTranslator {
                         RawRoslynTypeReason.OverloadResolution
                     ),
                     mapped,
-                    emitted
+                    emitted,
+                    call.TargetMethod.TypeArguments
                 )
             }
             return mapped
@@ -14361,21 +14362,35 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #6750: replaces every method type parameter that [`declared`](paramref)
         // mentions, at any depth, by the type argument the call emits; [`mapped`](paramref)
-        // supplies the rest of the emitted shape.
+        // supplies the rest of the emitted shape. An annotated `T?` slot keeps its `?` on
+        // a reference type argument, as C# does; a value type argument stays as is.
         private func SubstituteMethodTypeArguments(
             declared ITypeSymbol?,
             mapped GTypeReference,
-            emitted IReadOnlyList[GTypeReference]
+            emitted IReadOnlyList[GTypeReference],
+            typeArguments ImmutableArray[ITypeSymbol]
         ) GTypeReference {
             switch declared {
                 case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind ==
                 TypeParameterKind.Method && typeParameter.Ordinal < emitted.Count {
-                    return emitted[typeParameter.Ordinal]
+                    let substituted = emitted[typeParameter.Ordinal]
+                    return if NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                        typeParameter.Ordinal < typeArguments.Length &&
+                        !typeArguments[typeParameter.Ordinal].IsValueType {
+                        CSharpTypeMapper.WithNullable(substituted, true)!!
+                    } else {
+                        substituted
+                    }
                 }
                 case array is IArrayTypeSymbol {
                     if mapped is ArrayTypeReference mappedArray {
                         return ArrayTypeReference(
-                            this.SubstituteMethodTypeArguments(array.ElementType, mappedArray.ElementType, emitted),
+                            this.SubstituteMethodTypeArguments(
+                                array.ElementType,
+                                mappedArray.ElementType,
+                                emitted,
+                                typeArguments
+                            ),
                             mappedArray.Rank
                         ){IsNullable = mappedArray.IsNullable}
                     }
@@ -14393,7 +14408,8 @@ partial class CSharpToGSharpTranslator {
                                         RawRoslynTypeReason.OverloadResolution
                                     ),
                                     tuple.ElementTypes[i],
-                                    emitted
+                                    emitted,
+                                    typeArguments
                                 )
                             )
                         }
@@ -14407,12 +14423,18 @@ partial class CSharpToGSharpTranslator {
                                 this.SubstituteMethodTypeArguments(
                                     named.TypeArguments[i],
                                     mappedNamed.TypeArguments[i],
-                                    emitted
+                                    emitted,
+                                    typeArguments
                                 )
                             )
                         }
                         let containing = if mappedNamed.ContainingType is {} mappedContaining {
-                            this.SubstituteMethodTypeArguments(named.ContainingType, mappedContaining, emitted)
+                            this.SubstituteMethodTypeArguments(
+                                named.ContainingType,
+                                mappedContaining,
+                                emitted,
+                                typeArguments
+                            )
                         } else {
                             default(GTypeReference?)
                         }

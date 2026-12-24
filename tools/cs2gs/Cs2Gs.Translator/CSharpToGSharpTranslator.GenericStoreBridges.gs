@@ -427,7 +427,33 @@ partial class CSharpToGSharpTranslator {
             let elementInitializer ExpressionSyntax = if complex { initializer } else { top }
             let ordinal = if complex { initializer.Expressions.IndexOf(top) } else { 0 }
             if this.context.SemanticModel.GetCollectionInitializerSymbolInfo(elementInitializer).Symbol is not
-            IMethodSymbol add || add.Parameters.IsEmpty {
+            IMethodSymbol selected {
+                return nil
+            }
+            // An extension `Add` binds its receiver to the collection, so the element
+            // arguments start at its second parameter; the reduced form lines them up.
+            let add = if selected.IsExtensionMethod && selected.ReducedFrom == nil {
+                let collectionInitializer = if complex { initializer.Parent } else { initializer }
+                let receiverType = (
+                    if collectionInitializer?.Parent is ExpressionSyntax creation {
+                        this.context.GetRawCSharpExpressionType(creation, RawRoslynTypeReason.OverloadResolution)
+                    } else {
+                        default(ITypeSymbol?)
+                    }
+                ) ??
+                    TranslationContext.GetRawCSharpParameterType(
+                        selected.Parameters[0],
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                if receiverType != nil {
+                    selected.ReduceExtensionMethod(receiverType)
+                } else {
+                    default(IMethodSymbol?)
+                }
+            } else {
+                selected
+            }
+            if add == nil || add.Parameters.IsEmpty {
                 return nil
             }
             if ordinal < 0 ||

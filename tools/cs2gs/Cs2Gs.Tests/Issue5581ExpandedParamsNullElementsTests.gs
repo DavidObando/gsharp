@@ -2,6 +2,7 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
@@ -745,6 +746,65 @@ public static class P {
                 "ANE|True|1:null|2:x,2:null"
             )
         }, "ANE|True|1:null|2:x,2:null")
+    }
+
+    // Issue #6746: an extension `Add` binds the collection as its receiver, so the element
+    // arguments map from its second parameter, for source and referenced-library extensions.
+    // gsc rejects extension-`Add` initializers (GS0369), so this asserts the translated text.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Issue6746_PinnedNullForgivenElement_ReducesAnExtensionAdd(fromLibrary bool) {
+        let extensions = `
+public static class BagExtensions {
+    public static void Add(this Bag bag, int count, string name) { }
+    public static void Add(this Solo solo, string name) { }
+}`
+        let types = `
+public sealed class Bag : System.Collections.IEnumerable {
+    public System.Collections.IEnumerator GetEnumerator() => new int[0].GetEnumerator();
+}
+public sealed class Solo : System.Collections.IEnumerable {
+    public System.Collections.IEnumerator GetEnumerator() => new int[0].GetEnumerator();
+}`
+        let consumer = `
+#nullable enable
+public static class P {
+    public static void Main() {
+        var bag = new Bag { { 1, null! } };
+        var solo = new Solo { null! };
+    }
+}`
+        let library = `#nullable enable
+` + types + extensions
+        let references = if fromLibrary {
+            let tree = CSharpSyntaxTree.ParseText(library, CSharpParseOptions(LanguageVersion.Latest))
+            let compilation = CSharpCompilation.Create(
+                "Issue6746ExtensionAddLibrary",
+                []SyntaxTree{tree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let stream = MemoryStream()
+            let emitted = compilation.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            stream.Position = 0
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromStream(stream)).ToList()
+        } else {
+            default(List[MetadataReference]?)
+        }
+        let source = if fromLibrary { consumer } else { consumer + library.Replace("#nullable enable", "") }
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Snippet.cs", source)}, references)
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(2, printed.Split("default(string)").Length - 1)
+        Assert.DoesNotContain("default(int32)", printed)
+        Assert.DoesNotContain("default(Solo)", printed)
+        Assert.DoesNotContain("default(GlobalSolo)", printed)
     }
 
     // Issue #6746: a composed slot (`Nested<T> : List<List<T>>`) is the substituted `List<int>`.
