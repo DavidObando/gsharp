@@ -643,6 +643,42 @@ public static class Demo
         Assert.DoesNotContain("_iS.Value", printed, StringComparison.Ordinal)
     }
 
+    /// Issue #6839: a get-only explicit-interface auto-property with an
+    /// initializer seeds the same synthesized backing field, for one
+    /// interface and for two interfaces with the same member name.
+    @Fact
+    func Issue6839_GetOnlyExplicitAutoPropertyInitializers_SeedDistinctBackingFields() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public interface IQ { int V { get; } }
+public class Single : IR
+{
+    int IR.V { get; } = 4;
+}
+public class Both : IR, IQ
+{
+    public int V { get; } = 1;
+    int IR.V { get; } = 2;
+    int IQ.V { get; } = 3;
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        IR single = new Single();
+        var both = new Both();
+        IR r = both;
+        IQ q = both;
+        return single.V + "|" + both.V + r.V + q.V;
+    }
+}
+`, strictIl: true, expectedOutput: "4|123")
+        Assert.DoesNotContain("V = 4", printed, StringComparison.Ordinal)
+        Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
+        Assert.Contains("_iQ_V", printed, StringComparison.Ordinal)
+    }
+
     /// Issue #6839: two interfaces with the same property name, and two
     /// constructions of one generic interface, give distinct deterministic
     /// backing-field names; a `field`-keyword explicit property shares the

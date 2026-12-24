@@ -482,6 +482,9 @@ partial class CSharpToGSharpTranslator {
                                 property!!.IsVirtual ||
                                 property!!.IsOverride ||
                                 (property!!.ContainingType?.IsRecord == true && syntax.Initializer != nil) ||
+                                // Issue #6839: an explicit implementation has no bare name a
+                                // constructor assignment could target.
+                                (property!!.ExplicitInterfaceImplementations.Length > 0 && syntax.Initializer != nil) ||
                                 IsExplicitPositionalAutoProperty(syntax, property)
                         )
                 )
