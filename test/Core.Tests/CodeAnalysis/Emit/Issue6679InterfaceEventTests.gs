@@ -110,6 +110,7 @@ c.Changed -= h`, "Issue6679Dispatch")
     @InlineData("add { } remove;", "Changed")
     @InlineData("add { } remove { } raise { }", "Changed")
     @InlineData("add { } add { } remove { }", "Changed")
+    @InlineData("add { } add { }", "Changed")
     func UnsupportedAccessorShapesAreRejected(accessors string, name string) {
         let source = "import System\ninterface I { event " + name + " Action { " + accessors + " } }"
         using let pe = MemoryStream()
@@ -117,6 +118,10 @@ c.Changed -= h`, "Issue6679Dispatch")
         Assert.False(result.Success)
         let diagnostic = Assert.Single(result.Diagnostics.Where((d Diagnostic) -> d.Id == "GS0699"))
         Assert.Equal(source.IndexOf(name, StringComparison.Ordinal), diagnostic.Location.Span.Start)
+        Assert.Equal(
+            "Interface event 'Changed' must not have an explicit interface qualifier, and an accessor list must contain exactly one 'add' and one 'remove', each with a body.",
+            diagnostic.Message
+        )
     }
 
     @Fact
