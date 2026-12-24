@@ -84,10 +84,9 @@ public func Compare(receiver Owner[int32].Root[string],
         )
         try {
             let assembly = context.LoadFromStream(image)
-            let leaf = assembly.GetType("NestedCalls.Owner`1+Leaf`1", throwOnError: true)!!.MakeGenericType(
-                typeof(int32),
-                typeof(string)
-            )
+            let leaf = assembly
+                .GetType("NestedCalls.Owner`1+Leaf`1", throwOnError: true)!!
+                .MakeGenericType(typeof(int32), typeof(string))
             let first object? = Activator.CreateInstance(leaf, "value", "extra")
             let same object? = Activator.CreateInstance(leaf, "value", "extra")
             let different object? = Activator.CreateInstance(leaf, "value", "different")
@@ -170,14 +169,12 @@ public class Outer[T any] {
             )
             try {
                 let assembly = context.LoadFromStream(image)
-                let root = assembly.GetType("NativeNested.Outer`1+Root`1", throwOnError: true)!!.MakeGenericType(
-                    typeof(int32),
-                    typeof(string)
-                )
-                let leaf = assembly.GetType("NativeNested.Outer`1+Leaf`1", throwOnError: true)!!.MakeGenericType(
-                    typeof(int32),
-                    typeof(string)
-                )
+                let root = assembly
+                    .GetType("NativeNested.Outer`1+Root`1", throwOnError: true)!!
+                    .MakeGenericType(typeof(int32), typeof(string))
+                let leaf = assembly
+                    .GetType("NativeNested.Outer`1+Leaf`1", throwOnError: true)!!
+                    .MakeGenericType(typeof(int32), typeof(string))
                 let first object? = Activator.CreateInstance(leaf, "value", "extra")
                 let same object? = Activator.CreateInstance(leaf, "value", "extra")
                 let different object? = Activator.CreateInstance(leaf, "value", "different")

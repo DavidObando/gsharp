@@ -11041,9 +11041,9 @@ partial class Binder {
             function FunctionSymbol,
             parentScope BoundScope
         ) bool -> function.Declaration is {Type: nil, Body: {Statements: {Length: 1}}} declaration &&
-            declaration.Body!!.Statements[0] is ReturnStatementSyntax{
-                Expression: AnonymousClassExpressionSyntax anonymous
-            } &&
+            declaration
+                .Body!!
+                .Statements[0] is ReturnStatementSyntax{Expression: AnonymousClassExpressionSyntax anonymous} &&
             parentScope.GetRichAnonymousClassMap().ContainsKey(anonymous)
 
         private func GetDeclaredBodyFunctions(globalScope BoundGlobalScope) List[
@@ -17094,10 +17094,10 @@ partial class Binder {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
-                            if it.OpenDefinition!!.FullName?.StartsWith(
-                                "System.Tuple`",
-                                StringComparison.Ordinal
-                            ) == true ||
+                            if it
+                                .OpenDefinition!!
+                                .FullName
+                                ?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
                                 substitutedArgs.Any(
                                     (a TypeSymbol) -> TypeSymbol.ContainsTupleType(a) ||
                                         TypeSymbol.ContainsSourceArrayShape(a)

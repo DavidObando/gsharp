@@ -61,10 +61,9 @@ open partial class GeneratedRegexImplementingPartTests {
         Assert.Equal(true, Invoke(p, "SameInstance"))
         Assert.StartsWith(
             GeneratedPackage + ".",
-            p.GetMethod("Lower", BindingFlags.Public | BindingFlags.Instance)!!.Invoke(
-                Activator.CreateInstance(p),
-                nil
-            )!!
+            p
+                .GetMethod("Lower", BindingFlags.Public | BindingFlags.Instance)!!
+                .Invoke(Activator.CreateInstance(p), nil)!!
                 .GetType()
                 .FullName,
             StringComparison.Ordinal
