@@ -9611,7 +9611,7 @@ internal shared class ClrOverloadResolution {
         }
         if candidateKind != otherKind ||
             candidateKind == SpecificityKind.Leaf ||
-            !AreSameSpecificityKey(candidateKey, otherKey) {
+            !object.Equals(candidateKey, otherKey) {
             return 0
         }
         return CompareAllOpenTypeSpecificity(candidateComponents, otherComponents)
@@ -9643,13 +9643,13 @@ internal shared class ClrOverloadResolution {
 
     /// The one canonical view of a type for (cref:CompareOpenTypeSpecificity).
     /// Reference-nullable, platform, annotation and by-ref wrappers are
-    /// stripped (betterness ignores nullability). Slices, fixed arrays,
-    /// metadata arrays, rectangular arrays and imported CLR arrays become
-    /// `Array` keyed by their CLR shape (vector or rank); tuples and imported
-    /// `ValueTuple`s become `Tuple`; constructed generics expose their
-    /// definition and arguments, symbolic ones when present and otherwise
-    /// the CLR ones of a closed imported construction (which can't be erased).
-    /// Anything else is a `Leaf`, which never orders.
+    /// stripped (betterness ignores nullability). Every array representation
+    /// goes through (cref:StatementBinderHandleQueries.TryGetArrayShape) and
+    /// is keyed by its runtime shape (vector or rank); every metadata generic,
+    /// open or closed, handle-backed or legacy, goes through
+    /// (cref:MetadataTypeSymbolQueries.TryGetConstructedGenericShape) and is
+    /// keyed by its definition name; source tuples and `ValueTuple`s become
+    /// `Tuple`. Anything else is a `Leaf`, which never orders.
     internal func GetSpecificityShape(
         type TypeSymbol,
         out key object?,
@@ -9665,29 +9665,12 @@ internal shared class ClrOverloadResolution {
             components = ImmutableArray.Create(valueUnderlying)
             return SpecificityKind.ValueNullable
         }
+        if StatementBinderHandleQueries.TryGetArrayShape(type, out var element, out var isVector, out var rank) {
+            key = SpecificityArrayKey(isVector, rank)
+            components = ImmutableArray.Create(element)
+            return SpecificityKind.Array
+        }
         switch type {
-            case slice is SliceTypeSymbol {
-                key = SpecificityArrayKey(true, 1)
-                components = ImmutableArray.Create(slice.ElementType)
-                return SpecificityKind.Array
-            }
-            case array is ArrayTypeSymbol {
-                key = SpecificityArrayKey(true, 1)
-                components = ImmutableArray.Create(array.ElementType)
-                return SpecificityKind.Array
-            }
-            case array is MetadataArrayTypeSymbol {
-                // A non-vector metadata array is always rank one: every reader routes
-                // rank >= 2 to (cref:RectangularArrayTypeSymbol).
-                key = SpecificityArrayKey(array.IsVector, 1)
-                components = ImmutableArray.Create(array.ElementType)
-                return SpecificityKind.Array
-            }
-            case array is RectangularArrayTypeSymbol {
-                key = SpecificityArrayKey(false, array.Rank)
-                components = ImmutableArray.Create(array.ElementType)
-                return SpecificityKind.Array
-            }
             case tuple is TupleTypeSymbol {
                 components = tuple.ElementTypes
                 return SpecificityKind.Tuple
@@ -9701,77 +9684,43 @@ internal shared class ClrOverloadResolution {
                 components = function.ParameterTypes.Add(function.ReturnType)
                 return SpecificityKind.Function
             }
-            case imported is ImportedTypeSymbol when imported.TypeArguments.IsDefaultOrEmpty &&
-                imported.ClrType is {ContainsGenericParameters: false} clr {
-                return GetClrSpecificityShape(clr, out key, out components)
+            case ImportedTypeSymbol or ConstructedMetadataTypeSymbol {
+                if !MetadataTypeSymbolQueries.TryGetConstructedGenericShape(
+                    type,
+                    out var definitionName,
+                    out var arguments
+                ) {
+                    return SpecificityKind.Leaf
+                }
+                components = arguments
+                if definitionName == "System.Nullable`1" {
+                    return SpecificityKind.ValueNullable
+                }
+                if definitionName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) && arguments.Length < 8 {
+                    return SpecificityKind.Tuple
+                }
+                key = definitionName
+                return SpecificityKind.Generic
             }
             default {
-                if TryGetSpecificityGenericShape(type, out var definition, out var arguments) {
-                    return GetGenericSpecificityShape(definition, arguments, out key, out components)
+                if GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .Binder
+                    .TryGetUserGenericArguments(type, out var userDefinition, out var userArguments) {
+                    key = userDefinition
+                    components = userArguments
+                    return SpecificityKind.Generic
                 }
                 return SpecificityKind.Leaf
             }
         }
     }
 
-    private func GetClrSpecificityShape(
-        clr Type,
-        out key object?,
-        out components ImmutableArray[TypeSymbol]
-    ) SpecificityKind {
-        key = nil
-        components = ImmutableArray[TypeSymbol].Empty
-        if clr.IsArray {
-            key = SpecificityArrayKey(clr.IsSZArray, clr.GetArrayRank())
-            components = ImmutableArray.Create(ClrSpecificityComponent(clr.GetElementType()!!))
-            return SpecificityKind.Array
-        }
-        if clr.IsPointer {
-            components = ImmutableArray.Create(ClrSpecificityComponent(clr.GetElementType()!!))
-            return SpecificityKind.Pointer
-        }
-        if !clr.IsGenericType {
-            return SpecificityKind.Leaf
-        }
-        let definition = clr.GetGenericTypeDefinition()
-        let arguments = clr.GetGenericArguments()
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](arguments.Length)
-        for argument in arguments {
-            builder.Add(ClrSpecificityComponent(argument))
-        }
-        if definition.FullName == "System.Nullable`1" {
-            components = builder.MoveToImmutable()
-            return SpecificityKind.ValueNullable
-        }
-        return GetGenericSpecificityShape(definition, builder.MoveToImmutable(), out key, out components)
-    }
-
     /// The one array key: `0` for a vector (SZARRAY), otherwise the CLR rank,
     /// so arrays of different shapes never compare their elements.
     private func SpecificityArrayKey(isVector bool, rank int32) int32 -> if isVector { 0 } else { rank }
-
-    private func ClrSpecificityComponent(clr Type) TypeSymbol -> TypeSymbol.FromClrTypeWithoutNullability(
-        clr,
-        NullabilityFreeReason.TypeStructure
-    )
-
-    private func GetGenericSpecificityShape(
-        definition object,
-        arguments ImmutableArray[TypeSymbol],
-        out key object?,
-        out components ImmutableArray[TypeSymbol]
-    ) SpecificityKind {
-        components = arguments
-        if definition is Type definitionType &&
-            definitionType.Namespace == "System" &&
-            definitionType.Name.StartsWith("ValueTuple`", StringComparison.Ordinal) &&
-            arguments.Length < 8 {
-            key = nil
-            return SpecificityKind.Tuple
-        }
-        key = definition
-        return SpecificityKind.Generic
-    }
 
     private func StripSpecificityWrappers(type TypeSymbol) TypeSymbol {
         var type = type
@@ -9788,50 +9737,6 @@ internal shared class ClrOverloadResolution {
                 return type
             }
         }
-    }
-
-    /// Reads a constructed generic's definition and SYMBOLIC type arguments;
-    /// erased CLR arguments are never used, so a shape without symbolic
-    /// arguments fails closed.
-    private func TryGetSpecificityGenericShape(
-        type TypeSymbol,
-        @NotNullWhen(true) out definition object?,
-        out typeArguments ImmutableArray[TypeSymbol]
-    ) bool {
-        switch type {
-            case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
-                !imported.TypeArguments.IsDefaultOrEmpty {
-                definition = imported.OpenDefinition
-                typeArguments = imported.TypeArguments
-                return true
-            }
-            case constructed is ConstructedMetadataTypeSymbol {
-                definition = constructed.Definition
-                typeArguments = constructed.TypeArguments
-                return true
-            }
-            default {
-                if GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .Binder
-                    .TryGetUserGenericArguments(type, out var userDefinition, out var userArguments) {
-                    definition = userDefinition
-                    typeArguments = userArguments
-                    return true
-                }
-                definition = nil
-                typeArguments = ImmutableArray[TypeSymbol].Empty
-                return false
-            }
-        }
-    }
-
-    private func AreSameSpecificityKey(a object?, b object?) bool -> if a is Type aType && b is Type bType {
-        ClrTypeUtilities.AreSame(aType, bType)
-    } else {
-        object.Equals(a, b)
     }
 
     private func TryRecoverErasedTypeArguments(
