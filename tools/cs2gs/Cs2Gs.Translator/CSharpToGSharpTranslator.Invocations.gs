@@ -4666,9 +4666,6 @@ partial class CSharpToGSharpTranslator {
             if !isCollectionInitializer && !isIndexedObjectInitializer {
                 return false
             }
-            if isCollectionInitializer && type != nil {
-                this.state.EmittedCollectionInitializerTypes[initializer!!] = type
-            }
             let unsupportedNullParamsCarrier Microsoft
                 .CodeAnalysis
                 .CSharp

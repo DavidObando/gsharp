@@ -70,7 +70,6 @@ internal class DocumentTranslationState {
         HoistedExpressionValues = Dictionary[ExpressionSyntax, GExpression]()
         HoistedHandlerArguments = Dictionary[ArgumentSyntax, GExpression]()
         HoistedHandlerReceivers = Dictionary[ExpressionSyntax, (Expr GExpression, AssertNonNull bool)]()
-        EmittedCollectionInitializerTypes = Dictionary[InitializerExpressionSyntax, GTypeReference]()
         PredeclaredOutDesignations = HashSet[SingleVariableDesignationSyntax]()
         GuardCapturedFieldReads = Dictionary[ExpressionSyntax, string]()
         StaticFieldInitializers = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
@@ -333,11 +332,6 @@ internal class DocumentTranslationState {
     }
 
     prop HoistedHandlerReceivers Dictionary[ExpressionSyntax, (Expr GExpression, AssertNonNull bool)] {
-        get;
-    }
-
-    // Issue #6746: the constructed type each collection initializer's elements are emitted into.
-    prop EmittedCollectionInitializerTypes Dictionary[InitializerExpressionSyntax, GTypeReference] {
         get;
     }
 

@@ -629,15 +629,16 @@ public static class P {
         }, "1|1")
     }
 
-    // Issue #6746: the pinned slot is found through wrappers around the top-level element, and an
-    // inherited `Add` slot is projected through the collection's base chain (`Bag<TPrefix,TValue>`
-    // inherits `List<TValue>.Add`, so the slot is `TValue`, not `TPrefix`), and a concrete
-    // `Add(string)` maps its own parameter.
+    // Issue #6746: the pinned slot is found through wrappers around the top-level element and is the
+    // parameter type of the `Add` Roslyn selected, already substituted for the collection type
+    // (`Bag<TPrefix,TValue>` inherits `List<TValue>.Add`, so the slot is `TValue`, not `TPrefix`;
+    // `Names` inherits `List<string>.Add`; `OwnNames` declares a concrete `Add(string)`).
     @Theory
     @InlineData("List<string>", "(null!)", "List[string]{(default(string))}")
     @InlineData("List<string>", "inner ? null! : \"x\"", "default(string)")
     @InlineData("Bag<int, string>", "null!", "Bag[int32, string]{default(string)}")
     @InlineData("Names", "null!", "Names(){default(string)}")
+    @InlineData("OwnNames", "null!", "OwnNames(){default(string)}")
     func Issue6746_PinnedNullForgivenElement_FindsTheSlotThroughWrappersAndBases(
         collection string,
         element string,
@@ -648,7 +649,8 @@ public static class P {
 using System;
 using System.Collections.Generic;
 public sealed class Bag<TPrefix, TValue> : List<TValue> { }
-public sealed class Names : List<string> {
+public sealed class Names : List<string> { }
+public sealed class OwnNames : List<string> {
     public new void Add(string name) => base.Add(name);
 }
 public sealed class Carrier {
@@ -682,6 +684,41 @@ public static class P {
                 "1|1|True"
             )
         }, "1|1|True")
+    }
+
+    // Issue #6746: a composed slot (`Nested<T> : List<List<T>>`) is the substituted `List<int>`.
+    @Fact
+    func Issue6746_PinnedNullForgivenElement_UsesTheComposedSlot() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Nested<T> : List<List<T>> { }
+public static class P {
+    public static void Main() {
+        var nested = new Nested<int> { null!, new List<int> { 1 } };
+        Console.Write(nested.Count + "|" + (nested[0] == null) + "|" + nested[1].Count);
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "default(List[int32])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|True|1"
+            )
+        }, "2|True|1")
     }
 
     @Fact
