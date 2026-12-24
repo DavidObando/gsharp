@@ -2826,7 +2826,7 @@ partial class CSharpToGSharpTranslator {
             if this.state.SynthesizedPropertyBackingFieldNames.TryGetValue(symbol!!, out var existing) {
                 return existing
             }
-            let propName = symbol!!.Name
+            let propName = EmittedNameAllocator.SynthesizedNameStem(symbol!!)
             let baseName = "_" +
                 (
                     if propName.Length > 0 {

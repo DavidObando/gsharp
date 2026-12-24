@@ -614,6 +614,137 @@ namespace Corpus.Issue2362
         )
     }
 
+    /// Issue #6839: an explicit-interface auto-property with an initializer
+    /// needs a synthesized backing field. Its name comes from the
+    /// implemented interface and member, sanitized to one identifier, not
+    /// from Roslyn's qualified member name (`IS.Value`).
+    @Fact
+    func Issue6839_ExplicitAutoPropertyInitializer_UsesAValidBackingFieldName() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IS { string Value { get; set; } }
+public class S : IS
+{
+    public string Value { get; set; } = "public";
+    string IS.Value { get; set; } = "x";
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var s = new S();
+        IS i = s;
+        var before = i.Value;
+        i.Value = "y";
+        return before + "|" + i.Value + "|" + s.Value;
+    }
+}
+`, strictIl: true, expectedOutput: "x|y|public")
+        Assert.DoesNotContain("_iS.Value", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6839: two interfaces with the same property name, and two
+    /// constructions of one generic interface, give distinct deterministic
+    /// backing-field names; a `field`-keyword explicit property shares the
+    /// same naming path.
+    @Fact
+    func Issue6839_SameNamedExplicitAutoProperties_GetDistinctDeterministicNames() {
+        let source = `
+#nullable enable
+namespace N
+{
+    public interface IA { string Value { get; set; } }
+    public interface IB { string Value { get; set; } }
+    public interface IFoo<T> { T P { get; set; } }
+    public interface IF { string Lazy { get; set; } }
+    public class C : IA, IB, IFoo<int>, IFoo<string>, IF
+    {
+        string IA.Value { get; set; } = "a";
+        string IB.Value { get; set; } = "b";
+        int IFoo<int>.P { get; set; } = 1;
+        string IFoo<string>.P { get; set; } = "s";
+        string IF.Lazy { get => field ??= "lazy"; set => field = value; }
+    }
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var c = new N.C();
+        N.IA a = c;
+        N.IB b = c;
+        N.IFoo<int> fi = c;
+        N.IFoo<string> fs = c;
+        N.IF f = c;
+        var first = a.Value + b.Value + fi.P + fs.P + f.Lazy;
+        a.Value = "A";
+        fi.P = 2;
+        f.Lazy = "set";
+        return first + "|" + a.Value + b.Value + fi.P + fs.P + f.Lazy;
+    }
+}
+`
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+            source,
+            strictIl: true,
+            expectedOutput: "ab1slazy|Ab2sset"
+        )
+        let fields = System
+            .Text
+            .RegularExpressions
+            .Regex
+            .Matches(printed, `private var (\S+) `)
+            .Select((m System.Text.RegularExpressions.Match) -> m.Groups[1].Value)
+            .ToList()
+        Assert.Equal(5, fields.Count)
+        Assert.Equal(5, fields.Distinct(StringComparer.Ordinal).Count())
+        Assert.All(fields, (name string) -> Assert.Matches(`^[A-Za-z_][A-Za-z0-9_]*$`, name))
+        Assert.Equal(
+            printed,
+            Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+                source,
+                strictIl: true,
+                expectedOutput: "ab1slazy|Ab2sset"
+            )
+        )
+    }
+
+    /// Issue #6839: explicit events and indexers synthesize no backing
+    /// member, so they keep translating and running alongside the
+    /// sanitized explicit auto-property names.
+    @Fact
+    func Issue6839_ExplicitEventAndIndexer_CompileAndRun() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public interface IE { event Action Changed; }
+public interface IIdx<T> { T this[int i] { get; set; } }
+public class E : IE, IIdx<string>
+{
+    private readonly List<Action> handlers = new List<Action>();
+    private readonly string[] items = { "p", "q" };
+    event Action IE.Changed { add { handlers.Add(value); } remove { handlers.Remove(value); } }
+    string IIdx<string>.this[int i] { get => items[i]; set => items[i] = value; }
+    public void Raise() { foreach (var handler in handlers) handler(); }
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var e = new E();
+        var count = 0;
+        IE ie = e;
+        ie.Changed += () => count++;
+        e.Raise();
+        IIdx<string> idx = e;
+        idx[1] = "r";
+        return count + "|" + idx[0] + idx[1];
+    }
+}
+`, strictIl: true, expectedOutput: "1|pr")
+    }
+
     shared {
         private func AssertRoundTripParses(rendered string) {
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(rendered)
