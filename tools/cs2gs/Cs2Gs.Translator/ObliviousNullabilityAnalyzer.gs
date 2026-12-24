@@ -6533,6 +6533,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         localSafety Dictionary[ISymbol, bool]? = nil,
         source ISymbol? = nil
     )(Kind NullArgumentReadKind, Slot string?) {
+        // A `nameof` operand reads no value.
+        if IsInsideNameof(expression, model) {
+            return SafeNullArgumentRead()
+        }
         var value SyntaxNode = OuterNullArgumentValue(expression)
         // A dereference, or a local's own overwrite, takes no value: C# throws or
         // discards as G# does. Every other unmodelled position is a fixed sink.
@@ -6960,6 +6964,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         run NullArgumentRun
     )(Kind NullArgumentReadKind, Slot string?) {
+        if IsInsideNameof(expression, model) {
+            return SafeNullArgumentRead()
+        }
         let (value, boundary) = NullArgumentBranchRoot(expression, model)
         if boundary {
             return FixedNullArgumentRead()

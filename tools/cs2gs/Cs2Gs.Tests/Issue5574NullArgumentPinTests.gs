@@ -184,6 +184,28 @@ namespace Demo
         Assert.DoesNotContain("p!!", printed)
     }
 
+    /// A `nameof` operand reads no value, so a parameter or property named only there is not
+    /// pinned even when the name is handed to a fixed slot.
+    @Fact
+    func ANameofOnlyUse_DoesNotPin() {
+        let printed = TranslateBound(("Sink.cs", `
+namespace Demo
+{
+    public class Node { }
+    public class Sink
+    {
+        public Node Stored { get; set; }
+        public virtual string Take(string s) => s;
+        public string Name(Node p) => Take(nameof(p));
+        public string Prop() => Take(nameof(this.Stored));
+        public void Go() { Name(null!); Stored = null!; }
+    }
+}`))
+        Assert.Contains("Name(p Node?)", printed)
+        Assert.Contains("Stored Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+    }
+
     /// A generic slot is read as the call binds it. `Sink<Node>(p)` names `Node`, and an inferred
     /// `Sink(q)` binds `Node` too: the translator asserts a value C# proved non-null even where G#
     /// infers the type argument (#5254), so both forwards pin.
