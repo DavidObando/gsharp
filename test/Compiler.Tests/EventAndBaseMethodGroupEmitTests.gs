@@ -1365,7 +1365,6 @@ stderr:
                 Directory.Delete(directory, recursive: true)
             } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
                 // A handle the child `dotnet` process releases late must not fail the test.
-
             }
         }
 

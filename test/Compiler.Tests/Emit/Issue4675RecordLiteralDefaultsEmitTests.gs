@@ -219,11 +219,9 @@ public struct Box<T> {
     public CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace(
-                    "MARKER",
-                    marker,
-                    StringComparison.Ordinal
-                ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
+`)
+                .Replace("MARKER", marker, StringComparison.Ordinal)
+                .Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly { reference } else { contract }
@@ -695,35 +693,23 @@ func Main() {
     Console.WriteLine(copied.Marker)
     Console.WriteLine(Counter.Count)
     BARE
-}`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("KIND", kind, StringComparison.Ordinal)
+            .Replace(
                 "IMPORT",
                 if parameterType == "ImportedPayload" { "import DefaultContracts" } else { string.Empty },
                 StringComparison.Ordinal
-            ).Replace(
-                "PARAMETER",
-                parameterType,
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("PARAMETER", parameterType, StringComparison.Ordinal)
+            .Replace(
                 "EXPLICIT_READ",
                 read.Replace("box.", "constructed.", StringComparison.Ordinal),
                 StringComparison.Ordinal
-            ).Replace(
-                "COPY_READ",
-                read.Replace("box.", "copied.", StringComparison.Ordinal),
-                StringComparison.Ordinal
-            ).Replace(
-                "READ",
-                read,
-                StringComparison.Ordinal
-            ).Replace(
-                "SUPPLIED",
-                supplied,
-                StringComparison.Ordinal
-            ).Replace(
+            )
+            .Replace("COPY_READ", read.Replace("box.", "copied.", StringComparison.Ordinal), StringComparison.Ordinal)
+            .Replace("READ", read, StringComparison.Ordinal)
+            .Replace("SUPPLIED", supplied, StringComparison.Ordinal)
+            .Replace(
                 "BARE",
                 if kind == "data struct" {
                     `var bare Box
@@ -1531,15 +1517,10 @@ let nullable = NullableBox[int32]{...source}
 System.Console.WriteLine(nullable.Items == nil)
 let call = BOX[int32](7)
 System.Console.WriteLine(System.Object.ReferenceEquals(call.Items, nil))
-`).Replace(
-                "BOX",
-                box,
-                StringComparison.Ordinal
-            ).Replace(
-                "SUPPLIED",
-                supplied,
-                StringComparison.Ordinal
-            ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
+`)
+            .Replace("BOX", box, StringComparison.Ordinal)
+            .Replace("SUPPLIED", supplied, StringComparison.Ordinal)
+            .Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
         IlVerifier.Verify(controls, additionalReferences: []string{contract})
         Assert.Equal("7\n0\nTrue\nTrue\n", fixture.Run(controls))
         let negativeReference = System.IO.Path.Combine(fixture.Directory, "SpreadRejected.ref.dll")
@@ -1768,11 +1749,9 @@ public class Box<T> {
     public readonly CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace(
-                    "MARKER",
-                    marker,
-                    StringComparison.Ordinal
-                ).Replace(
+`)
+                .Replace("MARKER", marker, StringComparison.Ordinal)
+                .Replace(
                     "CARRIER",
                     if rectangular { "int[,]" } else { "int[]" },
                     StringComparison.Ordinal

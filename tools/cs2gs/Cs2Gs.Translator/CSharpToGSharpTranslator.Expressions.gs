@@ -1430,21 +1430,25 @@ partial class CSharpToGSharpTranslator {
             ) as INamedTypeSymbol
             let anonymousProperties = anonymousType?.GetMembers().OfType[IPropertySymbol]().ToList() ??
                 List[IPropertySymbol]()
-            var mappedPropertyTypes = anonymousProperties.Select(
-                (property IPropertySymbol, index int32) -> this.typeMapper.Map(
-                    if index < anonymous.Initializers.Count {
-                        this
-                            .effectiveTypes
-                            .GetExpressionType(anonymous.Initializers[index].Expression)
-                            .StructuralProjectedRoslynType ??
+            var mappedPropertyTypes = anonymousProperties
+                .Select(
+                    (property IPropertySymbol, index int32) -> this.typeMapper.Map(
+                        if index < anonymous.Initializers.Count {
+                            this
+                                .effectiveTypes
+                                .GetExpressionType(anonymous.Initializers[index].Expression)
+                                .StructuralProjectedRoslynType ??
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                        } else {
                             TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
-                    } else {
-                        TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
-                    },
-                    this.context,
-                    anonymous.GetLocation()
-                )!!
-            )
+                        },
+                        this.context,
+                        anonymous.GetLocation()
+                    )!!
+                )
                 .ToList()
             let nullablePropertyFlags = mappedPropertyTypes
                 .Select(
@@ -1455,13 +1459,14 @@ partial class CSharpToGSharpTranslator {
                         )
                 )
                 .ToList()
-            mappedPropertyTypes = mappedPropertyTypes.Select(
-                (propertyType GTypeReference, index int32) -> if nullablePropertyFlags[index] {
-                    MakeNullable(propertyType)!!
-                } else {
-                    propertyType
-                }
-            )
+            mappedPropertyTypes = mappedPropertyTypes
+                .Select(
+                    (propertyType GTypeReference, index int32) -> if nullablePropertyFlags[index] {
+                        MakeNullable(propertyType)!!
+                    } else {
+                        propertyType
+                    }
+                )
                 .ToList()
             return if anonymousType != nil {
                 this.typeMapper.GetOrCreateAnonymousDataClassShape(
@@ -1643,7 +1648,6 @@ partial class CSharpToGSharpTranslator {
                 // `receiver.Method(args)` call syntax as the C# source (exactly
                 // like a classic `this T x` extension method), so it falls
                 // through to the generic member-access translation below.
-
             }
             // Member access on a bare-identifier element access (`values[i].M`)
             // previously hit a G# parser ambiguity (#942); that gap is now fixed,

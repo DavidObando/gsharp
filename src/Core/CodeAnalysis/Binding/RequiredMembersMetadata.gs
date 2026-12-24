@@ -155,6 +155,67 @@ internal shared class RequiredMembersMetadata {
         }
     }
 
+    /// Handle-backed twin of (cref:TryGetMissing) with no assignments: tells whether constructing
+    /// [`type`](paramref) through [`constructor`](paramref) leaves a required member of the type or of any base
+    /// unset (#6674).
+    /// @returns `false` when the base chain is incomplete or cyclic, so callers fail closed.
+    internal func TryHasUnsetRequiredMembers(
+        type MetadataTypeSymbol,
+        constructor MetadataMethodSymbol?,
+        out unset bool
+    ) bool {
+        unset = false
+        if constructor != nil &&
+            MetadataAttributes.HasAttribute(
+                constructor.Owner.Module.Reader,
+                constructor.Handle,
+                "System.Diagnostics.CodeAnalysis",
+                "SetsRequiredMembersAttribute"
+            ) {
+            return true
+        }
+        if !type.IsBaseChainComplete {
+            return false
+        }
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        var current MetadataTypeSymbol? = type
+        while current != nil {
+            if !visited.Add(current) {
+                return false
+            }
+            let reader = current.Module.Reader
+            if MetadataAttributes.HasAttribute(
+                reader,
+                current.Handle,
+                "System.Runtime.CompilerServices",
+                "RequiredMemberAttribute"
+            ) &&
+                (
+                    current.Properties.Any(
+                        (p MetadataPropertySymbol) -> MetadataAttributes.HasAttribute(
+                            reader,
+                            p.Handle,
+                            "System.Runtime.CompilerServices",
+                            "RequiredMemberAttribute"
+                        )
+                    ) ||
+                        current.Fields.Any(
+                            (f MetadataFieldSymbol) -> MetadataAttributes.HasAttribute(
+                                reader,
+                                f.Handle,
+                                "System.Runtime.CompilerServices",
+                                "RequiredMemberAttribute"
+                            )
+                        )
+                ) {
+                unset = true
+                return true
+            }
+            current = if current.BaseDefinition is {} next { current.Module.Set.GetTypeSymbol(next) } else { nil }
+        }
+        return true
+    }
+
     internal func TryGetDiagnosticIdentity(member MemberInfo, out identity string) bool {
         identity = ""
         try {

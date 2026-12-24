@@ -380,7 +380,6 @@ stderr:
                 }
             } catch {
                 // best effort
-
             }
         }
     }

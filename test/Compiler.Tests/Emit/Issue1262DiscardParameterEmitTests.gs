@@ -139,7 +139,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // Best-effort cleanup of the temp compilation directory.
-
                 }
             }
         }

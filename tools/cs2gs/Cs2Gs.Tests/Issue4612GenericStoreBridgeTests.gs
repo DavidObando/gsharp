@@ -236,11 +236,12 @@ static class P {
 
     @Fact
     func SiblingTypeParameterConstraints_KeepRequiredGenericInputAssertion() {
-        let source = ExplicitNullableCapture.Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
-            (value is null).ToString();`).Replace(
-                "IsNull(captured)",
-                "IsNull(captured, new System.Collections.Generic.List<T>())"
-            ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
+        let source = ExplicitNullableCapture
+            .Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
+            (value is null).ToString();`)
+            .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<T>())")
+            .Replace("pair = (default(T), 0);", "")
+            .Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
         public static string Run<T>`)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
@@ -284,13 +285,12 @@ static class P {
         if (value is not null) Sink(valueARGUMENT);
     }
     public static void Main() => Run<TYPES>("value");
-}`.Replace(
-                "OUTER",
-                outerArguments
-            ).Replace(
-                "LOCAL",
-                localArguments
-            ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
+}`
+            .Replace("OUTER", outerArguments)
+            .Replace("LOCAL", localArguments)
+            .Replace("MARKER", markerParameter)
+            .Replace("ARGUMENT", markerArgument)
+            .Replace("TYPES", typeArguments)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
             outputKind: OutputKind.ConsoleApplication
@@ -3249,7 +3249,6 @@ namespace Demo
             } catch (exception Exception) when exception is IOException || exception is UnauthorizedAccessException {
                 // Best effort: a locked or protected file must not fail the test.
                 // DirectoryNotFoundException and PathTooLongException are IOExceptions.
-
             }
         }
 

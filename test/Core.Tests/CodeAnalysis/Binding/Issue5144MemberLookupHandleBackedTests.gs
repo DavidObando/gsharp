@@ -590,9 +590,71 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(unsupportedStruct.Kinds.IsValueType)
         Assert.True(plainStruct.Kinds.IsValueType)
 
-        Assert.True(MemberLookupHandleQueries.HasUnsupportedMetadataDefaultConstructorFeature(unsupportedStruct))
         Assert.False(GSharpBinder.HasDefaultConstructorForConstraint(unsupportedStruct))
         Assert.True(GSharpBinder.HasDefaultConstructorForConstraint(plainStruct))
+    }
+
+    @Fact
+    func Issue6674_HandleBackedInheritedRequiredMembers_RejectNewConstraint() {
+        using let fixture = CSharpFixture(
+            "using System.Diagnostics.CodeAnalysis;\n" +
+                "namespace Inherited6674 {\n" +
+                "    public sealed class FeatureMarkerAttribute : System.Attribute {\n" +
+                "        public FeatureMarkerAttribute(string name) { }\n" +
+                "    }\n" +
+                "    public class Base { public required int Value { get; init; } }\n" +
+                "    public class Derived : Base { }\n" +
+                "    public class Trusted : Base { [SetsRequiredMembers] public Trusted() { Value = 7; } }\n" +
+                "}\n",
+            assemblyName: "Inherited6674Lib"
+        )
+        DemoteCompilerFeatureRequiredConstructor(fixture.AssemblyPath, "FeatureMarkerAttribute")
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("Inherited6674Lib")!!
+        let derived = RequireType(mod_, "Inherited6674.Derived")
+        let trusted = RequireType(mod_, "Inherited6674.Trusted")
+        Assert.Null(derived.ClrType)
+        Assert.False(GSharpBinder.HasDefaultConstructorForConstraint(RequireType(mod_, "Inherited6674.Base")))
+        Assert.False(GSharpBinder.HasDefaultConstructorForConstraint(derived))
+        Assert.True(GSharpBinder.HasDefaultConstructorForConstraint(trusted))
+    }
+
+    /// Re-parents the `CompilerFeatureRequiredAttribute..ctor` MemberRef onto a same-module marker type, so that
+    /// constructors keep no required-members marker (Roslyn always emits one).
+    private func DemoteCompilerFeatureRequiredConstructor(path string, replacementName string) {
+        let bytes = File.ReadAllBytes(path)
+        using let stream = MemoryStream(bytes)
+        using let pe = PEReader(stream)
+        let reader = pe.GetMetadataReader()
+        let replacement = reader.TypeDefinitions.Single(
+            (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) == replacementName
+        )
+        let constructor = reader.MemberReferences.Single(
+            (handle MemberReferenceHandle) -> {
+                let member = reader.GetMemberReference(handle)
+                return member.Parent.Kind == HandleKind.TypeReference &&
+                    reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
+                "CompilerFeatureRequiredAttribute"
+            }
+        )
+        let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
+        let section = pe
+            .PEHeaders
+            .SectionHeaders
+            .Single(
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
+        Assert.Equal(6, reader.GetTableRowSize(TableIndex.MemberRef))
+        let offset = section.PointerToRawData +
+            rva - section.VirtualAddress +
+            reader.GetTableMetadataOffset(TableIndex.MemberRef) +
+            (MetadataTokens.GetRowNumber(constructor) - 1) * 6
+        // MemberRefParent coded index: tag 0 is TypeDef.
+        let parent = MetadataTokens.GetRowNumber(replacement) << 3
+        bytes[offset] = uint8(parent & 255)
+        bytes[offset + 1] = uint8(parent >> 8)
+        File.WriteAllBytes(path, bytes)
     }
 
     @Fact

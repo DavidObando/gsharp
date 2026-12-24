@@ -4964,7 +4964,6 @@ internal partial class ExpressionBinder {
             // top level only is platform), so the literal is stored there
             // through the top-level `T → T!` conversion; the element types
             // are identical.
-
         }
         if elementType is EnumSymbol bareElementEnum {
             elementType = CloseNestedEnumOverCurrentTypeParameters(bareElementEnum)

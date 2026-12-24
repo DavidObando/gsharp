@@ -4789,7 +4789,6 @@ partial class Binder {
             // there was an arity match; skip the single-identifier generic
             // construction branch below by falling straight through to the
             // array-suffix path at the end of this method.
-
         } else {
             // Issue #1051: resolve by (name, arity) so that a same-named type
             // and a generic of different arity coexist. With a type-argument
@@ -14739,7 +14738,6 @@ partial class Binder {
                 awaitFound = true
                 // Await operands may themselves contain returns/awaits that
                 // belong to the entry point — fall through to recurse.
-
             }
             if node is AwaitForRangeStatementSyntax || node is AwaitUsingStatementSyntax {
                 // Issue #3214: the statement-level await forms (`await for … { }`
@@ -16341,7 +16339,6 @@ partial class Binder {
                 // The CLR-level inference path (ClrOverloadResolution.UnifyForInference)
                 // handles this differently because both map to CLR T[], but at the
                 // GSharp semantic level they are distinct types.
-
             } else if parameterType is RectangularArrayTypeSymbol pr &&
                 argumentType is RectangularArrayTypeSymbol ar &&
                 pr.Rank == ar.Rank {
@@ -17932,10 +17929,11 @@ partial class Binder {
             return BlittableDetector().IsUnmanaged(type)
         }
 
-        /// ADR-0097: returns `true` when [`type`](paramref)
-        /// satisfies a `where T : new()` constraint. Value types satisfy it
-        /// implicitly; reference types must expose a public parameterless
-        /// constructor.
+        /// ADR-0097: returns `true` when [`type`](paramref) satisfies a `where T : new()` (`init()`) constraint.
+        /// Value types satisfy it implicitly; reference types must be concrete and expose a public parameterless
+        /// constructor that needs no unsupported compiler feature, and no required member of the type or a base may
+        /// stay unset (ADR-0236). This is the one `init()` predicate for source and imported type arguments, generic
+        /// types and methods, and both metadata models (#6671, #6674).
         /// @param type The candidate type argument.
         /// @returns `true` when the type satisfies `new()`.
         internal func HasDefaultConstructorForConstraint(type TypeSymbol?) bool {
@@ -17948,8 +17946,11 @@ partial class Binder {
                 }
                 return HasDefaultConstructorForConstraint(nullableUnderlying)
             }
-            if MemberLookupHandleQueries.HasUnsupportedMetadataDefaultConstructorFeature(type) {
-                return false
+            if type is TypeParameterSymbol tp {
+                return MetadataAssignability.TypeParameterHasDefaultConstructorConstraint(tp)
+            }
+            if MemberLookupHandleQueries.TryCheckMetadataDefaultConstructorConstraint(type, out var metaHasCtor) {
+                return metaHasCtor
             }
             if (
                 type is ImportedTypeSymbol ||
@@ -17958,26 +17959,7 @@ partial class Binder {
             ) &&
                 MemberLookupHandleQueries.TryGetLegacyClrType(type, out var importedClr) {
                 try {
-                    let ctor ConstructorInfo? = importedClr.GetConstructor(Type.EmptyTypes)
-                    if !RequiredMembersMetadata.TryGetMissing(
-                        importedClr,
-                        ctor,
-                        default(ImmutableArray[MemberInfo]),
-                        out var missingRequired,
-                        out _
-                    ) ||
-                        !missingRequired.IsEmpty {
-                        return false
-                    }
-                    if ctor != nil &&
-                        ctor.IsPublic &&
-                        CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                            ctor,
-                            out _,
-                            checkDeclaringType: false
-                        ) {
-                        return false
-                    }
+                    return HasDefaultConstructorForConstraint(importedClr)
                 } catch {
                     return false
                 }
@@ -17985,43 +17967,53 @@ partial class Binder {
             if IsNonNullableValueTypeForConstraint(type) {
                 return true
             }
-            if type is TypeParameterSymbol tp {
-                return tp.HasDefaultConstructorConstraint || tp.HasValueTypeConstraint
-            }
             if type is StructSymbol structSym {
-                // G# structs are value types (already handled above); G# classes
-                // expose a public parameterless ctor unless the user provided
-                // one with parameters. Iterate explicit ctors; if any has zero
-                // parameters, the constraint is satisfied; if the class has no
-                // explicit ctors at all, the synthesized one is public.
+                // G# classes expose a public parameterless constructor unless the user declares only constructors
+                // with parameters or a primary constructor with parameters.
                 if !structSym.IsClass {
                     return true
                 }
-                if structSym.ExplicitConstructors.IsDefaultOrEmpty {
+                if structSym.IsAbstract {
+                    return false
+                }
+                let constructors = structSym.EffectiveExplicitConstructors
+                if constructors.IsDefaultOrEmpty {
                     return !structSym.HasPrimaryConstructor || structSym.PrimaryConstructorParameters.Length == 0
                 }
-                for ctor in structSym.ExplicitConstructors {
-                    if ctor.Parameters.Length == 0 {
-                        return true
-                    }
-                }
-                return false
-            }
-            if MemberLookupHandleQueries.TryCheckMetadataDefaultConstructorConstraint(type, out var metaHasCtor) {
-                return metaHasCtor
-            }
-            if type is ImportedTypeSymbol it && MemberLookupHandleQueries.TryGetLegacyClrType(it, out var clr) {
-                if clr.IsValueType {
-                    return true
-                }
-                try {
-                    let ctor ConstructorInfo? = clr.GetConstructor(Type.EmptyTypes)
-                    return ctor != nil && ctor.IsPublic
-                } catch {
-                    return true
-                }
+                return constructors.Any(
+                    (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
+                        ctor.Function.Accessibility == Accessibility.Public
+                )
             }
             return false
+        }
+
+        /// Reflection-model overload of (cref:HasDefaultConstructorForConstraint) for a CLR type argument.
+        /// @remarks Metadata-load failures propagate; each caller keeps its own load-failure policy.
+        internal func HasDefaultConstructorForConstraint(type Type) bool {
+            if type.IsInterface || type.IsAbstract {
+                return false
+            }
+            let ctor ConstructorInfo? = type.GetConstructor(Type.EmptyTypes)
+            if ctor == nil && !type.IsValueType {
+                return false
+            }
+            if !RequiredMembersMetadata.TryGetMissing(
+                type,
+                ctor,
+                default(ImmutableArray[MemberInfo]),
+                out var missingRequired,
+                out _
+            ) ||
+                !missingRequired.IsEmpty {
+                return false
+            }
+            return ctor == nil ||
+                !CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                    ctor,
+                    out _,
+                    checkDeclaringType: false
+                )
         }
 
         internal func ImplementsInterface(
@@ -19086,7 +19078,6 @@ partial class Binder {
                 // (it was never indexed either), but is left in place because
                 // it is still the correct — and only — path for every NON-merged
                 // declaration this same method is called for.
-
             }
             let docText string? = syntax?.SyntaxTree?.GetDocumentation(syntax!!)
             if docText == nil {

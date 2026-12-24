@@ -254,7 +254,6 @@ shared class SpillSequenceSpiller {
                         "SpillSequenceSpiller: unhandled BoundStatement kind '${statement.Kind}'."
                     )
                     return false // unreachable
-
                 }
             }
         }
