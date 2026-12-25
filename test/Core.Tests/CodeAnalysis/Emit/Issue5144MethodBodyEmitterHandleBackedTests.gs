@@ -967,10 +967,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 Assert.Same(originalFunc, reusedToBase)
                 let reusedFromFunc = host.GetMethod("ReuseHandleFuncToArrow")!!.Invoke(nil, []object? {originalFunc})
                 Assert.Same(originalFunc, reusedFromFunc)
-                let reusedAction = host.GetMethod("ReuseHandleActionToVoidArrow")!!.Invoke(
-                    nil,
-                    []object? {originalAction}
-                )
+                let reusedAction = host
+                    .GetMethod("ReuseHandleActionToVoidArrow")!!
+                    .Invoke(nil, []object? {originalAction})
                 Assert.Same(originalAction, reusedAction)
             }
         )
@@ -1460,10 +1459,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 let roundTripped = Assert.IsType[Func[string]](asObjFunc)
                 Assert.Equal("covariant-ok", roundTripped())
 
-                let asStrAction = host.GetMethod("ContravariantArrowToHandleAction")!!.Invoke(
-                    nil,
-                    []object? {originalObjAction}
-                )
+                let asStrAction = host
+                    .GetMethod("ContravariantArrowToHandleAction")!!
+                    .Invoke(nil, []object? {originalObjAction})
                 Assert.Same(originalObjAction, asStrAction)
 
                 let revObjFunc = host.GetMethod("CovariantHandleFuncToArrow")!!.Invoke(nil, []object? {originalStrFunc})
@@ -2012,10 +2010,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             (host Type) -> {
                 let covRes = host.GetMethod("LegacySbArrowToHandleFuncObj")!!.Invoke(nil, []object? {originalSbFunc})
                 Assert.Same(originalSbFunc, covRes)
-                let contraRes = host.GetMethod("HandleActionObjToLegacySbArrow")!!.Invoke(
-                    nil,
-                    []object? {originalObjAction}
-                )
+                let contraRes = host
+                    .GetMethod("HandleActionObjToLegacySbArrow")!!
+                    .Invoke(nil, []object? {originalObjAction})
                 Assert.Same(originalObjAction, contraRes)
             }
         )
@@ -2145,10 +2142,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "MixedDel5144",
             (host Type) -> {
-                let res = host.GetMethod("ConstructAndInvokeMixedDelegate")!!.Invoke(
-                    nil,
-                    []object? {sampleDate, sampleSb}
-                )
+                let res = host
+                    .GetMethod("ConstructAndInvokeMixedDelegate")!!
+                    .Invoke(nil, []object? {sampleDate, sampleSb})
                 Assert.Same(sampleSb, res)
             }
         )
@@ -2251,10 +2247,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "AsyncDel5144",
             (host Type) -> {
-                let taskObj = host.GetMethod("ConstructAndInvokeAsyncHandleParamLambda")!!.Invoke(
-                    nil,
-                    []object? {sampleDate}
-                )
+                let taskObj = host
+                    .GetMethod("ConstructAndInvokeAsyncHandleParamLambda")!!
+                    .Invoke(nil, []object? {sampleDate})
                 let task = Assert.IsAssignableFrom[Task[int32]](taskObj)
                 Assert.Equal(42, task.GetAwaiter().GetResult())
             }
@@ -2683,7 +2678,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 typePatternScratchSlots ?? Dictionary[BoundTypePattern, int32](),
                 Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)](),
                 Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)](),
-                Dictionary[BoundExpression, int32](),
+                SpillSlotMap(),
                 Dictionary[BoundExpression, int32]()
             )
             let stmts = ImmutableArray.CreateBuilder[BoundStatement](expressions.Length)

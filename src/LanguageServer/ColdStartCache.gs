@@ -326,7 +326,6 @@ internal shared class ColdStartCache {
             WriteAllTextAtomic(descriptorPath, descriptor)
         } catch (ex Exception) when IsRecoverable(ex) {
             // Best-effort cache; a write failure is never fatal.
-
         }
     }
 

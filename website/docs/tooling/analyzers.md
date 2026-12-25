@@ -15,11 +15,55 @@ If you have written a Roslyn analyzer before, everything here will feel familiar
 
 A normal Roslyn `DiagnosticAnalyzer` cannot inspect G# syntax because it runs against the Roslyn C# semantic model. The SDK still resolves those packages so their source generators can run, but it does not execute analyzer rules against `.gs` source. A build reports this limitation once with an informational message. Set `<GsharpSuppressRoslynAnalyzerNotice>true</GsharpSuppressRoslynAnalyzerNotice>` to hide it.
 
+The [Roslyn analyzer rules](./roslyn-analyzer-rules.md) page lists the .NET code-analysis (`CA*`) and `xunit.analyzers` rules at a pinned upstream version. It shows how each rule is built and whether a G# equivalent could exist. No rule from those packages is supported yet.
+
 G# natively enforces `ExperimentalAttribute` use sites and the build-time trim/AOT attributes `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles`. These diagnostics use the normal `<NoWarn>`, `.editorconfig`, and scoped-suppression controls.
 
 Member checks include the selected property, indexer, or event accessor. Unused accessors do not add requirements. Attribute messages remain literal text, including braces.
 
 A matching caller annotation suppresses the diagnostic inside nested functions and declaration signatures. Assembly and module `UnconditionalSuppressMessage` annotations require a matching `Scope` (`member` or `type`) and documentation-ID `Target`. They do not suppress unrelated callers.
+
+### Built-in .NET code-analysis rules
+
+The SDK includes G#-native versions of selected [.NET code-analysis rules](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/), because the Roslyn NetAnalyzers package can't inspect G# source. Turn them on with one property:
+
+```xml
+<PropertyGroup>
+  <GsharpEnableNetAnalyzers>true</GsharpEnableNetAnalyzers>
+</PropertyGroup>
+```
+
+C#'s `EnableNETAnalyzers` property doesn't select them.
+
+| Rule | Reports | Default severity |
+| --- | --- | --- |
+| [CA1018](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1018) | A non-abstract class that derives directly from `System.Attribute` and has no `@AttributeUsage`. | Info |
+
+Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.CA1018.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("CA1018")`. As upstream does, CA1018 reports at the class name and ignores a class that derives from another attribute class, because that class inherits its base's usage.
+
+### Built-in xUnit rules
+
+The SDK includes G#-native versions of selected [xunit.analyzers](https://xunit.net/xunit.analyzers/rules/) rules, because the Roslyn package can't inspect G# source. Turn them on with one property:
+
+```xml
+<PropertyGroup>
+  <GsharpEnableXunitAnalyzers>true</GsharpEnableXunitAnalyzers>
+</PropertyGroup>
+```
+
+| Rule | Reports | Default severity |
+| --- | --- | --- |
+| [xUnit1001](https://xunit.net/xunit.analyzers/rules/xUnit1001) | A function with parameters annotated with exactly `@Fact`. Use `@Theory`, or remove the parameters. | Error |
+
+Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.xUnit1001.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("xUnit1001")`. As in C#, `<NoWarn>` doesn't hide a rule whose severity is error. The rules match attributes by full name, so xUnit v2 (`xunit.core`) and v3 (`xunit.v3.core`) behave the same. As upstream does, xUnit1001 ignores attributes derived from `FactAttribute`, such as `@Theory` or a custom fact attribute.
+
+Limitations of the built-in .NET and xUnit rules:
+
+- There are no code fixes.
+- CA1018 doesn't analyze generated (`.g.gs`) files; xUnit1001 does, as upstream does.
+- Abstract and interface functions aren't analyzed, because the analyzer driver visits only functions that have a body.
+- CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
+- xUnit1001 registers one symbol action for functions and does no body, syntax or operation work: it runs once per declared function and reads only its parameter count and attributes.
 
 ## Using analyzers in a project
 
@@ -73,6 +117,10 @@ dotnet_diagnostic.MY0003.severity = none
 
 Valid severities are `error`, `warning`, `suggestion` (rendered as an informational message), `silent` (kept for tooling but not shown), and `none` (fully disabled). Standard editorconfig layering applies: files closer to the source override files above them, and `root = true` stops the upward search. Sections apply when they can match `.gs` files — `[*]`, `[*.gs]`, and brace lists like `[*.{cs,gs}]`.
 
+The language server reads these settings from the build's response file, so after a build the editor shows compiler and analyzer diagnostics with the same severities as the command line. The editor shows each compiler diagnostic with its GS ID, the ID that these settings use.
+
+To suppress a rule in one declaration or block, annotate it with `@SuppressDiagnostic("MY0001")`. `[SuppressMessage]` and `GlobalSuppressions` targets also suppress it, as described below.
+
 ### Command-line usage
 
 When driving `gsc` directly, pass analyzers and severity overrides yourself:
@@ -116,6 +164,28 @@ let allDiagnostics = withAnalyzers.GetAllDiagnostics(cancellationToken)
 ```
 
 Hosts without a `.rsp` file can build severity options directly with `DiagnosticSeverityOptions.FromEditorConfig(projectDir)` and `.WithTreatWarningsAsErrors(...)`, `.WithNoWarn(...)`, `.WithWarningsAsErrors(...)`, `.WithWarningsNotAsErrors(...)`, and `.WithDiagnosticOption(...)`, then bind analyzers with `compilation.WithAnalyzers(analyzers, CompilationWithAnalyzersOptions(severityOptions: severity))`.
+
+### Suppressing in source
+
+`@SuppressDiagnostic("MY0001")` suppresses a rule inside the annotated declaration or block. `SuppressMessage` from `System.Diagnostics.CodeAnalysis` also suppresses analyzer diagnostics, with the same rules as in C#:
+
+```gsharp
+import System.Diagnostics.CodeAnalysis
+
+@assembly:SuppressMessage("Naming", "MY0001", Scope = "member", Target = "~M:App.Legacy_Name")
+
+@SuppressMessage("Naming", "MY0002:Rule title")
+class Widget {
+    // MY0002 is suppressed in every member of Widget.
+}
+```
+
+- On a declaration, it suppresses the rule in that declaration, including nested members. `Scope` and `Target` are not read.
+- As an `@assembly:` or `@module:` annotation, it suppresses the rule in the whole compilation when it has no `Target` and no `Scope` (or `Scope = "module"`). With `Scope = "type"` or `"member"`, it suppresses the rule in the declaration whose documentation ID is the `Target` (with or without a leading `~`). With `Scope = "namespaceanddescendants"`, it suppresses the rule in the package that `Target` names (`~N:App`) and in its subpackages.
+- The `checkId` matches up to the first `:`, and the category is not compared. `Scope = "namespace"`, `"resource"`, unknown scopes, and targets that name no declaration suppress nothing, and no diagnostic reports them.
+- `Target` must be a documentation ID. The legacy FxCop format (such as `App.Widget.#Run(System.String)`) is not supported.
+- It applies to analyzer diagnostics only. Compiler `GS` diagnostics need `@SuppressDiagnostic`.
+- `UnconditionalSuppressMessage` does not suppress analyzer diagnostics. It applies only to the trim, AOT and single-file use-site warnings described above.
 
 `AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered type metadata by canonical path, file size, and UTC last-write timestamp, while creating isolated analyzer instances per load. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
 

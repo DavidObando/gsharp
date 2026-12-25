@@ -230,7 +230,6 @@ open class PdbSourceLocatorCacheTests {
                 }
             } catch (IOException) {
                 // Best-effort cleanup; leftover temp files don't affect test correctness.
-
             }
         }
     }

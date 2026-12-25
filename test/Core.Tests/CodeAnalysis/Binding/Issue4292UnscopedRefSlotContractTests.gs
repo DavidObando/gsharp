@@ -1428,11 +1428,9 @@ interface IContract {
 open class Base : IContract {
     IMPLEMENTATION
 }
-class Derived : Base, IContract { }`.Replace(
-                "INTERFACE_MEMBER",
-                interfaceMember,
-                StringComparison.Ordinal
-            ).Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
+class Derived : Base, IContract { }`
+            .Replace("INTERFACE_MEMBER", interfaceMember, StringComparison.Ordinal)
+            .Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
         Assert.Empty(Bind(source))
     }
 

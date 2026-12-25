@@ -6,6 +6,7 @@ package GSharp.Formatting
 
 import System
 import System.Collections.Generic
+import System.Linq
 import System.Text
 
 /// Small Wadler/Oppen document algebra used by the canonical formatter.
@@ -54,7 +55,7 @@ internal abstract class Doc {
         }
     }
 
-    private class NestDoc : Doc {
+    private open class NestDoc : Doc {
         init(indentation int32, document Doc) {
             Indentation = indentation
             Document = document
@@ -67,6 +68,11 @@ internal abstract class Doc {
         prop Document Doc {
             get;
         }
+    }
+
+    // The break before the last dot of a chain whose earlier links include a call. GroupLinks finds it by type.
+    private class LastLinkBreakDoc : NestDoc {
+        init(indentation int32, document Doc) : base(indentation, document) { }
     }
 
     // Indents Document only when Group, a group or an OwnLine, was laid out broken, so text after
@@ -132,11 +138,17 @@ internal abstract class Doc {
     }
 
     private class GroupDoc : Doc {
-        init(document Doc) {
+        init(document Doc, measuredThrough Doc?) {
             Document = document
+            MeasuredThrough = measuredThrough
         }
 
         prop Document Doc {
+            get;
+        }
+
+        // A newline inside a text before this document does not end the check whether the group fits.
+        prop MeasuredThrough Doc? {
             get;
         }
     }
@@ -198,7 +210,18 @@ internal abstract class Doc {
             cast[Doc](NestDoc(indentation, document))
         }
 
-        func Group(document Doc) Doc -> GroupDoc(document)
+        func Group(document Doc) Doc -> GroupDoc(document, nil)
+
+        // LastLinkBreak nests document, the break before the last dot of a chain, for GroupLinks.
+        func LastLinkBreak(indentation int32, document Doc) Doc -> LastLinkBreakDoc(indentation, document)
+
+        // GroupLinks groups a segment. When it holds a LastLinkBreak, the group is flat only when the lines
+        // after each multi-line text before that break fit too; Group stops measuring at the first newline
+        // in a text. O(n) time in the documents.
+        func GroupLinks(documents List[Doc]) Doc -> GroupDoc(
+            Concat(documents),
+            documents.LastOrDefault((document Doc) -> document is LastLinkBreakDoc)
+        )
 
         // OwnLine is a line with the layout of Line or SoftLine that NestIfBroken can follow: Line
         // and SoftLine are shared by every place that uses them.
@@ -320,7 +343,7 @@ internal abstract class Doc {
                     }
                     case group is GroupDoc {
                         let flat = RenderItem(item.Indentation, RenderMode.Flat, group.Document)
-                        if Fits(width - column, flat, pending) {
+                        if Fits(width - column, width, flat, group.MeasuredThrough, pending) {
                             pending.Push(flat)
                         } else {
                             brokenGroups.Add(group)
@@ -335,8 +358,18 @@ internal abstract class Doc {
             return builder.ToString()
         }
 
-        private func Fits(remaining int32, first RenderItem, rest Stack[RenderItem]) bool {
+        // Fits reports whether first and what follows it on its line fit. After a newline in a text before
+        // measuredThrough, the check goes on with the next line, which starts at column 0 of width columns.
+        // O(n) time and space in the documents measured.
+        private func Fits(
+            remaining int32,
+            width int32,
+            first RenderItem,
+            measuredThrough Doc?,
+            rest Stack[RenderItem]
+        ) bool {
             var remaining = remaining
+            var endsAtNewline = measuredThrough == nil
             let pending = Stack[RenderItem]()
             var remainingItems = rest.GetEnumerator()
             pending.Push(first)
@@ -348,13 +381,17 @@ internal abstract class Doc {
                     pending.Push(remainingItems.Current)
                 }
                 let item = pending.Pop()
+                endsAtNewline = endsAtNewline || object.ReferenceEquals(item.Document, measuredThrough)
                 switch item.Document {
                     case text is TextDoc {
-                        let newline = text.Value.IndexOf('\n')
+                        let newline = text.Value.LastIndexOf('\n')
                         if newline >= 0 {
-                            return true
+                            if endsAtNewline {
+                                return true
+                            }
+                            remaining = width
                         }
-                        remaining -= text.Value.Length
+                        remaining -= text.Value.Length - newline - 1
                     }
                     case line is LineDoc {
                         if item.Mode == RenderMode.Flat {

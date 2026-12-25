@@ -31,7 +31,7 @@ partial class CSharpToGSharpTranslator {
             member MemberDeclarationSyntax,
             ownerKind TypeDeclarationKind,
             lift ConstructorLift,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)],
+            prologueBodies List[List[GStatement]]?,
             primaryCtorParamNames IReadOnlyCollection[string]? = nil,
             callSiteLoweredStructConstructors IReadOnlyCollection[ConstructorDeclarationSyntax]? = nil,
             ownedExtensionTarget INamedTypeSymbol? = nil
@@ -290,7 +290,7 @@ partial class CSharpToGSharpTranslator {
                         }
                         break
                     }
-                    let built GMember? = this.TranslateConstructor(ctor, propertyCtorInits)
+                    let built GMember? = this.TranslateConstructor(ctor, prologueBodies)
                     if built != nil {
                         yield (built, ctor.Modifiers.Any(SyntaxKind.StaticKeyword))
                     }
@@ -597,7 +597,7 @@ partial class CSharpToGSharpTranslator {
                 body,
                 receiver: receiver,
                 visibility: MapVisibility(symbol, this.context, node),
-                attributes: this.MapAttributes(node.AttributeLists),
+                attributes: attributes,
                 expressionBody: arrowBody
             )
             return (method, false)
@@ -936,6 +936,7 @@ partial class CSharpToGSharpTranslator {
                 // constructor assignment independent of the constructor parameters
                 // (lifted out of the dropped `init`) or from a C# field initializer.
                 var initializer GExpression? = nil
+                var movedToPrologue = false
                 if lift.FieldInitializers.TryGetValue(declarator.Identifier.ValueText, out var lifted) {
                     initializer = lifted
                 } else if symbol != nil &&
@@ -977,6 +978,20 @@ partial class CSharpToGSharpTranslator {
                     if symbol != nil {
                         type = this.PromoteIfInitializerNullable(type, symbol, declarator.Initializer!!.Value)
                     }
+                    // Issue #6855: an initializer after a moved get-only
+                    // auto-property initializer runs in the constructor prologue,
+                    // in source order, instead of before the `init` body.
+                    if this.constructorPrologueMembers.Contains(declarator) {
+                        this.RecordConstructorPrologueAssignment(
+                            declarator,
+                            this.EmittedName(symbol, declarator.Identifier.ValueText) ??
+                                declarator.Identifier.ValueText,
+                            initializer!!,
+                            symbol?.ContainingType
+                        )
+                        initializer = nil
+                        movedToPrologue = true
+                    }
                 }
                 // Issue #4684: gsc gives a bare, non-nullable `[]T` instance field of a
                 // class a synthesized zero value (ADR-0159): a fresh zero-length array
@@ -988,6 +1003,7 @@ partial class CSharpToGSharpTranslator {
                 // only when every constructor overwrites it
                 // before observation; otherwise its fresh identity must be retained.
                 if initializer == nil &&
+                    !movedToPrologue &&
                     binding != BindingKind.Const &&
                     symbol != nil &&
                     symbol.IsStatic == false &&
@@ -1332,7 +1348,8 @@ partial class CSharpToGSharpTranslator {
                         (parameter IParameterSymbol, index int32) -> this.MapParameter(
                             parameter,
                             node.ParameterList,
-                            spellingLocation: symbol!!.PartialDefinitionPart!!
+                            spellingLocation: symbol!!
+                                .PartialDefinitionPart!!
                                 .Parameters[index]
                                 .Locations
                                 .FirstOrDefault()
@@ -2147,13 +2164,16 @@ partial class CSharpToGSharpTranslator {
             // implementation types, but its imported extension remains external.
             let assemblyName string? = original!!.ContainingAssembly?.Identity.GetDisplayName()
             return assemblyName != nil &&
-                this.context.SiblingCompilations!!.Any(
-                    (compilation CSharpCompilation) -> string.Equals(
-                        compilation.Assembly.Identity.GetDisplayName(),
-                        assemblyName,
-                        StringComparison.Ordinal
+                this
+                    .context
+                    .SiblingCompilations!!
+                    .Any(
+                        (compilation CSharpCompilation) -> string.Equals(
+                            compilation.Assembly.Identity.GetDisplayName(),
+                            assemblyName,
+                            StringComparison.Ordinal
+                        )
                     )
-                )
         }
 
         /// Translates a C# operator overload (`public static X operator +(X a, X b)`)
@@ -2483,10 +2503,13 @@ partial class CSharpToGSharpTranslator {
                     case declaration is PropertyDeclarationSyntax {
                         if declaration.ExpressionBody != nil ||
                             declaration.AccessorList == nil ||
-                            declaration.AccessorList!!.Accessors.Any(
-                                (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
-                                    accessor.ExpressionBody != nil
-                            ) ||
+                            declaration
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
+                                        accessor.ExpressionBody != nil
+                                ) ||
                             IsInitializedStaticAutoProperty(declaration) ||
                             this.LowersAutoPropertyToBackingField(declaration, property) {
                             return false
@@ -2695,6 +2718,18 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
                     symbol
                 )
+            }
+            // Issue #6855: an initializer after a moved get-only auto-property
+            // initializer seeds the backing field in the constructor prologue,
+            // in source order.
+            if backingInitializer != nil && this.constructorPrologueMembers.Contains(node) {
+                this.RecordConstructorPrologueAssignment(
+                    node,
+                    fieldKeywordBackingName!!,
+                    backingInitializer,
+                    symbol?.ContainingType
+                )
+                backingInitializer = nil
             }
             let backingField GMember? = if fieldKeywordBackingName != nil {
                 FieldDeclaration(

@@ -38,7 +38,7 @@ open class Issue3580OrphanMirrorRobustnessTests : IDisposable {
         let failures = RepositoryOrphanSourceTranslator.TranslateMissing(
             Path.Combine(this.root, "src"),
             Path.Combine(this.root, "out"),
-            []string{"Lone.cs"}
+            RepositoryPathTexts.Of("Lone.cs")
         )
         Assert.Empty(failures)
         Assert.True(File.Exists(Path.Combine(this.root, "out", "Lone.gs")))
@@ -53,7 +53,7 @@ open class Issue3580OrphanMirrorRobustnessTests : IDisposable {
         let failures = RepositoryOrphanSourceTranslator.TranslateMissing(
             Path.Combine(this.root, "src"),
             Path.Combine(this.root, "out"),
-            []string{"Broken.cs", "Fine.cs"}
+            RepositoryPathTexts.Of("Broken.cs", "Fine.cs")
         )
         Assert.Single(failures)
         Assert.Contains("Broken.cs", failures[0])
@@ -70,7 +70,7 @@ open class Issue3580OrphanMirrorRobustnessTests : IDisposable {
         let failures = RepositoryOrphanSourceTranslator.TranslateMissing(
             Path.Combine(this.root, "src"),
             Path.Combine(this.root, "out"),
-            []string{"Generated.g.cs"}
+            RepositoryPathTexts.Of("Generated.g.cs")
         )
         Assert.Empty(failures)
         let mirror = Path.Combine(this.root, "out", "Generated.g.gs")
@@ -108,7 +108,7 @@ open class Issue3580OrphanMirrorRobustnessTests : IDisposable {
         let failures = RepositoryOrphanSourceTranslator.TranslateMissing(
             Path.Combine(this.root, "src"),
             Path.Combine(this.root, "out"),
-            []string{"Analyzers/Testing/Verifier.cs"},
+            RepositoryPathTexts.Of("Analyzers/Testing/Verifier.cs"),
             scope_
         )
         Assert.Empty(failures)
@@ -137,7 +137,7 @@ open class Issue3580OrphanMirrorRobustnessTests : IDisposable {
         let failures = RepositoryOrphanSourceTranslator.TranslateMissing(
             Path.Combine(this.root, "src"),
             Path.Combine(this.root, "out"),
-            []string{"Shared/Oracle.cs"},
+            RepositoryPathTexts.Of("Shared/Oracle.cs"),
             scope_
         )
         Assert.Empty(failures)

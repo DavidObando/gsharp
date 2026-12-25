@@ -33,10 +33,9 @@ open class ReplLayoutTests {
         try {
             using let engine = EmittedSessionEngine()
             using let screen = ReplScreen(engine)
-            typeof(ReplScreen).GetMethod("RunCommand", BindingFlags.Instance | BindingFlags.NonPublic)!!.Invoke(
-                screen,
-                []object? {"load " + path}
-            )
+            typeof(ReplScreen)
+                .GetMethod("RunCommand", BindingFlags.Instance | BindingFlags.NonPublic)!!
+                .Invoke(screen, []object? {"load " + path})
             let cell = Assert.Single(engine.Cells)
             Assert.True(cell.HasError == !valid, string.Join("; ", cell.Diagnostics))
             if valid {

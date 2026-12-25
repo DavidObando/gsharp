@@ -86,13 +86,10 @@ public static class Demo
         return plan.Equals(plan).ToString();
     }
 }
-`.Replace(
-                "__FIELD__",
-                fieldDeclaration
-            ).Replace(
-                "__LOCAL__",
-                localDeclaration
-            ).Replace("__CALL__", refCall), strictIl: true, expectedOutput: "True")
+`
+            .Replace("__FIELD__", fieldDeclaration)
+            .Replace("__LOCAL__", localDeclaration)
+            .Replace("__CALL__", refCall), strictIl: true, expectedOutput: "True")
         if expectAssertion {
             Assert.Contains("plan!!", printed, StringComparison.Ordinal)
         } else {
@@ -251,6 +248,25 @@ public static class Demo {
         Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
     }
 
+    /// Issue #6698: a spilled receiver that leads a lambda's expression body
+    /// stays an operand instead of parsing as the lambda's block body.
+    @Fact
+    func NullableCallReceiver_SpilledAsLambdaBodyOperand_StaysAnOperand() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System.Linq;
+public class Location { public string? Text; public int Start => 1; }
+public static class Demo {
+    public static string Run() {
+        var items = new[] { new Location { Text = "ab" } };
+        return items.Any(d => d.Text.Substring(d.Start) == "b") ? "yes" : "no";
+    }
+}
+`, strictIl: true, expectedOutput: "yes")
+        Assert.Contains("(d Location) -> ({", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -342,10 +358,9 @@ public static class Demo
         return key.Name;
     }
 }
-`.Replace(
-                "__GUARD__",
-                nullTest
-            ).Replace("__CALL__", call), strictIl: true, expectedOutput: expectedOutput, rejectedWarning: "GS0612")
+`
+            .Replace("__GUARD__", nullTest)
+            .Replace("__CALL__", call), strictIl: true, expectedOutput: expectedOutput, rejectedWarning: "GS0612")
         if expectSuppression {
             Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
         } else {

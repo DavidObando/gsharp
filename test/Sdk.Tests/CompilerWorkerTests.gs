@@ -30,6 +30,9 @@ open class CompilerWorkerTests : IDisposable {
         "TestArtifacts",
         "compiler-worker-" + Guid.NewGuid().ToString("N")
     )
+    // Issues #6706 and #6627: a wait is a hang guard of minutes (ADR-0238), never a performance measure.
+    private const HangGuardMilliseconds int32 = 300000
+
     private let messages List[string] = List[string]()
     private let client WorkerProcessClient = WorkerProcessClient()
 
@@ -113,7 +116,10 @@ open class CompilerWorkerTests : IDisposable {
             }
         )
         try {
-            Assert.True(SpinWait.SpinUntil(() -> File.Exists(Path.Combine(directory, "failure.ready")), 5000))
+            Assert.True(
+                SpinWait.SpinUntil(() -> File.Exists(Path.Combine(directory, "failure.ready")), HangGuardMilliseconds),
+                "the analyzer did not report that it was ready"
+            )
             if mode == "cancel" {
                 cancellation.Cancel()
             } else if mode == "ownerloss" {
@@ -126,10 +132,10 @@ open class CompilerWorkerTests : IDisposable {
                     throw InvalidOperationException("The accepted request must own its worker.")
                 worker.StandardInput.Close()
             }
-            Assert.True(request.Wait(5000))
+            Assert.True(request.Wait(HangGuardMilliseconds), "the interrupted request did not finish")
         } finally {
             cancellation.Cancel()
-            request.Wait(5000)
+            request.Wait(HangGuardMilliseconds)
         }
         if mode == "cancel" {
             Assert.IsType[OperationCanceledException](failure)
@@ -138,10 +144,10 @@ open class CompilerWorkerTests : IDisposable {
         }
         if mode != "loggerfailure" {
             Assert.Contains("crash stdout é", output)
-            Assert.Contains("stdout tail é", output)
+            Assert.Contains("stdout tail é", DiagnosticRecords(output))
         }
         Assert.Contains("crash stderr é", errors)
-        Assert.Contains("stderr tail é", errors)
+        Assert.Contains("stderr tail é", DiagnosticRecords(errors))
         Assert.DoesNotContain(messages, (line string) -> line.Contains("worker completed"))
         Assert.True(
             Run(
@@ -234,7 +240,6 @@ open class CompilerWorkerTests : IDisposable {
                                 )
                             } catch (ex ArgumentException) {
                                 // Server teardown already removed the owned helper.
-
                             }
                         }
                     },
@@ -248,7 +253,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(helper.WaitForExit(5000), "A helper survived normal worker retirement.")
             } catch (ex ArgumentException) {
                 // The owned helper exited before its process handle was opened.
-
             }
         } finally {
             if helperPid == 0 && File.Exists(marker) {
@@ -263,7 +267,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The owned helper is already gone.
-
                 }
             }
         }
@@ -582,7 +585,6 @@ open class CompilerWorkerTests : IDisposable {
                     Assert.True(root.HasExited, "The fixture must time out after root exit, not during startup.")
                 } catch (ex ArgumentException) {
                     // The fixture root already exited and was reaped.
-
                 }
             }
             if File.Exists(marker) {
@@ -594,7 +596,6 @@ open class CompilerWorkerTests : IDisposable {
                     }
                 } catch (ex ArgumentException) {
                     // The precisely identified fixture child already exited.
-
                 }
             }
         }
@@ -617,7 +618,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(child.HasExited, "Timeout cleanup left the fixture's output-owning child alive.")
             } catch (ex ArgumentException) {
                 // The precisely identified fixture child already exited.
-
             }
         } finally {
             cleanup()
@@ -2272,7 +2272,6 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.True(first.HasExited, "A console-mutating worker survived request completion.")
             } catch (ex ArgumentException) {
                 // The retired first worker already exited and was reaped.
-
             }
         }
         let output = List[string]()
@@ -2482,6 +2481,42 @@ open class CompilerWorkerTests : IDisposable {
         )
         Assert.True(Run(directory, arguments, List[string](), List[string](), out restarted))
         Assert.Equal(0, restarted)
+    }
+
+    /// Splits captured diagnostic lines into records at the runtime's own termination messages (issues
+    /// #6706 and #6627). The worker writes its last tail without a trailing newline, so when the runtime
+    /// terminates the process its message lands on that same line, for example
+    /// `stderr tail éProcess terminated.`. Each record is still compared in full, so a tail that the client
+    /// dropped, truncated or re-encoded still fails the assertion.
+    /// @param lines The captured lines of one stream.
+    /// @returns The records of [`lines`](paramref), in order.
+    private func DiagnosticRecords(lines IEnumerable[string]) []string {
+        let markers = []string{"Process terminated.", "Unhandled exception.", "Stack overflow."}
+        let records = List[string]()
+        for line in lines {
+            var rest = line
+            while rest.Length > 0 {
+                var cut = -1
+                var marker = ""
+                for candidate in markers {
+                    let index = rest.IndexOf(candidate, StringComparison.Ordinal)
+                    if index >= 0 && (cut < 0 || index < cut) {
+                        cut = index
+                        marker = candidate
+                    }
+                }
+                if cut < 0 {
+                    records.Add(rest)
+                    break
+                }
+                if cut > 0 {
+                    records.Add(rest.Substring(0, cut))
+                }
+                records.Add(marker)
+                rest = rest.Substring(cut + marker.Length)
+            }
+        }
+        return records.ToArray()
     }
 
     private func CreateHelperAnalyzer(background bool, failureMode string = "")(Analyzer string, Marker string) {

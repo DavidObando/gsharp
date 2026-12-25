@@ -127,13 +127,12 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
       <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(Filename)' == 'Leaf'" />
     </ItemGroup>
   </Target>
-</Project>`.Replace(
-                "__TFM__",
-                targetFramework
-            ).Replace(
-                "__TARGETS__",
-                targets
-            ).Replace("__TOOL__", tool).Replace("__COMPILER__", compiler).Replace("__REFERENCE__", reference))
+</Project>`
+            .Replace("__TFM__", targetFramework)
+            .Replace("__TARGETS__", targets)
+            .Replace("__TOOL__", tool)
+            .Replace("__COMPILER__", compiler)
+            .Replace("__REFERENCE__", reference))
         File.WriteAllText(
             Path.Combine(consumer, "Consumer.gs"),
             "import ClosureFixture\nclass Consumer { shared { func Read() string -> Root.Value } }"

@@ -424,7 +424,8 @@ func Bad() {
             Assert.Equal(nativeConstruction.Constructor!!.MetadataToken, construction.Constructor!!.MetadataToken)
             Assert.Equal(nativeConstruction.Constructor!!.Module, construction.Constructor!!.Module)
             Assert.Equal(
-                nativeConstruction.Constructor!!
+                nativeConstruction
+                    .Constructor!!
                     .GetParameters()
                     .Select((parameter ParameterInfo) -> parameter.ParameterType),
                 construction.Constructor!!.GetParameters().Select((parameter ParameterInfo) -> parameter.ParameterType)

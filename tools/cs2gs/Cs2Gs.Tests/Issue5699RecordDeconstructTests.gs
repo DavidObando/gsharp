@@ -113,17 +113,18 @@ namespace RecordDeconstruction {
             STATEMENT
         }
     }
-}`).Replace(
-            "STATEMENT",
-            switch shape {
-                case "extension" or "broad extension": "var (x, y, z) = r; return $\"{x},{y},{z}\";"
-                case "extension foreach" or "broad extension foreach":
-                "int x = 0, y = 0, z = 0; foreach (var (a, b, c) in new[] { r }) { x = a; y = b; z = c; } return $\"{x},{y},{z}\";"
-                case "interface deconstruct":
-                "Producer.IParts parts = r; var (x, y) = parts; return $\"{x},{y}\";"
-                default: "Producer.IParts parts = r; parts.Deconstruct(out var x, out var y); return $\"{x},{y}\";"
-            }
-        )
+}`)
+            .Replace(
+                "STATEMENT",
+                switch shape {
+                    case "extension" or "broad extension": "var (x, y, z) = r; return $\"{x},{y},{z}\";"
+                    case "extension foreach" or "broad extension foreach":
+                    "int x = 0, y = 0, z = 0; foreach (var (a, b, c) in new[] { r }) { x = a; y = b; z = c; } return $\"{x},{y},{z}\";"
+                    case "interface deconstruct":
+                    "Producer.IParts parts = r; var (x, y) = parts; return $\"{x},{y}\";"
+                    default: "Producer.IParts parts = r; parts.Deconstruct(out var x, out var y); return $\"{x},{y}\";"
+                }
+            )
             .Replace(
                 "RECEIVER",
                 if shape.StartsWith("broad", StringComparison.Ordinal) { "object" } else { "Producer.R" }
@@ -152,13 +153,10 @@ namespace RecordDeconstruction {
         public static void Wrong(out int x, out int y) { x = -3; y = -4; }
         public static string Run() => new R().Work(ARGUMENT);
     }
-}`).Replace(
-                "PARAMETER",
-                if parameter { "Parts deconstruct" } else { "" }
-            ).Replace(
-                "LOCAL",
-                if parameter { "" } else { "Parts deconstruct = Probe.Wrong;" }
-            ).Replace("ARGUMENT", if parameter { "Wrong" } else { "" }))
+}`)
+            .Replace("PARAMETER", if parameter { "Parts deconstruct" } else { "" })
+            .Replace("LOCAL", if parameter { "" } else { "Parts deconstruct = Probe.Wrong;" })
+            .Replace("ARGUMENT", if parameter { "Wrong" } else { "" }))
     }
 
     @Theory
@@ -381,16 +379,14 @@ namespace RecordDeconstruction {
             CONSUMER
         }
     }
-}`).Replace(
-                    "KIND",
-                    kind
-                ).Replace(
+}`)
+                .Replace("KIND", kind)
+                .Replace(
                     "PARAMETERS",
                     if scalar { "out delegate*<int, int> fn" } else { "out delegate*<int, int> fn, out int n" }
-                ).Replace(
-                    "BODY",
-                    if scalar { "fn = &Double;" } else { "fn = &Double; n = 5;" }
-                ).Replace(
+                )
+                .Replace("BODY", if scalar { "fn = &Double;" } else { "fn = &Double; n = 5;" })
+                .Replace(
                     "CONSUMER",
                     if scalar {
                         "var pat = r is R(var f) ? f(7) : -1; r.Deconstruct(out var direct); return $\"{pat},{direct(3)}\";"
@@ -428,20 +424,18 @@ namespace RecordDeconstruction {
             }
         }
     }
-}`).Replace(
-                    "KIND",
-                    kind
-                ).Replace(
-                    "PARAMETERS",
-                    if scalar { "out int* p" } else { "out int* p, out int n" }
-                ).Replace(
+}`)
+                .Replace("KIND", kind)
+                .Replace("PARAMETERS", if scalar { "out int* p" } else { "out int* p, out int n" })
+                .Replace(
                     "BODY",
                     if scalar {
                         "fixed (int* ptr = Cells) p = ptr;"
                     } else {
                         "fixed (int* ptr = Cells) p = ptr; n = 5;"
                     }
-                ).Replace(
+                )
+                .Replace(
                     "CONSUMER",
                     if scalar {
                         "var pat = r is R(var p) ? *p : -1; r.Deconstruct(out var direct); return $\"{pat},{*direct}\";"
@@ -500,14 +494,15 @@ namespace RecordDeconstruction {
                     public Outer(R? child, int tag) { Child = child; Tag = tag; }
                     METHOD
                 }
-                EXTENSION`.Replace(
-                    "METHOD",
-                    if outerKind == "class" {
-                        "public void Deconstruct(out R? child, out int tag) { child = Child; tag = Tag; }"
-                    } else {
-                        ""
-                    }
-                )
+                EXTENSION`
+                    .Replace(
+                        "METHOD",
+                        if outerKind == "class" {
+                            "public void Deconstruct(out R? child, out int tag) { child = Child; tag = Tag; }"
+                        } else {
+                            ""
+                        }
+                    )
                     .Replace(
                         "EXTENSION",
                         if outerKind == "extension" {
@@ -713,10 +708,9 @@ namespace RecordDeconstruction {
             return resultText + $"{R.Stored},{b},{c},{R.Events}";
         }
     }
-}`).Replace(
-                "KIND",
-                kind
-            ).Replace(
+}`)
+            .Replace("KIND", kind)
+            .Replace(
                 "ASSIGNMENT",
                 if valuePosition {
                     "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
@@ -892,17 +886,17 @@ namespace RecordDeconstruction {
     public partial record R : PARENT {
         FIELDS
     }
-}`).Replace(
+}`)
+            .Replace(
                 "SHARED_CONTRACT",
                 if overrideBase {
                     "public interface ISharedContract { void Deconstruct(out int x, out int y); }"
                 } else {
                     ""
                 }
-            ).Replace(
-                "PARENT",
-                if overrideBase { "External.Base, ISharedContract" } else { "External.IParts" }
-            ).Replace(
+            )
+            .Replace("PARENT", if overrideBase { "External.Base, ISharedContract" } else { "External.IParts" })
+            .Replace(
                 "FIELDS",
                 if overrideBase {
                     ""
@@ -936,20 +930,18 @@ namespace RecordDeconstruction {
             return $"{x},{y},{a},{b},{c},{d},{e},{f},{ex1},{ex2},{ex3},{ptrCell},{len},{extra},{r == new R { X = 2, Y = 3 }}";
         }
     }
-}`).Replace(
-                "PARENT",
-                if overrideBase { "External.Base" } else { "External.IParts" }
-            ).Replace(
-                "OVERRIDE",
-                if overrideBase { "override" } else { "" }
-            ).Replace(
+}`)
+            .Replace("PARENT", if overrideBase { "External.Base" } else { "External.IParts" })
+            .Replace("OVERRIDE", if overrideBase { "override" } else { "" })
+            .Replace(
                 "BODY",
                 if overrideBase {
                     "base.Deconstruct(out var bx, out var by); x = by * 10; y = bx;"
                 } else {
                     "x = Y * 10; y = X;"
                 }
-            ).Replace(
+            )
+            .Replace(
                 "EXTRA_TYPES",
                 if overrideBase {
                     `public record Derived : R { public override void Deconstruct(out int x, out int y) { x = Y * 100; y = X; } }
@@ -1031,7 +1023,8 @@ namespace RecordDeconstruction {
                     void External.IDerivedParts.Deconstruct(out int x, out int y) { x = 90; y = 9; }
                 }`
                 }
-            ).Replace(
+            )
+            .Replace(
                 "EXTRA_ASSERT",
                 if overrideBase {
                     "External.Base dContract = new Derived { X = 2, Y = 3 }; var (dx, dy) = dContract; int seed = 6; var prot = new ProtectedRecord(ref seed); ISharedContract sc = new UnrelatedContractConsumer(); var (scx, scy) = sc; var extra = $\"{dx},{dy},{seed},{prot.RunProtected()},{prot.ReadSelf()},{scx},{scy},{new UnrelatedContractConsumer().RunLocal()},{new External.Base { X = 2, Y = 3 }.Equals(r)},{r.Equals(new External.Base { X = 2, Y = 3 })}\";"
@@ -1078,13 +1071,10 @@ namespace RecordDeconstruction {
             return $"{text ?? "nil"},{count},{pattern},{arm},{direct ?? "nil"},{directCount},{R.Calls}";
         }
     }
-}`).Replace(
-                "KIND",
-                kind
-            ).Replace(
-                "CONTEXT",
-                if annotated { "#nullable enable" } else { "#nullable disable" }
-            ).Replace(
+}`)
+            .Replace("KIND", kind)
+            .Replace("CONTEXT", if annotated { "#nullable enable" } else { "#nullable disable" })
+            .Replace(
                 "ATTRIBUTE",
                 if annotated { "[System.Diagnostics.CodeAnalysis.AllowNull]" } else { "" }
             ), "func deconstructTuple() (string?, int32)")
@@ -1108,10 +1098,9 @@ namespace RecordDeconstruction {
             return $"{value ?? "nil"},{count},{pattern}";
         }
     }
-}`).Replace(
-                "CONTEXT",
-                if annotated { "#nullable enable" } else { "#nullable disable" }
-            ).Replace(
+}`)
+            .Replace("CONTEXT", if annotated { "#nullable enable" } else { "#nullable disable" })
+            .Replace(
                 "ATTRIBUTE",
                 if annotated { "[System.Diagnostics.CodeAnalysis.AllowNull]" } else { "" }
             ), "func deconstructTuple() (T?, int32)")
@@ -2134,10 +2123,11 @@ namespace RecordDeconstruction {
             let baseline = project.Compilation.WithAssemblyName("Baseline" + Guid.NewGuid().ToString("N")).Emit(image)
             Assert.True(baseline.Success, string.Join("\n", baseline.Diagnostics))
             let expected = cast[string](
-                Assembly.Load(image.ToArray()).GetType("RecordDeconstruction.Probe")!!.GetMethod("Run")!!.Invoke(
-                    nil,
-                    nil
-                )
+                Assembly
+                    .Load(image.ToArray())
+                    .GetType("RecordDeconstruction.Probe")!!
+                    .GetMethod("Run")!!
+                    .Invoke(nil, nil)
             )
             let printedSources = project
                 .Documents

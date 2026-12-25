@@ -149,13 +149,10 @@ public static class P {
         Console.Write(Case() + "|" + Arm() + "|" + reads);
     }
 }
-`.Replace(
-                "PATTERN",
-                pattern
-            ).Replace(
-                "RECEIVERTYPE",
-                if pattern.StartsWith("{", StringComparison.Ordinal) { "Box" } else { "object" }
-            ).Replace("RECEIVER", receiver)
+`
+            .Replace("PATTERN", pattern)
+            .Replace("RECEIVERTYPE", if pattern.StartsWith("{", StringComparison.Ordinal) { "Box" } else { "object" })
+            .Replace("RECEIVER", receiver)
         AssertParity(source, "node7|7|6")
     }
 
@@ -470,13 +467,12 @@ public static class P {
     }
     public static void Main() { Console.Write(Read("old")); }
 }
-`.Replace(
-                "CALLBACK",
-                callback
-            ).Replace(
-                "PATTERN",
-                pattern
-            ).Replace("CAPTURETYPE", captureType).Replace("WRITE", write).Replace("RESULT", result), expected)
+`
+            .Replace("CALLBACK", callback)
+            .Replace("PATTERN", pattern)
+            .Replace("CAPTURETYPE", captureType)
+            .Replace("WRITE", write)
+            .Replace("RESULT", result), expected)
     }
 
     @Theory
@@ -1056,10 +1052,10 @@ class P {
                     artifacts,
                     (artifact TriageArtifact) -> artifact.SourceLocation.CsLine == expectedLine &&
                         artifact.SourceLocation.CsColumn == expectedColumn &&
-                        artifact.OffendingCSharpConstruct!!.Snippet!!.Contains(
-                            expectedSnippet,
-                            StringComparison.Ordinal
-                        )
+                        artifact
+                            .OffendingCSharpConstruct!!
+                            .Snippet!!
+                            .Contains(expectedSnippet, StringComparison.Ordinal)
                 )
             } finally {
                 Directory.Delete(directory, recursive: true)

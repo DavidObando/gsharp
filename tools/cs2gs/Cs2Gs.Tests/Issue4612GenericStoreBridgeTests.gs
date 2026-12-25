@@ -236,11 +236,12 @@ static class P {
 
     @Fact
     func SiblingTypeParameterConstraints_KeepRequiredGenericInputAssertion() {
-        let source = ExplicitNullableCapture.Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
-            (value is null).ToString();`).Replace(
-                "IsNull(captured)",
-                "IsNull(captured, new System.Collections.Generic.List<T>())"
-            ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
+        let source = ExplicitNullableCapture
+            .Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
+            (value is null).ToString();`)
+            .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<T>())")
+            .Replace("pair = (default(T), 0);", "")
+            .Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
         public static string Run<T>`)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
@@ -284,13 +285,12 @@ static class P {
         if (value is not null) Sink(valueARGUMENT);
     }
     public static void Main() => Run<TYPES>("value");
-}`.Replace(
-                "OUTER",
-                outerArguments
-            ).Replace(
-                "LOCAL",
-                localArguments
-            ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
+}`
+            .Replace("OUTER", outerArguments)
+            .Replace("LOCAL", localArguments)
+            .Replace("MARKER", markerParameter)
+            .Replace("ARGUMENT", markerArgument)
+            .Replace("TYPES", typeArguments)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
             outputKind: OutputKind.ConsoleApplication
@@ -1062,6 +1062,204 @@ public static class C
             StringComparison.Ordinal
         )
         Assert.Contains("| result-depends-on-slot=no |", site.Message, StringComparison.Ordinal)
+    }
+
+    /// Issue #6702: a `!!` that cs2gs inserts where the C# has no `!` is also reported, once, at
+    /// the value; the emitted code is unchanged.
+    @Fact
+    func InsertedNullAssertion_IsReportedAtTheValue() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+    public static int Added()
+    {
+        var list = new List<string>();
+        list.Add(Branch("x"));
+        return list.Count;
+    }
+` + MaybeNullHelper + "\n}", diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains(".Add(Branch(\"x\")!!)", printed, StringComparison.Ordinal)
+        let site = Assert.Single(sites)
+        Assert.Equal("8:18", Position(site))
+        Assert.Equal(TranslationSeverity.Warning, site.Severity)
+    }
+
+    /// Issue #6702: a later assignment to a local declared without an initializer is not an
+    /// initializer, so the inferred-local check must not read the absent initializer. The
+    /// declared `string` local keeps its asserted store, which is reported.
+    @Fact
+    func InsertedNullAssertion_AssignmentToUninitializedLocal_Translates() {
+        let (printed, sites) = Translate(`public static class C
+{
+    public static bool Run(string? value)
+    {
+        string copy;
+        copy = value;
+        return Consume(copy);
+    }
+
+    private static bool Consume(string? value) => value == null;
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("copy = value!!", printed, StringComparison.Ordinal)
+        Assert.Equal("6:16", Position(Assert.Single(sites)))
+    }
+
+    /// Issue #6702: C# flow proves a `[NotNullWhen(true)]`-guarded value non-null, so a `!!` that
+    /// bridges it is not reported; a value with no proof still is.
+    @Fact
+    func InsertedNullAssertion_FlowProvenGuard_IsNotReported() {
+        let (_, sites) = Translate(`using System.Diagnostics.CodeAnalysis;
+
+public static class C
+{
+    private static bool Present([NotNullWhen(true)] string? value) => value is not null;
+
+    private static int Length(string value) => value.Length;
+
+    public static int Direct(string? value)
+    {
+        if (value is null)
+            return 0;
+        return Length(value);
+    }
+
+    public static int Attributed(string? value)
+    {
+        if (!Present(value))
+            return 0;
+        return Length(value);
+    }
+
+    public static int Unproven(string? value) => Length(value);
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Equal("23:57", Position(Assert.Single(sites)))
+    }
+
+    /// Issue #6702: the input of a nullable-result user-defined conversion is classified by its own
+    /// flow state, not by the conversion result. A `Box?` slot needs no result assertion, so the
+    /// flow-proven input is not reported; a `Box` slot reports only the result assertion.
+    @Fact
+    func InsertedNullAssertion_GuardedConversionInput_ReportsOnlyTheResult() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    public static implicit operator Box?(string value) => null;
+}
+
+public static class C
+{
+    private static bool Present([NotNullWhen(true)] string? value) => value is not null;
+
+    public static int Run(List<Box?> accepting, List<Box> list, string? value)
+    {
+        if (!Present(value))
+            return 0;
+        accepting.Add(value);
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("accepting.Add(value!!)", printed, StringComparison.Ordinal)
+        Assert.Contains("list.Add(Box?(value!!)!!)", printed, StringComparison.Ordinal)
+        Assert.Equal("18:18", Position(Assert.Single(sites)))
+    }
+
+    /// Issue #6702: a `[return: NotNull]` postcondition proves a `Box?` conversion result non-null,
+    /// so the `!!` on that result is not reported.
+    @Fact
+    func InsertedNullAssertion_NotNullReturnConversion_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    [return: NotNull]
+    public static implicit operator Box?(string value) => new Box();
+}
+
+public static class C
+{
+    public static int Run(List<Box> list, string value)
+    {
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("list.Add(Box?(value)!!)", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
+    /// Issue #6702: with a `string?` operand the `!!` still asserts the conversion result, which
+    /// `[return: NotNull]` proves non-null, at a field store and at a generic store alike.
+    @Fact
+    func InsertedNullAssertion_NotNullReturnConversionOfNullableOperand_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+public sealed class Box
+{
+    [return: NotNull]
+    public static implicit operator Box?(string? value) => new Box();
+}
+
+public sealed class Holder
+{
+    public Box F = new Box();
+}
+
+public static class C
+{
+    public static int Run(Holder h, List<Box> list, string? value)
+    {
+        h.F = value;
+        list.Add(value);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("list.Add(Box?(value)!!)", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
+    /// Issue #6702: a tuple leaf is classified by its own nullability, so the `Item1` of a
+    /// `(string?, int)` stored into a `(string, int)` slot is reported.
+    @Fact
+    func InsertedNullAssertion_NullableTupleLeaf_IsReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+    public static int Run(List<(string, int)> list, (string?, int) pair)
+    {
+        list.Add(pair);
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("(tupleValue.Item1!!, tupleValue.Item2)", printed, StringComparison.Ordinal)
+        Assert.Equal("7:18", Position(Assert.Single(sites)))
+    }
+
+    /// Issue #6702: an oblivious tuple element carries no null evidence: it is neither asserted
+    /// nor reported.
+    @Fact
+    func InsertedNullAssertion_ObliviousTupleLeaf_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+#nullable disable
+    public static (string, int) Get() => ("x", 1);
+#nullable enable
+    public static int Run(List<(string, int)> list)
+    {
+        list.Add(Get());
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.DoesNotContain("Item1!!", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
     }
 
     @Fact
@@ -2504,7 +2702,8 @@ public class Box<T> where T : class
                 (site TranslationDiagnostic) -> Position(site) +
                     " " +
                     site.Message!!.Substring(0, site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)) +
-                    site.Message!!
+                    site
+                        .Message!!
                         .Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
                         .Split(" (")[0]
             )
@@ -3212,7 +3411,8 @@ namespace Demo
         private func Translate(
             source string,
             references IReadOnlyList[MetadataReference]? = nil,
-            nullableContext NullableContextOptions = NullableContextOptions.Disable
+            nullableContext NullableContextOptions = NullableContextOptions.Disable,
+            diagnosticId string = CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )(Printed string, Sites List[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Probe.cs", source)}, references)
             Assert.True(
@@ -3230,14 +3430,7 @@ namespace Demo
             )
             let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-            let sites = context
-                .Diagnostics
-                .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-                )
-                .ToList()
+            let sites = context.Diagnostics.Where((d TranslationDiagnostic) -> d.DiagnosticId == diagnosticId).ToList()
             return (printed, sites)
         }
 
@@ -3249,7 +3442,6 @@ namespace Demo
             } catch (exception Exception) when exception is IOException || exception is UnauthorizedAccessException {
                 // Best effort: a locked or protected file must not fail the test.
                 // DirectoryNotFoundException and PathTooLongException are IOExceptions.
-
             }
         }
 

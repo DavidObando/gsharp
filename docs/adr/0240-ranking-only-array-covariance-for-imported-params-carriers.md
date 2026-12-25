@@ -1,6 +1,6 @@
 # ADR-0240: Ranking-only array covariance for imported params carriers
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-23
 - **Phase**: CLR interop parity
 - **Issue**: [#6708](https://github.com/DavidObando/gsharp/issues/6708), [#6672](https://github.com/DavidObando/gsharp/issues/6672)

@@ -1748,7 +1748,6 @@ open class Issue4988SignatureNullabilityMatrixTests {
                 }
             } catch {
                 // Best-effort cleanup.
-
             }
         }
 
