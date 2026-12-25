@@ -61,8 +61,13 @@ class SdkPublishGraphTests(unittest.TestCase):
             imported = imports[0]
             imported.set("Project", str((product.parent / imported.attrib["Project"]).resolve()))
             import_xml = ET.tostring(imported, encoding="unicode")
+            # Keep the product's tool-pack settings: a tool packed by its own Build publishes in that Build (#6826).
+            tool_pack = "".join(f"<{node.tag}>{node.text}</{node.tag}>"
+                                for node in ET.parse(product).getroot().iter()
+                                if node.tag in ("PackAsTool", "GeneratePackageOnBuild", "IsPackable",
+                                                "ToolCommandName", "PackageId"))
             write(self.root / f"{name}/{name}.csproj", f"""<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><UseAppHost>true</UseAppHost></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><UseAppHost>true</UseAppHost>{tool_pack}</PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Shared/Shared.csproj"/>
     <None Include="nested/payload.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
@@ -211,10 +216,15 @@ class SdkPublishGraphTests(unittest.TestCase):
         self.assertNotIn("staging-obj", noop)
         self.assertNotIn("csc.dll", noop)
         # Remove obsolete publication files without writing into the build output.
-        obsolete = next(Path(line).parent for line in manifest if line.endswith("/Compiler.dll")) / "obsolete.dll"
-        obsolete.write_text("stale")
+        # The packed tool reuses its own Build's publication, so that folder is cleared too (#6826).
+        obsolete = [Path(line).parent / "obsolete.dll" for line in manifest
+                    if Path(line).name in ("Compiler.dll", "Gsfmt.Cli.dll", "Gsgen.Cli.dll")]
+        self.assertEqual(3, len(obsolete), manifest)
+        for path in obsolete:
+            path.write_text("stale")
         self.stage()
-        self.assertFalse(obsolete.exists())
+        for path in obsolete:
+            self.assertFalse(path.exists(), path)
         self.assertFalse((normal.parent / "obsolete.dll").exists())
         flagged = self.stage("Release", "-p:Version=2.0.0")
         self.assertEqual(5, len(re.findall(r"^\s*CoreCompile:", flagged, re.MULTILINE)), flagged)
@@ -426,10 +436,17 @@ class SdkPublishGraphTests(unittest.TestCase):
     <PublishDir>$(MSBuildProjectDirectory)/user-publication/</PublishDir>
   </PropertyGroup>
 </Project>""")
+        marker = self.root / "Gsfmt.Cli/user-publication/user-marker.txt"
+        write(marker, "user content")
         output = self.stage()
+        # The user's folder keeps its contents; staging never clears a user PublishDir.
+        self.assertTrue(marker.is_file())
+        self.assertEqual("user content", marker.read_text())
         for name in ("Compiler", "Gsfmt.Cli", "Gsgen.Cli"):
             self.assertIn(f"SDK staging uses an isolated Publish graph for {name}:", output)
-            self.assertFalse((self.root / name / "user-publication").exists())
+            # Gsfmt.Cli packs in its Build, and that tool pack publishes to the user's folder. The staging must not.
+            if name != "Gsfmt.Cli":
+                self.assertFalse((self.root / name / "user-publication").exists())
             self.assertFalse((self.root / f"obj/{name}/Release/sdk-publish").exists())
         self.assert_package_paths()
 
@@ -856,7 +873,7 @@ class RidPackageStampTests(unittest.TestCase):
             bootstrap = nupkg(root / "Gsharp.NET.Sdk.0.5.1-gabc.nupkg", {"x.nuspec": b"<package/>"})
             nupkg(root / "Gsharp.NET.Sdk.Compiler.linux-x64.0.5.1-gabc.nupkg", {"x.nuspec": b"<package/>"})
             nupkg(root / "Gsharp.NET.Sdk.Compiler.win-x64.0.5.1-gabc.nupkg", {"x.nuspec": b"<package/>"})
-            nupkg(root / "Gsharp.NET.Sdk.Compiler.osx-x64.9.9.9.nupkg", {"x.nuspec": b"<package/>"})
+            nupkg(root / "Gsharp.NET.Sdk.Compiler.osx-arm64.9.9.9.nupkg", {"x.nuspec": b"<package/>"})
             names = [path.name for path in packer.sibling_nupkgs(bootstrap, "0.5.1-gabc")]
             self.assertEqual(["Gsharp.NET.Sdk.0.5.1-gabc.nupkg",
                               "Gsharp.NET.Sdk.Compiler.linux-x64.0.5.1-gabc.nupkg",
@@ -870,14 +887,14 @@ class RidPackageStampTests(unittest.TestCase):
             nuspec = "<package><metadata><id>x</id><version>0.5.1-gabc</version></metadata></package>".encode()
             for rid in ("linux-x64", "win-x64"):
                 nupkg(pack_out / f"Gsharp.NET.Sdk.Compiler.{rid}.0.5.1-gabc.nupkg", {"x.nuspec": nuspec})
-            nupkg(pack_out / "Gsharp.NET.Sdk.Compiler.osx-x64.9.9.9.nupkg", {"x.nuspec": nuspec})
+            nupkg(pack_out / "Gsharp.NET.Sdk.Compiler.osx-arm64.9.9.9.nupkg", {"x.nuspec": nuspec})
             stamped = packer.restamp_rid_packages(pack_out, "0.5.1-gabc", "1.0.0-stage1", out)
             self.assertEqual(["Gsharp.NET.Sdk.Compiler.linux-x64.1.0.0-stage1.nupkg",
                               "Gsharp.NET.Sdk.Compiler.win-x64.1.0.0-stage1.nupkg"],
                              [path.name for path in stamped])
             with zipfile.ZipFile(stamped[0]) as archive:
                 self.assertIn(b"<version>1.0.0-stage1</version>", archive.read("x.nuspec"))
-            self.assertTrue((pack_out / "Gsharp.NET.Sdk.Compiler.osx-x64.9.9.9.nupkg").exists())
+            self.assertTrue((pack_out / "Gsharp.NET.Sdk.Compiler.osx-arm64.9.9.9.nupkg").exists())
 
 
 class VerifyTests(unittest.TestCase):

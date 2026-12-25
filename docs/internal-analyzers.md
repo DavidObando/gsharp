@@ -8,7 +8,7 @@ repository, like the other analyzers cs2gs migrates
 ## Status: GSA0001-GSA0003 retired at the cut-over
 
 Owner decision (2026-10-09): GSA0001-GSA0003 are retired. They are not ported.
-The project defines live G# compiler analyzers `GSA0004`–`GSA0010`:
+The project defines live G# compiler analyzers `GSA0004`–`GSA0011`:
 
 - `GSA0004` (`EmitCacheKeyRemapScopeAnalyzer`): Emit-layer symbol-keyed metadata caches must include `RemapScope`.
 - `GSA0005` (`RewriterClonePreservationAnalyzer`): `BoundTreeRewriter` overrides must preserve every member the base rewriter preserves.
@@ -17,6 +17,7 @@ The project defines live G# compiler analyzers `GSA0004`–`GSA0010`:
 - `GSA0008` (`NullabilityRepresentationAnalyzer`, ADR-0193): query nullability through `TypeSymbol` instead of testing wrapper types directly.
 - `GSA0009` (`NullabilityImportAdapterAnalyzer`, ADR-0193 Phase 5): route `Cs2Gs.Translator` `NullableAnnotation` and `ClrNullabilityState` reads through `NullabilityImportAdapter`.
 - `GSA0010` (`EffectiveTypeFunnelAnalyzer`, ADR-0233 Phase 3): route `Cs2Gs.Translator` Roslyn type reads (`GetTypeInfo`, `TypeInfo.Type`/`ConvertedType`, `IOperation.Type`, raw declaration `.Type`/`.ReturnType`) and internal projection-table accesses through `EffectiveTypeResolver` or audited `TranslationContext.GetRawCSharp*Type` escape hatches outside `[EffectiveTypeFunnel]` members.
+- `GSA0011` (`ProgramOutputNormalizationAnalyzer`, #6769): in test projects, normalize raw program output (`EmittedOracleResult.Output`/`ErrorOutput`, `Process.StandardOutput`/`StandardError` `ReadToEnd[Async]()`, their `Trim*` forms, and locals holding only these) with `ProgramOutput.Text(...)` or `ReplaceLineEndings("\n")` before an xUnit `Assert.Equal`/`NotEqual`/`StartsWith`/`EndsWith`/`Contains`/`DoesNotContain` against a constant string that holds `\n`. A code fix applies the normalization. `test/Directory.Build.targets` wires the analyzer into every test project and suppresses GSA0004–GSA0010 there. Limitation: output returned from helper methods or captured through `Console.SetOut` is not tracked.
 
 **Retirement was done by hand in the cut-over commit.** The three analyzers, their
 descriptors, their release-tracking rows and their tests were deleted from

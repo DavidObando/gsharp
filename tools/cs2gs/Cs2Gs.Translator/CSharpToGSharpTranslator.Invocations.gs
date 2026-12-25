@@ -3638,7 +3638,13 @@ partial class CSharpToGSharpTranslator {
                     )
             }
             let callExpr GExpression = if assertNonNullResult {
-                this.ReportStoreBridge(expression, call, NonNullAssertionExpression(call), invoke)!!
+                this.ReportStoreBridge(
+                    expression,
+                    call,
+                    NonNullAssertionExpression(call),
+                    invoke,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
+                )!!
             } else {
                 call
             }
@@ -12949,16 +12955,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ComputeDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
-            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
             if this.IsWithinExpressionTreeLambda(invocation) ||
-                invocation
-                    .DescendantNodes(
-                        descendIntoChildren: (
-                            node Microsoft.CodeAnalysis.SyntaxNode
-                        ) -> node is not AnonymousFunctionExpressionSyntax
-                    )
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax]()
-                    .Any() ||
                 this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
                 op.TargetMethod.IsStatic ||
                 op.TargetMethod.IsExtensionMethod ||
@@ -12969,21 +12966,306 @@ partial class CSharpToGSharpTranslator {
                 (argument IArgumentOperation) ->
                 argument.ArgumentKind != ArgumentKind.DefaultValue &&
                     argument.Value.Syntax is not AnonymousFunctionExpressionSyntax &&
-                    !this.ArgumentIsInert(argument.Value)
+                    !this.OperandEffectIsAtMostNullDereference(argument.Value)
             ) {
                 return false
             }
-            let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
-            if receiver == nil {
+            return this.AdmitsDeferredReceiverCheck(
+                invocation,
+                this.GetInvocationReceiverSyntax(invocation, op.TargetMethod),
+                seamKeepsConditionalGuard: true
+            )
+        }
+
+        /// Issue #6016: the one eligibility rule for evaluating operands before an asserted
+        /// receiver's check. The receiver must be asserted and definitely a reference type:
+        /// capturing a struct (or an unconstrained `T`) copies it, so a mutating call would
+        /// update the copy. A receiver that is or contains a `?.` member or element binding,
+        /// or an access inside a conditional access's `WhenNotNull`, cannot be hoisted out of
+        /// its guard by the store and element seam, so it keeps the inline form. The call seam
+        /// (`TranslateWithLocalAssignmentSeam`) translates inside the guard, so it passes
+        /// [`seamKeepsConditionalGuard`](paramref) and keeps `a?.B!.M(Mark())` in C# order.
+        private func AdmitsDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            seamKeepsConditionalGuard bool = false
+        ) bool {
+            if receiver == nil ||
+                receiver is ThisExpressionSyntax or
+                BaseExpressionSyntax ||
+                this.IsWithinExpressionTreeLambda(access) ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true {
                 return false
+            }
+            if !seamKeepsConditionalGuard &&
+                receiver
+                    .DescendantNodesAndSelf(
+                        descendIntoChildren: (
+                            node Microsoft.CodeAnalysis.SyntaxNode
+                        ) -> node is not AnonymousFunctionExpressionSyntax
+                    )
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberBindingExpressionSyntax or
+                            ElementBindingExpressionSyntax
+                    ) {
+                return false
+            }
+            var child Microsoft.CodeAnalysis.SyntaxNode = access
+            var parent = access.Parent
+            while !seamKeepsConditionalGuard &&
+                parent != nil &&
+                parent is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax &&
+                parent is not AnonymousFunctionExpressionSyntax {
+                if parent is ConditionalAccessExpressionSyntax conditional &&
+                    object.ReferenceEquals(conditional.WhenNotNull, child) {
+                    return false
+                }
+                child = parent
+                parent = parent.Parent
             }
             let unwrappedReceiver = Unparenthesize(receiver)
             let suppressedReceiver = unwrappedReceiver is PostfixUnaryExpressionSyntax postfix &&
                 postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)
-            if !suppressedReceiver && !this.ReceiverRequiresNonNullAssertion(receiver) {
+            // A run-time null test that G# also narrows on, such as an early `return` when a parameter is
+            // null, proves the receiver non-null whatever flows into it, so its check never fails.
+            if !suppressedReceiver &&
+                (
+                    !this.ReceiverRequiresNonNullAssertion(receiver) ||
+                        this.IsGSharpFlowNarrowedLocal(
+                            unwrappedReceiver,
+                            requireRoslynFlowNotNull: false,
+                            requireRuntimeNonNullProof: true
+                        )
+                ) {
                 return false
             }
-            return true
+            // Only the run-time value matters here, not its G# type: a receiver that C# proves non-null,
+            // and whose emitted value is not nilable beyond its C# type, never fails its check, so the
+            // order of the check is not observable. Roslyn reports a suppressed operand as non-null, so a
+            // suppression gives no such proof. Without flow state (oblivious code), only a local that is
+            // only ever assigned new objects is proven non-null.
+            if suppressedReceiver {
+                return true
+            }
+            let hasFlowState = this.context.HasFlowState(unwrappedReceiver)
+            return hasFlowState &&
+                !this.context.IsFlowNonNull(unwrappedReceiver) ||
+                this.MayHoldNullDespiteCSharpFlow(
+                    unwrappedReceiver!!,
+                    HashSet[ISymbol](SymbolEqualityComparer.Default),
+                    requireCreation: !hasFlowState
+                )
+        }
+
+        // Whether `value` can be null at run time although C# flow proves it non-null: it is, or a local
+        // that it reads was assigned, a value that is nilable beyond its C# type. A local's own G# type does
+        // not matter here, only the values stored into it. With [`requireCreation`](paramref) there is no C#
+        // flow proof, so every value must be an object, array or delegate creation.
+        private func MayHoldNullDespiteCSharpFlow(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            visited HashSet[ISymbol],
+            requireCreation bool = false
+        ) bool {
+            let unwrapped = Unparenthesize(value)!!
+            if this.context.GetSymbolInfo(unwrapped).Symbol is not ILocalSymbol local ||
+                local.RefKind != RefKind.None ||
+                local.DeclaringSyntaxReferences.Length != 1 ||
+                local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax declarator ||
+                declarator.Initializer == nil ||
+                declarator.Parent?.Parent is not LocalDeclarationStatementSyntax {
+                if requireCreation {
+                    return this
+                        .context
+                        .SemanticModel
+                        .GetOperation(unwrapped) is not(
+                            IObjectCreationOperation or
+                                IArrayCreationOperation or
+                                IAnonymousObjectCreationOperation or
+                                IDelegateCreationOperation
+                        )
+                }
+                return this.YieldsValueNilableBeyondItsCSharpType(unwrapped)
+            }
+            if !visited.Add(local) {
+                return false
+            }
+            if this.MayHoldNullDespiteCSharpFlow(declarator.Initializer!!.Value, visited, requireCreation) {
+                return true
+            }
+            let enclosing Microsoft
+                .CodeAnalysis
+                .SyntaxNode = declarator
+                .Ancestors()
+                .FirstOrDefault(
+                    (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberDeclarationSyntax or
+                        Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
+                ) ??
+                declarator.AncestorsAndSelf().Last()
+            for node in enclosing.DescendantNodes() {
+                if node is ArgumentSyntax argument &&
+                    argument.RefKindKeyword.RawKind != 0 &&
+                    SymbolEqualityComparer.Default.Equals(
+                        this.context.GetSymbolInfo(argument.Expression).Symbol,
+                        local
+                    ) {
+                    return true
+                }
+                if node is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(assignment.Left).Symbol, local) &&
+                    (
+                        !assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) &&
+                            !assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) ||
+                            this.MayHoldNullDespiteCSharpFlow(assignment.Right, visited, requireCreation)
+                    ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// Issue #6016: C# evaluates an asserted instance receiver, then the
+        /// index operands and stored value, and only then throws when the
+        /// store, accessor or element access dereferences a null receiver.
+        /// Returns the operands to evaluate before the receiver check, or
+        /// `nil` when the access keeps its inline form.
+        private func DeferredReceiverCheckOperands(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            assignment Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax?
+        ) List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]? {
+            let receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch access {
+                case member is MemberAccessExpressionSyntax when assignment != nil: member.Expression
+                case element is ElementAccessExpressionSyntax: element.Expression
+                default: nil
+            }
+            if !this.AdmitsDeferredReceiverCheck(access, receiver) {
+                return nil
+            }
+            let instanceAccess = switch this.context.SemanticModel.GetOperation(access) {
+                case field is IFieldReferenceOperation: !field.Field.IsStatic
+                case property is IPropertyReferenceOperation: !property.Property.IsStatic &&
+                    !property.Property.ReturnsByRef &&
+                    !property.Property.ReturnsByRefReadonly
+                case _ is IArrayElementReferenceOperation: true
+                default: false
+            }
+            if !instanceAccess {
+                return nil
+            }
+            let operands = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            if access is ElementAccessExpressionSyntax elementAccess {
+                for argument in elementAccess.ArgumentList.Arguments {
+                    if argument.RefKindKeyword.RawKind != 0 ||
+                        argument.NameColon != nil ||
+                        argument.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.RangeExpressionSyntax ||
+                        argument.Expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IndexExpression) {
+                        return nil
+                    }
+                    operands.Add(argument.Expression)
+                }
+            }
+            if assignment != nil {
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
+                    return nil
+                }
+                // A compound assignment reads through the receiver first, so
+                // its value is evaluated after the check, as in C#.
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                    if assignment.Right is RefExpressionSyntax {
+                        return nil
+                    }
+                    operands.Add(assignment.Right)
+                }
+            }
+            if operands.All(
+                (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                this.SeamOperandOperation(operand) is IOperation op && this.OperandEffectIsAtMostNullDereference(op)
+            ) {
+                return nil
+            }
+            let effectful = operands
+                .Where(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.SeamOperandOperation(operand) is not IOperation op || !this.ArgumentIsInert(op)
+                )
+                .ToList()
+            if effectful.Count == 0 ||
+                effectful.Any(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.context.GetRawCSharpExpressionType(operand, RawRoslynTypeReason.SyntaxDispatch) == nil
+                ) {
+                return nil
+            }
+            return effectful
+        }
+
+        // Roslyn gives a suppression (`x!`) no operation of its own, so look through suppressions and
+        // parentheses to the value they wrap.
+        private func SeamOperandOperation(operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) IOperation? {
+            var current = operand
+            while true {
+                if current is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    current = parenthesized.Expression
+                } else if current is PostfixUnaryExpressionSyntax postfix &&
+                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                    current = postfix.Operand
+                } else {
+                    return this.context.SemanticModel.GetOperation(current)
+                }
+            }
+        }
+
+        /// Issue #6016: captures the receiver without its assertion, then the
+        /// effectful operands in evaluation order, so the access built by
+        /// [`translate`](paramref) checks the receiver after them, as C# does.
+        private func TranslateWithDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            operands List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax],
+            statements List[GStatement],
+            translate() -> GExpression?
+        ) GExpression? {
+            let receiver = if access is MemberAccessExpressionSyntax member {
+                member.Expression
+            } else {
+                cast[ElementAccessExpressionSyntax](access).Expression
+            }
+            let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
+            this.state.PendingSpillPrologue = statements
+            let replacements = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            var receiverRegistered = false
+            try {
+                let rawReceiver = this.TranslateExpression(receiver)
+                let capturedReceiver = WithoutNonNullAssertion(rawReceiver)
+                let receiverName = this.NewSpillName()
+                statements.Add(
+                    LocalDeclarationStatement(BindingKind.Let, receiverName, type: nil, initializer: capturedReceiver)
+                )
+                this
+                    .state
+                    .HoistedHandlerReceivers[receiver] = (
+                        IdentifierExpression(receiverName),
+                        !object.ReferenceEquals(rawReceiver, capturedReceiver)
+                    )
+                receiverRegistered = true
+                for operand in operands {
+                    let value = this.TranslateExpression(operand)
+                    let temp = this.NewSpillName()
+                    statements.Add(LocalDeclarationStatement(BindingKind.Let, temp, type: nil, initializer: value))
+                    this.state.HoistedExpressionValues[operand] = IdentifierExpression(temp)
+                    replacements.Add(operand)
+                }
+                return translate()
+            } finally {
+                if receiverRegistered {
+                    this.state.HoistedHandlerReceivers.Remove(receiver)
+                }
+                for replacement in replacements {
+                    this.state.HoistedExpressionValues.Remove(replacement)
+                }
+                this.state.PendingSpillPrologue = outerSpillPrologue
+            }
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
@@ -13047,6 +13329,112 @@ partial class CSharpToGSharpTranslator {
                         conversion.Conversion.IsNullable
                 ): this.ArgumentIsInert(conversion.Operand)
             default: false
+        }
+
+        /// Issue #6016: whether evaluating [`value`](paramref) can have no observable effect other than a
+        /// `NullReferenceException`. When every operand of a call, store or element access is such a value,
+        /// checking the receiver before them is indistinguishable from C#'s order, so the access keeps its
+        /// inline form. One rule for the call seam and the store and element seam.
+        private func OperandEffectIsAtMostNullDereference(value IOperation) bool -> switch value {
+            case _ is IInstanceReferenceOperation: true
+            case field is IFieldReferenceOperation when !field.Field.IsStatic && field.Instance != nil:
+            this.OperandEffectIsAtMostNullDereference(field.Instance!!)
+            case property is IPropertyReferenceOperation when property.Arguments.IsEmpty &&
+                property.Instance != nil &&
+                this.PropertyGetterIsAutoImplemented(property.Property):
+            this.OperandEffectIsAtMostNullDereference(property.Instance!!)
+            case conversion is IConversionOperation when !conversion.IsChecked &&
+                !conversion.Conversion.IsUserDefined &&
+                (
+                    conversion.IsTryCast ||
+                        conversion.IsImplicit &&
+                        (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference)
+                ): this.OperandEffectIsAtMostNullDereference(conversion.Operand)
+            case creation is IArrayCreationOperation when creation.DimensionSizes.All(
+                (size IOperation) -> size.ConstantValue.HasValue &&
+                    size.ConstantValue.Value is int dimension &&
+                    dimension >= 0
+            ): creation.Initializer == nil ||
+                creation
+                    .Initializer!!
+                    .ElementValues
+                    .All((element IOperation) -> this.OperandEffectIsAtMostNullDereference(element))
+            default: this.ArgumentIsInert(value)
+        }
+
+        // A source property whose getter is compiler-generated: an auto-property or a record's
+        // positional property. Its read only loads the backing field.
+        private func PropertyGetterIsAutoImplemented(property IPropertySymbol) bool {
+            if property.IsVirtual ||
+                property.IsOverride ||
+                property.IsAbstract ||
+                property.IsStatic ||
+                property.GetMethod == nil ||
+                property.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                return false
+            }
+            for reference in property.DeclaringSyntaxReferences {
+                let syntax = reference.GetSyntax()
+                if syntax is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax {
+                    continue
+                }
+                if syntax is not Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax declaration {
+                    return false
+                }
+                if declaration.ExpressionBody != nil {
+                    if !this.GetterOnlyReadsAField(declaration.ExpressionBody!!.Expression, property.ContainingType) {
+                        return false
+                    }
+                    continue
+                }
+                if declaration.AccessorList == nil {
+                    return false
+                }
+                for accessor in declaration.AccessorList!!.Accessors {
+                    if accessor.Body == nil && accessor.ExpressionBody == nil {
+                        continue
+                    }
+                    let isGetter = accessor.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration)
+                    let read Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ExpressionSyntax? = if accessor.ExpressionBody != nil {
+                            accessor.ExpressionBody!!.Expression
+                        } else if accessor.Body!!.Statements.Count == 1 &&
+                            accessor
+                                .Body!!
+                                .Statements[0] is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ReturnStatementSyntax returnStatement {
+                            returnStatement.Expression
+                        } else {
+                            default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                        }
+                    if !isGetter || !this.GetterOnlyReadsAField(read, property.ContainingType) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        // A getter body such as `=> field` or `{ return this.field; }` reads a field of its own type and has no
+        // other effect.
+        private func GetterOnlyReadsAField(
+            read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            containingType INamedTypeSymbol
+        ) bool {
+            let unwrapped = Unparenthesize(read)
+            let name string? = switch unwrapped {
+                case identifier is IdentifierNameSyntax: identifier.Identifier.ValueText
+                case member is MemberAccessExpressionSyntax when member.Expression is ThisExpressionSyntax &&
+                    member.Name is IdentifierNameSyntax: member.Name.Identifier.ValueText
+                default: default(string?)
+            }
+            return name != nil && containingType.GetMembers(name).Any((member ISymbol) -> member is IFieldSymbol)
         }
 
         private func GetInvocationReceiverSyntax(invocation InvocationExpressionSyntax, method IMethodSymbol) Microsoft

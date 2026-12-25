@@ -157,7 +157,7 @@ Console.WriteLine(P(stored))`, "betterness6705source", true)
     }
 
     // Issue #6764 makes the selected source expression-tree lambda throw at run time, so this case checks
-    // the selected overload by its result type without running the lambda; before the fix it reported GS0266.
+    // the selected overload by its result type without running the lambda; before the fix it reported GS0160.
     @Fact
     func SourceOverloads_RankExpressionTreeLambdaByDelegateReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -184,7 +184,7 @@ let selected int32 = r`, "betterness6705sourceexpr", true)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile("import System\n" + declarations, "betterness6705sourceambiguous", true)
         Assert.NotEqual(0, code)
-        AssertDiagnosticAt(output, "(4,9,", "GS0266")
+        AssertDiagnosticAt(output, "(4,9,", "GS0160")
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {

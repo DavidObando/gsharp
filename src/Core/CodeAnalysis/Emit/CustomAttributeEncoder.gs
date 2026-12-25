@@ -4043,7 +4043,7 @@ internal class CustomAttributeEncoder {
                                 references: nil
                             )
                         } else {
-                            string.Equals(suppliedClr?.FullName, paramType.FullName, StringComparison.Ordinal)
+                            suppliedClr != nil && ClrTypeUtilities.AreSame(suppliedClr, paramType)
                         }
                     ) {
                     return AttributeArgumentConversionKind.NotApplicable
@@ -4161,7 +4161,7 @@ internal class CustomAttributeEncoder {
                     out var declaredElementType
                 ) &&
                 NormalizeWellKnownType(declaredElementType) is {} normalizedElementType &&
-                string.Equals(normalizedElementType.FullName, parameterElementType.FullName, StringComparison.Ordinal) {
+                ClrTypeUtilities.AreSame(normalizedElementType, parameterElementType) {
                 for element in widenedElements {
                     if !ArgAssignable(element, parameterElementType) {
                         return AttributeArgumentConversionKind.NotApplicable
@@ -4243,7 +4243,7 @@ internal class CustomAttributeEncoder {
                     out var suppliedElementClr
                 ) &&
                     NormalizeWellKnownType(suppliedElementClr) is {} normalizedSuppliedElement &&
-                    string.Equals(normalizedSuppliedElement.FullName, paramElement.FullName, StringComparison.Ordinal) {
+                    ClrTypeUtilities.AreSame(normalizedSuppliedElement, paramElement) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -4252,7 +4252,7 @@ internal class CustomAttributeEncoder {
             return if GetOneDimensionalArrayElementType(unwrappedSupplied) == nil &&
                 TryGetAttributeEffectiveClrType(unwrappedSupplied, out var suppliedClr) &&
                 NormalizeWellKnownType(suppliedClr) is {} normalizedSupplied &&
-                string.Equals(normalizedSupplied.FullName, paramType.FullName, StringComparison.Ordinal) {
+                ClrTypeUtilities.AreSame(normalizedSupplied, paramType) {
                 AttributeArgumentConversionKind.Exact
             } else {
                 AttributeArgumentConversionKind.NotApplicable

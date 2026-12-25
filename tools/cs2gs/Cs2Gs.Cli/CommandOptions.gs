@@ -45,6 +45,11 @@ internal shared class CommandOptions {
         ).ForMaintainers(),
         FlagOption("baseline-strict", "Also fail on STALE ledger entries.").ForMaintainers(),
         TextOption(
+            "expect-apps",
+            "<n>",
+            "Fail when the corpus does not discover exactly <n> apps, so a silent drop cannot pass a gate."
+        ).ForMaintainers(),
+        TextOption(
             "test-allowlist",
             "<file>",
             "Test-parity failure allow-list (default: <corpus>/" +

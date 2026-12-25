@@ -248,6 +248,199 @@ public static class Demo {
         Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
     }
 
+    // Issue #6016: a store, setter, indexer or array element evaluates its index
+    // operands and value before the null receiver throws, as in C#. A getter
+    // read by a compound assignment throws before the value.
+    @Fact
+    func NullableStoreAndElementReceiver_OperandEffectsPrecedeTheNullFailure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node {
+    public int F;
+    public int P { get; set; }
+    public int this[int i] { get { Demo.Trace += "g"; return 1; } set { Demo.Trace += "s"; } }
+}
+public static class Demo {
+    public static string Trace = "";
+    static int Mark() { Trace += "a"; return 1; }
+    static Node? Missing() { Trace += "r"; return null; }
+    public static void Inert(Node? node) { node.P = 1; }
+    public static string Run() {
+        Node? node = null;
+        int[]? arr = null;
+        try { node!.P = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { node.F = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Missing()!.P = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Trace += node![Mark()]; } catch (NullReferenceException) { Trace += "!"; }
+        try { node[Mark()] = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { arr![Mark()] = Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { Trace += arr[Mark()]; } catch (NullReferenceException) { Trace += "!"; }
+        try { int x = (node!.P = Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { node![Mark()] += Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        try { node!.P += Mark(); } catch (NullReferenceException) { Trace += "!"; }
+        var live = new Node();
+        live.P = Mark();
+        live[Mark()] = Mark();
+        return Trace + live.P;
+    }
+}
+`, strictIl: true, expectedOutput: "a!a!ra!a!aa!aa!a!a!a!!aaas1")
+        Assert.Contains("node!!.P = 1", printed, StringComparison.Ordinal)
+    }
+
+    // Issue #6016: an awaited argument or stored value also runs before the
+    // null receiver throws.
+    @Fact
+    func NullableReceiver_AwaitedOperandEffectsPrecedeTheNullFailure() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+using System.Threading.Tasks;
+public class Node { public int P { get; set; } public void Touch(int value) { } }
+public static class Demo {
+    static string trace = "";
+    static async Task<int> MarkAsync() { trace += "a"; await Task.Yield(); return 1; }
+    static async Task<string> RunAsync() {
+        Node? node = null;
+        try { node!.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "!"; }
+        try { node.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "!"; }
+        try { node!.P = await MarkAsync(); } catch (NullReferenceException) { trace += "!"; }
+        return trace;
+    }
+    public static string Run() => RunAsync().GetAwaiter().GetResult();
+}
+`, strictIl: true, expectedOutput: "a!a!a!")
+    }
+
+    // Issue #6016 review: an element read inside `?.`'s `WhenNotNull` keeps its guarded inline
+    // form, and a struct receiver is not captured by value, so a mutating call updates the
+    // original (C#: `a1`).
+    @Fact
+    func DeferredReceiverSeam_SkipsConditionalBindingsAndStructReceivers() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+using System.Threading.Tasks;
+public class N { public int[]? Arr; }
+public struct S { public int V; public void Bump(int by) { V += by; } }
+public class Box { public S? Unused; public S s; }
+public class Child { public void Touch(int value) { } }
+public class Holder { public Child? Child; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 0; }
+    static async Task<int> MarkAsync() { trace += "a"; await Task.Yield(); return 1; }
+    static async Task<string> RunAsync() {
+        var box = new Box();
+        box.s!.Bump(await MarkAsync());
+        Holder? h = null;
+        h?.Child!.Touch(await MarkAsync());
+        h = new Holder();
+        try { h?.Child!.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "N"; }
+        h.Child = new Child();
+        h?.Child!.Touch(await MarkAsync());
+        return trace + box.s.V;
+    }
+    public static string Run() {
+        N? n = new N { Arr = new[] { 7 } };
+        var first = n?.Arr![Mark()];
+        N? missing = null;
+        var second = missing?.Arr![Mark()];
+        return "" + first + (second == null) + "|" + RunAsync().GetAwaiter().GetResult();
+    }
+}
+`, strictIl: true, expectedOutput: "7True|maaNa1")
+    }
+
+    // Issue #6016 review: a forgiven struct receiver (a local or a field) is not captured by
+    // value, so the mutating call updates the original, as in C#.
+    @Fact
+    func ForgivenStructReceiver_MutatesTheOriginal() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IBump { void Bump(int by); int Get(); }
+public struct S : IBump { public int V; public void Bump(int by) { V += by; } public int Get() => V; }
+public class Box { public S s; }
+public static class Demo {
+    static int Mark() { return 1; }
+    public static string Run() {
+        var local = new S();
+        local!.Bump(Mark());
+        var box = new Box();
+        box.s!.Bump(Mark());
+        return "" + local.V + box.s.V;
+    }
+}
+`, strictIl: true, expectedOutput: "11")
+    }
+
+    // Issue #6016: the receiver keeps its inline check when no operand has an effect beyond a null
+    // dereference (a field-reading getter, an auto-property, a new array) or the receiver is proven
+    // non-null at run time (a null-guarded parameter, an oblivious local only assigned new objects).
+    @Fact
+    func DeferredReceiverSeam_KeepsTheInlineCheckWhenTheOrderIsNotObservable() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Row { int v = 3; public int V => v; public int Auto { get; set; } = 4; public object? O; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 0; }
+    static void Fill(Row row, Row source) {
+        if (row == null) { return; }
+        row.O = new int[2];
+        row.Auto = source!.V + source.Auto;
+        row.Auto = Mark();
+    }
+    public static string Run() {
+        var target = new Row();
+        Fill(null!, null!);
+        Fill(target, new Row());
+        Row? missing = null;
+        try { missing!.O = new string[1]; } catch (NullReferenceException) { trace += "!"; }
+        try { missing!.Auto = target!.V; } catch (NullReferenceException) { trace += "!"; }
+        return trace + Oblivious.Run() + target.Auto;
+    }
+}
+#nullable disable
+public static class Oblivious {
+    static int Mark() { return 0; }
+    public static int Run() {
+        var rows = new int[1];
+        rows[Mark()] = 5;
+        return rows[0];
+    }
+}
+`, strictIl: true, expectedOutput: "m!!50")
+        Assert.DoesNotContain("__spill", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6698: a spilled receiver that leads a lambda's expression body
+    /// stays an operand instead of parsing as the lambda's block body.
+    @Fact
+    func NullableCallReceiver_SpilledAsLambdaBodyOperand_StaysAnOperand() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System.Linq;
+public class Location { public string? Text; public int Start => 1; }
+public static class Demo {
+    public static string Run() {
+        var items = new[] { new Location { Text = "ab" } };
+        return items.Any(d => d.Text.Substring(d.Start) == "b") ? "yes" : "no";
+    }
+}
+`, strictIl: true, expectedOutput: "yes")
+        Assert.Contains("(d Location) -> ({", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

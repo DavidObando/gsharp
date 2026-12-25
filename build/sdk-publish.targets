@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
     <_GsharpSdkPublishDirOverridden Condition="'$(PublishDir)' != ''">true</_GsharpSdkPublishDirOverridden>
+    <!-- Read the caller's value at evaluation. A tool pack in Build sets BuildProjectReferences=false later (#6826). -->
+    <_GsharpSdkCallerBuildProjectReferences>$(BuildProjectReferences)</_GsharpSdkCallerBuildProjectReferences>
   </PropertyGroup>
   <!-- The pack of a tool turns BuildProjectReferences off in this instance after the references are built. An item keeps
        the value of the caller, because MSBuild evaluates items after the properties of all imports, and before targets. -->
@@ -36,8 +38,29 @@
       <_GsharpSdkPublishStep>_GsharpClearSdkPublishDir;Publish</_GsharpSdkPublishStep>
       <_GsharpSdkPublishStep Condition="'$(PackAsTool)' == 'true'">_GsharpPublishSdkTool</_GsharpSdkPublishStep>
     </PropertyGroup>
+  </Target>
+
+  <Target Name="_GsharpReportSdkPublish" DependsOnTargets="_GsharpPrepareSdkPublish">
     <Message Importance="High" Condition="'$(_GsharpSdkPublishCompatible)' != 'true'"
              Text="SDK staging uses an isolated Publish graph for $(MSBuildProjectName): TargetFramework=$(TargetFramework), package framework=$(GsharpCompilerPackageTargetFramework), SelfContained=$(SelfContained), PublishReadyToRun=$(PublishReadyToRun), PublishSingleFile=$(PublishSingleFile), PublishAot=$(PublishAot), PublishTrimmed=$(PublishTrimmed), PublishDir=$(PublishDir), default PublishDir=$(_GsharpSdkDefaultPublishDir), UseArtifactsOutput=$(UseArtifactsOutput), NoBuild=$(NoBuild), BuildProjectReferences=$(_GsharpSdkCallerBuildProjectReferences)." />
+  </Target>
+
+  <!-- A tool that packs in its Build (PackAsTool and GeneratePackageOnBuild) has already published to the default
+       PublishDir in this instance, and MSBuild runs each target once per instance, so the staging reuses that
+       output (#6826). Clear the folder first: Publish copies only newer files, so an older dependency would
+       otherwise keep the previous file. -->
+  <PropertyGroup>
+    <_GsharpSdkPackedByBuild Condition="'$(PackAsTool)' == 'true' and '$(GeneratePackageOnBuild)' == 'true'">true</_GsharpSdkPackedByBuild>
+    <_GsharpSdkPublishSteps>_GsharpSetSdkPublishDir;Publish</_GsharpSdkPublishSteps>
+    <_GsharpSdkPublishSteps Condition="'$(_GsharpSdkPackedByBuild)' == 'true'">Build</_GsharpSdkPublishSteps>
+  </PropertyGroup>
+
+  <Target Name="_GsharpClearPackedPublishDir"
+          BeforeTargets="PrepareForPublish"
+          DependsOnTargets="_GsharpPrepareSdkPublish"
+          Condition="'$(_GsharpSdkPackedByBuild)' == 'true'">
+    <!-- Clear only the default folder; a user PublishDir keeps its contents. -->
+    <RemoveDir Directories="$(PublishDir)" Condition="'$(_GsharpSdkPublishCompatible)' == 'true' and Exists('$(PublishDir)')" />
   </Target>
 
   <Target Name="_GsharpSetSdkPublishDir" DependsOnTargets="Build">
@@ -60,7 +83,7 @@
 
   <Target Name="_GsharpPublishSdkPayload"
           Condition="'$(_GsharpSdkPublishCompatible)' == 'true'"
-          DependsOnTargets="_GsharpSetSdkPublishDir;$(_GsharpSdkPublishStep)">
+          DependsOnTargets="_GsharpSetSdkPublishDir;$(_GsharpSdkPublishSteps)">
     <ItemGroup>
       <_GsharpSdkPublishPayload Include="$(PublishDir)**/*">
         <GsharpSdkPublishRoot>$(PublishDir)</GsharpSdkPublishRoot>
@@ -71,6 +94,6 @@
   </Target>
 
   <Target Name="_GsharpGetSdkPublishPayload"
-          DependsOnTargets="_GsharpPrepareSdkPublish;_GsharpPublishSdkPayload"
+          DependsOnTargets="_GsharpReportSdkPublish;_GsharpPublishSdkPayload"
           Returns="@(_GsharpSdkPublishPayload)" />
 </Project>

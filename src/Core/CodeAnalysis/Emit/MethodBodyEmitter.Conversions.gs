@@ -714,7 +714,7 @@ internal partial class MethodBodyEmitter {
         toNullable TypeSymbol,
         toUnderlying TypeSymbol
     ) {
-        if !this.receiverSpillSlots.TryGetValue(conv, out var srcSlot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.LiftedConversion, conv, out var srcSlot) {
             throw InvalidOperationException("No scratch slots allocated for a lifted nullable conversion.")
         }
         let dstSlot = srcSlot + 1
@@ -1151,7 +1151,7 @@ internal partial class MethodBodyEmitter {
         targetNullable TypeSymbol,
         targetUnderlying TypeSymbol
     ) {
-        if !this.receiverSpillSlots.TryGetValue(conv, out var sourceSlot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.LiftedConversion, conv, out var sourceSlot) {
             throw InvalidOperationException("No scratch slots allocated for a lifted nullable CLR conversion.")
         }
         let resultSlot = sourceSlot + 1

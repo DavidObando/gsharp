@@ -44,7 +44,7 @@ internal partial class MethodBodyEmitter {
             // generic-parameter slot. Mirrors the primitive value-type arm
             // below (issue #504).
             if u.Operand.Type.IsStatedNullable && NullableLifting.RequiresSymbolicNullableGetValue(u.Operand.Type) {
-                if !this.receiverSpillSlots.TryGetValue(u.Operand, out var userVtSlot) {
+                if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.NullableOperand, u.Operand, out var userVtSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for user value-type Nullable<T> '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
                     )
@@ -58,7 +58,7 @@ internal partial class MethodBodyEmitter {
             }
             if u.Operand.Type.TryGetStatedNullableUnderlying(out var operandUnderlying) &&
                 MethodBodyHandleQueries.IsValueType(operandUnderlying) {
-                if !this.receiverSpillSlots.TryGetValue(u.Operand, out var unwrapSlot) {
+                if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.NullableOperand, u.Operand, out var unwrapSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
                     )
@@ -85,7 +85,7 @@ internal partial class MethodBodyEmitter {
             // the smart-cast `self!!` whose binder-typed operand has
             // already collapsed to bare `T` after a null-check guard.
             if TryGetOpenTypeParameter(u.Operand.Type, out var tpOperand) {
-                if !this.receiverSpillSlots.TryGetValue(u.Operand, out var tpUnwrapSlot) {
+                if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.NullableOperand, u.Operand, out var tpUnwrapSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for class-constrained `T?` / open `T` '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
                     )
@@ -206,7 +206,7 @@ internal partial class MethodBodyEmitter {
                 "Lifted unary operator '${u.Op.Kind}' with differing operand and result types is not supported."
             )
         }
-        if !this.receiverSpillSlots.TryGetValue(u.Operand, out var slot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.NullableOperand, u.Operand, out var slot) {
             throw InvalidOperationException("No scratch slot pre-allocated for lifted unary operator '${u.Op.Kind}'.")
         }
         let nullResult = this.il.DefineLabel()
@@ -591,9 +591,7 @@ internal partial class MethodBodyEmitter {
                     this.il.OpCode(ILOpCode.Ceq)
                     return
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
         }
         // Phase 7.4 / ADR-0033: inline structs compare their single field directly.
@@ -1016,9 +1014,7 @@ internal partial class MethodBodyEmitter {
             BoundBinaryOperatorKind.BitClear {
                 EmitSubI4Truncation(resultType)
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
     }
 

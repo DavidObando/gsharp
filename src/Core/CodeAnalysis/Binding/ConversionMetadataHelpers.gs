@@ -1666,36 +1666,11 @@ internal shared class ConversionMetadataHelpers {
     }
 
     /// Tells whether [`definition`](paramref) matches reflection type [`reflectionType`](paramref)
-    /// across host and `MetadataLoadContext` load contexts using strict MVID and corelib/assembly identity
-    /// (never conflating distinct homonym assemblies such as `A::N.Widget` and `B::N.Widget`).
+    /// across host and `MetadataLoadContext` load contexts by the shared definition rule of
+    /// (cref:MetadataTypeSymbolQueries.AreSameDefinition(MetadataTypeSymbol,Type)), which never conflates distinct
+    /// homonym assemblies such as `A::N.Widget` and `B::N.Widget`.
     internal func MetadataDefinitionMatchesReflectionType(definition MetadataTypeSymbol, reflectionType Type) bool {
-        if !string.Equals(definition.FullName, reflectionType.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let module = definition.Module
-        let metaMvid = module.Reader.GetGuid(module.Reader.GetModuleDefinition().Mvid)
-        var reflectionMvid = Guid.Empty
-        try {
-            reflectionMvid = reflectionType.Module.ModuleVersionId
-        } catch (Exception) { }
-        let reflectionAsmName = reflectionType.Assembly.GetName().Name
-        let bothCoreLib = module.IsCoreLibrary &&
-            (
-                string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(reflectionAsmName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(reflectionAsmName, "netstandard", StringComparison.OrdinalIgnoreCase)
-            )
-        if metaMvid != Guid.Empty && reflectionMvid != Guid.Empty {
-            if metaMvid == reflectionMvid {
-                return true
-            }
-            return bothCoreLib
-        }
-        if bothCoreLib {
-            return true
-        }
-        return string.Equals(module.Identity.Name, reflectionAsmName, StringComparison.OrdinalIgnoreCase)
+        return MetadataTypeSymbolQueries.AreSameDefinition(definition, reflectionType)
     }
 
     /// Tells whether [`symbol`](paramref) denotes the same runtime type as [`reflectionType`](paramref)
@@ -1967,30 +1942,9 @@ internal shared class ConversionMetadataHelpers {
             }
             return true
         }
-        if left.FullName == nil ||
-            right.FullName == nil ||
-            !string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        var leftMvid = Guid.Empty
-        var rightMvid = Guid.Empty
-        try {
-            leftMvid = left.Module.ModuleVersionId
-            rightMvid = right.Module.ModuleVersionId
-        } catch (Exception) { }
-        let leftAsm = left.Assembly.GetName().Name
-        let rightAsm = right.Assembly.GetName().Name
-        let bothCoreLib = IsCoreLibraryAssemblyName(leftAsm) && IsCoreLibraryAssemblyName(rightAsm)
-        if leftMvid != Guid.Empty && rightMvid != Guid.Empty {
-            if leftMvid == rightMvid {
-                return true
-            }
-            return bothCoreLib
-        }
-        if bothCoreLib {
-            return true
-        }
-        return string.Equals(leftAsm, rightAsm, StringComparison.OrdinalIgnoreCase)
+        return left.FullName != nil &&
+            string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
+            AssemblyIdentity.DefineSameRuntimeTypes(left.Assembly, right.Assembly)
     }
 
     private func TryCompareMixedHandleAndLegacyIdentity(

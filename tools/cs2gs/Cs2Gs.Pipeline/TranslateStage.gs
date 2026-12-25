@@ -1214,6 +1214,7 @@ class TranslateStage : IMigrationStage {
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId ||
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.PragmaSuppressionDroppedDiagnosticId
 
         /// True for an ordinary C# compiler error (`CS####`). cs2gs's own
