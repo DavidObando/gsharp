@@ -326,6 +326,22 @@ partial class CSharpToGSharpTranslator {
                             () -> this.TranslateElementAccessCore(elementAccess)
                         )
                     }
+                    if !this.IsElementAssignmentTarget(elementAccess) &&
+                        !(
+                            elementAccess.Parent is ArgumentSyntax refArgument &&
+                                refArgument.RefKindKeyword.RawKind != 0
+                        ) &&
+                        elementAccess.Parent is not RefExpressionSyntax &&
+                        this.DeferredReceiverCheckOperands(elementAccess, assignment: nil) is {} readOperands {
+                        let readStatements = List[GStatement]()
+                        let readValue = this.TranslateWithDeferredReceiverCheck(
+                            elementAccess,
+                            readOperands,
+                            readStatements,
+                            () -> this.TranslateElementAccessCore(elementAccess)
+                        )
+                        return cast[GExpression](BlockExpression(readStatements, readValue))
+                    }
                     return this.TranslateElementAccessCore(elementAccess)
                 }
                 case simpleLambda is SimpleLambdaExpressionSyntax {
@@ -633,7 +649,8 @@ partial class CSharpToGSharpTranslator {
                     if ObliviousNullabilityAnalyzer.IsAuthoredNullValue(
                         this.context.SemanticModel,
                         suppressNullable.Operand
-                    ) {
+                    ) ||
+                        this.IsPlatformTypeParameterDefault(suppressNullable.Operand) {
                         return this.TranslateExpression(suppressNullable.Operand)
                     }
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
@@ -3176,7 +3193,8 @@ partial class CSharpToGSharpTranslator {
             }
             if recursive.PropertyPatternClause != nil {
                 let receiverMayBeNilInGSharp = this.ScrutineeStorageIsNullableInGSharp(receiverSyntax)
-                let sharedPrefixes Dictionary[string, GExpression]? = if recursive.PropertyPatternClause!!
+                let sharedPrefixes Dictionary[string, GExpression]? = if recursive
+                    .PropertyPatternClause!!
                     .Subpatterns
                     .Count((sub SubpatternSyntax) -> sub.NameColon == nil && sub.ExpressionColon != nil) > 1 {
                     Dictionary[string, GExpression](StringComparer.Ordinal)
@@ -4235,7 +4253,8 @@ partial class CSharpToGSharpTranslator {
                 let literalAcceptsNil = literalElementType!!.IsNullable
                 return ArrayLiteralExpression(
                     literalElementType,
-                    creation.Initializer!!
+                    creation
+                        .Initializer!!
                         .Expressions
                         .Select(
                             (expression ExpressionSyntax) -> this.TranslateArrayInitializerElement(
@@ -5104,7 +5123,8 @@ partial class CSharpToGSharpTranslator {
             }
             var elements List[GExpression]? = nil
             if node.Initializer != nil {
-                elements = node.Initializer!!
+                elements = node
+                    .Initializer!!
                     .Expressions
                     .Select((e ExpressionSyntax) -> this.TranslateExpression(e)!!)
                     .ToList()
@@ -5513,6 +5533,21 @@ partial class CSharpToGSharpTranslator {
                         return exprResult!!
                     }
                 )
+            }
+            if Unparenthesize(assignment.Left) is {} deferredTarget &&
+                this.DeferredReceiverCheckOperands(deferredTarget, assignment) is {} storeOperands {
+                let storeStatements = List[GStatement]()
+                let storeValue = this.TranslateWithDeferredReceiverCheck(
+                    deferredTarget,
+                    storeOperands,
+                    storeStatements,
+                    () -> AssignmentExpression(
+                        this.TranslateAssignmentTarget(assignment.Left),
+                        this.TranslateAssignmentValue(assignment),
+                        assignment.OperatorToken.Text
+                    )
+                )
+                return cast[GExpression](BlockExpression(storeStatements, storeValue))
             }
             var result GExpression? = AssignmentExpression(
                 this.TranslateAssignmentTarget(assignment.Left),

@@ -144,6 +144,111 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "3:4:1")
     }
 
+    /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler
+    /// that takes it as an `in Row<string>` constructor argument is constructed.
+    @Theory
+    @InlineData(
+        "string first = row?.Touch($\"{Change()}\") ?? \"none\"; row = null; string second = row?.Touch($\"{Change()}\") ?? \"none\"; return first + \":\" + second + \":\" + Count;",
+        "3:3:none:1"
+    )
+    @InlineData(
+        "row?.Touch($\"{Change()}\"); row?.Touch($\"{1}\"); row = null; row?.Touch($\"{Change()}\"); return Last + \":\" + Count;",
+        "3:3:1"
+    )
+    @InlineData(
+        "Field = row; string a = Field?.Touch($\"{Change()}\") ?? \"none\"; string b = Make()?.Touch($\"{Change()}\") ?? \"none\"; return a + \":\" + b + \":\" + Count;",
+        "3:3:5:5:3"
+    )
+    func ConditionalHandlerInExtensionReceiver_BridgesBeforeHandlerConstruction(body string, expected string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public int Count; public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => Demo.Last = handler.Seen + ":" + row.Count;
+}
+public static class Demo {
+    public static Row<string?>? Field;
+    static Row<string?>? Make() { Count++; return new Row<string?> { Count = 5 }; }
+    public static string Last = "";
+    static int Count;
+    static int Change() { Count++; return 0; }
+    public static string Run() {
+        Row<string?>? row = new Row<string?> { Count = 3 };
+        BODY
+    }
+}
+`.Replace("BODY", body), strictIl: true, expectedOutput: expected)
+    }
+
+    /// Issue #6689: when the handler constructor's `in Row<string?>` differs from the call's
+    /// `in Row<string>`, the handler still receives the same captured storage by reference; `Row<T>`
+    /// has private generic state, so no value projection exists.
+    @Fact
+    func ConditionalHandlerInExtensionReceiver_ConstructorAnnotationsDiffer_KeepsTheReference() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> {
+    private T state;
+    public int Count;
+    public Row(int count, T value) { Count = count; state = value; }
+    public T State => state;
+}
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string?> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => handler.Seen + ":" + row.Count;
+}
+public static class Demo {
+    public static string Run() {
+        Row<string?>? row = new Row<string?>(3, "s");
+        string first = row?.Touch($"{1}") ?? "none";
+        row = null;
+        return first + ":" + (row?.Touch($"{1}") ?? "none");
+    }
+}
+`, strictIl: true, expectedOutput: "3:3:none")
+    }
+
+    /// Issue #6689: at top level, the receiver bridge's readonly alias and the ref-struct handler
+    /// share the wrapper lambda, so the alias is not a top-level ref local (GS0258).
+    @Fact
+    func TopLevelConditionalHandlerInExtensionReceiver_BridgesInsideTheWrapper() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System.Runtime.CompilerServices;
+Row<string?>? row = new Row<string?> { Count = 3 };
+var result = row?.Touch($"{1}");
+row = null;
+var missing = row?.Touch($"{1}");
+System.Console.Write(result + ":" + (missing ?? "none"));
+public struct Row<T> { public int Count; public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => handler.Seen + ":" + row.Count;
+}
+`, verifyIL: true, expectedOutput: "3:3:none")
+    }
+
     @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`

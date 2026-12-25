@@ -1362,7 +1362,7 @@ internal shared class MemberLookupHandleQueries {
     }
 
     /// Compares a handle-backed (cref:MetadataTypeSymbol) definition against a reflection (cref:Type)
-    /// using module MVID + handle/full name (or PKT-authenticated BCL equivalence), never unverified name-only.
+    /// by the shared definition rule of (cref:MetadataTypeSymbolQueries.AreSameDefinition(MetadataTypeSymbol,Type)).
     internal func MetadataDefinitionMatchesReflectionType(definition MetadataTypeSymbol, reflectionType Type?) bool {
         if reflectionType == nil {
             return false
@@ -1372,30 +1372,7 @@ internal shared class MemberLookupHandleQueries {
         } else {
             reflectionType
         }
-        if !string.Equals(definition.FullName, targetDef.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let defMvid = TryGetMetadataModuleMvid(definition.Module)
-        let refMvid = TryGetReflectionAssemblyMvid(targetDef.Assembly)
-        if defMvid != Guid.Empty && refMvid != Guid.Empty {
-            if defMvid == refMvid {
-                return true
-            }
-            return IsTrustedBclModule(definition.Module) && IsTrustedBclReflectionAssembly(targetDef.Assembly)
-        }
-        if IsTrustedBclModule(definition.Module) && IsTrustedBclReflectionAssembly(targetDef.Assembly) {
-            return true
-        }
-        let refAsmName = targetDef.Assembly.GetName()
-        let refToken = refAsmName.GetPublicKeyToken()
-        let sameToken = if refToken == nil || refToken.Length == 0 {
-            definition.Module.Identity.PublicKeyToken.IsDefaultOrEmpty
-        } else {
-            !definition.Module.Identity.PublicKeyToken.IsDefault &&
-                definition.Module.Identity.PublicKeyToken.AsSpan().SequenceEqual(refToken.AsSpan())
-        }
-        return sameToken &&
-            string.Equals(definition.Module.Identity.Name, refAsmName.Name, StringComparison.OrdinalIgnoreCase)
+        return MetadataTypeSymbolQueries.AreSameDefinition(definition, targetDef)
     }
 
     /// Matches two constructed generic types across handle-backed (`ConstructedMetadataTypeSymbol`)
@@ -3790,39 +3767,6 @@ internal shared class MemberLookupHandleQueries {
         }
     }
 
-    /// Tells whether a handle-backed type's public parameterless constructor carries an unsupported
-    /// `CompilerFeatureRequiredAttribute` (checked before value-type `new()` acceptance).
-    internal func HasUnsupportedMetadataDefaultConstructorFeature(type TypeSymbol) bool {
-        if !DeclarationBinderHandleQueries.TryGetMetadataDefinition(type, out var def) {
-            return false
-        }
-        let required = MetadataAttributes.HasAttribute(
-            def.Module.Reader,
-            def.Handle,
-            "System.Runtime.CompilerServices",
-            "RequiredMemberAttribute"
-        )
-        for ctor in def.Constructors {
-            if (ctor.Flags & MethodAttributes.Static) == 0 &&
-                (ctor.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                ctor.Signature.Parameters.IsEmpty {
-                return CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
-                    ctor.Owner.Module,
-                    ctor.Handle,
-                    out _
-                ) ||
-                    required &&
-                    !MetadataAttributes.HasAttribute(
-                        def.Module.Reader,
-                        ctor.Handle,
-                        "System.Diagnostics.CodeAnalysis",
-                        "SetsRequiredMembersAttribute"
-                    )
-            }
-        }
-        return required && def.Kinds.IsValueType
-    }
-
     /// Walks [`source`](paramref) and its substituted metadata base chain for an `op_Implicit`
     /// conversion returning an array matching [`isSzArray`](paramref) / [`expectedRank`](paramref).
     internal func HasMetadataImplicitArrayConversion(source TypeSymbol, isSzArray bool, expectedRank int32) bool {
@@ -4457,44 +4401,46 @@ internal shared class MemberLookupHandleQueries {
         return default(ImmutableArray[TypeSymbol])
     }
 
-    /// Tells whether a handle-backed type satisfies a `new()` parameterless constructor constraint.
+    /// Tells whether a handle-backed type satisfies a `new()` parameterless constructor constraint: it is
+    /// constructible, its public parameterless constructor (if any) needs no unsupported compiler feature, and
+    /// no required member of the type or a base stays unset (#6674).
+    /// @returns `false` when [`type`](paramref) is not handle-backed.
     internal func TryCheckMetadataDefaultConstructorConstraint(type TypeSymbol, out result bool) bool {
-        if HasUnsupportedMetadataDefaultConstructorFeature(type) {
-            result = false
-            return true
-        }
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        if bare is MetadataTypeSymbol md {
-            result = HasPublicParameterlessConstructor(md)
-            return true
-        }
-        if bare is ConstructedMetadataTypeSymbol con {
-            result = HasPublicParameterlessConstructor(con.Definition)
-            return true
-        }
         result = false
-        return false
-    }
-
-    private func HasPublicParameterlessConstructor(definition MetadataTypeSymbol) bool {
-        if definition.IsInterface || definition.Kinds.IsAbstract {
+        if !DeclarationBinderHandleQueries.TryGetMetadataDefinition(type, out var def) {
             return false
         }
-        for ctor in definition.Constructors {
-            if (ctor.Flags & MethodAttributes.Static) == 0 &&
-                (ctor.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                ctor.Signature.Parameters.IsEmpty {
-                if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
-                    ctor.Owner.Module,
-                    ctor.Handle,
-                    out _
-                ) {
-                    return false
-                }
-                return true
+        result = SatisfiesMetadataDefaultConstructorConstraint(def)
+        return true
+    }
+
+    /// Definition-level core of (cref:TryCheckMetadataDefaultConstructorConstraint), for callers that resolve the
+    /// definition in their own metadata set.
+    internal func SatisfiesMetadataDefaultConstructorConstraint(def MetadataTypeSymbol) bool {
+        if def.IsInterface || def.Kinds.IsAbstract {
+            return false
+        }
+        var constructor MetadataMethodSymbol? = nil
+        for candidate in def.Constructors {
+            if (candidate.Flags & MethodAttributes.Static) == 0 &&
+                (candidate.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                candidate.Signature.Parameters.IsEmpty {
+                constructor = candidate
+                break
             }
         }
-        return definition.Kinds.IsValueType
+        if constructor == nil && !def.Kinds.IsValueType {
+            return false
+        }
+        if constructor != nil &&
+            CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
+                constructor.Owner.Module,
+                constructor.Handle,
+                out _
+            ) {
+            return false
+        }
+        return RequiredMembersMetadata.TryHasUnsetRequiredMembers(def, constructor, out var unset) && !unset
     }
 
     /// Tells whether a handle-backed type satisfies `where T : class` (reference type).

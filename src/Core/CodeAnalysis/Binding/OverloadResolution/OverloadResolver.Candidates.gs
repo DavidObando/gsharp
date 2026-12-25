@@ -332,7 +332,7 @@ internal partial class OverloadResolver {
             return false
         }
         // Decline recovery when at least one candidate already accepts the original
-        // arguments (genuine GS0266 overload ambiguity, not a lambda mismatch).
+        // arguments (genuine GS0160 overload ambiguity, not a lambda mismatch).
         let originalArgsBuilder = arguments.ToBuilder()
         let receiverSubstitution = if receiverType != nil && !receiverPrepended {
             TryBuildReceiverSubstitution(receiverType)
@@ -689,7 +689,8 @@ internal partial class OverloadResolver {
         callSyntax CallExpressionSyntax,
         out ambiguous bool,
         out nullSafetyFailure NullSafetyArgumentMismatch?,
-        explicitTypeArgCount int32 = 0
+        explicitTypeArgCount int32 = 0,
+        explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) FunctionSymbol? {
         CallCandidateRecorder.RecordFunctions(candidates)
         if candidates.Length == 1 && !candidates[0].IsGeneric {
@@ -703,7 +704,8 @@ internal partial class OverloadResolver {
             callSyntax,
             out ambiguous,
             out nullSafetyFailure,
-            explicitTypeArgCount
+            explicitTypeArgCount,
+            explicitTypeArguments
         )
     }
 
@@ -1827,7 +1829,8 @@ internal partial class OverloadResolver {
         explicitTypeArgCount int32 = 0,
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         receiverType TypeSymbol? = nil,
-        receiverPrepended bool = false
+        receiverPrepended bool = false,
+        bindLambdasPerCandidate bool = true
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -1926,7 +1929,7 @@ internal partial class OverloadResolver {
         // must be generic of matching arity (a non-generic overload cannot accept
         // type arguments). Dropping such candidates here prevents a uninferable
         // generic overload from tying with — and thus being reported ambiguous
-        // (GS0266) against — an otherwise-unique non-generic best match.
+        // (GS0160) against — an otherwise-unique non-generic best match.
         if applicable.Count > 1 {
             let filtered = List[FunctionSymbol](applicable.Count)
             for cand in applicable {
@@ -1978,11 +1981,11 @@ internal partial class OverloadResolver {
         // C# §11.6.4.2 a candidate is NOT applicable when any argument has no
         // implicit conversion to its parameter type. Without this filter a
         // wholly-inapplicable overload (e.g. F(string) for a []uint8 argument)
-        // can tie — and thus be reported ambiguous (GS0266) — with the unique
+        // can tie — and thus be reported ambiguous (GS0160) — with the unique
         // genuinely-applicable overload that merely needs an implicit
         // nullable/reference widening (e.g. []uint8 -> []?uint8). Drop such
         // non-convertible candidates here, conservatively (see skips below), so
-        // the unique applicable overload is selected without a spurious GS0266.
+        // the unique applicable overload is selected without a spurious GS0160.
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
             for cand in applicable {
@@ -2010,7 +2013,7 @@ internal partial class OverloadResolver {
                 // nullable REFERENCE argument `S?` reaching a non-nullable,
                 // non-`object` reference parameter — surface the SAME GS0154
                 // the single-candidate path emits, rather than falling through
-                // to a spurious GS0266 ambiguity or a generic
+                // to a spurious GS0160 ambiguity or a generic
                 // no-applicable-overload. This preserves null safety: the user
                 // is prompted to write `!!` (or narrow) exactly as the
                 // single-overload call already requires.
@@ -2025,7 +2028,7 @@ internal partial class OverloadResolver {
                 // this branch keeps the arity set precisely so the "pre-existing
                 // diagnostics" survive, and for a wholly non-convertible set
                 // those two candidates then TIE in the betterness ranking and
-                // the call is reported GS0266 — "ambiguous … disambiguate with
+                // the call is reported GS0160 — "ambiguous … disambiguate with
                 // explicit types" — which is not merely mis-framed but FALSE:
                 // there is no choice to disambiguate, and no explicit type makes
                 // one applicable. Measured on this branch before the fix below,
@@ -2037,7 +2040,7 @@ internal partial class OverloadResolver {
                 // caller already emits for an empty set: GS0267, no overload is
                 // applicable. Narrowly clearing the set for that case routes it
                 // there. The general wholly-unsatisfiable set is untouched and
-                // still reports GS0266 as before.
+                // still reports GS0160 as before.
                 if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) ||
                     boundArguments.Any(
                         (argument BoundExpression) -> argument != nil &&
@@ -2064,12 +2067,14 @@ internal partial class OverloadResolver {
         // imported-method overloads. This replaces the previous ad-hoc linear
         // score, under which any two candidates that both needed an implicit
         // conversion tied at score 0 (e.g. F(int64) / F(float64) called with an
-        // int32 constant) and reported a spurious GS0266 — even though one
+        // int32 constant) and reported a spurious GS0160 — even though one
         // conversion is strictly "better" per C#. Only after the per-argument
         // pairwise pass survivors are narrowed do the arity tie-breakers
         // (fewest defaulted parameters, then non-variadic, then non-generic)
         // run, matching the CLR path's phase ordering.
         let data = List[UserCandidateRankData](applicable.Count)
+        let inferredLambdaTypesByCandidate = Dictionary[FunctionSymbol, Dictionary[int32, TypeSymbol]]()
+        let lambdaFailedCandidates = HashSet[FunctionSymbol]()
         for cand in applicable {
             let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = cand.Parameters.Length - parameterOffset
@@ -2137,7 +2142,7 @@ internal partial class OverloadResolver {
             // null, so the Reference "better conversion target" tie-break could
             // not run and two variadic siblings
             // (`F(xs ...string)` / `F(refs IReadOnlyList[string]?, xs ...string)`)
-            // tied and reported a spurious GS0266 where C# picks the first.
+            // tied and reported a spurious GS0160 where C# picks the first.
             // The carrier must be CLOSED before it is compared to the argument.
             // A generic variadic candidate (`func Take[T](values ...T)`) whose
             // inference already ran declares the carrier as the open `[]T`;
@@ -2233,7 +2238,6 @@ internal partial class OverloadResolver {
                     kinds[i] = ClassifyUserArgumentConversionKind(tailArgType, elementType)
                     continue
                 }
-                let argType = boundArguments[i]?.Type
                 let openParamType = cand.Parameters[slot + parameterOffset].Type
                 openParamTypes[i] = openParamType
                 var paramType = openParamType
@@ -2241,6 +2245,23 @@ internal partial class OverloadResolver {
                     paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, candSubstitution)
                 }
                 paramTypes[i] = paramType
+                var lambdaBodyFails = false
+                let inferredLambdaType = if bindLambdasPerCandidate {
+                    InferDeferredLambdaArgumentType(boundArguments[i], paramType, out lambdaBodyFails)
+                } else {
+                    nil
+                }
+                if lambdaBodyFails {
+                    lambdaFailedCandidates.Add(cand)
+                }
+                if inferredLambdaType != nil {
+                    if !inferredLambdaTypesByCandidate.TryGetValue(cand, out var candidateInferred) {
+                        candidateInferred = Dictionary[int32, TypeSymbol]()
+                        inferredLambdaTypesByCandidate[cand] = candidateInferred
+                    }
+                    candidateInferred[i] = inferredLambdaType
+                }
+                let argType = inferredLambdaType ?? boundArguments[i]?.Type
                 // Issue #4422: a by-reference slot ranks on its storage type:
                 // an exact match beats one that differs only in reference
                 // nullability, as in C#.
@@ -2275,7 +2296,7 @@ internal partial class OverloadResolver {
                 // `(...)->TResult` overload (whose delegate return closes to
                 // the argument's actual return type) is preferred — matching
                 // C#'s "better conversion from a method group" rule — instead
-                // of tying and reporting a spurious GS0266.
+                // of tying and reporting a spurious GS0160.
                 // An async lambda's Task/ValueTask wrapper is supplied by its
                 // candidate target, so equal awaited result shapes rank equally.
                 let lambdaSyntax = if GetCallArgumentSyntax(callSyntax, i, receiverPrepended) is {} callArgSyntax {
@@ -2308,6 +2329,31 @@ internal partial class OverloadResolver {
                 )
             )
         }
+        // Issue #6748: a candidate whose delegate a lambda argument does not convert to is not applicable. When no
+        // candidate remains, rank them as before per-candidate binding, so the call reports its usual error. The
+        // lambda's argument type is the function type that every remaining candidate infers.
+        let lambdaApplicableCount = data.Count(
+            (rank UserCandidateRankData) -> !lambdaFailedCandidates.Contains(rank.Candidate)
+        )
+        if lambdaApplicableCount == 0 && lambdaFailedCandidates.Count > 0 {
+            return SelectBestUserOverloadCore(
+                candidates,
+                argumentCount,
+                argumentNames,
+                boundArguments,
+                callSyntax,
+                out ambiguous,
+                out nullSafetyFailure,
+                explicitTypeArgCount,
+                explicitTypeArguments,
+                receiverType,
+                receiverPrepended,
+                bindLambdasPerCandidate: false
+            )
+        }
+        if lambdaApplicableCount > 0 {
+            data.RemoveAll((rank UserCandidateRankData) -> lambdaFailedCandidates.Contains(rank.Candidate))
+        }
         // C# §12.6.4.1 ("Best function member"): a candidate `w` is the unique
         // winner iff `w` is strictly better than EVERY other applicable candidate
         // `o` in `data` (Condorcet winner). This handles pairwise conversion
@@ -2316,15 +2362,34 @@ internal partial class OverloadResolver {
         // preference (#4421) uniformly, while ensuring non-transitive tie-break
         // cycles `{A > B > C > A}` never eliminate tied candidates and falsely
         // promote an incomparable bystander `D` (#6388, #6466).
-        let argTypes = [boundArguments.Count]TypeSymbol?
+        let anonymousFunctionArgs = [boundArguments.Count]bool
         for var i = 0; i < boundArguments.Count; i++ {
-            argTypes[i] = boundArguments[i]?.Type
+            anonymousFunctionArgs[i] = ExpressionBinder.IsAnonymousFunctionArgument(boundArguments[i])
+        }
+        // Better conversion from a lambda is pairwise (C# §12.6.4.5): each pair compares with the function type the
+        // lambda infers against both candidates, which agree exactly when their delegate parameters do.
+        let PairArgTypes = func(w UserCandidateRankData, o UserCandidateRankData) []TypeSymbol? {
+            let types = [boundArguments.Count]TypeSymbol?
+            for var i = 0; i < boundArguments.Count; i++ {
+                types[i] = boundArguments[i]?.Type
+            }
+            let wInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(w.Candidate)
+            let oInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(o.Candidate)
+            for var i = 0; i < boundArguments.Count; i++ {
+                let wType = if wInferred != nil { wInferred.GetValueOrDefault(i) } else { nil }
+                let oType = if oInferred != nil { oInferred.GetValueOrDefault(i) } else { nil }
+                if wType != nil || oType != nil {
+                    types[i] = if wType != nil && wType.Equals(oType) { wType } else { nil }
+                }
+            }
+            return types
         }
         let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
-            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes) {
+            let argTypes = PairArgTypes(w, o)
+            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
                 return true
             }
-            if !AreUserCandidateConversionsTied(w, o, argTypes) {
+            if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs) {
                 return false
             }
             let tieCmp = CompareTiedUserCandidates(w, o)
@@ -2356,6 +2421,41 @@ internal partial class OverloadResolver {
         }
         ambiguous = true
         return nil
+    }
+
+    /// Issue #6748: a lambda argument is applicable to a candidate only when it binds against that candidate's
+    /// delegate. An implicitly typed lambda has no type until then: C# infers its return type from the body with
+    /// each candidate's parameter types and ranks that inferred type.
+    /// @param argument The bound argument; a placeholder for a deferred lambda.
+    /// @param paramType The candidate's parameter type.
+    /// @param bodyFails Set when the lambda does not convert to this candidate's delegate.
+    /// @returns The function type inferred for this candidate, or `null`.
+    private func InferDeferredLambdaArgumentType(
+        argument BoundExpression?,
+        paramType TypeSymbol,
+        out bodyFails bool
+    ) TypeSymbol? {
+        bodyFails = false
+        // A deferred lambda has no type yet, and a parameterless lambda's body decides which delegate it fits;
+        // an explicitly typed lambda with parameters already bound to its own type.
+        if !(argument is {Syntax: LambdaExpressionSyntax lambda}) ||
+            argument is not BoundErrorExpression &&
+            lambda.Parameters.Count > 0 ||
+            TypeSymbol.ContainsTypeParameter(paramType) ||
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) ||
+            target.Arity != lambda.Parameters.Count {
+            return nil
+        }
+        if !conversions.IsLambdaApplicableToTarget(lambda, target, paramType) {
+            bodyFails = true
+            return nil
+        }
+        return if IsUntypedArrowLambda(lambda) {
+            conversions.InferLambdaFunctionType(lambda, target.ParameterTypes)
+        } else {
+            nil
+        }
     }
 
     private func IsBetterOmittedInPassingMode(
@@ -2616,7 +2716,7 @@ internal partial class OverloadResolver {
                 bindLambdaWithTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var asyncTarget) &&
                 !TypeSymbol.ContainsTypeParameter(asyncTarget) {
-                if !IsContextuallyApplicableAsyncLambda(lambdaSyntax, asyncTarget, paramType!!) {
+                if !conversions.IsLambdaApplicableToTarget(lambdaSyntax, asyncTarget, paramType!!) {
                     return false
                 }
                 continue
@@ -2808,25 +2908,6 @@ internal partial class OverloadResolver {
             }
         }
         return true
-    }
-
-    private func IsContextuallyApplicableAsyncLambda(
-        lambda LambdaExpressionSyntax,
-        target FunctionTypeSymbol,
-        parameterType TypeSymbol
-    ) bool {
-        let diagnosticMark = Diagnostics.Count
-        try {
-            let bound = Invariant.Required(
-                bindLambdaWithTarget,
-                "contextual async-lambda applicability requires a lambda binder",
-                expression: "bindLambdaWithTarget"
-            )(lambda, target)
-            let converted = conversions.BindConversion(lambda.Location, bound, parameterType)
-            return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
-        } finally {
-            Diagnostics.TruncateTo(diagnosticMark)
-        }
     }
 
     // Issue #3465: overload applicability must honor explicit return shape
@@ -3369,7 +3450,8 @@ internal partial class OverloadResolver {
         private func IsUserCandidateAtLeastAsGoodAs(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes []TypeSymbol?
+            argTypes []TypeSymbol?,
+            anonymousFunctionArgs []bool
         ) bool {
             var hasStrictlyBetter = false
             for var i = 0; i < a.Kinds.Length; i++ {
@@ -3380,7 +3462,8 @@ internal partial class OverloadResolver {
                     b.Kinds[i],
                     b.ParamTypes[i],
                     b.IsTailSlot[i],
-                    argTypes[i]
+                    argTypes[i],
+                    anonymousFunctionArgs[i]
                 )
                 if cmp > 0 {
                     return false
@@ -3414,7 +3497,7 @@ internal partial class OverloadResolver {
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }
-                return 0
+                return CompareOpenParameterSpecificity(w, o)
             }
             if !wHasDef {
                 let wParams = w
@@ -3429,13 +3512,30 @@ internal partial class OverloadResolver {
                     return if wParams > oParams { 1 } else { -1 }
                 }
             }
-            return 0
+            return CompareOpenParameterSpecificity(w, o)
+        }
+
+        /// C# §12.6.4.3: when the substituted parameter types tie, the candidate
+        /// whose original (uninstantiated) parameter types are more specific
+        /// wins, so `Add[T](f Func[IServiceProvider, T])` beats `Add[T](x T)`.
+        private func CompareOpenParameterSpecificity(w UserCandidateRankData, o UserCandidateRankData) int32 {
+            let count = Math.Min(w.OpenParamTypes.Length, o.OpenParamTypes.Length)
+            let wTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            let oTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            for var i = 0; i < count; i++ {
+                if w.OpenParamTypes[i] is {} wType && o.OpenParamTypes[i] is {} oType {
+                    wTypes.Add(wType)
+                    oTypes.Add(oType)
+                }
+            }
+            return ClrOverloadResolution.CompareAllOpenTypeSpecificity(wTypes.ToImmutable(), oTypes.ToImmutable())
         }
 
         private func AreUserCandidateConversionsTied(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes []TypeSymbol?
+            argTypes []TypeSymbol?,
+            anonymousFunctionArgs []bool
         ) bool {
             for var i = 0; i < a.Kinds.Length; i++ {
                 if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
@@ -3446,7 +3546,8 @@ internal partial class OverloadResolver {
                         b.Kinds[i],
                         b.ParamTypes[i],
                         b.IsTailSlot[i],
-                        argTypes[i]
+                        argTypes[i],
+                        anonymousFunctionArgs[i]
                     ) != 0 {
                     return false
                 }
@@ -3531,7 +3632,8 @@ internal partial class OverloadResolver {
             kb ClrOverloadResolution.ImplicitConversionKind,
             paramB TypeSymbol?,
             tailB bool,
-            source TypeSymbol?
+            source TypeSymbol?,
+            sourceIsAnonymousFunction bool = false
         ) int32 {
             // ADR-0186 §3's tie-break, stated here because it cannot fall out of
             // the ranking below. A `T!` argument is applicable to a `T` parameter
@@ -3556,6 +3658,15 @@ internal partial class OverloadResolver {
             let platformTieBreak = ComparePlatformArgumentTargets(source, paramA, paramB)
             if platformTieBreak != 0 {
                 return platformTieBreak
+            }
+            // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
+            if CallBindingHandleQueries.CompareFunctionArgumentTargets(
+                source,
+                sourceIsAnonymousFunction,
+                paramA,
+                paramB
+            ) is {} functionTarget {
+                return functionTarget
             }
             // Issue #1631 (B1'): per C# §7.5.3.2, "non-expanded form preferred
             // over expanded form" is a LATE tie-break applied only when per-arg
@@ -3600,7 +3711,7 @@ internal partial class OverloadResolver {
             // fold into the Reference bucket (both are non-identity implicit
             // reference/boxing/interface conversions, e.g. Dog->object vs
             // Dog->Animal, or Type->object vs Type->Type?), the previous code tied
-            // (returned 0) and the call was reported ambiguous (GS0266) even though
+            // (returned 0) and the call was reported ambiguous (GS0160) even though
             // C# prefers the MORE DERIVED target. Apply the reference-type rule:
             // target T1 is a better conversion target than T2 when an implicit
             // conversion exists from T1 to T2 but not from T2 to T1. That makes the
@@ -3619,7 +3730,7 @@ internal partial class OverloadResolver {
             // UserDefinedImplicit for BOTH `Wrapped -> Payload` (a real
             // `op_Implicit`) and `Wrapped -> object` (where the operator is merely
             // one of several routes and boxing would do), so the two candidates
-            // landed in the same bucket, tied at 0 and reported a spurious GS0266
+            // landed in the same bucket, tied at 0 and reported a spurious GS0160
             // where C# §12.6.4.5 prefers the better conversion TARGET. Payload
             // converts implicitly to object and object does not convert back, so
             // Payload wins; genuinely unrelated targets still tie and stay
@@ -3738,7 +3849,7 @@ internal partial class OverloadResolver {
         /// into the element loop, failed `string[] -> string`, and the candidate was
         /// dropped as non-convertible. When EVERY candidate is dropped the caller
         /// keeps the unfiltered set and ranks it, so two variadic siblings tie and
-        /// the call is reported ambiguous (GS0266) instead of binding.
+        /// the call is reported ambiguous (GS0160) instead of binding.
         /// Classify the conversion instead: an identity or implicit conversion to
         /// the carrier is exactly what "the argument already is the carrier" means,
         /// and it is the same test the final argument coercion applies.
@@ -3969,7 +4080,7 @@ internal partial class OverloadResolver {
         /// bare `S`. Such a call is not a null-safety failure (dropping the
         /// annotation would not help) and it is not an ambiguity (nothing is
         /// applicable to choose between), so it belongs on the
-        /// no-applicable-overload path rather than on GS0266's.
+        /// no-applicable-overload path rather than on GS0160's.
         /// @remarks Deliberately conservative in three ways, so that only the shape the
         /// review raised is diverted. It requires an argument that actually is a
         /// nullable reference; it requires EVERY candidate to reject BOTH forms, so

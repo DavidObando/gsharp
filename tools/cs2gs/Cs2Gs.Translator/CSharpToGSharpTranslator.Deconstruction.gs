@@ -2592,9 +2592,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func RecordPatternNeedsDeconstruction(recursive RecursivePatternSyntax) bool ->
-        recursive.PositionalPatternClause!!.Subpatterns.Any(
-            (subpattern SubpatternSyntax) -> !this.RecordPatternOutputIsUnused(subpattern.Pattern)
-        )
+        recursive
+            .PositionalPatternClause!!
+            .Subpatterns
+            .Any((subpattern SubpatternSyntax) -> !this.RecordPatternOutputIsUnused(subpattern.Pattern))
 
         private func GetOrCreateRecordPatternCache(
             owner SyntaxNode,
@@ -2743,21 +2744,24 @@ partial class CSharpToGSharpTranslator {
                     .context
                     .Compilation
                     .CreateTupleTypeSymbol(
-                        outputParameters.Select(
-                            (parameter IParameterSymbol) -> if this.IsPointerOrFunctionPointerType(
-                                TranslationContext.GetRawCSharpParameterType(
-                                    parameter,
-                                    RawRoslynTypeReason.SyntaxDispatch
-                                )
-                            ) {
-                                cast[ITypeSymbol](this.context.Compilation.GetSpecialType(SpecialType.System_UIntPtr))
-                            } else {
-                                TranslationContext.GetRawCSharpParameterType(
-                                    parameter,
-                                    RawRoslynTypeReason.SyntaxDispatch
-                                )
-                            }
-                        )
+                        outputParameters
+                            .Select(
+                                (parameter IParameterSymbol) -> if this.IsPointerOrFunctionPointerType(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.SyntaxDispatch
+                                    )
+                                ) {
+                                    cast[ITypeSymbol](
+                                        this.context.Compilation.GetSpecialType(SpecialType.System_UIntPtr)
+                                    )
+                                } else {
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.SyntaxDispatch
+                                    )
+                                }
+                            )
                             .ToImmutableArray()
                     )
             }
@@ -4101,7 +4105,14 @@ partial class CSharpToGSharpTranslator {
                 // omission is a compile error that gsc reports.
                 return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) &&
                     !acceptsNil {
-                    this.ReportStoreBridge(target, value, EnsureNonNullAssertion(value), slot, slotType)
+                    this.ReportStoreBridge(
+                        target,
+                        value,
+                        EnsureNonNullAssertion(value),
+                        slot,
+                        slotType,
+                        justification: InsertedNullAssertionJustification.TranslatorWidened
+                    )
                 } else {
                     value
                 }
@@ -4121,14 +4132,22 @@ partial class CSharpToGSharpTranslator {
                                 access.Expression,
                                 RawRoslynTypeReason.SyntaxDispatch
                             ) as IArrayTypeSymbol,
-                        slotType
+                        slotType,
+                        justification: InsertedNullAssertionJustification.TranslatorWidened
                     )
                 } else {
                     value
                 }
             }
             return if this.TargetWillRemainNonNullableReference(slotType, slot) {
-                this.ReportStoreBridge(target, value, EnsureNonNullAssertion(value), slot, slotType)
+                this.ReportStoreBridge(
+                    target,
+                    value,
+                    EnsureNonNullAssertion(value),
+                    slot,
+                    slotType,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
+                )
             } else {
                 value
             }
@@ -5111,19 +5130,22 @@ partial class CSharpToGSharpTranslator {
                     localFunction,
                     "static local function '${localFunction.Identifier.Text}'"
                 )
-                this.state.PendingStaticSynthHelpers!!.Add(
-                    MethodDeclaration(
-                        liftedName,
-                        liftedParameters,
-                        liftedReturnType,
-                        liftedBody,
-                        liftedTypeParameters,
-                        visibility: Visibility.Private,
-                        isAsync: liftedIsAsync,
-                        isRefReturn: staticLocal.ReturnsByRef || staticLocal.ReturnsByRefReadonly,
-                        isReadOnlyRefReturn: staticLocal.ReturnsByRefReadonly
+                this
+                    .state
+                    .PendingStaticSynthHelpers!!
+                    .Add(
+                        MethodDeclaration(
+                            liftedName,
+                            liftedParameters,
+                            liftedReturnType,
+                            liftedBody,
+                            liftedTypeParameters,
+                            visibility: Visibility.Private,
+                            isAsync: liftedIsAsync,
+                            isRefReturn: staticLocal.ReturnsByRef || staticLocal.ReturnsByRefReadonly,
+                            isReadOnlyRefReturn: staticLocal.ReturnsByRefReadonly
+                        )
                     )
-                )
                 return []GStatement{RawStatement("// lifted static local function $liftedName")}
             }
             if this.context.GetDeclaredSymbol(localFunction) is IMethodSymbol refLocalFunction &&
@@ -5230,29 +5252,31 @@ partial class CSharpToGSharpTranslator {
                     // enclosing null seam above.
                     let rawBody = if localSymbol?.ReturnsVoid == false {
                         BlockStatement(
-                            this.WithSpillSeam(
-                                func() IReadOnlyList[GStatement] {
-                                    return List[GStatement]{
-                                        ReturnStatement(
-                                            this.TranslateValueWithNullForgiveness(
-                                                localFunction.ExpressionBody!!.Expression
-                                            ),
-                                            isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
-                                        )
+                            this
+                                .WithSpillSeam(
+                                    func() IReadOnlyList[GStatement] {
+                                        return List[GStatement]{
+                                            ReturnStatement(
+                                                this.TranslateValueWithNullForgiveness(
+                                                    localFunction.ExpressionBody!!.Expression
+                                                ),
+                                                isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
+                                            )
+                                        }
                                     }
-                                }
-                            )
+                                )
                                 .ToList()
                         )
                     } else {
                         BlockStatement(
-                            this.WithSpillSeam(
-                                func() IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        localFunction.ExpressionBody!!.Expression
-                                    )!!.ToList()
-                                }
-                            )
+                            this
+                                .WithSpillSeam(
+                                    func() IReadOnlyList[GStatement] {
+                                        return this
+                                            .TranslateExpressionStatements(localFunction.ExpressionBody!!.Expression)!!
+                                            .ToList()
+                                    }
+                                )
                                 .ToList()
                         )
                     }

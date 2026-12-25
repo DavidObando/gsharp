@@ -78,14 +78,17 @@ class Src {
 }`
         const statements = "let methods = Issue2948MethodDelegateOverloads[Src]()\nConsole.WriteLine(methods.Add((item) -> true))"
         let output = RunSubmission(WithExecutionScope(declarations, statements, topLevel))
-        Assert.Contains("error GS0159: Cannot find function Add.", output, StringComparison.Ordinal)
+        // Issue #6748: the untyped lambda binds against both delegates, so the call is ambiguous, as in Roslyn
+        // (CS0121).
+        let line = if topLevel { 10 } else { 11 }
+        Assert.Contains("(${line},27,${line},46): error GS0160", output, StringComparison.Ordinal)
         Assert.DoesNotContain("pred", output, StringComparison.Ordinal)
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
-    func NominalDelegateDisagreement_PreservesConstructorOverloadResolution(topLevel bool) {
+    func NominalDelegateDisagreement_ConstructorOverloadsAreAmbiguous(topLevel bool) {
         const declarations = `package Issue2948ConstructorNominalDisagreementInterpreter
 import System
 import GSharp.Interpreter.Tests
@@ -97,7 +100,16 @@ class Src {
         const statements = `let constructed = Issue2948ConstructorDelegateOverloads[Src](
     (item) -> true)
 Console.WriteLine(constructed.Kind)`
-        Assert.Equal("func${Environment.NewLine}", Evaluate(WithExecutionScope(declarations, statements, topLevel)))
+        // Issue #6705: Roslyn reports CS0121, because the lambda's return converts equally well to both
+        // delegates' `bool` returns.
+        let result = EmittedOracle.Evaluate(WithExecutionScope(declarations, statements, topLevel))
+        let line = if topLevel { 8 } else { 9 }
+        Assert.Contains(
+            result.Diagnostics,
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0160" &&
+                diagnostic.Location.StartLine == line &&
+                diagnostic.Location.StartCharacter == 18
+        )
     }
 
     @Theory

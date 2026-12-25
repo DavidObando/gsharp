@@ -14,6 +14,10 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import Xunit
 
 /// ADR-0169: the language server runs the project's G# analyzers in the
@@ -63,6 +67,127 @@ open class Adr0169LanguageServerAnalyzerTests {
             bound.Diagnostics,
             (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "GS9301"
         )
+    }
+
+    // ADR-0239 (#6713): the editor applies the build's severity switches (editorconfig is lowered to
+    // /gsdiag: in the rsp) to analyzer diagnostics.
+    @Fact
+    func AnalyzerDiagnostics_UseRspSeverity() {
+        using let promoted = TempProject(
+            Source,
+            includeAnalyzer: true,
+            extraRspLines: []string{"/gsdiag:TESTLSA01=error"}
+        )
+        let errors = DocumentSyncHandler
+            .ComputeDiagnostics(Source, skipBinding: false, promoted.Project, promoted.SourcePath)
+            .Diagnostics
+            .Where((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01")
+        Assert.NotEmpty(errors)
+        Assert.All(
+            errors,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> Assert.Equal(
+                GSharp.LanguageServer.Protocol.DiagnosticSeverity.Error,
+                d.Severity
+            )
+        )
+        using let disabled = TempProject(
+            Source,
+            includeAnalyzer: true,
+            extraRspLines: []string{"/gsdiag:TESTLSA01=none"}
+        )
+        Assert.DoesNotContain(
+            DocumentSyncHandler
+                .ComputeDiagnostics(Source, skipBinding: false, disabled.Project, disabled.SourcePath)
+                .Diagnostics,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01"
+        )
+    }
+
+    // #6790 review: analyzer-load diagnostics take the same severity policy as gsc.
+    @Fact
+    func AnalyzerLoadDiagnostics_UseRspSeverity() {
+        using let disabled = TempProject(
+            Source,
+            includeAnalyzer: false,
+            extraRspLines: []string{"/gsanalyzer:/nonexistent/analyzer.dll", "/gsdiag:GS9301=none"}
+        )
+        Assert.DoesNotContain(
+            DocumentSyncHandler
+                .ComputeDiagnostics(Source, skipBinding: false, disabled.Project, disabled.SourcePath)
+                .Diagnostics,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "GS9301"
+        )
+        using let promoted = TempProject(Source, includeAnalyzer: false)
+        let mismatched = WriteCoreVersionMismatchAssembly(Path.GetDirectoryName(promoted.RspPath)!!)
+        File.WriteAllLines(promoted.RspPath, []string{"/gsanalyzer:$mismatched", "/warnaserror"})
+        let gs9303 = Assert.Single(
+            DocumentSyncHandler
+                .ComputeDiagnostics(Source, skipBinding: false, promoted.Project, promoted.SourcePath)
+                .Diagnostics,
+            (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "GS9303"
+        )
+        Assert.Equal(GSharp.LanguageServer.Protocol.DiagnosticSeverity.Error, gs9303.Severity)
+    }
+
+    // #6790 review: an unreadable rsp takes the response-file reader's policy (no switches) instead
+    // of failing the diagnostics computation.
+    @Fact
+    func UnreadableRsp_YieldsNoAnalyzersInsteadOfThrowing() {
+        if OperatingSystem.IsWindows() {
+            return
+        }
+        using let workspace = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/warnaserror"})
+        File.SetUnixFileMode(workspace.RspPath, UnixFileMode.None)
+        try {
+            Assert.Empty(workspace.Project.GetGsAnalyzers(out var loadDiagnostics, out var severityOptions))
+            Assert.Empty(loadDiagnostics)
+            Assert.False(severityOptions.TreatWarningsAsErrors)
+        } finally {
+            File.SetUnixFileMode(workspace.RspPath, UnixFileMode.UserRead | UnixFileMode.UserWrite)
+        }
+    }
+
+    // A library that references GSharp.Core at a version the host doesn't have, which gives GS9303.
+    private func WriteCoreVersionMismatchAssembly(directory string) string {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString("Gs9303Probe.dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            GuidHandle(),
+            GuidHandle()
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString("Gs9303Probe"),
+            Version(1, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        metadata.AddAssemblyReference(
+            metadata.GetOrAddString(typeof(GSharpDiagnosticAnalyzer).Assembly.GetName().Name!!),
+            Version(0, 0, 0, 1),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            BlobHandle()
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            StringHandle(),
+            metadata.GetOrAddString("<Module>"),
+            EntityHandle(),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let image = BlobBuilder()
+        ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder()).Serialize(
+            image
+        )
+        let path = Path.Combine(directory, "Gs9303Probe.dll")
+        File.WriteAllBytes(path, image.ToArray())
+        return path
     }
 
     @Fact

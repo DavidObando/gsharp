@@ -1107,31 +1107,34 @@ class TranslationContext {
             if model?.IsSpeculativeSemanticModel != true {
                 return nil
             }
-            return SpeculativeBodies.GetValue(
-                model,
-                (current SemanticModel) -> {
-                    if current.ParentModel is not{} parent ||
-                        current.SyntaxTree.GetRoot() is not Microsoft
-                            .CodeAnalysis
-                            .CSharp
-                            .Syntax
-                            .BaseMethodDeclarationSyntax{Body: not nil} replacement ||
-                        parent.GetEnclosingSymbol(current.OriginalPositionForSpeculation) is not IMethodSymbol method {
-                        return StrongBox[SpeculativeBody?](nil)
-                    }
-                    for reference in method.DeclaringSyntaxReferences {
-                        if object.ReferenceEquals(reference.SyntaxTree, parent.SyntaxTree) &&
-                            reference.GetSyntax() is Microsoft
+            return SpeculativeBodies
+                .GetValue(
+                    model,
+                    (current SemanticModel) -> {
+                        if current.ParentModel is not{} parent ||
+                            current.SyntaxTree.GetRoot() is not Microsoft
                                 .CodeAnalysis
                                 .CSharp
                                 .Syntax
-                                .BaseMethodDeclarationSyntax{Body: not nil} original {
-                            return StrongBox[SpeculativeBody?](SpeculativeBody(current, original, replacement))
+                                .BaseMethodDeclarationSyntax{Body: not nil} replacement ||
+                            parent.GetEnclosingSymbol(
+                                current.OriginalPositionForSpeculation
+                            ) is not IMethodSymbol method {
+                            return StrongBox[SpeculativeBody?](nil)
                         }
+                        for reference in method.DeclaringSyntaxReferences {
+                            if object.ReferenceEquals(reference.SyntaxTree, parent.SyntaxTree) &&
+                                reference.GetSyntax() is Microsoft
+                                    .CodeAnalysis
+                                    .CSharp
+                                    .Syntax
+                                    .BaseMethodDeclarationSyntax{Body: not nil} original {
+                                return StrongBox[SpeculativeBody?](SpeculativeBody(current, original, replacement))
+                            }
+                        }
+                        return StrongBox[SpeculativeBody?](nil)
                     }
-                    return StrongBox[SpeculativeBody?](nil)
-                }
-            )
+                )
                 .Value
         }
 
@@ -1224,9 +1227,10 @@ class TranslationContext {
 
         internal func GetEffectiveDeclaredSymbol(model SemanticModel, node SyntaxNode) ISymbol? {
             if ActiveSpeculativeBody() is {} overlay && object.ReferenceEquals(model, overlay.Model) {
-                let owner = overlay.Model.ParentModel!!.GetEnclosingSymbol(
-                    overlay.Model.OriginalPositionForSpeculation
-                ) as IMethodSymbol
+                let owner = overlay
+                    .Model
+                    .ParentModel!!
+                    .GetEnclosingSymbol(overlay.Model.OriginalPositionForSpeculation) as IMethodSymbol
                 if object.ReferenceEquals(node, overlay.Replacement) {
                     return owner
                 }

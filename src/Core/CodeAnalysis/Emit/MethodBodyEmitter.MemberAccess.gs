@@ -332,7 +332,6 @@ internal partial class MethodBodyEmitter {
                 setItem = dictType.GetMethod("set_Item")
             } catch (NotSupportedException) {
                 // `setItem` stays null: fall through to the symbolic MemberRef.
-
             }
         }
         let setItemRef = if setItem == nil {
@@ -438,7 +437,6 @@ internal partial class MethodBodyEmitter {
             fa.Receiver is BoundVariableExpression bv &&
             this.TryLoadStructVariableAddress(bv) {
             // address is on the stack
-
         } else if !this.TryEmitCachedReceiver(fa.Receiver!!, needAddress: false) {
             // Issue #1688: TryEmitCachedReceiver returns false when this
             // receiver isn't the shared receiver of a compound assignment
@@ -530,7 +528,7 @@ internal partial class MethodBodyEmitter {
             // #418 P1-2): dup the assigned value into a pre-planned temp
             // before the `stfld` and load the temp back as the result —
             // no second receiver evaluation, no re-read.
-            if !this.receiverSpillSlots.TryGetValue(fas, out var valueSlot) {
+            if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.AssignmentValue, fas, out var valueSlot) {
                 throw InvalidOperationException(
                     "No slot populated for ${fas.Kind} on field '${fas.Field.Name}' — " +
                         "walker pre-pass missed this child? " +
@@ -871,7 +869,7 @@ internal partial class MethodBodyEmitter {
         // require a second getter call — which would also re-evaluate any
         // side-effecting receiver. Static and instance paths share the
         // same dup/stloc/ldloc pattern.
-        if !this.receiverSpillSlots.TryGetValue(assn, out var valueSlot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.AssignmentValue, assn, out var valueSlot) {
             throw InvalidOperationException(
                 "No slot populated for ${assn.Kind} on property '${assn.Property.Name}' — " +
                     "walker pre-pass missed this child? " +
@@ -1132,7 +1130,7 @@ internal partial class MethodBodyEmitter {
         // side-effecting receiver expression (e.g. `Make().P = v`) twice.
         let receiver BoundExpression? = assn.Receiver
         let isStatic = receiver == nil
-        if !this.receiverSpillSlots.TryGetValue(assn, out var valueSlot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.AssignmentValue, assn, out var valueSlot) {
             throw InvalidOperationException(
                 "No slot populated for ${assn.Kind} on CLR property '${assn.Member.Name}' — " +
                     "walker pre-pass missed this child? " +
@@ -1553,7 +1551,8 @@ internal partial class MethodBodyEmitter {
     /// @returns `true` when the receiver was handled via the cache (planned slot found); `false` when no
     /// slot was planned and the caller should fall back to its own emission.
     private func TryEmitCachedReceiver(receiver BoundExpression, needAddress bool) bool {
-        if this.receiverSpillSlots.Count == 0 || !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
+        if this.receiverSpillSlots.Count == 0 ||
+            !this.receiverSpillSlots.TryGet(SpillSlotPurpose.Receiver, receiver, out var slot) {
             return false
         }
         if this.spilledCompoundReceivers.Add(receiver) {
@@ -1644,7 +1643,7 @@ internal partial class MethodBodyEmitter {
             return
         }
         this.EmitExpression(receiver)
-        if !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
+        if !this.receiverSpillSlots.TryGet(SpillSlotPurpose.Receiver, receiver, out var slot) {
             throw InvalidOperationException(
                 "No slot populated for constrained type-parameter receiver of kind " +
                     "'${receiver.Kind}' — walker pre-pass missed this child? " +
@@ -1897,7 +1896,6 @@ internal partial class MethodBodyEmitter {
             fa.Receiver is BoundVariableExpression bv &&
             this.TryLoadStructVariableAddress(bv) {
             // address already on stack
-
         } else if !receiverIsClass &&
             fa.Receiver is BoundFieldAccessExpression nested &&
             this.IsAddressableFieldAccess(nested) {
@@ -1907,7 +1905,6 @@ internal partial class MethodBodyEmitter {
             this.TryEmitAddressableClrFieldAddress(clrChainReceiver) {
             // Issue #3185: the receiver is a prior-cell submission global (or
             // a CLR field chain rooted at one); its address is on the stack.
-
         } else if !receiverIsClass &&
             fa.Receiver is BoundIndexExpression elementReceiver &&
             elementReceiver.IsArrayBackedElementAccess {

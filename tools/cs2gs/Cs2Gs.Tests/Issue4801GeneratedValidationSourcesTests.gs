@@ -108,9 +108,9 @@ namespace Native.Other {
         AssertNativeSources(nativeAssembly)
         // Only the authored inventory crosses into the validator's source root.
         for relative in RepositoryFileInventory.Enumerate(producer) {
-            let destination = Path.Combine(authoritative, relative)
+            let destination = relative.LocationIn(authoritative)
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!!)
-            File.Copy(Path.Combine(producer, relative), destination)
+            File.Copy(relative.LocationIn(producer), destination)
         }
         await Run(authoritative, "dotnet", "restore", "src/Probe/Probe.csproj", "--locked-mode", "-nr:false")
         await Run(

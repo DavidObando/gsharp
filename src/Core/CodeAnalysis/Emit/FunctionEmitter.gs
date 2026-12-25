@@ -570,7 +570,6 @@ internal class FunctionEmitter {
                 capturedCodeSize = il.Offset
                 capturedLocalsSignature = localsSignature
             } // end else (non-async path)
-
         }
         return FunctionBodyEmissionResult(
             bodyOffset,
@@ -667,14 +666,15 @@ internal class FunctionEmitter {
         } else {
             Array.Empty[ParameterInfo]()
         }
-        BlobEncoder(sigBlob).MethodSignature(
-            isInstanceMethod: function.IsInstanceMethod,
-            genericParameterCount: if function.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                function.TypeParameters.Length
-            }
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(
+                isInstanceMethod: function.IsInstanceMethod,
+                genericParameterCount: if function.TypeParameters.IsDefaultOrEmpty {
+                    0
+                } else {
+                    function.TypeParameters.Length
+                }
+            )
             .Parameters(
                 signatureParameterCount,
                 (r ReturnTypeEncoder) -> {
@@ -1728,7 +1728,6 @@ internal class FunctionEmitter {
                     // same interface. Visibility was set above via AccessibilityMap.
                     //
                     // Fall through — no further attribute stamping needed.
-
                 } else if if isDataPrintMembers {
                     isVirtualDataPrintMembers
                 } else {

@@ -55,10 +55,15 @@ public static class P {
     @InlineData(0)
     @InlineData(1)
     @InlineData(2)
+    @InlineData(3)
+    @InlineData(4)
     func Issue6687_NormalParamsBranches_WidenEveryProducer(shape int32) {
+        // Shapes 3 and 4 (issue #6725): `??` removes the null leaf before the call.
         let input = switch shape {
             case 0: "flag ? Empty() : Empty()"
             case 1: "flag switch { true => Empty(), _ => Empty() }"
+            case 3: "(flag ? null : Empty()) ?? Empty()"
+            case 4: "(flag ? default : Empty()) ?? Empty()"
             default: "Empty() ?? Empty()"
         }
         WithTranslation(`
@@ -177,7 +182,8 @@ public static class P { public static void Main() { new Holder().Clear(); Consol
                 .GetAwaiter()
                 .GetResult()
             let compilation = loaded.Compilation
-            let stored = compilation.GetTypeByMetadataName("Holder")!!
+            let stored = compilation
+                .GetTypeByMetadataName("Holder")!!
                 .GetMembers("Stored")
                 .OfType[IFieldSymbol]()
                 .Single()
@@ -298,8 +304,14 @@ public static class P {
         }, "1|0")
     }
 
-    @Fact
-    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf(coalesce bool) {
+        // Issue #6725: under `??` the converted carrier is still a conversion boundary, because
+        // the conversion runs before the coalesce.
+        let value = "outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>()"
+        let returned = if coalesce { "($value) ?? new List<string>()" } else { value }
         WithTranslation(`
 #nullable enable
 using System;
@@ -310,7 +322,7 @@ public sealed class Carrier {
 public static class P {
     static List<string> Create(bool outer, bool inner) {
         if (!outer && inner) return new List<string> { null! };
-        return outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+        return ` + returned + `;
     }
     public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
 }
@@ -319,11 +331,258 @@ public static class P {
             printed string,
             compiled ProcessRunResult
         ) -> {
+            // Issue #6702: the C# return has no `!`, so no assertion is inserted.
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
             Assert.DoesNotContain(
                 "List[string?]",
                 printed
             )
+            // The pinned contract keeps C#'s authored `null!` element as an explicit
+            // GS0155 (no inserted `!!`); the converted carrier itself must compile.
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.Equal(
+                1,
+                Regex.Matches(compiled.Output, ": error ").Count
+            )
+            Assert.Contains(
+                "error GS0155: Cannot convert type 'nil' to 'string'",
+                compiled.Output
+            )
         })
+    }
+
+    /// Issue #6725: a typed default on the left of `??` still records its widened lowering
+    /// contract, so both operands take the widened element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Create() => default(List<string>) ?? new List<string> { null! };
+    public static void Main() => Console.Write(Create().Count);
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+        }, "1")
+    }
+
+    /// Issue #6725: a normal-form params argument is ordinary container storage, so a typed
+    /// default on the left of `??` records the widened params contract like any other parameter.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_NormalFormParams_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(params List<string> xs) => xs.Count;
+    static List<string> Empty() => new List<string>();
+    public static void Main() => Console.Write(Count(null!, "x") + "|" + Count(default(List<string>) ?? Empty()));
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
+        }, "2|0")
+    }
+
+    /// Issue #6725: virtual methods and interface carriers share the params eligibility rule, so
+    /// the typed default records the widened contract wherever the parameter widens.
+    @Theory
+    @InlineData("public class C { public virtual int Count(params List<string> xs) => xs.Count; }", "List<string>")
+    @InlineData(
+        "public class C { public int Count(params IEnumerable<string> xs) => xs.Count(); }",
+        "IEnumerable<string>"
+    )
+    func Issue6725_CoalescedTypedDefault_NormalFormParams_SharesTheParamsRule(declaration string, carrier string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+` + declaration + `
+public static class P {
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        var c = new C();
+        Console.Write(c.Count(null!, "x") + "|" + c.Count(default(` + carrier + `) ?? Empty()));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "default(IEnumerable[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
+        }, "2|0")
+    }
+
+    /// Issue #6725: an `IList<string>` params carrier is not an allowed container, so the
+    /// argument pins the parameter and the typed default and its fallback keep one element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_IListNormalFormParams_PinsTheParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class C { public int Count(params IList<string> xs) => xs.Count; }
+public static class P {
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        var c = new C();
+        Console.Write(c.Count(null!, "x") + "|" + c.Count(default(IList<string>) ?? Empty()));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "string?",
+                printed
+            )
+            Assert.Contains(
+                "default(IList[string]) ?? Empty()",
+                printed
+            )
+            // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746).
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.DoesNotContain(
+                "GS0155",
+                compiled.Output
+            )
+        }, "2|0")
+    }
+
+    /// Issue #6725: with an overload, a normal-form params typed default is rejected, and the
+    /// rejection pins the parameter, so the default and the fallback keep one element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_OverloadedNormalFormParams_PinsTheParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(int x) => x;
+    static int Count(params List<string> xs) => xs.Count;
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        int seeded = Count(null!, "x");
+        Console.Write(seeded + "|" + Count(default(List<string>) ?? Empty()) + "|" + Count(7));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "Count(xs ...List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746);
+            // the typed default and its fallback share the pinned element type, so `??` resolves.
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.Contains(
+                "default(List[string]) ?? Empty()",
+                printed
+            )
+            Assert.DoesNotContain(
+                "GS0267",
+                compiled.Output
+            )
+            Assert
+                .Contains(
+                    "error GS0154: Parameter 'xs' requires a value of type 'string' but was given a value of type 'nil'",
+                    compiled.Output
+                )
+        })
+    }
+
+    /// Issue #6702: every branch converts through a source operator with a non-null result, so
+    /// the return needs no `!!` (gsc would report it redundant).
+    @Fact
+    func Issue6702_UserDefinedBranchConversion_InsertsNoAssertion() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) =>
+        outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+    public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|0"
+            )
+        }, "1|0")
     }
 
     @Fact

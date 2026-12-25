@@ -516,6 +516,21 @@ open class Adr0227BodyLocalDeltaTests {
     }
 
     @Fact
+    func EditOfAMemberUnderSuppressMessage_KeepsTheNewBodySuppressed() {
+        // Issue #6716: a `[SuppressMessage]` on the declaration also covers what the new body reports.
+        const source = "package P\n\nimport System.Diagnostics.CodeAnalysis\n\n@SuppressMessage(\"Any\", \"TA0001\")\nfunc F() int32 {\n    return 1\n}\n\nfunc G() int32 {\n    let a = 2\n    return a\n}\n"
+        let (full, local) = BothWith(
+            ImmutableArray.Create(source),
+            0,
+            "    return 1\n",
+            "    let b = 1\n    let c = 2\n    let d = 3\n    let e = 4\n    let f = 5\n    let g = 6\n    return b + c + d + e + f + g\n",
+            BodyLocalAnalyzers()
+        )
+        Assert.DoesNotContain(local.Added, (d Diagnostic) -> d.Id == "TA0001")
+        AssertSameDelta(full, local, "SuppressMessage")
+    }
+
+    @Fact
     func AnalyzerThatReportsOneDiagnosticObjectFromEveryBody_IsBodyLocal() {
         // Each report of the same object has the origin of its own dispatch.
         const source = "package P\n\nfunc F() int32 {\n    return 1\n}\n\nfunc G() int32 {\n    return 2\n}\n"

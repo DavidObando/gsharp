@@ -73,6 +73,7 @@ internal partial class OverloadResolver {
     private let conversions ConversionClassifier
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
+    private let bindExplicitConversionOperand(ExpressionSyntax, TypeSymbol) -> BoundExpression
     private let bindRefArgumentExpression(RefArgumentExpressionSyntax, ParameterSymbol?) -> BoundExpression
     private let tryRebindInlineOutVarPlaceholder(
         BoundExpression,
@@ -161,6 +162,9 @@ internal partial class OverloadResolver {
     /// (re)binds an expression with an explicit target type, used to finalize a
     /// deferred target-typed conditional/if/switch argument against its resolved
     /// parameter type.
+    /// @param bindExplicitConversionOperand Callback that binds the operand of
+    /// an explicit conversion spelling (`T(x)`), the same entry point that
+    /// `cast[T](x)` uses, so a block operand converts its tail explicitly.
     /// @param bindRefArgumentExpression Callback to bind a
     /// (cref:RefArgumentExpressionSyntax) against a known parameter
     /// symbol (or `null` in the first, parameter-unknown, pass).
@@ -256,6 +260,7 @@ internal partial class OverloadResolver {
         conversions ConversionClassifier,
         bindExpression(ExpressionSyntax) -> BoundExpression,
         bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression,
+        bindExplicitConversionOperand(ExpressionSyntax, TypeSymbol) -> BoundExpression,
         bindRefArgumentExpression(RefArgumentExpressionSyntax, ParameterSymbol?) -> BoundExpression,
         tryRebindInlineOutVarPlaceholder(
             BoundExpression,
@@ -331,6 +336,8 @@ internal partial class OverloadResolver {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
+        this.bindExplicitConversionOperand = bindExplicitConversionOperand ??
+            throw ArgumentNullException("bindExplicitConversionOperand")
         this.bindRefArgumentExpression = bindRefArgumentExpression ??
             throw ArgumentNullException("bindRefArgumentExpression")
         this.tryRebindInlineOutVarPlaceholder = tryRebindInlineOutVarPlaceholder ??

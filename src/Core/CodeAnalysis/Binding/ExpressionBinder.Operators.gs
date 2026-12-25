@@ -610,11 +610,7 @@ internal partial class ExpressionBinder {
             voidCast.TypeArgumentList == nil &&
             voidCast.NullableQuestionToken == nil &&
             voidCast.Arguments.Count == 1 {
-            return conversions.BindConversion(
-                voidCast.Arguments[0],
-                PointerTypeSymbol.Get(TypeSymbol.Void),
-                allowExplicit: true
-            )
+            return BindExplicitCastOperand(voidCast.Arguments[0], PointerTypeSymbol.Get(TypeSymbol.Void))
         }
         // ADR-0122 §4 / issue #1034: `*Point(expr)` is the cast to a pointer to
         // a blittable user struct `*Point` — the struct analogue of the
@@ -624,12 +620,7 @@ internal partial class ExpressionBinder {
         // where IDENT names a blittable value struct in scope, and reinterpret
         // it as a cast to `*Struct`. Restricted to a pointer / native-int
         // argument so an ordinary struct construction `Point(x)` is unaffected.
-        if binderCtx.InUnsafeContext &&
-            syntax.Operand is CallExpressionSyntax structCast &&
-            structCast.Identifier.Kind == SyntaxKind.IdentifierToken &&
-            structCast.TypeArgumentList == nil &&
-            structCast.NullableQuestionToken == nil &&
-            structCast.Arguments.Count == 1 &&
+        if PointerCastSyntax(syntax.Operand) is {} structCast &&
             lookupType(structCast.Identifier.ValueText) is {} castTarget &&
             BlittableDetector.IsBlittableValueStructPointee(castTarget) {
             let castArg = BindExpression(structCast.Arguments[0])
@@ -642,12 +633,23 @@ internal partial class ExpressionBinder {
                 return BoundConversionExpression(nil, PointerTypeSymbol.Get(castTarget), castArg)
             }
         }
-        let operand = BindExpression(syntax.Operand)
+        // Issue #6698: `*T({ stmts; tail })` is decided from the cast syntax and
+        // its target, then binds as `{ stmts; *T(tail) }`, so the tail is
+        // retargeted before cleanup lowering stores it in a result local.
+        let blockPointee = PointerCastOfBlockPointee(syntax.Operand)
+        let operand = if blockPointee is {} pointee {
+            BindPointerCastOperand(cast[CallExpressionSyntax](syntax.Operand).Arguments[0], pointee)
+        } else {
+            BindExpression(syntax.Operand)
+        }
         if operand is BoundErrorExpression {
             return operand
         }
         if ReportUnresolvedTargetlessValues(operand) {
             return BoundErrorExpression.WithFailedOperands(operand)
+        }
+        if blockPointee != nil && operand.Type is PointerTypeSymbol {
+            return operand
         }
         // ADR-0122 / issue #1014: inside an unsafe context, `*<type>(expr)`
         // (e.g. `*uint8(p)`, the form cs2gs emits for a C# `(byte*)p` cast)
@@ -666,13 +668,8 @@ internal partial class ExpressionBinder {
         // also binds its operand to a BoundConversionExpression whose Type is
         // the pointer type `*T` — without a syntax-shape guard this was
         // mistaken for a `*T(expr)` cast and rewrapped as `**T`.
-        if binderCtx.InUnsafeContext &&
-            syntax.Operand is CallExpressionSyntax &&
-            operand is BoundConversionExpression conv &&
-            conv.Type is {} pointee &&
-            (TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)) {
-            binderCtx.RecordPointerEscapedArgument(conv.Expression)
-            return BoundConversionExpression(nil, PointerTypeSymbol.Get(pointee), conv.Expression)
+        if PointerCastSyntax(syntax.Operand) != nil && RetargetPointerCast(operand) is {} pointerCast {
+            return pointerCast
         }
         // ADR-0122 §3 / issue #1033: a true `*void` pointer carries no element
         // type and cannot be dereferenced directly; it must first be cast to a
@@ -698,6 +695,57 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundDereferenceExpression(nil, operand)
+    }
+
+    private func IsPointerCastPointee(pointee TypeSymbol) bool ->
+    TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)
+
+    /// The `T(expr)` operand of an unsafe `*T(expr)` pointer-cast spelling.
+    /// A callable that shadows `T(expr)` construction shadows the cast, so `*T(expr)`
+    /// dereferences its result; extension functions never do (ADR-0187).
+    private func PointerCastSyntax(operand ExpressionSyntax) CallExpressionSyntax? {
+        if !binderCtx.InUnsafeContext ||
+            operand is not CallExpressionSyntax call ||
+            call.Identifier.Kind != SyntaxKind.IdentifierToken ||
+            call.TypeArgumentList != nil ||
+            call.NullableQuestionToken != nil ||
+            call.Arguments.Count != 1 ||
+            overloads.CallableShadowsConstruction(call, nil) {
+            return nil
+        }
+        return call
+    }
+
+    /// The pointee of an unsafe `*T({ ... })` cast, decided from its syntax and target.
+    private func PointerCastOfBlockPointee(operand ExpressionSyntax) TypeSymbol? {
+        if PointerCastSyntax(operand) is not{} call ||
+            AssignmentTargetSyntaxFacts.UnwrapParentheses(call.Arguments[0]) is not BlockExpressionSyntax {
+            return nil
+        }
+        let pointee = lookupType(call.Identifier.ValueText)
+        return if pointee != nil && IsPointerCastPointee(pointee) { pointee } else { nil }
+    }
+
+    /// Binds the operand of a `*T(expr)` cast whose operand is a block:
+    /// each block tail is bound as the plain `*T(tail)` cast would be.
+    private func BindPointerCastOperand(syntax ExpressionSyntax, pointee TypeSymbol) BoundExpression {
+        if AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax) is BlockExpressionSyntax block {
+            return BindBlockExpressionValue(
+                block,
+                bindTail: (tail ExpressionSyntax) -> BindPointerCastOperand(tail, pointee)
+            )
+        }
+        let value = BindExplicitCastOperand(syntax, pointee)
+        return RetargetPointerCast(value) ?? value
+    }
+
+    /// Retargets the conversion a `*T(expr)` cast bound to a cast to `*T`.
+    private func RetargetPointerCast(operand BoundExpression) BoundExpression? {
+        if operand is BoundConversionExpression conv && conv.Type is {} pointee && IsPointerCastPointee(pointee) {
+            binderCtx.RecordPointerEscapedArgument(conv.Expression)
+            return BoundConversionExpression(nil, PointerTypeSymbol.Get(pointee), conv.Expression)
+        }
+        return nil
     }
 
     /// ADR-0122 / issue #1014: lowers a pointer arithmetic or comparison
@@ -1726,7 +1774,7 @@ internal partial class ExpressionBinder {
         allowFirstArmFallback
     )
 
-    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+    internal func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
         var operand = syntax
         while operand is ParenthesizedExpressionSyntax parenthesized {
             operand = parenthesized.Expression
@@ -3960,10 +4008,13 @@ internal partial class ExpressionBinder {
             type == TypeSymbol.NInt ||
             type == TypeSymbol.NUInt
 
-        private func StaticPointeeSize(pointee TypeSymbol) int32 {
-            // Issue #2838: an open type parameter has no compile-time size, so
-            // IsStructPointee must route it to the runtime `sizeof` opcode instead.
-            Debug.Assert(!(pointee is TypeParameterSymbol), "open type-parameter pointee reached StaticPointeeSize")
+        /// Issue #6766: gets the byte size of a pointee whose size is the same on every target, or `0` when the
+        /// size depends on the target. Only fixed-size primitives have a constant size. `nint`, `nuint`, pointers,
+        /// function pointers, enums, structs and type parameters return `0`, because their size can depend on the
+        /// target pointer size (4 bytes on 32-bit targets) and the compiler process size is not the target size.
+        /// @param pointee The pointee type.
+        /// @returns The constant byte size, or `0` when the stride must come from the CIL `sizeof` opcode.
+        private func FixedPointeeSize(pointee TypeSymbol) int32 {
             if pointee == TypeSymbol.Int8 || pointee == TypeSymbol.UInt8 || pointee == TypeSymbol.Bool {
                 return 1
             }
@@ -3976,46 +4027,21 @@ internal partial class ExpressionBinder {
             if pointee == TypeSymbol.Int64 || pointee == TypeSymbol.UInt64 || pointee == TypeSymbol.Float64 {
                 return 8
             }
-            // nint/nuint and pointer-to-pointer are pointer-sized; the supported
-            // execution targets are 64-bit.
-            return nint.Size
+            return 0
         }
 
-        /// ADR-0122 §4 / issue #1034. Returns whether [`pointee`](paramref) is a
-        /// pointee whose unmanaged size is not a known compile-time constant — so
-        /// pointer arithmetic must scale by the emitted CIL `sizeof` opcode
-        /// rather than a literal.
-        ///
-        /// Issue #2838: an open type parameter (`*T` under
-        /// `where T : unmanaged`) belongs in this bucket. A
-        /// `TypeParameterSymbol` carries no (cref:TypeSymbol.ClrType)
-        /// at all, so it matched neither the struct case nor the value-type case
-        /// and fell through to (cref:StaticPointeeSize), silently scaling by
-        /// `nint.Size` (8) for EVERY instantiation. That produced no
-        /// diagnostic and no exception, just wrong answers for any `T` whose
-        /// size is not 8. The size is only known per-instantiation at runtime, so
-        /// it must always come from `sizeof !!T`.
-        private func IsStructPointee(pointee TypeSymbol) bool -> pointee is TypeParameterSymbol ||
-            pointee is StructSymbol &&
-            pointee.IsClass == false ||
-            (
-                !(pointee is StructSymbol) &&
-                    !(pointee is PointerTypeSymbol) &&
-                    MemberLookupHandleQueries.IsImportedValueType(pointee) &&
-                    !TypeSymbol.IsLegalPointeeType(pointee)
-            )
-
-        /// ADR-0122 §3-§4 / issues #1014, #1032, #1034. Builds an `nint`-typed
-        /// expression for the size of a pointee. For a blittable struct pointee it
-        /// emits the runtime `sizeof(T)` (size unknown at G# compile time); for
-        /// a primitive/pointer pointee it is the static compile-time byte size.
-        /// [`isOne`](paramref) reports the static-size==1 fast path (no scaling).
+        /// ADR-0122 §3-§4 / issues #1014, #1032, #1034, #2838, #6766. Builds an `nint`-typed expression for the
+        /// element stride of a pointer. This is the one place that computes the stride for pointer offsets,
+        /// element access, increments, compound assignment and pointer difference. A fixed-size primitive uses a
+        /// literal. Every other pointee uses the CIL `sizeof` opcode, like Roslyn, so the runtime gives the size
+        /// for the target: `nint`/`nuint`/pointers are 4 bytes on 32-bit targets, and an open type parameter has a
+        /// size per instantiation. [`isOne`](paramref) reports the size-1 fast path (no scaling).
         private func PointeeSizeAsNint(pointee TypeSymbol, out isOne bool) BoundExpression {
-            if IsStructPointee(pointee) {
+            let size = FixedPointeeSize(pointee)
+            if size == 0 {
                 isOne = false
                 return BoundConversionExpression(nil, TypeSymbol.NInt, BoundSizeOfExpression(nil, pointee))
             }
-            let size = StaticPointeeSize(pointee)
             isOne = size == 1
             return BoundConversionExpression(nil, TypeSymbol.NInt, BoundLiteralExpression(nil, size, TypeSymbol.Int32))
         }
@@ -5024,6 +5050,29 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
+                // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
+                // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
+                // candidate whenever that return differs from the natural one.
+                if !clrParameterType.IsByRef &&
+                    LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out var asyncLiteral) &&
+                    asyncLiteral.Function.IsAsync &&
+                    asyncLiteral.Syntax is LambdaExpressionSyntax asyncLambda &&
+                    asyncLiteral.FunctionType is FunctionTypeSymbol asyncSource &&
+                    !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nativeTarget, out var asyncTarget) &&
+                    !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncTarget.ReturnType, out _) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        asyncSource.ReturnType,
+                        asyncTarget.ReturnType
+                    ) &&
+                    nativeConversions != nil {
+                    return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
                 if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
                     return ClassifyDeferredBranchyArgumentForClr(
                         boundArguments[argIndex],
@@ -5860,6 +5909,32 @@ internal partial class ExpressionBinder {
             !targetType.IsStatedNullable &&
             Conversion.IsReferenceLikeTarget(referenceNullableUnderlying) &&
             Conversion.ClassifyNonStructural(referenceNullableUnderlying, targetType).IsImplicit
+
+        /// Issue #6705: identifies function-literal arguments for imported overload ranking, with the same
+        /// resolver-slot layout as `MakeDelegateArgumentCheck`.
+        /// @param boundArguments The bound call arguments.
+        /// @param receiver The receiver of a reduced extension call, which is resolver slot 0.
+        /// @returns A callback that reports whether a resolver slot holds a function literal.
+        internal func MakeAnonymousFunctionArgumentCheck(
+            boundArguments IReadOnlyList[BoundExpression]?,
+            receiver BoundExpression? = nil
+        )((int32) -> bool)? {
+            if boundArguments == nil {
+                return nil
+            }
+            let argumentOffset = if receiver != nil { 1 } else { 0 }
+            return (index int32) -> index >= argumentOffset &&
+                index - argumentOffset < boundArguments.Count &&
+                IsAnonymousFunctionArgument(boundArguments[index - argumentOffset])
+        }
+
+        /// Whether a call argument is an anonymous function: a bound function literal, or a lambda whose
+        /// binding is deferred until a candidate supplies its delegate type.
+        internal func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
+            return argument is BoundFunctionLiteralExpression ||
+                argument is BoundErrorExpression &&
+                argument.Syntax is LambdaExpressionSyntax
+        }
 
         /// Issue #5536: the delegate-parameter callback that every imported overload resolution with bound
         /// arguments registers, for methods, constructors and base constructors.

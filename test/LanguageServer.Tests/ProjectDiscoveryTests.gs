@@ -17,7 +17,6 @@ open class ProjectDiscoveryTests {
         let samplesDir string? = FindSamplesDir()
         if samplesDir == nil {
             return // Skip if not running from expected location
-
         }
         let projects = ProjectDiscovery.DiscoverProjects(samplesDir)
         Assert.NotEmpty(projects)

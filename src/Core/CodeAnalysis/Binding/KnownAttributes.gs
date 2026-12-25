@@ -290,39 +290,21 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr == nil ||
-                !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
-                fullName != "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute" {
-                continue
-            }
-            if attr.GetConstructorArgument(1, "checkId")?.Value is not string checkId {
-                continue
-            }
-            let separator = checkId.IndexOf(':')
-            if !string.Equals(
-                if separator < 0 { checkId } else { checkId.Substring(0, separator) },
+            if !TryDecodeSuppression(
+                attr,
+                "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute",
                 diagnosticId,
-                StringComparison.OrdinalIgnoreCase
+                out var suppressionScope,
+                out var targetId
             ) {
                 continue
             }
             if contexts == nil {
                 return true
             }
-            var suppressionScope string? = nil
-            var target string? = nil
-            for named in attr.NamedArguments {
-                if named.Name == "Scope" {
-                    suppressionScope = named.Value as string
-                }
-                if named.Name == "Target" {
-                    target = named.Value as string
-                }
-            }
-            if string.IsNullOrEmpty(target) || string.IsNullOrEmpty(suppressionScope) {
+            if string.IsNullOrEmpty(targetId) || string.IsNullOrEmpty(suppressionScope) {
                 continue
             }
-            let targetId = if target.StartsWith("~", StringComparison.Ordinal) { target.Substring(1) } else { target }
             if string.Equals(suppressionScope, "member", StringComparison.OrdinalIgnoreCase) {
                 for context in contexts {
                     if context is not TypeSymbol &&
@@ -339,6 +321,49 @@ internal shared class KnownAttributes {
             }
         }
         return false
+    }
+
+    /// Decodes a `SuppressMessage`-shaped attribute of type [`attributeFullName`](paramref) that names
+    /// [`diagnosticId`](paramref): its `checkId` up to the first `:` equals the ID, ignoring case. The
+    /// category is not read, as in Roslyn.
+    /// @param attr The attribute.
+    /// @param attributeFullName The attribute type's full name.
+    /// @param diagnosticId The diagnostic ID.
+    /// @param suppressionScope The `Scope` named argument, or null.
+    /// @param target The `Target` named argument without a leading `~`, or null.
+    /// @returns `true` when the attribute has that type and names the ID.
+    func TryDecodeSuppression(
+        attr BoundAttribute?,
+        attributeFullName string,
+        diagnosticId string,
+        out suppressionScope string?,
+        out target string?
+    ) bool {
+        suppressionScope = nil
+        target = nil
+        if attr == nil ||
+            !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+            fullName != attributeFullName ||
+            attr.GetConstructorArgument(1, "checkId")?.Value is not string checkId {
+            return false
+        }
+        let separator = checkId.IndexOf(':')
+        if !string.Equals(
+            if separator < 0 { checkId } else { checkId.Substring(0, separator) },
+            diagnosticId,
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            return false
+        }
+        for named in attr.NamedArguments {
+            if named.Name == "Scope" {
+                suppressionScope = named.Value as string
+            }
+            if named.Name == "Target" && named.Value is string text {
+                target = if text.StartsWith("~", StringComparison.Ordinal) { text.Substring(1) } else { text }
+            }
+        }
+        return true
     }
 
     /// Reads one compiler-recognised attribute directly from a reflected CLR member.
@@ -2074,7 +2099,7 @@ internal shared class KnownAttributes {
             return nil
         }
         for info in PseudoAttributeMap {
-            if attributeType.FullName == info.AttributeType.FullName {
+            if ClrTypeUtilities.AreSame(attributeType, info.AttributeType) {
                 return info
             }
         }

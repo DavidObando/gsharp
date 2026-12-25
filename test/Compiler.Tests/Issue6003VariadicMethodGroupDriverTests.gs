@@ -51,10 +51,10 @@ Console.Write("|")
 Console.Write(named(items))
 Console.Write(imported(items))
 Console.Write(inferred(items))
-`.Replace(
-                "DECLARATION",
-                declaration
-            ).Replace("CARRIER", carrier).Replace("CONSTRUCTION", construction), "1|1|2|0|True|Count|True|111")
+`
+            .Replace("DECLARATION", declaration)
+            .Replace("CARRIER", carrier)
+            .Replace("CONSTRUCTION", construction), "1|1|2|0|True|Count|True|111")
     }
 
     @Fact
@@ -157,19 +157,12 @@ class SELF {
     }
 }
 CLOSED.Run(List[string]{"x"})
-`.Replace(
-                "SELF",
-                self
-            ).Replace(
-                "VARIADIC",
-                if variadic { "..." } else { "" }
-            ).Replace(
-                "ELEMENT",
-                if generic { "T" } else { "string" }
-            ).Replace(
-                "GROUP",
-                if qualified { self + ".Count" } else { "Count" }
-            ).Replace("CLOSED", if generic { "Counter[string]" } else { "Counter" }), "1|Count|True|True")
+`
+            .Replace("SELF", self)
+            .Replace("VARIADIC", if variadic { "..." } else { "" })
+            .Replace("ELEMENT", if generic { "T" } else { "string" })
+            .Replace("GROUP", if qualified { self + ".Count" } else { "Count" })
+            .Replace("CLOSED", if generic { "Counter[string]" } else { "Counter" }), "1|Count|True|True")
     }
 
     @Fact

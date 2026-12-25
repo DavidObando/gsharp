@@ -133,6 +133,70 @@ internal class ConversionClassifier {
             WhenFalse BoundExpression
         )
     )?
+    private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
+
+    /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
+    /// creates after this classifier.
+    /// @param bind Binds a function literal against a delegate target, optionally inferring the return type from
+    /// the body.
+    internal func SetLambdaBinder(bind(LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression) {
+        bindLambdaWithTarget = bind
+    }
+
+    /// Issue #6747 / #6748: binds [`lambda`](paramref) against one candidate's delegate target, as C# does for
+    /// each candidate, and reports whether the body and its returns convert without an error. Source and
+    /// imported overload resolution share this check.
+    /// @param lambda The function literal.
+    /// @param target The candidate's delegate shape.
+    /// @param parameterType The candidate's parameter type.
+    /// @returns `true` when the literal converts to the candidate's parameter.
+    internal func IsLambdaApplicableToTarget(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "per-candidate literal applicability requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, target, false)
+            let converted = BindConversion(lambda.Location, bound, parameterType)
+            return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    /// Issue #6748: binds [`lambda`](paramref) with one candidate's parameter types and infers its return type
+    /// from the body, as C# does to rank a lambda argument against each candidate.
+    /// @param lambda The implicitly typed function literal.
+    /// @param parameterTypes The candidate's delegate parameter types.
+    /// @returns The inferred function type, or `null` when the body does not bind without an error.
+    internal func InferLambdaFunctionType(
+        lambda LambdaExpressionSyntax,
+        parameterTypes ImmutableArray[TypeSymbol]
+    ) FunctionTypeSymbol? {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "lambda return inference requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, FunctionTypeSymbol.Get(parameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object), true)
+            return if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound is BoundFunctionLiteralExpression literal &&
+                literal.FunctionType is FunctionTypeSymbol inferred &&
+                inferred.ReturnType != TypeSymbol.Error {
+                inferred
+            } else {
+                nil
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
 
     internal func SetExpressionNarrowingHooks(
         expressionNarrowingVersion() -> int32,
@@ -4044,14 +4108,15 @@ internal class ConversionClassifier {
             targetParameterTypes.Length,
             out var targetReturnRefKind
         )
-        targetParameterTypes = targetParameterTypes.Select(
-            (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
-                type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                type
-            }
-        )
+        targetParameterTypes = targetParameterTypes
+            .Select(
+                (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
+                    type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    type
+                }
+            )
             .ToImmutableArray()
         if targetReturnRefKind != RefKind.None && targetReturnType is ByRefTypeSymbol byRefReturn {
             targetReturnType = byRefReturn.PointeeType
@@ -6416,9 +6481,11 @@ internal class ConversionClassifier {
             if usesPrimaryZero &&
                 slot.Source == nil &&
                 explicitNames?.Contains(slot.Name) != true &&
-                resolvedPlan.Construction.UserType!!.PrimaryConstructorParameters.FirstOrDefault(
-                    (parameter ParameterSymbol) -> parameter.Name == slot.Name
-                ) is {} parameter {
+                resolvedPlan
+                    .Construction
+                    .UserType!!
+                    .PrimaryConstructorParameters
+                    .FirstOrDefault((parameter ParameterSymbol) -> parameter.Name == slot.Name) is {} parameter {
                 let owner = resolvedPlan.Construction.UserType!!
                 let zero = MagicCollectionZeroValue.TrySynthesizePrimaryArgument(
                     constructionSyntax ?? expression.Syntax,
@@ -8919,7 +8986,7 @@ internal class ConversionClassifier {
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(expression, target)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
                 ) {
                 return Conversion.Implicit
             }
@@ -8937,6 +9004,14 @@ internal class ConversionClassifier {
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,
             targetType TypeSymbol?
+        ) bool -> CanConvertFunctionLiteralReturn(expression, targetType, allowStandard: false)
+
+        // Issue #6705: `allowStandard` also accepts a standard implicit return conversion, such as the nullable
+        // widening `uint32 -> int64?`, which the type-pair classification of a function literal does not report.
+        private func CanConvertFunctionLiteralReturn(
+            expression BoundExpression,
+            targetType TypeSymbol?,
+            allowStandard bool
         ) bool {
             if targetType == nil ||
                 !TryGetEligibleRuntimeDelegateFunctionLiteral(expression, out var literal) ||
@@ -8964,7 +9039,13 @@ internal class ConversionClassifier {
                 sourceReturn = unwrappedSource
                 targetReturn = unwrappedTarget
             }
-            return sourceReturn != targetReturn && HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+            if sourceReturn == targetReturn {
+                return false
+            }
+            if allowStandard && Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit {
+                return true
+            }
+            return HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
         private func RequiresExpressionTreeReturnConversion(sourceReturn TypeSymbol, targetReturn TypeSymbol) bool {
@@ -9589,7 +9670,7 @@ internal class ConversionClassifier {
 
         // Issue #1182: the written `default(T)` / `T()` must denote the same type as the
         // parameter. Symbol identity covers the common case (including user value types
-        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR full-name and
+        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR runtime-identity and
         // name fallbacks cover imported types and re-resolved symbol instances.
         private func DefaultTypeMatchesParameter(defType TypeSymbol?, paramType TypeSymbol?) bool {
             if defType == nil || paramType == nil {
@@ -9604,7 +9685,7 @@ internal class ConversionClassifier {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(defType, out var defClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(paramType, out var paramClr) {
-                return string.Equals(defClr.FullName, paramClr.FullName, StringComparison.Ordinal)
+                return ClrTypeUtilities.AreSame(defClr, paramClr)
             }
             return string.Equals(defType.Name, paramType.Name, StringComparison.Ordinal)
         }

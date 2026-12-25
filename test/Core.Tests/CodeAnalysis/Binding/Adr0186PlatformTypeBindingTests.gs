@@ -189,7 +189,6 @@ partial class Adr0186PlatformTypeBindingTests {
         // are pinned at the classifier instead, in
         // `Adr0186PlatformTypeConversionTests`, where both constructed types
         // can be built directly.
-
     }
 
     /// ADR-0186 §6: a guarded access yields a plain `U?`, never
@@ -1020,7 +1019,7 @@ func G(s string?, tag string = "") string {
         // THROUGH the platform wrapper. `SameTypeSymbol` has to unwrap —
         // member hiding needs `T!` and `T` to be one signature, and making
         // them distinct there collapsed `Issue2525`'s interface diamond into
-        // GS0266 "ambiguous between multiple overloads". So the two
+        // GS0160 "ambiguous between multiple overloads". So the two
         // questions are asked separately rather than folded into one helper.
         Assert.True(GsConversion.IsPlatformArgumentIllegal(platform, TypeSymbol.String))
         Assert.True(GsConversion.IsPlatformArgumentIllegal(TypeSymbol.String, platform))
@@ -1112,7 +1111,7 @@ func G(s string?, tag string = "") string {
     /// `SameTypeSymbol`, which looks through a platform wrapper by design
     /// (member hiding needs `T!` and `T` to be one CLR signature —
     /// making them distinct there collapsed `Issue2525`'s interface
-    /// diamond into GS0266). So it answered <em>identity</em> for
+    /// diamond into GS0160). So it answered <em>identity</em> for
     /// `List[string!]` against `List[string]` and returned before
     /// the rule-3 guard below it ever ran: the aliasing conversion the guard
     /// exists to reject stayed applicable, and rule 2's
@@ -1673,7 +1672,6 @@ func G(s string?, tag string = "") string {
                 Directory.Delete(this.directory, recursive: true)
             } catch (IOException) {
                 // A locked assembly on a test host is not a test failure.
-
             } catch (UnauthorizedAccessException) { }
         }
 
