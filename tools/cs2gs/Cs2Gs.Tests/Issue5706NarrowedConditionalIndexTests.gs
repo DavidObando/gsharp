@@ -315,6 +315,71 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "a!a!a!")
     }
 
+    // Issue #6016 review: an element read inside `?.`'s `WhenNotNull` keeps its guarded inline
+    // form, and a struct receiver is not captured by value, so a mutating call updates the
+    // original (C#: `a1`).
+    @Fact
+    func DeferredReceiverSeam_SkipsConditionalBindingsAndStructReceivers() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+using System.Threading.Tasks;
+public class N { public int[]? Arr; }
+public struct S { public int V; public void Bump(int by) { V += by; } }
+public class Box { public S? Unused; public S s; }
+public class Child { public void Touch(int value) { } }
+public class Holder { public Child? Child; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 0; }
+    static async Task<int> MarkAsync() { trace += "a"; await Task.Yield(); return 1; }
+    static async Task<string> RunAsync() {
+        var box = new Box();
+        box.s!.Bump(await MarkAsync());
+        Holder? h = null;
+        h?.Child!.Touch(await MarkAsync());
+        h = new Holder();
+        try { h?.Child!.Touch(await MarkAsync()); } catch (NullReferenceException) { trace += "N"; }
+        h.Child = new Child();
+        h?.Child!.Touch(await MarkAsync());
+        return trace + box.s.V;
+    }
+    public static string Run() {
+        N? n = new N { Arr = new[] { 7 } };
+        var first = n?.Arr![Mark()];
+        N? missing = null;
+        var second = missing?.Arr![Mark()];
+        return "" + first + (second == null) + "|" + RunAsync().GetAwaiter().GetResult();
+    }
+}
+`, strictIl: true, expectedOutput: "7True|maaNa1")
+    }
+
+    // Issue #6016 review: a forgiven struct receiver (a local or a field) is not captured by
+    // value, so the mutating call updates the original, as in C#.
+    @Fact
+    func ForgivenStructReceiver_MutatesTheOriginal() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IBump { void Bump(int by); int Get(); }
+public struct S : IBump { public int V; public void Bump(int by) { V += by; } public int Get() => V; }
+public class Box { public S s; }
+public static class Demo {
+    static int Mark() { return 1; }
+    public static string Run() {
+        var local = new S();
+        local!.Bump(Mark());
+        var box = new Box();
+        box.s!.Bump(Mark());
+        return "" + local.V + box.s.V;
+    }
+}
+`, strictIl: true, expectedOutput: "11")
+    }
+
     @Fact
     func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

@@ -12970,17 +12970,62 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
-            if receiver == nil {
+            return this.AdmitsDeferredReceiverCheck(
+                invocation,
+                this.GetInvocationReceiverSyntax(invocation, op.TargetMethod),
+                seamKeepsConditionalGuard: true
+            )
+        }
+
+        /// Issue #6016: the one eligibility rule for evaluating operands before an asserted
+        /// receiver's check. The receiver must be asserted and definitely a reference type:
+        /// capturing a struct (or an unconstrained `T`) copies it, so a mutating call would
+        /// update the copy. A receiver that is or contains a `?.` member or element binding,
+        /// or an access inside a conditional access's `WhenNotNull`, cannot be hoisted out of
+        /// its guard by the store and element seam, so it keeps the inline form. The call seam
+        /// (`TranslateWithLocalAssignmentSeam`) translates inside the guard, so it passes
+        /// [`seamKeepsConditionalGuard`](paramref) and keeps `a?.B!.M(Mark())` in C# order.
+        private func AdmitsDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            seamKeepsConditionalGuard bool = false
+        ) bool {
+            if receiver == nil ||
+                receiver is ThisExpressionSyntax or
+                BaseExpressionSyntax ||
+                this.IsWithinExpressionTreeLambda(access) ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true {
                 return false
+            }
+            if !seamKeepsConditionalGuard &&
+                receiver
+                    .DescendantNodesAndSelf(
+                        descendIntoChildren: (
+                            node Microsoft.CodeAnalysis.SyntaxNode
+                        ) -> node is not AnonymousFunctionExpressionSyntax
+                    )
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberBindingExpressionSyntax or
+                        ElementBindingExpressionSyntax
+                    ) {
+                return false
+            }
+            var child Microsoft.CodeAnalysis.SyntaxNode = access
+            var parent = access.Parent
+            while !seamKeepsConditionalGuard && parent != nil && parent is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax && parent is not AnonymousFunctionExpressionSyntax {
+                if parent is ConditionalAccessExpressionSyntax conditional && object.ReferenceEquals(conditional.WhenNotNull, child) {
+                    return false
+                }
+                child = parent
+                parent = parent.Parent
             }
             let unwrappedReceiver = Unparenthesize(receiver)
             let suppressedReceiver = unwrappedReceiver is PostfixUnaryExpressionSyntax postfix &&
                 postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)
-            if !suppressedReceiver && !this.ReceiverRequiresNonNullAssertion(receiver) {
-                return false
-            }
-            return true
+            return suppressedReceiver || this.ReceiverRequiresNonNullAssertion(receiver)
         }
 
         /// Issue #6016: C# evaluates an asserted instance receiver, then the
@@ -12997,14 +13042,7 @@ partial class CSharpToGSharpTranslator {
                 case element is ElementAccessExpressionSyntax: element.Expression
                 default: nil
             }
-            if receiver == nil ||
-                receiver is ThisExpressionSyntax or
-                BaseExpressionSyntax ||
-                this.IsWithinExpressionTreeLambda(access) ||
-                this
-                    .context
-                    .GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
-                    ?.IsReferenceType != true {
+            if !this.AdmitsDeferredReceiverCheck(access, receiver) {
                 return nil
             }
             let instanceAccess = switch this.context.SemanticModel.GetOperation(access) {
@@ -13056,10 +13094,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return nil
             }
-            let unwrappedReceiver = Unparenthesize(receiver)
-            let suppressedReceiver = unwrappedReceiver is PostfixUnaryExpressionSyntax postfix &&
-                postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)
-            return if suppressedReceiver || this.ReceiverRequiresNonNullAssertion(receiver) { effectful } else { nil }
+            return effectful
         }
 
         /// Issue #6016: captures the receiver without its assertion, then the
