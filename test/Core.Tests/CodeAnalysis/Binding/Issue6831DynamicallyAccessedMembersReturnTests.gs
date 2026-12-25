@@ -35,6 +35,7 @@ public static class Source {
     [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields)]
     public static Type Fields() => typeof(object);
     public static T Same<T>(T value) => value;
+    public static Type PickFrom(System.Collections.Generic.List<string> names) => typeof(object);
 }
 public static class Holder<T> {
     public static Type Get() => typeof(T);
@@ -262,5 +263,36 @@ func FromMetadata() object? -> Activator.CreateInstance(Holder[Object].Get())
         let diagnostics = Compile(source, mode, trim: true)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> IsDataflow(d))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericParameterTypesOfReturnSources_KeepTheirArguments(mode MetadataModelMode) {
+        let source = `package DamReturn
+import System
+import System.Collections.Generic
+import DamReturnFixture
+func Pick(names List[string]) Type -> typeof(Object)
+func FromSource() object? -> Activator.CreateInstance(Pick(List[string]()))
+func FromMetadata() object? -> Activator.CreateInstance(Source.PickFrom(List[string]()))
+`
+        let diagnostics = Compile(source, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let prefix = "'type' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicParameterlessConstructor' " +
+            "in call to 'System.Activator.CreateInstance(Type)'. The return value of method "
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
+        let messages = diagnostics
+            .Where((d Diagnostic) -> d.Id == "IL2072")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal(
+            []string{
+                prefix + "'DamReturn.<Program>.Pick(List<String>)'" + suffix,
+                prefix + "'DamReturnFixture.Source.PickFrom(List<String>)'" + suffix
+            },
+            messages
+        )
     }
 }
