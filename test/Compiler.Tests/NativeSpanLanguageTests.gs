@@ -78,9 +78,9 @@ func Main() {
         IlVerifier.Verify(assembly)
         Assert.Equal("Code\nCode\nCode\n1\n1\n1\n", fixture.Run(assembly))
         for (rejectedCall, expectedDiag) in[](Call string, Diag string){
-            ("Probe.OnlyObj(sp1)", "GS0159"),
-            ("Probe.OnlyObj(sp2)", "GS0159"),
-            ("Probe.OnlyInt(sp3)", "GS0159"),
+            ("Probe.OnlyObj(sp1)", "GS0154"),
+            ("Probe.OnlyObj(sp2)", "GS0154"),
+            ("Probe.OnlyInt(sp3)", "GS0154"),
             ("IntSpanHolder(sp1)", "GS0155"),
             ("IntSpanHolder(sp3, 1)", "GS0130")
         } {

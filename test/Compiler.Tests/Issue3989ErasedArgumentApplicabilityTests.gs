@@ -235,7 +235,7 @@ struct Pair {
 
 let items = List[Pair]()
 items.Add(Pair{a: 1, b: 2})
-Console.WriteLine(Probes.CountObjList(items))`, "GS0159"}
+Console.WriteLine(Probes.CountObjList(items))`, "GS0154"}
             // The covariant sibling, and the stronger repro: CLR variance does not
             // reach a value-type element, so this one CRASHES rather than merely
             // failing to verify.
@@ -251,7 +251,7 @@ struct Pair {
 
 let items = List[Pair]()
 items.Add(Pair{a: 1, b: 2})
-Console.WriteLine(Probes.CountObjEnumerable(items))`, "GS0159"}
+Console.WriteLine(Probes.CountObjEnumerable(items))`, "GS0154"}
             yield []object{"a-slice-of-a-same-compilation-struct-does-not-reach-an-object-enumerable", `package P
 import System
 import Interop
@@ -261,7 +261,7 @@ struct Pair {
     var b int32
 }
 
-Console.WriteLine(Probes.CountObjEnumerable([]Pair{Pair{a: 3, b: 4}}))`, "GS0159"}
+Console.WriteLine(Probes.CountObjEnumerable([]Pair{Pair{a: 3, b: 4}}))`, "GS0154"}
             // The issue's own second shape: an open type parameter erases exactly
             // the same way.
             yield []object{"an-open-type-parameter-erases-the-same-way", `package P
@@ -273,7 +273,7 @@ func countThem[T](items List[T]) string {
     return Probes.CountObjList(items)
 }
 
-Console.WriteLine(countThem[int32](List[int32]()))`, "GS0159"}
+Console.WriteLine(countThem[int32](List[int32]()))`, "GS0154"}
             // Invariance is not about value types: `List<Node>` is not
             // `List<object>` either, however reference-typed `Node` is.
             yield []object{"an-invariant-object-parameter-refuses-a-reference-element-too", `package P
@@ -287,7 +287,7 @@ class Node {
 
 let items = List[Node]()
 items.Add(Node{name: "n"})
-Console.WriteLine(Probes.CountObjList(items))`, "GS0159"}
+Console.WriteLine(Probes.CountObjList(items))`, "GS0154"}
             // The extension path: slot 0 is the `this` receiver, and it goes
             // through the same check with the same offset every other argument does.
             yield []object{"a-non-generic-extension-on-an-object-list-is-invisible", `package P
@@ -365,7 +365,7 @@ enum MyEnum {
 
 let enums = List[MyEnum]()
 enums.Add(MyEnum.B)
-Console.WriteLine(SurrogateProbes.CountIntList(enums))`, "GS0159"}
+Console.WriteLine(SurrogateProbes.CountIntList(enums))`, "GS0154"}
             yield []object{"a-genuine-object-slot-on-a-generic-class-method-is-refused", `package P
 import System
 import System.Collections.Generic
@@ -379,7 +379,7 @@ struct Pair {
 let items = List[Pair]()
 items.Add(Pair{a: 1, b: 2})
 let holder = SlotHolder[Pair](4)
-Console.WriteLine(holder.TakeObjList(items))`, "GS0159"}
+Console.WriteLine(holder.TakeObjList(items))`, "GS0154"}
         }
 
         /// The cases that must keep binding: each compiles, IL-verifies, runs, prints.

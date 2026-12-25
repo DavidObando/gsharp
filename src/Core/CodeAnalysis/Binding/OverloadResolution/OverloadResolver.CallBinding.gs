@@ -1844,6 +1844,24 @@ internal partial class OverloadResolver {
                 ) {
                     return implicitInheritedCall!!
                 }
+                // Issue #6794 / #6795: the inherited method exists but the pre-bound arguments do
+                // not fit it, or an arrow lambda waits for its target. Bind the call as
+                // `this.Name(...)`, which target-types the lambdas from the inherited candidates
+                // and reports an inapplicable argument as GS0154.
+                if bindInheritedClrInstanceCall != nil &&
+                    bindInheritedClrInstanceCall(
+                        implicitReceiverExpr,
+                        syntax,
+                        () -> {
+                            RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
+                            if rollbackPrebind != nil {
+                                Diagnostics.TruncateTo(prebindDiagMark)
+                                rollbackPrebind()
+                            }
+                        }
+                    ) is {} rebound {
+                    return rebound
+                }
             }
             // ADR-0089 / ADR-0090: implicit static-self dispatch inside a
             // static-virtual or private-static interface helper body. The

@@ -514,12 +514,12 @@ Console.WriteLine(ConversionTargets.Prefer(Fahrenheit(8.5)))`, []string{"7.5", "
             yield []object{
                 "an-erased-object-does-not-fit-an-unrelated-parameter",
                 "Console.WriteLine(ConversionTargets.Reject(Celsius{ Degrees: 2.5 }))",
-                "GS0159"
+                "GS0154"
             }
             yield []object{
                 "an-explicit-only-operator-does-not-make-a-call-applicable",
                 "Console.WriteLine(ConversionTargets.StaticValue(ExplicitOnly{ Value: 2.5 }))",
-                "GS0159"
+                "GS0154"
             }
             yield []object{
                 "a-lifted-operator-is-not-admitted-before-lowering-supports-it",

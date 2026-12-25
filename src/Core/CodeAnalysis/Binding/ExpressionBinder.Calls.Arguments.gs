@@ -2027,6 +2027,64 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// The instance methods named [`methodName`](paramref) that a G# class
+    /// inherits from [`importedBaseClr`](paramref): the public ones and the
+    /// `protected` ones (#2210).
+    private func CollectInheritedClrMethodCandidates(importedBaseClr Type, methodName string) List[MethodInfo] {
+        let candidates = List[MethodInfo](
+            MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBaseClr, methodName)
+        )
+        for protectedCandidate in CollectBaseClrMethodCandidates(importedBaseClr, methodName) {
+            if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {
+                candidates.Add(protectedCandidate)
+            }
+        }
+        return candidates
+    }
+
+    /// Issue #6794: binds the call syntax with [`receiver`](paramref) as its
+    /// receiver through the member-call path when the receiver's G# class
+    /// inherits an instance method of that name from an imported base, so its
+    /// lambda arguments are target-typed and an inapplicable call reports what
+    /// `receiver.Name(...)` reports. Calls [`beforeRebind`](paramref) first.
+    /// Returns `null`, and calls nothing, when no such method exists.
+    internal func TryBindInheritedClrInstanceCallSyntax(
+        receiver BoundExpression,
+        ce CallExpressionSyntax,
+        beforeRebind() -> void
+    ) BoundExpression? {
+        if receiver.Type is not StructSymbol derived ||
+            GetInheritedClrBaseType(derived, $scope.References) is not Type importedBase ||
+            CollectInheritedClrMethodCandidates(importedBase, ce.Identifier.ValueText).Count == 0 {
+            return nil
+        }
+        beforeRebind()
+        return BindAccessorCall(receiver, nil, ce)
+    }
+
+    /// Issue #6795: when a call on a G# class names a method that the class
+    /// inherits from an imported base, but no candidate takes the arguments,
+    /// reports the rejected argument (GS0154) or the expected count (GS0144),
+    /// as for the same call on the imported type.
+    private func TryReportInheritedClrCallMismatch(
+        receiver BoundExpression?,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string]
+    ) bool {
+        if receiver?.Type is not StructSymbol derived ||
+            GetInheritedClrBaseType(derived, $scope.References) is not Type importedBase {
+            return false
+        }
+        let candidates = if IsCurrentThisReceiver(receiver) {
+            CollectInheritedClrMethodCandidates(importedBase, methodName)
+        } else {
+            List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBase, methodName))
+        }
+        return TryReportSoleClrCandidateMismatch(candidates, arguments, ce, methodName, argumentNames, derived)
+    }
+
     /// Issue #296: resolves an instance method call against an imported CLR
     /// base class for a GSharp class receiver that inherits it. Uses the same
     /// overload resolution as direct imported-instance calls; `GetMethods`
@@ -2079,14 +2137,7 @@ internal partial class ExpressionBinder {
         // implicit/explicit `this`). Otherwise `TryResolveAndBindClrInstanceCall`
         // below rejects the resolved protected candidate with a GS0379
         // accessibility diagnostic instead of silently binding it.
-        let candidates = List[MethodInfo](
-            MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBaseClr, methodName)
-        )
-        for protectedCandidate in CollectBaseClrMethodCandidates(importedBaseClr, methodName) {
-            if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {
-                candidates.Add(protectedCandidate)
-            }
-        }
+        let candidates = CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,

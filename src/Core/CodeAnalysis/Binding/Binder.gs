@@ -345,6 +345,8 @@ partial class Binder {
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
                 return Expressions.BindAccessorCall(receiver: nil, $scope.CreateImportedClassSymbol(clrType, ce), ce)
             },
+            bindInheritedClrInstanceCall: (receiver BoundExpression, ce CallExpressionSyntax, beforeRebind() -> void) ->
+            Expressions.TryBindInheritedClrInstanceCallSyntax(receiver, ce, beforeRebind),
             applySubExpressionEffects: (syntax SyntaxNode?, operand BoundExpression?) ->
             Statements.ApplySubExpressionNarrowingEffects(syntax, operand),
             captureNarrowingSnapshot: () -> Statements.CaptureNarrowingBindSnapshot(),
