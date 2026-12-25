@@ -129,7 +129,10 @@ class SdkCompileRunner {
                 MirroredBuildTimeout,
                 buildEnvironment
             )
-            let workerFailures = CollectWorkerFailureReports(buildTemporaryDirectory)
+            let workerFailures = PreserveWorkerFailureReports(
+                CollectWorkerFailureReports(buildTemporaryDirectory),
+                artifactDirectory
+            )
             DeleteBuildTemporaryDirectory(buildTemporaryDirectory)
             File.WriteAllText(
                 Path.Combine(artifactDirectory, "sdk.build.log"),
@@ -146,7 +149,7 @@ class SdkCompileRunner {
             var diagnostics = AppendFallbackDiagnostics(
                 result,
                 GscInvoker.ParseDiagnostics(result.Output),
-                []string{generatedProjectPath},
+                MirroredFallbackAnchors(projectDirectory, generatedProjectPath),
                 workerFailures,
                 relayBuildErrors: true
             )
@@ -369,7 +372,10 @@ class SdkCompileRunner {
             TimeSpan.FromMinutes(10),
             buildEnvironment
         )
-        let workerFailures = CollectWorkerFailureReports(buildTemporaryDirectory)
+        let workerFailures = PreserveWorkerFailureReports(
+            CollectWorkerFailureReports(buildTemporaryDirectory),
+            appRunDir
+        )
         DeleteBuildTemporaryDirectory(buildTemporaryDirectory)
         File.WriteAllText(
             Path.Combine(appRunDir, "sdk.build.log"),
@@ -708,6 +714,149 @@ class SdkCompileRunner {
             return builder.ToString()
         }
 
+        /// PR #6841 review: anchors a fallback diagnostic on an EMITTED `.gs` file when the build has
+        /// one, so the corpus report points at translated source rather than at the project file.
+        /// @param files The build's input files.
+        /// @returns The file name to anchor on.
+        internal func FallbackAnchorFile(files IReadOnlyList[string]?) string {
+            if files == nil || files.Count == 0 {
+                return "unknown"
+            }
+            for file in files {
+                if file.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) {
+                    return Path.GetFileName(file)
+                }
+            }
+            return Path.GetFileName(files[0])
+        }
+
+        /// PR #6841 review: the files a mirrored build's fallback diagnostic may anchor on, emitted
+        /// `.gs` files first (in ordinal order, so the choice is deterministic) and the project file
+        /// last, so a crash in the repository layout is reported against translated source.
+        /// @param projectDirectory The generated project's directory.
+        /// @param generatedProjectPath The generated project file.
+        /// @returns The candidate anchor files.
+        internal func MirroredFallbackAnchors(projectDirectory string?, generatedProjectPath string) IReadOnlyList[
+            string
+        ] {
+            let anchors = List[string]()
+            if !string.IsNullOrEmpty(projectDirectory) && Directory.Exists(projectDirectory) {
+                anchors.AddRange(
+                    Directory
+                        .EnumerateFiles(projectDirectory, "*.gs", SearchOption.AllDirectories)
+                        .OrderBy((path string) -> path, StringComparer.Ordinal)
+                )
+            }
+            anchors.Add(generatedProjectPath)
+            return anchors
+        }
+
+        /// PR #6841 review: copies a build's crash reports into its artifact directory before the
+        /// temporary directory is removed, so the path a GS9999 names still exists when it is read.
+        /// @param reports The reports read from the build's temporary directory.
+        /// @param artifactDirectory The build's artifact directory.
+        /// @returns The reports, re-pointed at their preserved copies.
+        internal func PreserveWorkerFailureReports(
+            reports IReadOnlyList[(Path string, Text string)],
+            artifactDirectory string
+        ) IReadOnlyList[(Path string, Text string)] {
+            if reports.Count == 0 {
+                return reports
+            }
+            let destinationDirectory = Path.Combine(artifactDirectory, "msbuild-worker-failures")
+            Directory.CreateDirectory(destinationDirectory)
+            let preserved = List[(Path string, Text string)]()
+            var index = 0
+            for report in reports {
+                // The index keeps two reports of the same name apart; the reports arrive in ordinal
+                // path order, so the names are deterministic for a given build.
+                let destination = Path.Combine(
+                    destinationDirectory,
+                    index.ToString() + "-" + Path.GetFileName(report.Path)
+                )
+                try {
+                    File.WriteAllText(destination, report.Text)
+                    preserved.Add((destination, report.Text))
+                } catch (IOException) {
+                    preserved.Add(report)
+                } catch (UnauthorizedAccessException) {
+                    preserved.Add(report)
+                }
+                index = index + 1
+            }
+            return preserved
+        }
+
+        /// Issue #3905 / PR #6841 review: recognises a compiler process that DIED rather than
+        /// reported. A stack overflow cannot be caught, so gsc leaves nothing but "Stack overflow."
+        /// and a managed stack trace on stdout and exits non-zero — which the diagnostic parser reads
+        /// as "no diagnostics", the same shape a mis-parsed error line produces. Naming the crash (and
+        /// the first compiler frame beneath it) turns a dig through raw `sdk.build.log` into a line of
+        /// gate output. Every compile path composes its fallback text through here.
+        /// @param output The captured build output.
+        /// @returns A leading-space-prefixed sentence, or the empty string when the output shows no crash.
+        internal func DescribeCompilerCrash(output string?) string {
+            if string.IsNullOrEmpty(output) {
+                return string.Empty
+            }
+            var kind string? = nil
+            if output.Contains("Stack overflow.") {
+                kind = "stack overflow"
+            } else if output.Contains("Unhandled exception.") {
+                kind = "unhandled exception"
+            }
+            if kind == nil {
+                return string.Empty
+            }
+            // The first compiler frame names the recursion/fault site, which is the one thing a
+            // reader needs before opening the log.
+            var frame string? = nil
+            for rawLine in output.Replace("\r\n", "\n").Split('\n') {
+                let line = rawLine.Trim()
+                if line.StartsWith("at GSharp.", StringComparison.Ordinal) {
+                    frame = line
+                    break
+                }
+            }
+            let where = if frame == nil { string.Empty } else { " First compiler frame: " + TruncateText(frame) + "." }
+            return " THE COMPILER CRASHED (" +
+                kind +
+                ") — this is a gsc bug, not a translation error;" +
+                " no diagnostics exist because the process died." +
+                where
+        }
+
+        /// PR #6841 review: the single fallback message every compile path uses when a failed build
+        /// produced no parseable diagnostic, so a compiler crash keeps its triage text in the
+        /// mirrored (repository) layout too.
+        /// @param invocation The invocation that failed, such as `dotnet build`.
+        /// @param exitCode The exit code of the failed build.
+        /// @param output The captured build output.
+        /// @param workerFailures The MSBuild node-startup crash reports of this build.
+        /// @returns The fallback message.
+        internal func ComposeFallbackMessage(
+            invocation string,
+            exitCode int32,
+            output string?,
+            workerFailures IReadOnlyList[(Path string, Text string)]
+        ) string -> invocation +
+            " exited with code " +
+            exitCode.ToString() +
+            " and no parseable diagnostic." +
+            DescribeCompilerCrash(output) +
+            DescribeWorkerFailures(output, workerFailures)
+
+        /// Shortens [`value`](paramref) to one line for a diagnostic message.
+        /// @param value The text to shorten.
+        /// @returns The shortened single-line text.
+        internal func TruncateText(value string?) string {
+            if string.IsNullOrEmpty(value) {
+                return string.Empty
+            }
+            let oneLine = value.Replace("\r", " ").Replace("\n", " ").Trim()
+            return if oneLine.Length <= 200 { oneLine } else { oneLine.Substring(0, 200) }
+        }
+
         /// Issue #6823: the sentence the fallback diagnostic adds about a silent build, so the
         /// corpus report explains an empty log instead of only naming the exit code.
         /// @param result The build result.
@@ -716,12 +865,21 @@ class SdkCompileRunner {
         internal func DescribeWorkerFailures(
             result ProcessRunResult,
             workerFailures IReadOnlyList[(Path string, Text string)]
+        ) string -> DescribeWorkerFailures(result.Output, workerFailures)
+
+        /// Issue #6823: the same explanation read from the captured output alone.
+        /// @param output The captured build output.
+        /// @param workerFailures The MSBuild node-startup crash reports.
+        /// @returns The explanation, or an empty string when the build did print something.
+        internal func DescribeWorkerFailures(
+            output string?,
+            workerFailures IReadOnlyList[(Path string, Text string)]
         ) string {
             if workerFailures.Count > 0 {
                 let first = workerFailures[0]
                 return " An MSBuild node failed to start; see '" + first.Path + "': " + FirstLine(first.Text) + "."
             }
-            if string.IsNullOrEmpty(result.Output) {
+            if string.IsNullOrEmpty(output) {
                 return " The build wrote nothing to stdout or stderr; see 'sdk.build.log' for its exit reason."
             }
             return string.Empty
@@ -2142,11 +2300,7 @@ class SdkCompileRunner {
             gsFilePaths IReadOnlyList[string],
             workerFailures IReadOnlyList[(Path string, Text string)]
         ) GscDiagnostic {
-            let relativeFile = if gsFilePaths != nil && gsFilePaths.Count > 0 {
-                Path.GetFileName(gsFilePaths[0])
-            } else {
-                "unknown"
-            }
+            let relativeFile = FallbackAnchorFile(gsFilePaths)
             if !string.IsNullOrEmpty(result.Output) {
                 for rawLine in result.Output.Replace("\r\n", "\n").Split('\n') {
                     let match = GenericErrorPattern.Match(rawLine.Trim())
@@ -2161,10 +2315,8 @@ class SdkCompileRunner {
             }
             // Issue #6823: a silent MSBuild node-startup crash leaves no console output at
             // all, so name the crash report instead of reporting an unexplained exit code.
-            let fallbackMessage = "dotnet build exited with code " +
-                result.ExitCode.ToString() +
-                " and no parseable diagnostic." +
-                DescribeWorkerFailures(result, workerFailures)
+            // Issue #3905 / PR #6841 review: a compiler crash keeps its triage text here too.
+            let fallbackMessage = ComposeFallbackMessage("dotnet build", result.ExitCode, result.Output, workerFailures)
             return GscDiagnostic("GS9999", fallbackMessage, "error", relativeFile, 1, 1)
         }
     }

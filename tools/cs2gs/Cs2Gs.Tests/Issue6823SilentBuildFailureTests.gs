@@ -227,6 +227,72 @@ open class Issue6823SilentBuildFailureTests {
         )
     }
 
+    @Fact
+    func TheMirroredLayoutFallback_KeepsTheCrashTextAndAnchorsOnAnEmittedGsFile() {
+        // PR #6841 review: the mirrored path built its own GS9999, so CompileStage's crash
+        // description never ran there and a dead compiler reached the report as a bare exit code.
+        let root = CreateRoot()
+        try {
+            let projectDirectory = Path.Combine(root, "App")
+            Directory.CreateDirectory(projectDirectory)
+            let projectPath = Path.Combine(projectDirectory, "App.gsproj")
+            File.WriteAllText(projectPath, "<Project />")
+            File.WriteAllText(Path.Combine(projectDirectory, "Program.gs"), "package P")
+            let anchors = SdkCompileRunner.MirroredFallbackAnchors(projectDirectory, projectPath)
+            Assert.Equal("Program.gs", Path.GetFileName(anchors[0]))
+            Assert.Equal(projectPath, anchors[anchors.Count - 1])
+            let output = "Unhandled exception. System.InvalidOperationException: boom\n   at GSharp.Core.X()\n"
+            let diagnostics = SdkCompileRunner.AppendFallbackDiagnostics(
+                ProcessRunResult(1, output, string.Empty, false),
+                Array.Empty[GscDiagnostic](),
+                anchors,
+                SdkCompileRunner.CollectWorkerFailureReports(nil),
+                relayBuildErrors: true
+            )
+            let diagnostic = Assert.Single(diagnostics)
+            Assert.Equal("GS9999", diagnostic.Id)
+            Assert.Equal("Program.gs", diagnostic.File)
+            Assert.Contains("THE COMPILER CRASHED", diagnostic.Message, StringComparison.Ordinal)
+            Assert.Contains("at GSharp.Core.X()", diagnostic.Message, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @Fact
+    func TheReportPathInTheDiagnostic_StillExistsAfterTheTemporaryDirectoryIsRemoved() {
+        // PR #6841 review: the message named a file under the per-build temporary directory, which
+        // had already been deleted by the time anyone read it.
+        let root = CreateRoot()
+        try {
+            let temporaryDirectory = SdkCompileRunner.CreateBuildTemporaryDirectory(root)
+            WriteReport(
+                temporaryDirectory,
+                "MSBuildTempA",
+                "MSBuild_pid-5_y.failure.txt",
+                "UNHANDLED EXCEPTIONS FROM PROCESS 5:\nSystem.IO.DirectoryNotFoundException: gone.\n"
+            )
+            let preserved = SdkCompileRunner.PreserveWorkerFailureReports(
+                SdkCompileRunner.CollectWorkerFailureReports(temporaryDirectory),
+                root
+            )
+            SdkCompileRunner.DeleteBuildTemporaryDirectory(temporaryDirectory)
+            let diagnostics = SdkCompileRunner.AppendFallbackDiagnostics(
+                ProcessRunResult(1, string.Empty, string.Empty, false),
+                Array.Empty[GscDiagnostic](),
+                []string{Path.Combine(root, "Program.gs")},
+                preserved,
+                relayBuildErrors: true
+            )
+            let diagnostic = Assert.Single(diagnostics)
+            let reportPath = Assert.Single(preserved).Path
+            Assert.Contains(reportPath, diagnostic.Message, StringComparison.Ordinal)
+            Assert.True(File.Exists(reportPath), reportPath)
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
     private func CreateRoot() string {
         let root = Path.Combine(Path.GetTempPath(), "cs2gs-6823-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(root)
