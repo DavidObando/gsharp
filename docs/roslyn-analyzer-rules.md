@@ -11,6 +11,7 @@ This page is the support matrix required by [ADR-0239](adr/0239-roslyn-analyzer-
 | ID | Title | G# implementation |
 | --- | --- | --- |
 | CA1018 | Mark attributes with AttributeUsageAttribute | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableNetAnalyzers=true`. Upstream ID, message and default severity (info). No code fix. |
+| xUnit1001 | Fact methods cannot have parameters | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix. |
 
 ## Upstream versions
 

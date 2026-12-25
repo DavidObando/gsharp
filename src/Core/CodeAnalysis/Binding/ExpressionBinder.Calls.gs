@@ -1745,7 +1745,7 @@ internal partial class ExpressionBinder {
             targetType = binderCtx.BindSourceNullable(targetType, nullableTargetQuestion.Location)
         }
         reportObsoleteUseIfApplicable(syntax.Identifier.Location, targetType, targetType.Name)
-        result = conversions.BindConversion(syntax.Arguments[0], targetType, allowExplicit: true)
+        result = BindExplicitCastOperand(syntax.Arguments[0], targetType)
         return true
     }
 

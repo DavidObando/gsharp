@@ -45,6 +45,8 @@
 
     <!-- Opt-in G#-native ports of .NET analyzer (CA) rules (#6715). -->
     <GsharpNetAnalyzersAssemblyFullPath Condition=" '$(GsharpNetAnalyzersAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\analyzers\GSharp.Analyzers.NetAnalyzers.dll</GsharpNetAnalyzersAssemblyFullPath>
+    <!-- Opt-in G#-native ports of xunit.analyzers rules (#6714). -->
+    <GsharpXunitAnalyzersAssemblyFullPath Condition=" '$(GsharpXunitAnalyzersAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\analyzers\GSharp.Analyzers.Xunit.dll</GsharpXunitAnalyzersAssemblyFullPath>
 
     <!-- Selects the analyzers/dotnet/roslynX.Y/cs/ asset folder NuGet's
          ResolvePackageAssets picks when we re-resolve C# analyzers for gsgen

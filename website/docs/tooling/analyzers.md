@@ -41,11 +41,29 @@ C#'s `EnableNETAnalyzers` property doesn't select them.
 
 Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.CA1018.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("CA1018")`. As upstream does, CA1018 reports at the class name and ignores a class that derives from another attribute class, because that class inherits its base's usage.
 
-Limitations:
+### Built-in xUnit rules
+
+The SDK includes G#-native versions of selected [xunit.analyzers](https://xunit.net/xunit.analyzers/rules/) rules, because the Roslyn package can't inspect G# source. Turn them on with one property:
+
+```xml
+<PropertyGroup>
+  <GsharpEnableXunitAnalyzers>true</GsharpEnableXunitAnalyzers>
+</PropertyGroup>
+```
+
+| Rule | Reports | Default severity |
+| --- | --- | --- |
+| [xUnit1001](https://xunit.net/xunit.analyzers/rules/xUnit1001) | A function with parameters annotated with exactly `@Fact`. Use `@Theory`, or remove the parameters. | Error |
+
+Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.xUnit1001.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("xUnit1001")`. As in C#, `<NoWarn>` doesn't hide a rule whose severity is error. The rules match attributes by full name, so xUnit v2 (`xunit.core`) and v3 (`xunit.v3.core`) behave the same. As upstream does, xUnit1001 ignores attributes derived from `FactAttribute`, such as `@Theory` or a custom fact attribute.
+
+Limitations of the built-in .NET and xUnit rules:
 
 - There are no code fixes.
 - Generated (`.g.gs`) files aren't analyzed.
+- Abstract and interface functions aren't analyzed, because the analyzer driver visits only functions that have a body.
 - CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
+- xUnit1001 registers one symbol action for functions and does no body, syntax or operation work: it runs once per declared function and reads only its parameter count and attributes.
 
 ## Using analyzers in a project
 

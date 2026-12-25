@@ -17,6 +17,7 @@ Roslyn analyzer packages such as the .NET code-analysis rules (`CA*`) and `xunit
 | ID | Title | G# implementation |
 | --- | --- | --- |
 | CA1018 | Mark attributes with AttributeUsageAttribute | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableNetAnalyzers=true`. Upstream ID, message and default severity (info). No code fix. |
+| xUnit1001 | Fact methods cannot have parameters | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix. |
 
 ## Upstream versions
 

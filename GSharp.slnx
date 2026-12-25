@@ -44,6 +44,7 @@
   </Folder>
   <Folder Name="/src/Analyzers/">
     <Project Path="src/Analyzers/GSharp.Analyzers.NetAnalyzers/GSharp.Analyzers.NetAnalyzers.gsproj" Type="C#" />
+    <Project Path="src/Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj" Type="C#" />
     <Project Path="src/Analyzers/InternalAnalyzers/InternalAnalyzers.gsproj" Type="C#" />
   </Folder>
   <Folder Name="/src/Sdk/">

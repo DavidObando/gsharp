@@ -290,6 +290,13 @@
           "Microsoft.VisualStudio.Validation": "[17.8.8, )"
         }
       },
+      "gsharp.analyzers.xunit": {
+        "type": "Project",
+        "dependencies": {
+          "GSharp.Core": "[1.0.0, )",
+          "Microsoft.VisualStudio.Validation": "[17.8.8, )"
+        }
+      },
       "gsharp.codeanalysis.analyzers.testing": {
         "type": "Project",
         "dependencies": {
