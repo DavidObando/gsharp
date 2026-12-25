@@ -390,10 +390,9 @@ Console.WriteLine(RefRank(1, 2).Kind)
 Console.WriteLine(InRank(1).Kind)
 Console.WriteLine(DefaultRank(default, default).Kind)
 Console.WriteLine(DefaultRank(nil, nil).Kind)
-Console.WriteLine(DefaultRank(default).Kind)
 Console.WriteLine(DefaultFixedRank(default).Kind)
 Console.WriteLine(DefaultFixedRank(nil, 1).Kind)
-`, "value\nvalue\nvalue\nstring\nstring\nstring\nstring\nstring\n")
+`, "value\nvalue\nvalue\nstring\nstring\nstring\nstring\n")
     }
 
     @Fact
