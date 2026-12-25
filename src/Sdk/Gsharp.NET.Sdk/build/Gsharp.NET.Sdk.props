@@ -43,6 +43,8 @@
          launched through dotnet watch. -->
     <GsharpHotReloadRuntimeAssemblyFullPath Condition=" '$(GsharpHotReloadRuntimeAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\hotreload\Gsharp.HotReload.Runtime.dll</GsharpHotReloadRuntimeAssemblyFullPath>
 
+    <!-- Opt-in G#-native ports of .NET analyzer (CA) rules (#6715). -->
+    <GsharpNetAnalyzersAssemblyFullPath Condition=" '$(GsharpNetAnalyzersAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\analyzers\GSharp.Analyzers.NetAnalyzers.dll</GsharpNetAnalyzersAssemblyFullPath>
     <!-- Opt-in G#-native ports of xunit.analyzers rules (#6714). -->
     <GsharpXunitAnalyzersAssemblyFullPath Condition=" '$(GsharpXunitAnalyzersAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\analyzers\GSharp.Analyzers.Xunit.dll</GsharpXunitAnalyzersAssemblyFullPath>
 
