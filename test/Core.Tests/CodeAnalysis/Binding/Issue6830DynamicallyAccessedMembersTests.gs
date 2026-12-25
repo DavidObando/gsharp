@@ -126,6 +126,20 @@ class Outer {
 func Nested(i Outer.Inner, n Type) { i.Sink(n) }
 `
 
+        // #6873 re-review: enclosing generic arguments, closed and open, in both message arguments.
+        private let GenericOwnerSource string = `package Dam
+import System
+import System.Diagnostics.CodeAnalysis
+
+class Box[T] {
+    class Slot {
+        func Sink(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {}
+    }
+    func Open(s Slot, o Type) { s.Sink(o) }
+}
+func Closed(s Box[Object].Slot, c Type) { s.Sink(c) }
+`
+
         private func Compile(
             source string,
             mode MetadataModelMode,
@@ -183,7 +197,7 @@ func Nested(i Outer.Inner, n Type) { i.Sink(n) }
         Assert.Equal(DiagnosticSeverity.Warning, partial.Severity)
         Assert.Equal(
             "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
-                "'DamFixture.Sink.Need(Type)'. The parameter 'p' of method 'Partial(Type)' does not have matching " +
+                "'DamFixture.Sink.Need(Type)'. The parameter 'p' of method 'Dam.<Program>.Partial(Type)' does not have matching " +
                 "annotations. The source value must declare at least the same requirements as those declared on " +
                 "the target location it is assigned to.",
             partial.Message
@@ -297,7 +311,7 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
     func GenericTargets_NameTheirGenericParameters(mode MetadataModelMode) {
         let diagnostics = Compile(ReviewSource, mode, trim: true)
         Assert.Contains(
-            "in call to 'GSink<T>(Type)'",
+            "in call to 'Dam.<Program>.GSink<T>(Type)'",
             diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'g'")).Message
         )
         Assert.Contains(
@@ -322,7 +336,29 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
     func NestedSourceOwners_AreQualifiedByTheirOuterTypes(mode MetadataModelMode) {
         let diagnostics = Compile(GenericParameterSource, mode, trim: true)
         let site = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2067")
-        Assert.Contains("in call to 'Outer.Inner.Sink(Type)'", site.Message)
-        Assert.Contains("of method 'Nested(", site.Message)
+        Assert.Contains("in call to 'Dam.Outer.Inner.Sink(Type)'", site.Message)
+        Assert.Contains("of method 'Dam.<Program>.Nested(Outer.Inner, Type)'", site.Message)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericEnclosingOwners_KeepTheirGenericArguments(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericOwnerSource, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
+        Assert.Equal(
+            "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'Dam.Box<T>.Slot.Sink(Type)'. The parameter 'o' of method 'Dam.Box<T>.Open(Box<T>.Slot, Type)'" +
+                suffix,
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'o'")).Message
+        )
+        Assert.Equal(
+            "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'Dam.Box<Object>.Slot.Sink(Type)'. The parameter 'c' of method 'Dam.<Program>.Closed(Box<Object>.Slot, Type)'" +
+                suffix,
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'c'")).Message
+        )
     }
 }
