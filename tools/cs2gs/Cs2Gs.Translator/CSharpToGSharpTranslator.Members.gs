@@ -31,7 +31,7 @@ partial class CSharpToGSharpTranslator {
             member MemberDeclarationSyntax,
             ownerKind TypeDeclarationKind,
             lift ConstructorLift,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)],
+            propertyCtorInits IReadOnlyList[GStatement],
             primaryCtorParamNames IReadOnlyCollection[string]? = nil,
             callSiteLoweredStructConstructors IReadOnlyCollection[ConstructorDeclarationSyntax]? = nil,
             ownedExtensionTarget INamedTypeSymbol? = nil
@@ -597,7 +597,7 @@ partial class CSharpToGSharpTranslator {
                 body,
                 receiver: receiver,
                 visibility: MapVisibility(symbol, this.context, node),
-                attributes: this.MapAttributes(node.AttributeLists),
+                attributes: attributes,
                 expressionBody: arrowBody
             )
             return (method, false)

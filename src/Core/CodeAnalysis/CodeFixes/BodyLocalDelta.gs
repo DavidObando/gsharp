@@ -350,6 +350,11 @@ internal shared class BodyLocalDelta {
         result List[Diagnostic],
         cancellationToken CancellationToken
     ) string? {
+        // Issue #6716: the moved and new diagnostics would need the `[SuppressMessage]` of their
+        // enclosing declarations; the full run applies them.
+        if !SuppressMessageMap.Get(compilation, cancellationToken).IsEmpty {
+            return "the compilation declares a [SuppressMessage]"
+        }
         let options = baseline.EffectiveOptions
         let run = baseline.AnalyzerRun!!
         let oldBodySpan = oldDeclaration.Body!!.Span

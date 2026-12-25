@@ -1167,7 +1167,8 @@ partial class CSharpToGSharpTranslator {
                 itemId,
                 NonNullAssertionExpression(itemId),
                 targetSymbol,
-                knownSlotType
+                knownSlotType,
+                justification: InsertedNullAssertionJustification.TranslatorWidened
             )!!
             let lambda = LambdaExpression(
                 []Parameter{Parameter("item", nullableElementType)},

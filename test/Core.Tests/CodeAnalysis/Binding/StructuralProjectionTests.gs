@@ -479,7 +479,7 @@ func Pick(value Second) int32 { return 2 }
 let source = Source{Value: 7}
 Pick(source)
 `)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
