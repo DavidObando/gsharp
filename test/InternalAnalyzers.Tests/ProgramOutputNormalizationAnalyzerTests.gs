@@ -180,7 +180,8 @@ func T(runner Runner) {
     )
 
     /// A local that another assignment proves raw stays raw when it is reassigned to a trim of
-    /// itself. A local copied from a parameter and trimmed in place has no such proof.
+    /// itself. A local copied from a parameter and trimmed in place has no such proof, and neither
+    /// has a `ref` parameter whose only raw assignment comes after the read.
     @Fact
     func ReportsRawOutput_ReassignedToATrimOfItself() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
         ProgramOutputNormalizationAnalyzer(),
@@ -202,6 +203,12 @@ func T(text string) {
     var plain = text
     plain = plain.Trim()
     Assert.Equal("1\n", plain)
+}
+
+func U(ref output string) {
+    output = output.Trim()
+    Assert.Equal("1\n", output)
+    output = Run("")
 }
 `,
         "GSA0011",

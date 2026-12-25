@@ -212,22 +212,29 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                 }
             }
             if value is BoundVariableExpression variable {
-                // `output = output.Trim()` keeps raw output raw when another assignment proves it raw.
+                // `output = output.Trim()` keeps raw output raw when an assignment before this read
+                // proves it raw. Without a self-trim, every assignment must be raw, as before.
                 let local = variable.Variable
                 if !visited.Add(local) || !sources.TryGetValue(local, out var assigned) {
                     return false
                 }
-                var grounded = false
+                let readStart = variable.Syntax?.Span.Start ?? -1
+                var selfTrimmed = false
+                var groundedBeforeRead = false
                 for source in assigned {
                     if IsTrimOf(source, local) {
+                        selfTrimmed = true
                         continue
                     }
                     if !IsRawOutput(source, sources, visited) {
                         return false
                     }
-                    grounded = true
+                    let sourceStart = source.Syntax?.Span.Start ?? -1
+                    if sourceStart >= 0 && sourceStart < readStart {
+                        groundedBeforeRead = true
+                    }
                 }
-                return grounded
+                return assigned.Count > 0 && (!selfTrimmed || groundedBeforeRead)
             }
             return false
         }
