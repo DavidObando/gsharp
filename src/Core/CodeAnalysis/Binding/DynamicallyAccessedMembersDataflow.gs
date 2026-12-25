@@ -442,8 +442,10 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             owner.IsGenericType ||
             IsFrameworkNamespace(owner.Namespace) {
             NotASource
-        } else {
+        } else if IsInteresting(info.ReturnType) {
             Read(info.ReturnParameter.GetCustomAttributesData())
+        } else {
+            NoAnnotation
         }
         returnCache[method] = result
         return result
@@ -464,7 +466,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 !IsFrameworkNamespace(reader.GetString(owner.Namespace)) {
                 result = NoAnnotation
                 for handle in methodDefinition.GetParameters() {
-                    if reader.GetParameter(handle).SequenceNumber == 0 {
+                    if reader.GetParameter(handle).SequenceNumber == 0 && IsInteresting(definition.Type) {
                         result = Read(reader, handle)
                     }
                 }
@@ -477,7 +479,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         }
         var result = NoAnnotation
         for attribute in definition.Attributes {
-            if attribute.Target == AttributeTargetKind.Return {
+            if attribute.Target == AttributeTargetKind.Return && IsInteresting(definition.Type) {
                 let value = Read(ImmutableArray.Create(attribute))
                 if value != NoAnnotation {
                     result = value
