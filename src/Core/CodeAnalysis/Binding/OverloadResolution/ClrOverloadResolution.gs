@@ -1059,7 +1059,9 @@ internal shared class ClrOverloadResolution {
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
                 }
-                let relaxedRecoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = if recoverTypeArgSymbols == nil {
+                let relaxedRecoverSymbols(
+                    (MethodInfo, bool) -> ImmutableArray[TypeSymbol?]
+                )? = if recoverTypeArgSymbols == nil {
                     nil
                 } else {
                     (method MethodInfo, expanded bool) -> MemberLookup.ResolveDeferredDefaultConstructorConflict(
