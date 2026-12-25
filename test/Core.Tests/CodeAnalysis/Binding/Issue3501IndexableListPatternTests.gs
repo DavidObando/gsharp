@@ -92,7 +92,7 @@ F(ImmutableArray.Create[int32](7))
 
     @Fact
     func ParamsForwarding_WithConstructedUserGenericMiddleArgs_IsNotAmbiguous() {
-        // Issue #3501 (GS0266): constructed imported generics over user type
+        // Issue #3501 (GS0160): constructed imported generics over user type
         // arguments are freshly allocated, so the identity classification
         // missed and a normal-form slot tied with a params-expanded sibling.
         let source = `

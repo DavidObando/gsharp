@@ -6360,8 +6360,9 @@ internal class ReflectionMetadataEmitter {
         private let typePatternScratchSlots Dictionary[BoundTypePattern, int32]
         private let switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)]
         private let channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)]
-        private let receiverSpillSlots Dictionary[BoundExpression, int32]
+        private let receiverSpillSlots SpillSlotMap
         private let stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]
+        private let stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32]
         private let indexAssignmentValueSlots Dictionary[BoundExpression, int32]
         private let liftedBinarySlots Dictionary[BoundExpression, LiftedBinarySlots]
         private let nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32]
@@ -6396,6 +6397,7 @@ internal class ReflectionMetadataEmitter {
             this.channelOpSlots = scratch.ChannelOpSlots
             this.receiverSpillSlots = scratch.ReceiverSpillSlots
             this.stackAllocResultSlots = scratch.StackAllocResultSlots
+            this.stackAllocCountSlots = scratch.StackAllocCountSlots
             this.indexAssignmentValueSlots = scratch.IndexAssignmentValueSlots
             this.liftedBinarySlots = scratch.LiftedBinaryOperatorSlots
             this.nullableCoalesceSpillSlots = scratch.NullableCoalesceSpillSlots
@@ -6432,6 +6434,7 @@ internal class ReflectionMetadataEmitter {
             this.channelOpSlots = scratch.ChannelOpSlots
             this.receiverSpillSlots = scratch.ReceiverSpillSlots
             this.stackAllocResultSlots = scratch.StackAllocResultSlots
+            this.stackAllocCountSlots = scratch.StackAllocCountSlots
             this.indexAssignmentValueSlots = scratch.IndexAssignmentValueSlots
             this.liftedBinarySlots = scratch.LiftedBinaryOperatorSlots
             this.nullableCoalesceSpillSlots = scratch.NullableCoalesceSpillSlots
@@ -6494,6 +6497,7 @@ internal class ReflectionMetadataEmitter {
                     this.switchExpressionSlots,
                     this.channelOpSlots,
                     this.receiverSpillSlots,
+                    this.stackAllocCountSlots,
                     this.indexAssignmentValueSlots,
                     this.liftedBinarySlots,
                     this.nullableCoalesceSpillSlots,
@@ -6660,6 +6664,7 @@ internal class ReflectionMetadataEmitter {
                 constValues: this.constValues,
                 enclosingClosure: enclosingClosure,
                 stackAllocResultSlots: this.stackAllocResultSlots,
+                stackAllocCountSlots: this.stackAllocCountSlots,
                 hasFixedReturns: this.hasFixedReturns,
                 fixedReturnSlot: this.fixedReturnSlot,
                 recordLocalSequencePoint: recordLocalSequencePoint,

@@ -229,7 +229,7 @@ Console.WriteLine(E().Describe())`
     /// @remarks `TryUnifyAndCheckConstraints` scores specificity from the
     /// `struct`/`class` flags only, so an interface bound is worth 0
     /// and two same-name GENERIC extensions that both survive TIE. Measured:
-    /// the pair below reported `GS0266` (ambiguous) on the parent AND
+    /// the pair below reported `GS0160` (ambiguous) on the parent AND
     /// here, so no program that compiled before stops compiling. The
     /// free-function pair `f[T IDisposable](T)` / `f(object)` picks
     /// the generic one on the parent AND here.
@@ -279,7 +279,7 @@ Console.WriteLine(f(D()))`
             Assert.DoesNotContain("GS9998", ambiguousLog, StringComparison.Ordinal)
             Assert.False(File.Exists(ambiguousPath), (`the same-name generic extension pair must stay ambiguous. Log:
 ` + "$ambiguousLog"))
-            let occurrences = ambiguousLog.Split("GS0266", StringSplitOptions.None).Length - 1
+            let occurrences = ambiguousLog.Split("GS0160", StringSplitOptions.None).Length - 1
             Assert.True(occurrences == 1, (`the ambiguity must be reported exactly once, saw ` + "$occurrences" + `. Log:
 ` + "$ambiguousLog"))
             // The constrained generic already won on the parent and still does.

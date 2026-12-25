@@ -176,6 +176,26 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // Whether the declaring project pins [`symbol`](paramref) to its non-null
+        // contract (a fixed sink reached by its value), so it emits `T`.
+        private func DeclaringRepositoryMemberIsPinned(symbol ISymbol?) bool -> this.TryGetDeclaringRepositoryMember(
+            symbol,
+            out var owner,
+            out var source
+        ) &&
+            this.DeclaringMemberIsPinned(owner, source)
+
+        private func DeclaringMemberIsPinned(
+            owner CSharpCompilation?,
+            source ISymbol?
+        ) bool -> source is IPropertySymbol &&
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                owner,
+                source,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                contractOnly: true
+            )
+
         /// Issue #4356 follow-up: whether a field, property, or method that another
         /// project of this run declares is emitted `T?` there, per
         /// (cref:TryGetDeclaringRepositoryMember) and
@@ -225,6 +245,11 @@ partial class CSharpToGSharpTranslator {
             }
             if ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(source) {
                 return true
+            }
+            // The producer's evidence-driven promotions yield to a fixed contract pin, in the
+            // same order as its own declaration (ShouldPromoteToNullableReferenceCandidate).
+            if this.DeclaringMemberIsPinned(owner, source) {
+                return false
             }
             if owner!!.Options.NullableContextOptions == NullableContextOptions.Disable &&
                 source is IPropertySymbol sourceProperty &&
@@ -1635,7 +1660,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return type
             }
@@ -2718,7 +2744,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return false
             }
