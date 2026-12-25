@@ -960,8 +960,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         Dictionary[string, []SyntaxTree]
     ]()
 
-    private let LocalFunctionReadNames ConditionalWeakTable[IMethodSymbol, ILookup[string, SimpleNameSyntax]] =
-    ConditionalWeakTable[IMethodSymbol, ILookup[string, SimpleNameSyntax]]()
+    private let ScopedReadNames ConditionalWeakTable[SyntaxNode, ILookup[string, SimpleNameSyntax]] =
+    ConditionalWeakTable[SyntaxNode, ILookup[string, SimpleNameSyntax]]()
     private let LocalFunctionNullArgumentIds ConditionalWeakTable[IMethodSymbol, StrongBox[string?]] =
     ConditionalWeakTable[IMethodSymbol, StrongBox[string?]]()
     private let NullArgumentTreeChecksums ConditionalWeakTable[SyntaxTree, StrongBox[string]] =
@@ -5591,8 +5591,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         let covered = HashSet[SyntaxTree]()
         var readsIndexers = false
         var readsPositional = false
-        let localParameters = List[(Key string, Parameter IParameterSymbol, Method IMethodSymbol)]()
-        let seenLocalParameters = HashSet[ISymbol](ReferenceEqualityComparer.Instance)
+        // Locals and local-function parameters are read only inside their declaring scope,
+        // which is indexed once by name instead of rescanning every project (#6692).
+        let scopedReads = List[(Key string, Symbol ISymbol, Scope SyntaxNode)]()
+        let seenScoped = HashSet[ISymbol](ReferenceEqualityComparer.Instance)
         let AddName = func(candidate string, name string) {
             if !names.TryGetValue(name, out var keys) {
                 keys = HashSet[string](StringComparer.Ordinal)
@@ -5609,11 +5611,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             for symbol in symbols {
                 sourceReferences.AddRange(symbol.DeclaringSyntaxReferences)
-                if symbol is IParameterSymbol{
-                    ContainingSymbol: IMethodSymbol{MethodKind: MethodKind.LocalFunction} function
-                } local {
-                    if seenLocalParameters.Add(local) {
-                        localParameters.Add((candidate, local, function))
+                if NullArgumentReadScope(symbol) is {} readScope {
+                    if seenScoped.Add(symbol) {
+                        scopedReads.Add((candidate, symbol, readScope))
                     }
                     continue
                 }
@@ -5654,6 +5654,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 var model SemanticModel? = nil
                 for node in TranslationContext.GetEffectiveNodes(root, graph.Owner) {
+                    CompilationMeasurements.Count("translation.null_argument_read_scan_nodes")
                     if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
                         model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, node.SyntaxTree)
                         CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
@@ -5691,29 +5692,19 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        for (key, parameter, function) in localParameters {
-            if function.DeclaringSyntaxReferences.FirstOrDefault() is not{} declaration ||
-                !covered.Contains(declaration.SyntaxTree) ||
+        for (key, symbol, readScope) in scopedReads {
+            if !covered.Contains(readScope.SyntaxTree) ||
                 run.Members.FirstOrDefault(
                     (graph NullArgumentGraph) ->
-                    graph.Owner.ContainsSyntaxTree(declaration.SyntaxTree) &&
-                        SymbolEqualityComparer.Default.Equals(graph.Owner.Assembly, function.ContainingAssembly)
+                    graph.Owner.ContainsSyntaxTree(readScope.SyntaxTree) &&
+                        SymbolEqualityComparer.Default.Equals(graph.Owner.Assembly, symbol.ContainingAssembly)
                 ) is not{} graph {
                 references[key].Clear()
                 continue
             }
-            let model = TranslationContext.GetEffectiveSemanticModel(graph.Owner, declaration.SyntaxTree)
-            let functionNames = LocalFunctionReadNames.GetValue(
-                function,
-                (owner IMethodSymbol) ->
-                owner
-                    .DeclaringSyntaxReferences[0]
-                    .GetSyntax()
-                    .DescendantNodes()
-                    .OfType[SimpleNameSyntax]()
-                    .ToLookup((name SimpleNameSyntax) -> name.Identifier.ValueText, StringComparer.Ordinal)
-            )
-            for name in functionNames[parameter.Name] {
+            let model = TranslationContext.GetEffectiveSemanticModel(graph.Owner, readScope.SyntaxTree)
+            let scopeNames = ScopedReadNames.GetValue(readScope, (owner SyntaxNode) -> IndexScopedReadNames(owner))
+            for name in scopeNames[symbol.Name] {
                 if name.Parent is NameColonSyntax{Parent: not SubpatternSyntax} || name.Parent is NameEqualsSyntax {
                     continue
                 }
@@ -5731,6 +5722,37 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return reads
+    }
+
+    private func IndexScopedReadNames(readScope SyntaxNode) ILookup[string, SimpleNameSyntax] {
+        let nodes = readScope.DescendantNodes().ToList()
+        CompilationMeasurements.Count("translation.null_argument_read_scan_nodes", nodes.Count)
+        return nodes
+            .OfType[SimpleNameSyntax]()
+            .ToLookup((name SimpleNameSyntax) -> name.Identifier.ValueText, StringComparer.Ordinal)
+    }
+
+    // The syntax that holds every read of a local-function parameter or of a local:
+    // the function, or the local's member (the file for top-level statements). A
+    // speculative body replaces syntax in place, so its reads take the project scan.
+    private func NullArgumentReadScope(symbol ISymbol) SyntaxNode? {
+        if symbol.DeclaringSyntaxReferences.Length != 1 {
+            return nil
+        }
+        if symbol is IParameterSymbol parameter &&
+            parameter.ContainingSymbol is IMethodSymbol{MethodKind: MethodKind.LocalFunction} localFunction {
+            return localFunction.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+        }
+        if symbol.Kind != SymbolKind.Local || ScopedSemanticModel?.IsSpeculativeSemanticModel == true {
+            return nil
+        }
+        let declarator = symbol.DeclaringSyntaxReferences[0].GetSyntax()
+        for ancestor in declarator.Ancestors() {
+            if ancestor is MemberDeclarationSyntax && !ancestor.IsKind(SyntaxKind.GlobalStatement) {
+                return ancestor
+            }
+        }
+        return declarator.SyntaxTree.GetRoot()
     }
 
     private func CollectNullArgumentPositionalPatternReads(

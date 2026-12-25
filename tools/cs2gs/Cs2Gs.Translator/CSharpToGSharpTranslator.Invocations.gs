@@ -17,6 +17,7 @@ import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import Microsoft.CodeAnalysis.Operations
 import Microsoft.CodeAnalysis.Text
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Text.RegularExpressions
 import System.Threading
@@ -26,6 +27,8 @@ partial class CSharpToGSharpTranslator {
         private let activeInvocations HashSet[InvocationExpressionSyntax] = HashSet[InvocationExpressionSyntax]()
         private let deferredReceiverAssertions Dictionary[(SemanticModel, InvocationExpressionSyntax), bool] =
         Dictionary[(SemanticModel, InvocationExpressionSyntax), bool]()
+        private let awaitPresence Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] =
+        Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
         private let byRefSuppressionFailures Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?] =
         Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?]()
 
@@ -12955,16 +12958,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ComputeDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
-            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
             if this.IsWithinExpressionTreeLambda(invocation) ||
-                invocation
-                    .DescendantNodes(
-                        descendIntoChildren: (
-                            node Microsoft.CodeAnalysis.SyntaxNode
-                        ) -> node is not AnonymousFunctionExpressionSyntax
-                    )
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax]()
-                    .Any() ||
                 this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
                 op.TargetMethod.IsStatic ||
                 op.TargetMethod.IsExtensionMethod ||
@@ -12980,7 +12974,8 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
-            if receiver == nil {
+            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
+            if receiver == nil || this.ContainsAwait(invocation) {
                 return false
             }
             let unwrappedReceiver = Unparenthesize(receiver)
@@ -12990,6 +12985,42 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             return true
+        }
+
+        // Whether an await occurs in the node outside nested anonymous functions. Each node is
+        // visited once per document, so nested call chains stay linear (#6684).
+        private func ContainsAwait(root Microsoft.CodeAnalysis.SyntaxNode) bool {
+            let pending = Stack[(Node Microsoft.CodeAnalysis.SyntaxNode, Expanded bool)]()
+            pending.Push((root, false))
+            while pending.Count != 0 {
+                let (node, expanded) = pending.Pop()
+                if this.awaitPresence.ContainsKey(node) {
+                    continue
+                }
+                if expanded {
+                    this.awaitPresence[node] = node
+                        .ChildNodes()
+                        .Any(
+                            (
+                                child Microsoft.CodeAnalysis.SyntaxNode
+                            ) -> child is not AnonymousFunctionExpressionSyntax &&
+                                this.awaitPresence[child]
+                        )
+                    continue
+                }
+                CompilationMeasurements.Count("translation.await_probe_node_visits")
+                if node.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AwaitExpression) {
+                    this.awaitPresence[node] = true
+                    continue
+                }
+                pending.Push((node, true))
+                for child in node.ChildNodes() {
+                    if child is not AnonymousFunctionExpressionSyntax && !this.awaitPresence.ContainsKey(child) {
+                        pending.Push((child, false))
+                    }
+                }
+            }
+            return this.awaitPresence[root]
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
