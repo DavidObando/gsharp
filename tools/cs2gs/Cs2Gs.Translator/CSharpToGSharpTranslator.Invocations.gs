@@ -12998,9 +12998,13 @@ partial class CSharpToGSharpTranslator {
                 default: nil
             }
             if receiver == nil ||
-                receiver is ThisExpressionSyntax or BaseExpressionSyntax ||
+                receiver is ThisExpressionSyntax or
+                BaseExpressionSyntax ||
                 this.IsWithinExpressionTreeLambda(access) ||
-                this.context.GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)?.IsReferenceType != true {
+                this
+                    .context
+                    .GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true {
                 return nil
             }
             let instanceAccess = switch this.context.SemanticModel.GetOperation(access) {
@@ -13081,12 +13085,7 @@ partial class CSharpToGSharpTranslator {
                 let capturedReceiver = WithoutNonNullAssertion(rawReceiver)
                 let receiverName = this.NewSpillName()
                 statements.Add(
-                    LocalDeclarationStatement(
-                        BindingKind.Let,
-                        receiverName,
-                        type: nil,
-                        initializer: capturedReceiver
-                    )
+                    LocalDeclarationStatement(BindingKind.Let, receiverName, type: nil, initializer: capturedReceiver)
                 )
                 this
                     .state
