@@ -225,6 +225,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitConversionOperand: (
+                syntax ExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitCastOperand(syntax, targetType),
             bindRefArgumentExpression: (
                 refSyntax RefArgumentExpressionSyntax,
                 parameter ParameterSymbol?
@@ -744,6 +748,13 @@ partial class Binder {
         // statements/declarations still reference this.expressions through
         // the callbacks above; expressions is wired last so its constructor
         // sees fully-initialized siblings.
+        conversions.SetLambdaBinder(
+            (syntax LambdaExpressionSyntax, targetType FunctionTypeSymbol, inferReturn bool) ->
+            Diagnostics.SuppressDuplicateDiagnosticsIn(
+                syntax.Location,
+                () -> Lambdas.BindLambdaExpression(syntax, targetType, inferReturnTypeFromBody: inferReturn)
+            )
+        )
         statements.Overloads = overloads
         statements.Expressions = expressions
         this.function = function
@@ -16277,7 +16288,7 @@ partial class Binder {
                 // against a `(...)->TResult` (type-parameter-return) delegate
                 // parameter: binding `TResult := void` would wrongly make that
                 // value-returning overload applicable and tie it with the intended
-                // `(...)->void` overload (spurious GS0266). Skipping the binding
+                // `(...)->void` overload (spurious GS0160). Skipping the binding
                 // leaves the type parameter un-inferred, so the candidate is
                 // rejected and the `(...)->void` overload wins unambiguously.
                 // A nested throw-only result supplies no emittable type argument (issue #5273).
@@ -16325,6 +16336,18 @@ partial class Binder {
                     argumentElement,
                     substitution,
                     MemberLookup.SymbolicInferenceBoundKind.Exact
+                )
+            } else if parameterType is MapTypeSymbol pm {
+                // Issue #6828: `map[K, V]` is `Dictionary<K, V>`, so infer through the
+                // same hierarchy projection as a `Dictionary[K, V]` parameter. That
+                // covers map, Dictionary and Dictionary-derived arguments.
+                InferThroughGenericProjection(
+                    typeof(Dictionary[_, _]),
+                    ImmutableArray.Create(pm.KeyType, pm.ValueType),
+                    argumentType,
+                    substitution,
+                    boundKind,
+                    out _
                 )
             } else if parameterType is ArrayTypeSymbol pa && argumentType is ArrayTypeSymbol aa {
                 InferTypeArgumentsCore(
@@ -16477,22 +16500,14 @@ partial class Binder {
             }
             var foundProjection = false
             if parameterType.OpenDefinition is {} openDefinition &&
-                TryFindUniqueGenericProjection(
-                    argumentType,
+                InferThroughGenericProjection(
                     openDefinition,
-                    out var mappedArguments,
+                    parameterType.TypeArguments,
+                    argumentType,
+                    substitution,
+                    boundKind,
                     out foundProjection
                 ) {
-                if mappedArguments.Length == parameterType.TypeArguments.Length {
-                    for var i = 0; i < parameterType.TypeArguments.Length; i++ {
-                        InferTypeArgumentsCore(
-                            parameterType.TypeArguments[i],
-                            mappedArguments[i],
-                            substitution,
-                            MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
-                        )
-                    }
-                }
                 return
             }
             if !foundProjection &&
@@ -16506,6 +16521,45 @@ partial class Binder {
                 }
                 InferTypeArgumentsCore(parameterType.TypeArguments[0], elementType, substitution, boundKind)
             }
+        }
+
+        /// Infers a constructed generic parameter's type arguments from the
+        /// argument's unique projection onto the parameter's generic definition,
+        /// searching the argument's base classes and interfaces.
+        /// @param openDefinition The parameter's generic definition.
+        /// @param parameterArguments The parameter's type arguments.
+        /// @param argumentType The argument's type.
+        /// @param substitution The inferred bindings, updated in place.
+        /// @param boundKind The bound kind of the parameter position.
+        /// @param foundProjection Whether any projection onto the definition was found.
+        /// @returns True when the argument projects uniquely onto the definition.
+        private func InferThroughGenericProjection(
+            openDefinition Type,
+            parameterArguments ImmutableArray[TypeSymbol],
+            argumentType TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            boundKind MemberLookup.SymbolicInferenceBoundKind,
+            out foundProjection bool
+        ) bool {
+            if !TryFindUniqueGenericProjection(
+                argumentType,
+                openDefinition,
+                out var mappedArguments,
+                out foundProjection
+            ) {
+                return false
+            }
+            if mappedArguments.Length == parameterArguments.Length {
+                for var i = 0; i < parameterArguments.Length; i++ {
+                    InferTypeArgumentsCore(
+                        parameterArguments[i],
+                        mappedArguments[i],
+                        substitution,
+                        MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
+                    )
+                }
+            }
+            return true
         }
 
         // Issue #3465: imported argument types can expose a generic parameter
@@ -16688,7 +16742,7 @@ partial class Binder {
         // `interface` -> InterfaceSymbol), so generic-method inference can unify
         // a parameter like `Pair[T]` against an argument like `Pair[string]` the
         // same way it already does for imported CLR generics (`List[T]`).
-        private func TryGetUserGenericArguments(
+        internal func TryGetUserGenericArguments(
             type TypeSymbol,
             @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out definition TypeSymbol?,
             out typeArguments ImmutableArray[TypeSymbol]
@@ -17039,6 +17093,13 @@ partial class Binder {
                     return type
                 }
                 let substitutedArgs = newArgs.MoveToImmutable()
+                // Issue #6801: primitive TypeSymbols carry the host runtime's
+                // CLR type, but with explicit references `it.OpenDefinition`
+                // comes from a MetadataLoadContext. Without a caller-supplied
+                // projection, MakeGenericType rejected the mix and the nested
+                // closure fell back to an `object`-erased CLR type, so
+                // `List[List[T]]` over `T = int32` became `List[List[object]]`.
+                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17084,7 +17145,7 @@ partial class Binder {
                             allClr = false
                             break
                         }
-                        clrArgs[i] = if mapClrType != nil { mapClrType(clr) } else { clr }
+                        clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
                     if allClr {
                         try {
@@ -17113,6 +17174,12 @@ partial class Binder {
                             // rather than crash.
                             let assertMessage = "Binder.SubstituteType: MakeGenericType failed for '${it.OpenDefinition}' with args [${FormatClrTypes(clrArgs)}] even after mapClrType projection."
                             Debug.WriteLine(assertMessage)
+                            // Issue #6801: a load-context mismatch is not a constraint
+                            // violation. The erased form below would silently stand
+                            // `object` in for these concrete arguments, so fail closed.
+                            if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
+                                throw UnprojectableArgument(assertMessage, clrArgs)
+                            }
                         }
                     }
                 }
@@ -17124,7 +17191,7 @@ partial class Binder {
                             allErased = false
                             break
                         }
-                        erasedArgs[i] = if mapClrType != nil { mapClrType(erased) } else { erased }
+                        erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
                     if allErased {
                         try {
@@ -17147,6 +17214,37 @@ partial class Binder {
                 )
             }
             return type
+        }
+
+        // Issue #6801: project through the reference set that loaded the open
+        // definition (the #1926 projector), so host types outside CoreLib
+        // (`map`'s `Dictionary<,>`, `chan`'s `Channel<T>`) and constructed
+        // generics land in its context too. A type the set cannot name stays a
+        // host type; SubstituteType then fails closed on the context mismatch.
+        private func DefaultClrProjection(openDefinition Type?)((Type) -> Type)? {
+            if openDefinition == nil || !ClrTypeUtilities.IsMetadataLoadContextMember(openDefinition) {
+                return nil
+            }
+            let project = MapTypeSymbol.GetReferenceProjector(openDefinition.Assembly)
+            let contextObject = TupleTypeSymbol.FindLoadContextObject(openDefinition)
+            if project == nil && contextObject == nil {
+                return nil
+            }
+            return (clr Type) -> project?(clr) ?? ClrTypeUtilities.RemapHostCoreTypeToContext(clr, contextObject) ?? clr
+        }
+
+        // Tagged like ReferenceResolver's own projection failure, so overload
+        // resolution reports the missing reference instead of an internal error.
+        private func UnprojectableArgument(message string, clrArgs []Type) InvalidOperationException {
+            let ex = InvalidOperationException(message)
+            for arg in clrArgs {
+                if arg.IsRuntimeProvidedType() {
+                    ex.Data[ReferenceResolver.UnprojectableTypeNameKey] = arg.FullName ?? arg.Name
+                    ex.Data[ReferenceResolver.UnprojectableAssemblyNameKey] = arg.Assembly.GetName().FullName
+                    break
+                }
+            }
+            return ex
         }
 
         private func FormatClrTypes(types []Type) string {
@@ -17460,7 +17558,7 @@ partial class Binder {
                 }
                 if TryFindMatchingClrRelationship(
                     implemented,
-                    openDefinition.FullName ?? openDefinition.Name,
+                    openDefinition,
                     requireBaseOnly: false,
                     expected,
                     tp,
@@ -17704,7 +17802,7 @@ partial class Binder {
             }
             return TryFindMatchingClrRelationship(
                 candidate,
-                constraintClr.GetGenericTypeDefinition().FullName,
+                constraintClr.GetGenericTypeDefinition(),
                 requireBaseOnly: true,
                 constraintPositions,
                 tp: nil,
@@ -17714,15 +17812,12 @@ partial class Binder {
 
         private func TryFindMatchingClrRelationship(
             root TypeSymbol,
-            openTargetDefName string?,
+            openTargetDef Type,
             requireBaseOnly bool,
             expectedPositions ImmutableArray[TypeSymbol],
             tp TypeParameterSymbol?,
             typeArgument TypeSymbol?
         ) bool {
-            if string.IsNullOrEmpty(openTargetDefName) {
-                return false
-            }
             let pending = Queue[(Signature TypeSymbol, Depth int32)]()
             let seen = HashSet[(Type, string)]()
             let seenMeta = HashSet[(MetadataTypeSymbol, string)]()
@@ -17745,11 +17840,7 @@ partial class Binder {
                 }
                 if TryGetImportedGenericDefinitionAndArguments(current, out var currentOpen, out _) &&
                     currentOpen != nil &&
-                    string.Equals(
-                        currentOpen.FullName ?? currentOpen.Name,
-                        openTargetDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    ClrTypeUtilities.AreSameDefinition(currentOpen, openTargetDef) {
                     let alignedActual = GetClrSlotAlignedArguments(current)
                     if alignedActual.Length == expectedPositions.Length {
                         let openParameters = currentOpen.GetGenericArguments()
@@ -18328,7 +18419,7 @@ partial class Binder {
             return builder.MoveToImmutable()
         }
 
-        private func TryGetImportedGenericDefinitionAndArguments(
+        internal func TryGetImportedGenericDefinitionAndArguments(
             type TypeSymbol,
             out openDefinition Type?,
             out arguments ImmutableArray[TypeSymbol]
@@ -18597,24 +18688,24 @@ partial class Binder {
             }
             if !constraintClr.IsGenericType {
                 // Non-generic interface constraint (e.g. `[T IDisposable]`).
-                if string.Equals(typeArgClr.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                if ClrTypeUtilities.AreSame(typeArgClr, constraintClr) {
                     return true
                 }
                 for interfaceType in typeArgClr.GetInterfaces() {
-                    if string.Equals(interfaceType.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                    if ClrTypeUtilities.AreSame(interfaceType, constraintClr) {
                         return true
                     }
                 }
                 return false
             }
-            let openDefName = constraintClr.GetGenericTypeDefinition().FullName
+            let openDef = constraintClr.GetGenericTypeDefinition()
             let constraintPositions = GetClrSlotAlignedArguments(constraint)
             if !constraintPositions.IsDefaultOrEmpty &&
                 !typeArgClr.IsSZArray &&
                 MemberLookup.GetProjectionReceiverImportedType(typeArgument) != nil {
                 return TryFindMatchingClrRelationship(
                     typeArgument,
-                    openDefName,
+                    openDef,
                     requireBaseOnly: false,
                     constraintPositions,
                     tp,
@@ -18627,11 +18718,7 @@ partial class Binder {
                     let openTypeArgClr = typeArgClr.GetGenericTypeDefinition()
                     for openCandidate in EnumerateSelfAndInterfaces(openTypeArgClr) {
                         if !openCandidate.IsGenericType ||
-                            !string.Equals(
-                                openCandidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(openCandidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openCandidateArgs = openCandidate.GetGenericArguments()
@@ -18665,11 +18752,7 @@ partial class Binder {
                     constraintPositions.Length == 1 {
                     for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                         if !candidate.IsGenericType ||
-                            !string.Equals(
-                                candidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openParameters = candidate.GetGenericTypeDefinition().GetGenericArguments()
@@ -18697,11 +18780,7 @@ partial class Binder {
             let constraintClrArgs = constraintClr.GetGenericArguments()
             for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                 if !candidate.IsGenericType ||
-                    !string.Equals(
-                        candidate.GetGenericTypeDefinition().FullName,
-                        openDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                     continue
                 }
                 if GenericConstraintArgumentsMatch(

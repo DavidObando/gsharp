@@ -1689,7 +1689,7 @@ internal shared class CallBindingHandleQueries {
             return false
         }
         return ClrTypeUtilities.AreSame(openCandidate, openTargetDef) ||
-            (openCandidate.FullName != nil && openCandidate.FullName == openTargetDef.FullName)
+            ClrTypeUtilities.AreSameDefinition(openCandidate, openTargetDef)
     }
 
     /// Checks whether a symbolic constraint argument [`actualArg`](paramref) matches a closed reflection
