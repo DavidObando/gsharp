@@ -15,7 +15,7 @@ import System.Collections.Generic
 import System.Linq
 import Xunit
 
-/// Issue #1154. Overload resolution must not report a spurious GS0266
+/// Issue #1154. Overload resolution must not report a spurious GS0160
 /// ambiguity when an argument needs an implicit nullable-widening conversion
 /// (T → T?) to match the ONLY applicable candidate while a second, wholly
 /// non-applicable overload (e.g. F(string) for a []uint8 argument) also exists.
@@ -27,7 +27,7 @@ import Xunit
 /// ambiguity and genuine no-applicable-overload cases still report.
 open class Issue1154NullableWideningOverloadTests {
     @Fact
-    func Repro_NullableWidening_UniqueApplicable_BindsWithoutGS0266() {
+    func Repro_NullableWidening_UniqueApplicable_BindsWithoutGS0160() {
         // REPRO: F(string), F([]?uint8); arg is non-nullable []uint8.
         // Only F([]?uint8) is applicable ([]uint8 -> []?uint8 implicit widening).
         const source = `
@@ -43,7 +43,7 @@ class C {
         // bound state (FindCall); nothing needs to run.
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "F", "F")
         Assert.NotNull(selected)
@@ -67,7 +67,7 @@ class C {
         // bound state (FindCall); nothing needs to run.
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "F", "F")
         Assert.NotNull(selected)
@@ -90,7 +90,7 @@ class C {
         // bound state (FindCall); nothing needs to run.
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "F", "F")
         Assert.NotNull(selected)
@@ -114,7 +114,7 @@ class C {
         // bound state (FindCall); nothing needs to run.
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "F", "F")
         Assert.NotNull(selected)
@@ -123,9 +123,9 @@ class C {
     }
 
     @Fact
-    func GenuineAmbiguity_StillReportsGS0266() {
+    func GenuineAmbiguity_StillReportsGS0160() {
         // Argument `Both` converts (implicitly) to both IA and IB equally; the
-        // two non-generic overloads genuinely tie. Must still report GS0266.
+        // two non-generic overloads genuinely tie. Must still report GS0160.
         const source = `
 package p
 interface IA {}
@@ -144,13 +144,13 @@ class C {
 }
 `
         let result = EmittedOracle.Evaluate(source)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
-    func NoApplicableOverload_StillReports_NotGS0266() {
+    func NoApplicableOverload_StillReports_NotGS0160() {
         // F(string) only; arg []uint8 -> no applicable overload. Must report a
-        // diagnostic (not GS0266, not a crash).
+        // diagnostic (not GS0160, not a crash).
         const source = `
 package p
 class C {
@@ -164,7 +164,7 @@ class C {
         let compilation = Compilation(tree){IsLibrary = true}
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
         Assert.NotEmpty(diagnostics)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     private class CallCollector : BoundTreeWalker {

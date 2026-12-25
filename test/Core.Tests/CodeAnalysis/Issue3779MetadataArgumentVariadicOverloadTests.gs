@@ -10,7 +10,7 @@ import System.Linq
 import Xunit
 
 /// Issue #3779: two variadic overloads that differ only by a leading fixed
-/// parameter tied (GS0266) whenever the single argument's type came from CLR
+/// parameter tied (GS0160) whenever the single argument's type came from CLR
 /// METADATA — an imported member's return type — rather than from source.
 ///
 /// The #1493 variadic-tail applicability check asked whether the argument
@@ -31,7 +31,7 @@ import Xunit
 open class Issue3779MetadataArgumentVariadicOverloadTests {
     /// The migrated `TranslationTestValidation.AssertBinds` shape, reduced:
     /// a variadic overload pair where the argument is a local inferred from an
-    /// imported member's return type. Fails on `origin/main` with GS0266.
+    /// imported member's return type. Fails on `origin/main` with GS0160.
     @Fact
     func VariadicOverloadPair_ArgumentTypedByImportedMember_BindsInNormalForm() {
         let source = (`

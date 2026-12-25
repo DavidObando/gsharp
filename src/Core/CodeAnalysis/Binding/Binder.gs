@@ -225,6 +225,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitConversionOperand: (
+                syntax ExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitCastOperand(syntax, targetType),
             bindRefArgumentExpression: (
                 refSyntax RefArgumentExpressionSyntax,
                 parameter ParameterSymbol?
@@ -16284,7 +16288,7 @@ partial class Binder {
                 // against a `(...)->TResult` (type-parameter-return) delegate
                 // parameter: binding `TResult := void` would wrongly make that
                 // value-returning overload applicable and tie it with the intended
-                // `(...)->void` overload (spurious GS0266). Skipping the binding
+                // `(...)->void` overload (spurious GS0160). Skipping the binding
                 // leaves the type parameter un-inferred, so the candidate is
                 // rejected and the `(...)->void` overload wins unambiguously.
                 // A nested throw-only result supplies no emittable type argument (issue #5273).
@@ -16332,6 +16336,18 @@ partial class Binder {
                     argumentElement,
                     substitution,
                     MemberLookup.SymbolicInferenceBoundKind.Exact
+                )
+            } else if parameterType is MapTypeSymbol pm {
+                // Issue #6828: `map[K, V]` is `Dictionary<K, V>`, so infer through the
+                // same hierarchy projection as a `Dictionary[K, V]` parameter. That
+                // covers map, Dictionary and Dictionary-derived arguments.
+                InferThroughGenericProjection(
+                    typeof(Dictionary[_, _]),
+                    ImmutableArray.Create(pm.KeyType, pm.ValueType),
+                    argumentType,
+                    substitution,
+                    boundKind,
+                    out _
                 )
             } else if parameterType is ArrayTypeSymbol pa && argumentType is ArrayTypeSymbol aa {
                 InferTypeArgumentsCore(
@@ -16484,22 +16500,14 @@ partial class Binder {
             }
             var foundProjection = false
             if parameterType.OpenDefinition is {} openDefinition &&
-                TryFindUniqueGenericProjection(
-                    argumentType,
+                InferThroughGenericProjection(
                     openDefinition,
-                    out var mappedArguments,
+                    parameterType.TypeArguments,
+                    argumentType,
+                    substitution,
+                    boundKind,
                     out foundProjection
                 ) {
-                if mappedArguments.Length == parameterType.TypeArguments.Length {
-                    for var i = 0; i < parameterType.TypeArguments.Length; i++ {
-                        InferTypeArgumentsCore(
-                            parameterType.TypeArguments[i],
-                            mappedArguments[i],
-                            substitution,
-                            MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
-                        )
-                    }
-                }
                 return
             }
             if !foundProjection &&
@@ -16513,6 +16521,45 @@ partial class Binder {
                 }
                 InferTypeArgumentsCore(parameterType.TypeArguments[0], elementType, substitution, boundKind)
             }
+        }
+
+        /// Infers a constructed generic parameter's type arguments from the
+        /// argument's unique projection onto the parameter's generic definition,
+        /// searching the argument's base classes and interfaces.
+        /// @param openDefinition The parameter's generic definition.
+        /// @param parameterArguments The parameter's type arguments.
+        /// @param argumentType The argument's type.
+        /// @param substitution The inferred bindings, updated in place.
+        /// @param boundKind The bound kind of the parameter position.
+        /// @param foundProjection Whether any projection onto the definition was found.
+        /// @returns True when the argument projects uniquely onto the definition.
+        private func InferThroughGenericProjection(
+            openDefinition Type,
+            parameterArguments ImmutableArray[TypeSymbol],
+            argumentType TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            boundKind MemberLookup.SymbolicInferenceBoundKind,
+            out foundProjection bool
+        ) bool {
+            if !TryFindUniqueGenericProjection(
+                argumentType,
+                openDefinition,
+                out var mappedArguments,
+                out foundProjection
+            ) {
+                return false
+            }
+            if mappedArguments.Length == parameterArguments.Length {
+                for var i = 0; i < parameterArguments.Length; i++ {
+                    InferTypeArgumentsCore(
+                        parameterArguments[i],
+                        mappedArguments[i],
+                        substitution,
+                        MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
+                    )
+                }
+            }
+            return true
         }
 
         // Issue #3465: imported argument types can expose a generic parameter
