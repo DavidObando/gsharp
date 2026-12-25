@@ -7428,15 +7428,21 @@ partial class Binder {
         ConstructedMetadataTypeSymbol {
             return nil
         }
-        if type.ClrType is not{} clrType {
-            // A handle-backed metadata symbol is interned by its reference image set, so the symbol
-            // itself is the canonical key.
+        // ADR-0209: the key is read through the symbolic queries, never through a legacy CLR
+        // handle. A handle-backed metadata symbol is interned by its reference image set, so its
+        // definition symbol is the canonical key; an imported symbol carries its own CLR
+        // definition.
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return constructed.Definition
+        }
+        if type is not ImportedTypeSymbol imported {
             return type
         }
-        return if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
-            clrType.GetGenericTypeDefinition()
+        let importedType = imported.Type
+        return if importedType.IsGenericType && !importedType.IsGenericTypeDefinition {
+            importedType.GetGenericTypeDefinition()
         } else {
-            clrType
+            importedType
         }
     }
 
