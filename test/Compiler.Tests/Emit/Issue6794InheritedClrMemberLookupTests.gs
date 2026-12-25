@@ -81,6 +81,65 @@ func Main() {
         Assert.Equal("0 2${Environment.NewLine}", CompileAndRun(source))
     }
 
+    /// #6793: a bare inherited imported member is the receiver of a
+    /// multi-index write, as `this.<member>` is.
+    @Fact
+    func InheritedMultiIndexWriteReceiver_MatchesQualified() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace Grid6793 {
+    public class Matrix {
+        private readonly int[,] cells = new int[2, 2];
+        public int this[int row, int column] { get => cells[row, column]; set => cells[row, column] = value; }
+    }
+    public class Board {
+        public int[,] Grid { get; } = new int[2, 2];
+        public Matrix Cells { get; } = new Matrix();
+    }
+}`, "Grid6793")
+        let consumer = fixture.Compile(`import System
+import Grid6793
+
+class Game : Board {
+    func Qualified() {
+        this.Grid[0, 1] = 1
+        this.Cells[1, 0] = 2
+    }
+    func Bare() {
+        Grid[1, 1] = 3
+        Cells[0, 0] = 4
+    }
+}
+
+let game = Game()
+game.Qualified()
+game.Bare()
+Console.WriteLine("${game.Grid[0, 1]} ${game.Cells[1, 0]} ${game.Grid[1, 1]} ${game.Cells[0, 0]}")`, "game6793", true, "/r:" +
+            producer)
+        Assert.Equal("1 2 3 4\n", fixture.Run(consumer))
+    }
+
+    /// #6795: a generic imported candidate, at any argument count, leaves the
+    /// call to GS0159 rather than reporting the count.
+    @Fact
+    func GenericCandidateWithWrongArity_ReportsGS0159() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6795_generic_").FullName
+        try {
+            let (exit, log) = Compile(Path.Combine(tempDir, "test.gs"), Path.Combine(tempDir, "test.dll"), `package i6795generic
+import System.Collections.Generic
+
+class Numbers : List[int32] {
+    func Fill() {
+        ConvertAll()
+    }
+}`)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("error GS0159", log, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0144", log, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     /// #6795: a call to an imported method that no candidate accepts reports
     /// what the same call to a G# method reports.
     /// @param fill The body of `Numbers.Fill`.

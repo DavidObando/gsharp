@@ -6781,7 +6781,7 @@ internal partial class ExpressionBinder {
     /// gets GS0154, naming the parameter and both types. When more than one
     /// candidate takes the count, the call gets GS0267. When the only
     /// candidate takes a fixed, different count, the call gets GS0144. A
-    /// generic candidate that takes the count leaves the call to GS0159.
+    /// generic candidate leaves the call to GS0159.
     private func TryReportSoleClrCandidateMismatch(
         candidates IReadOnlyList[MethodInfo],
         arguments ImmutableArray[BoundExpression],
@@ -6815,7 +6815,7 @@ internal partial class ExpressionBinder {
             }
         }
         if matches == 0 {
-            if candidates.Count != 1 || hasNamedArguments {
+            if candidates.Count != 1 || hasNamedArguments || candidates[0].ContainsGenericParameters {
                 return false
             }
             let parameters = candidates[0].GetParameters()

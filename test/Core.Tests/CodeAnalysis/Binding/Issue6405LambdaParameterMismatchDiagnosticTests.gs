@@ -359,9 +359,7 @@ func Check(maybeText string?) {
 `
         let (errors, _, _) = BindWithModel(gsSource, "issue6405_r1_constraints.gs", []string{fixture.AssemblyPath})
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
-        Assert.Equal(9, errors.Count((d Diagnostic) -> d.Id == "GS0159"))
-        // RunRequired's only candidate takes three arguments, so the call reports the count.
-        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0144")
+        Assert.Equal(10, errors.Count((d Diagnostic) -> d.Id == "GS0159"))
         Assert.True(errors.Length >= 11)
 
         // Control: when `ref` storage and modifier ARE valid (inferred or explicit type arg), the lambda mismatch IS reported.

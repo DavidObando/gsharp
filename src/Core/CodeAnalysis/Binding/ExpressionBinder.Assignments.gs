@@ -4574,7 +4574,8 @@ internal partial class ExpressionBinder {
 
     private func BindIndexAssignmentExpression(syntax IndexAssignmentExpressionSyntax) BoundExpression {
         let name = syntax.TargetIdentifier.ValueText
-        // Issue #6793: `Inherited[i] = v` writes through `this.Inherited`.
+        // Issue #6793: `Inherited[i] = v` and `Inherited[i, j] = v` write
+        // through `this.Inherited`, as the qualified forms do.
         if syntax.Indices.Count == 1 && NamesOnlyInheritedClrInstanceMember(name) {
             return BindIndexedWriteThroughChain(
                 chainBase: nil,
@@ -4586,6 +4587,22 @@ internal partial class ExpressionBinder {
                 compoundRhsSyntax: nil,
                 diagnosticLocation: syntax.TargetIdentifier.Location,
                 outerSyntax: syntax
+            )
+        }
+        if NamesOnlyInheritedClrInstanceMember(name) {
+            return BindMemberIndexAssignmentExpression(
+                MemberIndexAssignmentExpressionSyntax(
+                    syntax.SyntaxTree,
+                    IndexExpressionSyntax(
+                        syntax.SyntaxTree,
+                        NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                        syntax.OpenBracketToken,
+                        syntax.Indices,
+                        syntax.CloseBracketToken
+                    ),
+                    syntax.EqualsToken,
+                    syntax.Value
+                )
             )
         }
         let variable VariableSymbol? = BindVariableReference(
