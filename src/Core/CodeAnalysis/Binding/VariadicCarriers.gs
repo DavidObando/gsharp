@@ -337,38 +337,57 @@ internal shared class VariadicCarriers {
         return generic
     }
 
-    // Overload resolution over the single-parameter `Add` instance methods: an
-    // exact element match wins; otherwise a lone candidate is used. An ambiguous
-    // set is declined so the selection never depends on reflection order.
+    // Overload resolution over the accessible single-parameter `Add` instance
+    // methods, as C# resolves `c.Add(e)` for an element `e` (#6879 review): the
+    // applicable candidates are those the element converts to implicitly, and the
+    // selected one is better than every other by the better-conversion-target
+    // rule. With no single best candidate the carrier is declined, so the choice
+    // never depends on reflection order.
     private func SelectAddMethod(carrier Type, element Type) MethodInfo? {
-        var exact MethodInfo? = nil
-        var single MethodInfo? = nil
-        var candidates = 0
-        for method in carrier.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) {
+        let applicable = System.Collections.Generic.List[MethodInfo]()
+        for method in carrier.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
             if method.Name != "Add" || method.IsGenericMethodDefinition {
                 continue
             }
             let parameters = method.GetParameters()
-            if parameters.Length != 1 || parameters[0].ParameterType.IsByRef {
+            if parameters.Length != 1 ||
+                parameters[0].ParameterType.IsByRef ||
+                ClrOverloadResolution.ClassifyImplicit(parameters[0].ParameterType, element) ==
+                    ClrOverloadResolution.ImplicitConversionKind.None {
                 continue
             }
-            candidates++
-            single = method
-            if ClrTypeUtilities.AreSame(parameters[0].ParameterType, element) {
-                if exact != nil {
-                    return nil
+            applicable.Add(method)
+        }
+        for candidate in applicable {
+            var best = true
+            for other in applicable {
+                if !object.ReferenceEquals(candidate, other) && CompareAddTargets(candidate, other, element) >= 0 {
+                    best = false
+                    break
                 }
-                exact = method
+            }
+            if best {
+                return candidate
             }
         }
-        if exact != nil {
-            return exact
-        }
-        return if candidates == 1 { single } else { default(MethodInfo?) }
+        return nil
     }
 
-    // `C c = new(); c.Add(e0); …; c` — the collection is created first and each
-    // element is evaluated and added in source order, as C# specifies.
+    // Negative when [`first`](paramref) is the better `Add` for [`element`](paramref).
+    private func CompareAddTargets(first MethodInfo, second MethodInfo, element Type) int32 {
+        let a = first.GetParameters()[0].ParameterType
+        let b = second.GetParameters()[0].ParameterType
+        let aExact = ClrTypeUtilities.AreSame(a, element)
+        let bExact = ClrTypeUtilities.AreSame(b, element)
+        if aExact != bExact {
+            return if aExact { -1 } else { 1 }
+        }
+        return ClrOverloadResolution.CompareNumericTargets(a, b, element)
+    }
+
+    // `C c = new(); c.Add(e0); …; c`: as in C#, the collection is created before
+    // the first element is evaluated, and each element is evaluated and then added
+    // in source order (#6879 review).
     private func WrapAddCarrier(
         conversions ConversionClassifier,
         diagnostics DiagnosticBag,
@@ -406,40 +425,27 @@ internal shared class VariadicCarriers {
             )
         }
         let temp = LocalVariableSymbol(conversions.NextSyntheticLocalName("paramsCarrier"), isReadOnly: false, carrier)
-        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        // The packed array is kept as ONE node, declared first, and the elements are read out of it.
-        // Named arguments reorder the fixed parameters around this packed array
-        // ((cref:OverloadResolver.PreserveExpandedArgumentEvaluationOrder) rewrites it), which it
-        // cannot do when the elements are spread across the `Add` calls instead.
-        let elementsTemp = LocalVariableSymbol(
-            conversions.NextSyntheticLocalName("paramsElements"),
-            isReadOnly: true,
-            packed.Type
-        )
-        statements.Add(BoundVariableDeclaration(syntax, elementsTemp, packed))
-        statements.Add(BoundVariableDeclaration(syntax, temp, creation))
         let parameter = add.GetParameters()[0]
-        let addReturnType = ClrNullability.GetReturnTypeSymbol(add)
         // The caller already converted each element to the carrier's element type,
         // so only a widening `Add` parameter (for example `Add(object)` on an
         // `IEnumerable<string>` collection) needs a further conversion.
+        let parameterType = ClrNullability.GetParameterTypeSymbol(parameter)
         let widens = !ClrTypeUtilities.AreSame(parameter.ParameterType, addElementClr)
-        for var index = 0; index < packed.Elements.Length; index++ {
-            let value BoundExpression = BoundIndexExpression(
-                syntax,
-                BoundVariableExpression(syntax, elementsTemp),
-                BoundLiteralExpression(syntax, index),
-                element
+        let values = ImmutableArray.CreateBuilder[BoundExpression](packed.Elements.Length)
+        for value in packed.Elements {
+            values.Add(
+                if widens {
+                    conversions.BindConversion(syntax?.Location ?? default(TextLocation), value, parameterType)
+                } else {
+                    value
+                }
             )
-            let argument = if widens {
-                conversions.BindConversion(
-                    syntax?.Location ?? default(TextLocation),
-                    value,
-                    ClrNullability.GetParameterTypeSymbol(parameter)
-                )
-            } else {
-                value
-            }
+        }
+        let elements = BoundArrayCreationExpression(packed.Syntax, packed.ContainerType, values.ToImmutable())
+        let statements = ImmutableArray.CreateBuilder[BoundStatement](elements.Elements.Length + 1)
+        statements.Add(BoundVariableDeclaration(syntax, temp, creation))
+        let addReturnType = ClrNullability.GetReturnTypeSymbol(add)
+        for value in elements.Elements {
             statements.Add(
                 BoundExpressionStatement(
                     syntax,
@@ -448,12 +454,46 @@ internal shared class VariadicCarriers {
                         BoundVariableExpression(syntax, temp),
                         add,
                         addReturnType,
-                        ImmutableArray.Create(argument)
+                        ImmutableArray.Create(value)
                     )
                 )
             )
         }
-        return BoundBlockExpression(syntax, statements.ToImmutable(), BoundVariableExpression(syntax, temp))
+        let result = BoundBlockExpression(syntax, statements.ToImmutable(), BoundVariableExpression(syntax, temp))
+        result.ParamsAddCarrierElements = elements
+        return result
+    }
+
+    /// Issue #6625: rebuilds an `Add`-built carrier with [`elements`](paramref) in
+    /// place of its packed elements, one `Add` argument each.
+    /// @param carrier The carrier block, with (cref:BoundBlockExpression.ParamsAddCarrierElements).
+    /// @param elements The replacement elements, in the same order.
+    /// @returns The rebuilt carrier block.
+    internal func ReplaceAddCarrierElements(
+        carrier BoundBlockExpression,
+        elements BoundArrayCreationExpression
+    ) BoundBlockExpression {
+        let statements = ImmutableArray.CreateBuilder[BoundStatement](carrier.Statements.Length)
+        statements.Add(carrier.Statements[0])
+        for var i = 1; i < carrier.Statements.Length; i++ {
+            let statement = cast[BoundExpressionStatement](carrier.Statements[i])
+            let call = cast[BoundImportedInstanceCallExpression](statement.Expression)
+            statements.Add(
+                BoundExpressionStatement(
+                    statement.Syntax,
+                    BoundImportedInstanceCallExpression(
+                        call.Syntax,
+                        call.Receiver,
+                        call.Method,
+                        call.Type,
+                        ImmutableArray.Create(elements.Elements[i - 1])
+                    )
+                )
+            )
+        }
+        let result = BoundBlockExpression(carrier.Syntax, statements.ToImmutable(), carrier.Expression)
+        result.ParamsAddCarrierElements = elements
+        return result
     }
 
     internal func TryGetCollectionBuilder(carrier Type, out element Type?, out builder MethodInfo?) bool {

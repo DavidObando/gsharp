@@ -234,6 +234,29 @@ Console.WriteLine(Contracts.OrderAdd(b: Contracts.Trace(5), a: Contracts.Trace(6
 `, "1\n2\n3\n4\n12\n5\n6\n65\n")
     }
 
+    /// PR #6879 review: as in C#, the carrier is constructed before the first
+    /// element is evaluated, and each element is evaluated and then added.
+    @Fact
+    func AddBasedCarrierInterleavesConstructionAndAdds() {
+        AssertRuntime(`import System
+import Probe
+Contracts.TraceAdd(Contracts.Arg(3), Contracts.Arg(4), Contracts.Arg(5), Contracts.Arg(6))
+`, "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n")
+    }
+
+    /// PR #6879 review: `Add` is chosen by C# overload resolution over the
+    /// accessible candidates, and a non-generic carrier keeps its element type
+    /// for overload ranking.
+    @Fact
+    func AddBasedCarrierSelectsTheBestAccessibleAdd() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.PickPrivate(1))
+Console.WriteLine(Contracts.PickWidest(1))
+Console.WriteLine(Contracts.PickBag(1, 2))
+`, "object\nlong\nbag\n")
+    }
+
     private func AssertRuntime(source string, expected string) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1209,6 +1232,31 @@ namespace Probe {
  }
  public class AddBase { public string Value; public AddBase(params AddBag<int> xs) { Value = string.Join(",", xs); } }
  public class AddIndexed { public int this[int first, params AddBag<int> xs] => first + xs.Count; }
+ public class TraceBag : IEnumerable<int> {
+  public TraceBag() { Console.WriteLine("ctor"); }
+  public void Add(int value) { Console.WriteLine("add" + value); }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class PrivateAdd : IEnumerable<int> {
+  public string Last = "";
+  private void Add(int value) { Last = "int"; }
+  public void Add(object value) { Last = "object"; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class WidestAdd : IEnumerable<int> {
+  public string Last = "";
+  public void Add(long value) { Last = "long"; }
+  public void Add(object value) { Last = "object"; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class SpecificBag : IEnumerable<int> {
+  public void Add(int value) { }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  public static class Contracts {
   public static string RequiredFixed(object x) => "object";
   public static string AddItems(params AddBag<int> xs) => xs.Count + ":" + string.Join(",", xs);
@@ -1216,6 +1264,12 @@ namespace Probe {
   public static string AddWiden(params AddWide xs) => string.Join(",", xs.Items);
   public static int AddStruct(params AddCounter xs) => xs.Total;
   public static int OrderAdd(int a, int b, params AddBag<int> xs) => a * 10 + b;
+  public static int Arg(int x) { Console.WriteLine("arg" + x); return x; }
+  public static void TraceAdd(int a, int b, params TraceBag xs) { Console.WriteLine("call"); }
+  public static string PickPrivate(params PrivateAdd xs) => xs.Last;
+  public static string PickWidest(params WidestAdd xs) => xs.Last;
+  public static string PickBag(params SpecificBag xs) => "bag";
+  public static string PickBag(params IEnumerable<int> xs) => "enumerable";
   public static AddBag<int> GetAddBag() { var bag = new AddBag<int>(); bag.Add(8); bag.Add(9); return bag; }
   public static int AddGeneric<T>(params AddBag<T> xs) => xs.Count;
   public static string AddOrArray(params int[] xs) => "array";

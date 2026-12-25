@@ -1229,16 +1229,9 @@ internal partial class OverloadResolver {
             if expression is BoundImportedCallExpression call && call.Arguments.Length == 1 {
                 return FindPackedParamsArray(call.Arguments[0])
             }
-            // Issue #6625: an `Add`-built params carrier declares the packed array first and reads
-            // the elements out of it, so the array is the initializer of the block's first local.
-            if expression is BoundBlockExpression block {
-                for statement in block.Statements {
-                    if statement is BoundVariableDeclaration declaration &&
-                        declaration.Initializer is {} initializer &&
-                        FindPackedParamsArray(initializer) is {} nested {
-                        return nested
-                    }
-                }
+            // Issue #6625: an `Add`-built params carrier records its packed elements.
+            if expression is BoundBlockExpression{ParamsAddCarrierElements: {} elements} {
+                return elements
             }
             return nil
         }
@@ -1271,31 +1264,9 @@ internal partial class OverloadResolver {
                     call.RawType
                 )
             }
-            // Issue #6625: replace the packed array inside an `Add`-built carrier block, in the
-            // declaration (cref:FindPackedParamsArray) found it in.
-            if expression is BoundBlockExpression block {
-                let statements = ImmutableArray.CreateBuilder[BoundStatement](block.Statements.Length)
-                var replaced = false
-                for statement in block.Statements {
-                    if !replaced &&
-                        statement is BoundVariableDeclaration declaration &&
-                        declaration.Initializer is {} initializer &&
-                        FindPackedParamsArray(initializer) != nil {
-                        statements.Add(
-                            BoundVariableDeclaration(
-                                declaration.Syntax,
-                                declaration.Variable,
-                                ReplacePackedParamsArray(initializer, replacement)
-                            )
-                        )
-                        replaced = true
-                        continue
-                    }
-                    statements.Add(statement)
-                }
-                if replaced {
-                    return BoundBlockExpression(block.Syntax, statements.ToImmutable(), block.Expression)
-                }
+            if expression is BoundBlockExpression{ParamsAddCarrierElements: {}} carrier &&
+                replacement is BoundArrayCreationExpression elements {
+                return VariadicCarriers.ReplaceAddCarrierElements(carrier, elements)
             }
             return expression
         }
