@@ -27,6 +27,10 @@ public static class Sink {
     public static void Need([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
     public static void Plain(Type t) {}
     public static void NeedOf<T>([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
+    public static void NeedT<T>([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] T x) where T : Type {}
+}
+public static class GenericSink<T> where T : Type {
+    public static void Need([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] T x) {}
 }
 `
 
@@ -101,6 +105,25 @@ func Order(o Type) { Both(Wrap(o), o) }
 func GSink[T](@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {}
 func SourceGeneric(g Type) { GSink[Object](g) }
 func ImportedGeneric(h Type) { Sink.NeedOf[Object](h) }
+`
+
+        // #6873 re-review: generic-parameter targets (open and closed) and a nested source owner.
+        private let GenericParameterSource string = `package Dam
+import System
+import System.Diagnostics.CodeAnalysis
+import DamFixture
+
+func GNeed[T Type](@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) x T) {}
+func OpenSource[T Type](p T) { GNeed(p) }
+func ClosedSource(p Type) { GNeed[Type](p) }
+func ClosedImported(p Type) { Sink.NeedT[Type](p) }
+func ClosedImportedOwner(p Type) { GenericSink[Type].Need(p) }
+class Outer {
+    class Inner {
+        func Sink(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {}
+    }
+}
+func Nested(i Outer.Inner, n Type) { i.Sink(n) }
 `
 
         private func Compile(
@@ -281,5 +304,25 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
             "in call to 'DamFixture.Sink.NeedOf<T>(Type)'",
             diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'h'")).Message
         )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericParameterTargets_AreIgnoredOpenOrClosed(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericParameterSource, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let nested = GenericParameterSource.IndexOf("class Outer", StringComparison.Ordinal)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "IL2067" && d.Location.Span.Start < nested)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func NestedSourceOwners_AreQualifiedByTheirOuterTypes(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericParameterSource, mode, trim: true)
+        let site = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2067")
+        Assert.Contains("in call to 'Outer.Inner.Sink(Type)'", site.Message)
+        Assert.Contains("of method 'Nested(", site.Message)
     }
 }

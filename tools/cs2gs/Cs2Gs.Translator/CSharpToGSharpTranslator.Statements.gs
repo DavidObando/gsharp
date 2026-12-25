@@ -10586,6 +10586,28 @@ partial class CSharpToGSharpTranslator {
                         }
                         return BlockStatement(statements)
                     }
+                    if !isEventSubscription &&
+                        Unparenthesize(assignment.Left) is {} deferredTarget &&
+                        this.DeferredReceiverCheckOperands(deferredTarget, assignment) is {} storeOperands {
+                        let storeStatements = List[GStatement]()
+                        let _ = this.TranslateWithDeferredReceiverCheck(
+                            deferredTarget,
+                            storeOperands,
+                            storeStatements,
+                            () -> {
+                                storeStatements.Add(
+                                    AssignmentStatement(
+                                        this.TranslateAssignmentTarget(assignment.Left),
+                                        this.TranslateAssignmentValue(assignment),
+                                        assignment.OperatorToken.Text,
+                                        isVoid: isVoidAssignment
+                                    )
+                                )
+                                return LiteralExpression.Null()
+                            }
+                        )
+                        return BlockStatement(storeStatements)
+                    }
                     return AssignmentStatement(
                         this.TranslateAssignmentTarget(assignment.Left),
                         this.TranslateAssignmentValue(assignment),

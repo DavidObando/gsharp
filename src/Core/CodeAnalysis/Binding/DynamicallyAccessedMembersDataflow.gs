@@ -189,8 +189,13 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             for parameter in definition.Parameters {
                 parameters.Add(ShortName(parameter.Type.Name))
             }
-            let owner = definition.ContainingType?.Name
-            let name = if string.IsNullOrEmpty(owner) { definition.Name } else { "${owner}.${definition.Name}" }
+            // ILLink names a nested type through its outer types; a top-level function stays unqualified.
+            var name = definition.Name
+            var owner = definition.ContainingType
+            while owner != nil && !string.IsNullOrEmpty(owner.Name) {
+                name = "${owner.Name}.${name}"
+                owner = owner.ContainingType
+            }
             let generics = if definition.IsGeneric {
                 FormatGenericParameters(definition.TypeParameters.Select((t TypeParameterSymbol) -> t.Name))
             } else {
@@ -202,9 +207,13 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         // ILLink keeps an annotation only on a string, System.Type or a type derived from it (looking through a
         // byref); it ignores every other annotation. ponytail: IReflect implementations that do not derive from
         // System.Type are treated as uninteresting, which only under-reports.
+        // ILLink rejects a generic parameter before it looks at its constraints.
         private func IsInteresting(type Type?) bool {
             var current = if type != nil && type.IsByRef { type.GetElementType() } else { type }
-            if current?.FullName == "System.String" {
+            if current == nil || current.IsGenericParameter {
+                return false
+            }
+            if current.FullName == "System.String" {
                 return true
             }
             while current != nil {
@@ -220,6 +229,9 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             var current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
             if current is ByRefTypeSymbol byRef {
                 current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(byRef.PointeeType)
+            }
+            if current is TypeParameterSymbol {
+                return false
             }
             if current != nil &&
                 MetadataTypeSymbolQueries.TryGetFullName(current, out var first) &&
@@ -493,7 +505,8 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         if cache.TryGetValue(method, out var cached) {
             return cached
         }
-        let parameters = method.GetParameters()
+        // Parameter types are judged on the definition, where a generic parameter is still a generic parameter.
+        let parameters = OpenDefinition(method).GetParameters()
         let builder = ImmutableArray.CreateBuilder[int32](parameters.Length + 1)
         builder.Add(
             if method.IsStatic || !IsInteresting(method.DeclaringType) {
@@ -515,6 +528,25 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         let result = if any { builder.MoveToImmutable() } else { ImmutableArray[int32].Empty }
         cache[method] = result
         return result
+    }
+
+    private func OpenDefinition(method MethodBase) MethodBase {
+        var definition = if method is MethodInfo{IsGenericMethod: true} info {
+            info.GetGenericMethodDefinition()
+        } else {
+            method
+        }
+        if definition.DeclaringType is {IsConstructedGenericType: true} declaring {
+            let token = definition.MetadataToken
+            let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
+            for candidate in declaring.GetGenericTypeDefinition().GetMembers(flags) {
+                if candidate is MethodBase generic && generic.MetadataToken == token {
+                    definition = generic
+                }
+            }
+        }
+        return definition
     }
 
     private func ReadAnnotations(function FunctionSymbol) ImmutableArray[int32] {
