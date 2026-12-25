@@ -27,6 +27,7 @@ public static class Sink {
     public static void Need([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
     public static void Plain(Type t) {}
     public static void NeedOf<T>([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
+    public static void NeedWith(System.Collections.Generic.List<string> names, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
     public static void NeedT<T>([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] T x) where T : Type {}
 }
 public static class GenericSink<T> where T : Type {
@@ -129,7 +130,9 @@ func Nested(i Outer.Inner, n Type) { i.Sink(n) }
         // #6873 re-review: enclosing generic arguments, closed and open, in both message arguments.
         private let GenericOwnerSource string = `package Dam
 import System
+import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
+import DamFixture
 
 class Box[T] {
     class Slot {
@@ -138,6 +141,14 @@ class Box[T] {
     func Open(s Slot, o Type) { s.Sink(o) }
 }
 func Closed(s Box[Object].Slot, c Type) { s.Sink(c) }
+class Bag[T] {
+    interface ISlot {
+        func Sink(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type);
+    }
+}
+func ClosedInterface(s Bag[Object].ISlot, q Type) { s.Sink(q) }
+func ListParam(items List[Type], b Type) { Sink.Need(b) }
+func ReflectedList(r Type) { Sink.NeedWith(List[string](), r) }
 `
 
         private func Compile(
@@ -359,6 +370,37 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
                 "'Dam.Box<Object>.Slot.Sink(Type)'. The parameter 'c' of method 'Dam.<Program>.Closed(Box<Object>.Slot, Type)'" +
                 suffix,
             diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'c'")).Message
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedGenericsAndNestedInterfaces_KeepTheirArguments(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericOwnerSource, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
+        Assert.Equal(
+            "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'Dam.Bag<Object>.ISlot.Sink(Type)'. The parameter 'q' of method " +
+                "'Dam.<Program>.ClosedInterface(Bag<Object>.ISlot, Type)'" +
+                suffix,
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'q'")).Message
+        )
+        Assert.Equal(
+            "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'DamFixture.Sink.Need(Type)'. The parameter 'b' of method " +
+                "'Dam.<Program>.ListParam(List<Type>, Type)'" +
+                suffix,
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'b'")).Message
+        )
+        Assert.Equal(
+            "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'DamFixture.Sink.NeedWith(List<String>, Type)'. The parameter 'r' of method " +
+                "'Dam.<Program>.ReflectedList(Type)'" +
+                suffix,
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'r'")).Message
         )
     }
 }
