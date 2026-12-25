@@ -510,7 +510,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 Report(operand, Read(parameter.Attributes), context, required, parameterId, prefix, source)
             }
         } else if SourceCall(operand) is {} sourceCall {
-            Resolve(sourceCall, out var _, out var method, out var function)
+            Resolve(sourceCall, out var sourceReceiver, out var method, out var function)
             let available = if method != nil {
                 ReadReturnAnnotation(method)
             } else if function != nil {
@@ -522,7 +522,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 let name = if method != nil {
                     FormatMethod(method)
                 } else if function != nil {
-                    FormatFunction(function)
+                    FormatFunction(function, ConstructedOwner(function, sourceReceiver))
                 } else {
                     string.Empty
                 }

@@ -201,21 +201,45 @@ func Silenced() []MethodInfo -> Pick().GetMethods()
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
     func TopLevelStatements_ReportReturnSources(mode MetadataModelMode) {
-        let source = `import System
+        let source = `package DamReturn
+import System
 import System.Reflection
 func Pick() Type -> typeof(Object)
+class Outer {
+    class Inner {
+        func Pick() Type -> typeof(Object)
+    }
+}
 let created = Activator.CreateInstance(Pick())
 let methods = Pick().GetMethods()
+let nested = Activator.CreateInstance(Outer.Inner().Pick())
 `
         let diagnostics = Compile(source, mode, trim: true)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
-        Assert.Equal(
-            source.IndexOf("Pick())", StringComparison.Ordinal),
-            Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2072").Location.Span.Start
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
+        let created = diagnostics.Single(
+            (d Diagnostic) -> d.Id == "IL2072" &&
+                d.Location.Span.Start == source.IndexOf("Pick())", StringComparison.Ordinal)
         )
         Assert.Equal(
-            source.IndexOf("Pick().GetMethods()", StringComparison.Ordinal),
-            Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2075").Location.Span.Start
+            "'type' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicParameterlessConstructor' in call " +
+                "to 'System.Activator.CreateInstance(Type)'. The return value of method 'DamReturn.<Program>.Pick()'" +
+                suffix,
+            created.Message
+        )
+        let methods = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2075")
+        Assert.Equal(source.IndexOf("Pick().GetMethods()", StringComparison.Ordinal), methods.Location.Span.Start)
+        Assert.Equal(
+            "'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
+                "'System.Type.GetMethods()'. The return value of method 'DamReturn.<Program>.Pick()'" +
+                suffix,
+            methods.Message
+        )
+        Assert.Contains(
+            diagnostics,
+            (d Diagnostic) -> d.Id == "IL2072" &&
+                d.Message.Contains("The return value of method 'DamReturn.Outer.Inner.Pick()'")
         )
     }
 
