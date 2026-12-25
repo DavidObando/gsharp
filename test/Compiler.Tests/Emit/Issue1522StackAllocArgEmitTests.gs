@@ -33,7 +33,8 @@ import Xunit
 /// taken arm, instead of being hoisted to the start of the statement. Every
 /// other nested position keeps the original hoisting, which is
 /// behaviour-preserving only while the count and initializer read nothing the
-/// statement writes; otherwise GS0702 rejects the program.
+/// statement writes; otherwise (issues #6885 and #6886) lowering spills what
+/// runs before the allocation and allocates in source order.
 ///
 /// A residual bare `Unverifiable` on the `localloc` instruction itself
 /// is by-design (localloc is valid-but-never-verifiable, see ADR-0124) and is
@@ -386,12 +387,15 @@ func Main() {
     }
 
     @Fact
-    func StackAllocWithOperandsThatCannotHoist_IsRejected() {
-        // Issue #6711: outside an empty-stack position the emitter allocates at
-        // the start of the statement, so an operand that reads what the
-        // statement writes, or that runs user code, is rejected instead of
-        // being evaluated out of order.
-        const source = `class Size6711 {
+    func StackAllocOperandsThatRunUserCode_RunInSourceOrder() {
+        // Issues #6711 and #6885: an operand that reads what the statement
+        // writes, or that runs user code, cannot move to the statement start.
+        // Lowering spills what runs before the allocation instead, so each
+        // count sees the earlier writes, as C# does.
+        const source = `package i6711order
+import System
+
+class Size6711 {
     shared {
         var Value int32 = 0
     }
@@ -406,25 +410,20 @@ func Count() int32 -> 1
 
 func Take(a int32, s Span[int32]) int32 -> a + s.Length
 
-func Argument() int32 -> Take(SetSize(), stackalloc [Size6711.Value]int32)
-
-func Binary(n int32) int32 -> checked(n + (stackalloc [Count()]int32).Length)
-
-func Initializer(n int32) int32 -> Take(0, stackalloc [1]int32{Count()})
-
-func Hole(n int32) string -> "x${(stackalloc [Count()]int32).Length}"
-
-func Written(n int32) int32 {
+func Use(n int32) string {
+    let argument = Take(SetSize(), stackalloc [Size6711.Value]int32)
+    let binary = checked(n + (stackalloc [Count()]int32).Length)
+    let initializer = Take(0, stackalloc [1]int32{Count()})
+    let hole = "x${(stackalloc [Count()]int32).Length}"
     var size = 1
-    return Take(0, stackalloc [size]int32) + (size = 2)
-}`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocOutOfOrder6711", executable: false)
-        Assert.Equal(1, code)
-        // PR #6740 review: `Written` is accepted, because the write to `size`
-        // runs after the allocation in evaluation order, so hoisting the read
-        // cannot observe it. The other four stay rejected.
-        Assert.Equal(4, output.Split("error GS0702:").Length - 1)
+    let written = Take(0, stackalloc [size]int32) + (size = 2)
+    return "$argument $binary $initializer $hole $written"
+}
+
+func Main() { Console.WriteLine(Use(10)) }`
+        // The initializer form stores through the `localloc` pointer, which
+        // ILVerify reports as StackByRef wherever it is emitted.
+        Assert.Equal("2 11 1 x1 3${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
     }
 
     @Fact
@@ -435,7 +434,7 @@ func Written(n int32) int32 {
         // The counterpart of the rejection: a constant count keeps the
         // statement-start hoisting it always had. PR #6740 review: a local read
         // is only hoistable in a statement that cannot write it, and a call can,
-        // so `Take(40, stackalloc [size + 1]int32)` is now GS0702 instead.
+        // so `Take(40, stackalloc [size + 1]int32)` is spilled in source order instead.
         const source = `package i6711hoistable
 import System
 
@@ -448,12 +447,14 @@ func Main() { Console.WriteLine(Use()) }`
     }
 
     @Fact
-    func StackAllocCountReadWrittenThroughARefArgument_IsRejected() {
-        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49l): the old syntax walk
-        // only looked for assignment syntax, so a write through a `ref`
-        // argument hoisted `size` ahead of the call that sets it. The bound-tree
-        // allow-list counts every call as a possible write.
-        const source = `func Mutate(ref size int32) int32 {
+    func StackAllocCountWrittenThroughARefArgument_ReadsTheWrittenValue() {
+        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49l): a write through a
+        // `ref` argument runs before the allocation, so the count reads 4.
+        // Hoisting the read ahead of the call would allocate 1.
+        const source = `package i6740refwrite
+import System
+
+func Mutate(ref size int32) int32 {
     size = 4
     return 0
 }
@@ -463,23 +464,21 @@ func Take(a int32, s Span[int32]) int32 -> a + s.Length
 func Use() int32 {
     var size = 1
     return Take(Mutate(ref size), stackalloc [size]int32)
-}`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocRefWrite6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("4${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
     }
 
     @Fact
-    func StackAllocCountUsingAUserDefinedOperator_IsRejected() {
-        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49r): a binary expression
-        // over operands that look primitive can call user code, which the
-        // syntax walk accepted as hoistable. Only built-in operations are pure.
-        // The statement deliberately contains no call and no declaration, so
-        // the user-defined operator is the only reason the count cannot move:
-        // the same statement with a built-in `+` compiles (see
-        // StackAllocCountUsingABuiltInOperator_IsAccepted).
-        const source = `struct Size6740 {
+    func StackAllocCountUsingAUserDefinedOperator_CompilesAndRuns() {
+        // PR #6740 review (thread PRRT_kwDOCzQNb87IZ49r): a user-defined
+        // operator can run user code, so the count is not hoisted; lowering
+        // allocates it in source order instead.
+        const source = `package i6740userop
+import System
+
+struct Size6740 {
     init(value int32) { this.Value = value }
 
     prop Value int32 {
@@ -489,12 +488,10 @@ func Use() int32 {
 
 func (a Size6740) operator +(b Size6740) int32 -> a.Value + b.Value
 
-unsafe func Use(one Size6740) int32 -> cast[*int32](stackalloc [one + one]int32) != nil ? 1 : 0`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocUserOperator6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
-        Assert.Equal(1, output.Split("error GS").Length - 1)
+unsafe func Use(one Size6740) int32 -> cast[*int32](stackalloc [one + one]int32) != nil ? 1 : 0
+
+func Main() { Console.WriteLine(Use(Size6740(1))) }`
+        Assert.Equal("1${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
     }
 
     @Fact
@@ -511,31 +508,47 @@ func Main() { Console.WriteLine(Use(2)) }`
     }
 
     @Fact
-    func StackAllocCountUsingCheckedArithmetic_IsRejected() {
-        // PR #6740 review: checked arithmetic can throw, so hoisting it to the
-        // statement start reports the overflow before the division that would
-        // have thrown first. The count stays where it is, which at this
-        // position means GS0702.
-        const source = `unsafe func Use(n int32, d int32, m int32) int32 ->
-    n / d + (cast[*int32](stackalloc [checked(m + 1)]int32) != nil ? 1 : 0)`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocChecked6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
-        Assert.Equal(1, output.Split("error GS").Length - 1)
+    func StackAllocCountUsingCheckedArithmetic_ThrowsInSourceOrder() {
+        // PR #6740 review: checked arithmetic can throw, so hoisting it would
+        // report the overflow before the division that throws first.
+        const source = `package i6740checked
+import System
+
+unsafe func Use(n int32, d int32, m int32) int32 ->
+    n / d + (cast[*int32](stackalloc [checked(m + 1)]int32) != nil ? 1 : 0)
+
+func Main() {
+    try {
+        Console.WriteLine(Use(1, 0, int32.MaxValue))
+    } catch (ex Exception) {
+        Console.WriteLine(ex.GetType().Name)
+    }
+}`
+        Assert.Equal("DivideByZeroException${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
     }
 
     @Fact
-    func StackAllocCountUsingIntegerDivision_IsRejected() {
-        // The same rule for `/` and `%`: a hoisted division reports
-        // DivideByZero before the earlier operand that throws.
-        const source = `unsafe func Use(n int32, d int32) int32 ->
-    (cast[*int32](stackalloc [n / d]int32) != nil ? 1 : 0) + (cast[*int32](stackalloc [n % d]int32) != nil ? 1 : 0)`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocDivision6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(2, output.Split("error GS0702:").Length - 1)
-        Assert.Equal(2, output.Split("error GS").Length - 1)
+    func StackAllocCountUsingIntegerDivision_CompilesAndRuns() {
+        // The same rule for `/` and `%`: a division can throw, so the counts
+        // are allocated in source order rather than hoisted.
+        const source = `package i6740division
+import System
+
+unsafe func Use(n int32, d int32) int32 ->
+    (cast[*int32](stackalloc [n / d]int32) != nil ? 1 : 0) + (cast[*int32](stackalloc [n % d]int32) != nil ? 1 : 0)
+
+func Main() {
+    Console.WriteLine(Use(7, 2))
+    try {
+        Console.WriteLine(Use(1, 0))
+    } catch (ex Exception) {
+        Console.WriteLine(ex.GetType().Name)
+    }
+}`
+        Assert.Equal(
+            "2${Environment.NewLine}DivideByZeroException${Environment.NewLine}",
+            CompileAndRun(source, PointerIlVerifyIgnored)
+        )
     }
 
     @Fact
@@ -611,11 +624,14 @@ func Main() { Console.WriteLine(Use()) }`
     }
 
     @Fact
-    func StackAllocInALoopInsideANonRootBlock_IsRejected() {
+    func StackAllocInALoopInsideANonRootBlock_AllocatesEachIteration() {
         // A statement of a non-root block that runs more than once cannot move
-        // its allocation to the statement start: one buffer would be shared by
-        // every iteration, so GS0702 rejects it instead.
-        const source = `func Sink6740(a int32, s Span[int32]) int32 -> a + s.Length
+        // its allocation to the statement start, where one buffer would be
+        // shared by every iteration; lowering allocates in the loop instead.
+        const source = `package i6740loopblock
+import System
+
+func Sink6740(a int32, s Span[int32]) int32 -> a + s.Length
 
 func Take6740(a int32, b int32) int32 -> a + b
 
@@ -629,11 +645,86 @@ func Use() int32 {
         }
         total
     })
-}`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocLoopBlock6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("7${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocAfterALoopInsideANonRootBlock_CompilesAndRuns() {
+        // PR #6740 review: the labels of a lowered loop that only a forward
+        // goto targets do not repeat the statements after the loop, so a
+        // constant allocation after the loop is not a repeated allocation.
+        const source = `package i6740afterloop
+import System
+
+func Len(p Span[int32]) int32 -> p.Length
+
+func Take(a int32, b int32) int32 -> a + b
+
+func Use() int32 {
+    return Take(1, {
+        var i = 0
+        while i < 3 {
+            i++
+        }
+        Len(stackalloc [2]int32)
+    })
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("3${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocCountCapturedByAnEarlierClosure_ReadsTheWrittenValue() {
+        // Issue #6885: `bump` is declared in an earlier statement and writes
+        // the captured `n`. The call runs before the allocation, so the count
+        // reads 5; the old statement-local alias check hoisted the read and
+        // allocated 2.
+        const source = `package i6885closure
+import System
+
+func Take(a int32, p Span[int32]) int32 -> a * 100 + p.Length
+
+func Use() int32 {
+    var n = 2
+    let bump = func() int32 {
+        n = 5
+        return 1
+    }
+    return Take(bump(), stackalloc [n]int32)
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("105${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocArgumentOfAValueTypeReceiverCall_CompilesAndRuns() {
+        // Issue #6886: a value-type receiver call in a later argument, with a
+        // count that calls user code, is allocated in source order instead of
+        // being rejected.
+        const source = `package i6886receiver
+import System
+
+struct Meter6886 {
+    var Base int32
+    func Len(p Span[int32]) int32 -> Base + p.Length
+}
+
+func Count() int32 -> 3
+
+func Take(a int32, b int32) int32 -> a * 100 + b
+
+func Use() int32 {
+    var m = Meter6886{Base: 10}
+    return Take(1, m.Len(stackalloc [Count()]int32))
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("113${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
     }
 
     @Fact
@@ -717,18 +808,28 @@ func Main() { Console.WriteLine(Use()) }`
     }
 
     @Fact
-    func StackAllocCountUsingADecimalConversion_IsRejected() {
+    func StackAllocCountUsingADecimalConversion_ThrowsInSourceOrder() {
         // PR #6740 review (medium): a `decimal` conversion is a library call
-        // that can throw, so neither the earlier operand nor the count may move
-        // to the statement start; hoisting would report the overflow of the
-        // count before the overflow of the earlier conversion.
-        const source = `unsafe func Use(a decimal, m decimal) int32 ->
-    cast[int32](a) + (cast[*int32](stackalloc [cast[int32](m)]int32) != nil ? 1 : 0)`
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(source, "StackAllocDecimalConversion6740", executable: false)
-        Assert.Equal(1, code)
-        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
-        Assert.Equal(1, output.Split("error GS").Length - 1)
+        // that can throw, so the count is allocated in source order and the
+        // earlier conversion reports its overflow first.
+        const source = `package i6740decimal
+import System
+
+unsafe func Use(a decimal, m decimal) int32 ->
+    cast[int32](a) + (cast[*int32](stackalloc [cast[int32](m)]int32) != nil ? 1 : 0)
+
+func Main() {
+    Console.WriteLine(Use(1m, 2m))
+    try {
+        Console.WriteLine(Use(1e20m, -1m))
+    } catch (ex Exception) {
+        Console.WriteLine(ex.GetType().Name)
+    }
+}`
+        Assert.Equal(
+            "2${Environment.NewLine}OverflowException${Environment.NewLine}",
+            CompileAndRun(source, PointerIlVerifyIgnored)
+        )
     }
 
     @Fact

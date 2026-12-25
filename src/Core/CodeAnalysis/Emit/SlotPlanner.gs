@@ -1040,8 +1040,8 @@ internal class SlotPlanner {
         /// Adds the stackalloc nodes that [`node`](paramref) evaluates at an
         /// empty evaluation stack, without walking into nested statements.
         /// PR #6740 review: the classification lives in
-        /// (cref:StackAllocPlacement), which the binder's GS0702 check uses
-        /// too, so the planner and the diagnostic cannot disagree.
+        /// (cref:StackAllocPlacement), which the lowering that keeps source
+        /// order uses too, so the planner and that lowering cannot disagree.
         func AddRootsOf(node BoundStatement) {
             StackAllocPlacement.AddRootPositions(node, this.sink)
         }

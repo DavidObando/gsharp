@@ -149,6 +149,12 @@ shared class SpillSequenceSpiller {
         private let includeYieldInBlockExpressions bool
         private let includeControlFlowInBlockExpressions bool
         private let preserveDirectAwaits bool
+        // Issues #6885/#6886: the `stackalloc` nodes that run at a non-empty
+        // stack and cannot move to the statement start. Each is a spill point
+        // like an await: what runs before it is spilled, and the allocation
+        // itself is lifted into a temp, so the statement keeps source order.
+        private let orderedStackAllocs HashSet[BoundStackAllocExpression]?
+        private let orderedStackAllocMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
 
         // Issue #3592: each spiller pass names its temps in its own domain
         // ("c" = control-flow block lifting, "y" = iterator block lifting,
@@ -163,8 +169,10 @@ shared class SpillSequenceSpiller {
         init(
             includeYieldInBlockExpressions bool = false,
             includeControlFlowInBlockExpressions bool = false,
-            preserveDirectAwaits bool = false
+            preserveDirectAwaits bool = false,
+            orderedStackAllocs HashSet[BoundStackAllocExpression]? = nil
         ) {
+            this.orderedStackAllocs = orderedStackAllocs
             this.includeYieldInBlockExpressions = includeYieldInBlockExpressions
             this.includeControlFlowInBlockExpressions = includeControlFlowInBlockExpressions
             this.preserveDirectAwaits = preserveDirectAwaits
@@ -797,6 +805,9 @@ shared class SpillSequenceSpiller {
         private func SpillExpression(expression BoundExpression) BoundSpillSequenceExpression {
             if expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
                 return Trivial(expression)
+            }
+            if expression is BoundStackAllocExpression ordered && this.orderedStackAllocs?.Contains(ordered) == true {
+                return SpillOrderedStackAlloc(ordered)
             }
             switch expression {
                 case awaitExpr is BoundAwaitExpression {
@@ -3704,6 +3715,25 @@ shared class SpillSequenceSpiller {
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
+        /// Issues #6885/#6886: allocates in a temp declaration, where the
+        /// stack is empty, after everything that runs before the allocation.
+        private func SpillOrderedStackAlloc(stackAlloc BoundStackAllocExpression) BoundSpillSequenceExpression {
+            let spilled = SpillStackAlloc(stackAlloc)
+            let temp = MakeSpillTemp(stackAlloc.Type)
+            let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
+            locals.AddRange(spilled.Locals)
+            locals.Add(temp)
+            let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
+            sideEffects.AddRange(spilled.SideEffects)
+            sideEffects.Add(BoundVariableDeclaration(stackAlloc.Syntax, temp, spilled.Value))
+            return BoundSpillSequenceExpression(
+                nil,
+                locals.ToImmutable(),
+                sideEffects.ToImmutable(),
+                BoundVariableExpression(nil, temp)
+            )
+        }
+
         private func SpillStackAlloc(stackAlloc BoundStackAllocExpression) BoundSpillSequenceExpression {
             let combined = ImmutableArray.CreateBuilder[BoundExpression](stackAlloc.InitializerElements.Length + 1)
             combined.Add(stackAlloc.Count)
@@ -4231,6 +4261,19 @@ shared class SpillSequenceSpiller {
         ) ||
             SpillSequenceSpiller.HasYieldInBlockExpression(expression, yieldInBlockMemo)
 
+        private func ContainsOrderedStackAlloc(node BoundNode) bool {
+            if this.orderedStackAllocs is not {} ordered || ordered.Count == 0 {
+                return false
+            }
+            if this.orderedStackAllocMemo.TryGetValue(node, out var cached) {
+                return cached
+            }
+            let walker = OrderedStackAllocFinder(ordered)
+            walker.Visit(node)
+            this.orderedStackAllocMemo[node] = walker.Found
+            return walker.Found
+        }
+
         private func HasAwait(statement BoundStatement) bool -> AsyncBoundTreeQueries.HasAwait(statement, awaitMemo) ||
             (
                 includeYieldInBlockExpressions &&
@@ -4239,7 +4282,8 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(statement, controlFlowInBlockMemo)
-            )
+            ) ||
+            ContainsOrderedStackAlloc(statement)
 
         private func HasAwait(expression BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
             expression,
@@ -4252,7 +4296,8 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(expression, controlFlowInBlockMemo)
-            )
+            ) ||
+            ContainsOrderedStackAlloc(expression)
 
         private func HasAwait(pattern BoundPattern) bool -> AsyncBoundTreeQueries.HasAwait(pattern, awaitMemo) ||
             (
@@ -4262,7 +4307,8 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(pattern, controlFlowInBlockMemo)
-            )
+            ) ||
+            ContainsOrderedStackAlloc(pattern)
 
         shared {
             private func MarkTypePatternBinding(
@@ -4445,14 +4491,115 @@ shared class SpillSequenceSpiller {
     /// @param body Lowered function body.
     /// @returns Body with control-flow-bearing block expressions lifted to statement level.
     func RewriteControlFlowBlocks(body BoundBlockStatement) BoundBlockStatement {
-        if !HasControlFlowInBlockExpression(body) {
+        let ordered = OrderedStackAllocCollector.Collect(body)
+        if !HasControlFlowInBlockExpression(body) && ordered.Count == 0 {
             return body
         }
-        let result = Spiller(includeControlFlowInBlockExpressions: true).RewriteBlock(body)
+        let result = Spiller(includeControlFlowInBlockExpressions: true, orderedStackAllocs: ordered).RewriteBlock(
+            body
+        )
         if AsyncBoundTreeQueries.HasAwait(result) || BodyFacts.ContainsYield(result) {
             MarkCrossSuspensionFixedBufferLocals(result)
         }
         return result
+    }
+
+    /// Issues #6885/#6886: the single placement decision for `stackalloc`,
+    /// taken once per lowered body. Every node that
+    /// (cref:StackAllocPlacement.CollectOutOfOrder) can neither place at an
+    /// empty stack nor hoist is spilled in source order instead.
+    private class OrderedStackAllocCollector : BoundTreeWalker {
+        private let ordered HashSet[BoundStackAllocExpression] = HashSet[BoundStackAllocExpression](
+            ReferenceEqualityComparer.Instance
+        )
+        private let ownedLocals IReadOnlySet[VariableSymbol]
+
+        private init(ownedLocals IReadOnlySet[VariableSymbol]) {
+            this.ownedLocals = ownedLocals
+        }
+
+        shared {
+            func Collect(body BoundBlockStatement) HashSet[BoundStackAllocExpression] {
+                let probe = OrderedStackAllocFinder(nil)
+                probe.Visit(body)
+                if !probe.Found {
+                    return HashSet[BoundStackAllocExpression]()
+                }
+                let collector = OrderedStackAllocCollector(OwnedLocalCollector.Collect(body))
+                collector.Visit(body)
+                return collector.ordered
+            }
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            for candidate in StackAllocPlacement.CollectOutOfOrder(node, this.ownedLocals) {
+                this.ordered.Add(candidate)
+            }
+            base.VisitStatement(node)
+        }
+    }
+
+    /// Issue #6885: the locals that [`body`](paramref) declares and that no
+    /// function literal or local function of the body captures. Only these
+    /// cannot be written by a call: a closure from any statement of the body,
+    /// or the body this one is nested in, can write any other variable.
+    private class OwnedLocalCollector : BoundTreeWalker {
+        private let declared HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+        private let captured HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+
+        shared {
+            func Collect(body BoundBlockStatement) IReadOnlySet[VariableSymbol] {
+                let collector = OwnedLocalCollector()
+                collector.Visit(body)
+                collector.declared.ExceptWith(collector.captured)
+                return collector.declared
+            }
+        }
+
+        protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
+            this.declared.Add(node.Variable)
+            base.VisitVariableDeclaration(node)
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                this.captured.UnionWith(literal.CapturedVariables)
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            this.captured.UnionWith(node.Literal.CapturedVariables)
+        }
+    }
+
+    /// Finds a `stackalloc` of [`targets`](paramref), or any `stackalloc`
+    /// when it is `nil`.
+    private class OrderedStackAllocFinder : BoundTreeWalker {
+        private let targets HashSet[BoundStackAllocExpression]?
+
+        init(targets HashSet[BoundStackAllocExpression]?) {
+            this.targets = targets
+        }
+
+        prop Found bool {
+            get;
+            private set;
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if this.Found {
+                return
+            }
+            if node is BoundStackAllocExpression stackAlloc && (this.targets == nil || this.targets.Contains(stackAlloc)) {
+                this.Found = true
+                return
+            }
+            base.VisitExpression(node)
+        }
     }
 
     private class FixedBufferOriginCollector : BoundTreeWalker {

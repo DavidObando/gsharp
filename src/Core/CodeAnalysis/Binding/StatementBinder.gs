@@ -208,29 +208,7 @@ internal partial class StatementBinder {
         // analyzer queries can resolve this statement by its syntax.
         let result = BindStatementCore(syntax)
         result?.AnchorSyntax(syntax)
-        if result is {} bound {
-            ReportStackAllocsEvaluatedOutOfOrder(bound)
-        }
         return result
-    }
-
-    /// Issue #6711 and PR #6740 review: GS0702 and the emitter's slot planner
-    /// share one decision ((cref:StackAllocPlacement)) about where a
-    /// `stackalloc` may be emitted, taken on the bound tree once the whole
-    /// statement is bound. A statement-level check is what makes the operands
-    /// of the statement visible at all.
-    /// @param statement The freshly bound statement.
-    private func ReportStackAllocsEvaluatedOutOfOrder(statement BoundStatement) {
-        for rejected in StackAllocPlacement.CollectOutOfOrder(statement) {
-            let location = if rejected.Syntax is StackAllocExpressionSyntax stackAlloc {
-                stackAlloc.StackAllocKeyword.Location
-            } else {
-                rejected.Syntax?.Location
-            }
-            if location is {} reported {
-                Diagnostics.ReportStackAllocEvaluatedOutOfOrder(reported)
-            }
-        }
     }
 
     private func BindStatementCore(syntax StatementSyntax) BoundStatement? {

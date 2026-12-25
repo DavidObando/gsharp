@@ -9,19 +9,21 @@ import System.Collections.Generic
 import System.Collections.Immutable
 
 /// Issue #6711 and PR #6740 review: the single decision about where a
-/// `stackalloc` may be emitted. The binder's GS0702 diagnostic and the
-/// emitter's slot planner both consult this class, so they cannot disagree.
+/// `stackalloc` may be emitted. The lowering pass that keeps evaluation order
+/// ((cref:Lowering.Async.SpillSequenceSpiller.RewriteControlFlowBlocks)) and
+/// the emitter's slot planner both consult this class, so they cannot disagree.
 ///
-/// A `localloc` is only valid at an empty evaluation stack. The emitter
-/// therefore either emits the allocation in place, when the statement
-/// evaluates it at an empty stack, or hoists its count and initializer to the
-/// start of the statement and allocates there. Hoisting moves evaluation
-/// ahead of everything else in the statement, so it is only sound when the
-/// operands cannot observe or cause a side effect of that statement.
+/// A `localloc` is only valid at an empty evaluation stack. A `stackalloc` is
+/// therefore emitted in place, when the statement evaluates it at an empty
+/// stack; or its count and initializer are hoisted to the start of the
+/// statement, when that cannot change behaviour; or, otherwise (issues #6885
+/// and #6886), lowering spills everything that runs before it to temps and
+/// allocates in a temp declaration, which keeps source order.
 ///
 /// The hoisting rule is an allow-list by construction: an operand qualifies
-/// when it is a compile-time constant, or a local or parameter read in a
-/// statement that contains nothing that could write it. Any call, any
+/// when it is a compile-time constant, or a read of a local that the body
+/// itself declares, that no function literal or local function captures, and
+/// that the statement contains nothing that could write. Any call, any
 /// `ref`/`out` argument, any user-defined operator or conversion, any
 /// assignment and any declaration count as a possible write, because each
 /// node that is not on the pure allow-list is treated as one.
@@ -42,9 +44,9 @@ internal shared class StackAllocPlacement {
     /// expressions of [`statement`](paramref) that are evaluated at an empty
     /// stack, and whose nested statements are therefore classified and
     /// materialised by their own pass. Every other nested statement belongs to
-    /// the placement region of [`statement`](paramref), so the binder's GS0702
-    /// check and the emitter's spill materialisation both stop at exactly
-    /// these blocks.
+    /// the placement region of [`statement`](paramref), so the lowering that
+    /// keeps source order and the emitter's spill materialisation both stop at
+    /// exactly these blocks.
     /// @param statement The statement to classify.
     /// @returns The block expressions whose statements are their own.
     internal func CollectOwnStatementBlocks(statement BoundStatement) HashSet[BoundBlockExpression] {
@@ -88,8 +90,13 @@ internal shared class StackAllocPlacement {
     /// behaviour.
     /// @param statement The enclosing statement.
     /// @param node The stackalloc node.
+    /// @param ownedLocals The locals the body declares that no closure captures.
     /// @returns Whether the operands may be hoisted to the statement start.
-    internal func HasHoistableOperands(statement BoundStatement, node BoundStackAllocExpression) bool {
+    internal func HasHoistableOperands(
+        statement BoundStatement,
+        node BoundStackAllocExpression,
+        ownedLocals IReadOnlySet[VariableSymbol]
+    ) bool {
         // The operands themselves must be reorder-safe reads: a hoisted
         // operand that can throw or write would move that effect ahead of the
         // rest of the statement.
@@ -105,6 +112,13 @@ internal shared class StackAllocPlacement {
         if reads.Count == 0 {
             return true
         }
+        // Issue #6885: a parameter, an outer variable or a captured local can
+        // be written by any call, through a closure declared anywhere.
+        for read in reads {
+            if !ownedLocals.Contains(read) {
+                return false
+            }
+        }
         // PR #6740 review: only what runs BEFORE the allocation in evaluation
         // order can change what those reads see. The call that consumes the
         // buffer runs after its own arguments, and the declaration that stores
@@ -115,11 +129,16 @@ internal shared class StackAllocPlacement {
     }
 
     /// The `stackalloc` nodes of [`statement`](paramref) that are neither
-    /// evaluated at an empty stack nor hoistable, which GS0702 rejects.
-    /// Nested statements are excluded; each is classified on its own.
+    /// evaluated at an empty stack nor hoistable, which lowering spills in
+    /// source order. Nested statements are excluded; each is classified on
+    /// its own.
     /// @param statement The statement to classify.
-    /// @returns The rejected nodes, in syntax order.
-    internal func CollectOutOfOrder(statement BoundStatement) IReadOnlyList[BoundStackAllocExpression] {
+    /// @param ownedLocals The locals the body declares that no closure captures.
+    /// @returns The nodes to spill, in syntax order.
+    internal func CollectOutOfOrder(
+        statement BoundStatement,
+        ownedLocals IReadOnlySet[VariableSymbol]
+    ) IReadOnlyList[BoundStackAllocExpression] {
         let candidates = List[BoundStackAllocExpression]()
         let repeated = HashSet[BoundStackAllocExpression](ReferenceEqualityComparer.Instance)
         StackAllocCollector(candidates, repeated, CollectOwnStatementBlocks(statement)).VisitStatement(statement)
@@ -136,7 +155,7 @@ internal shared class StackAllocPlacement {
             // A node the statement runs more than once cannot move to the
             // statement start: one hoisted buffer would be shared by every
             // iteration.
-            if repeated.Contains(candidate) || !HasHoistableOperands(statement, candidate) {
+            if repeated.Contains(candidate) || !HasHoistableOperands(statement, candidate, ownedLocals) {
                 rejected.Add(candidate)
             }
         }
@@ -412,6 +431,7 @@ internal shared class StackAllocPlacement {
         private let sink List[BoundStackAllocExpression]
         private let repeated ICollection[BoundStackAllocExpression]
         private let ownBlocks HashSet[BoundBlockExpression]
+        private var backwardEdges Dictionary[BoundLabel, BoundStatement]? = nil
         private var blockDepth int32
         private var repeats int32
         private var enteredRoot bool
@@ -433,6 +453,7 @@ internal shared class StackAllocPlacement {
             if !this.enteredRoot {
                 // The statement being classified: its own operands belong to it.
                 this.enteredRoot = true
+                this.backwardEdges = BackwardEdgeFinder.Find(node)
                 base.VisitStatement(node)
                 return
             }
@@ -444,17 +465,25 @@ internal shared class StackAllocPlacement {
             // A statement inside a non-root block expression must hoist its
             // allocation to the enclosing statement, so a region the block
             // runs more than once matters. A loop is either a loop node or,
-            // after the ADR-0070 lowering of `while` and `for cond`, a block
-            // of label and goto statements, whose body label precedes the body.
-            if node is BoundLoopStatement or BoundLabelStatement {
+            // after the ADR-0070 lowering of `while` and `for cond`, the
+            // statements from a label to the last goto that jumps back to it.
+            // PR #6740 review: a label that is only jumped to forward does not
+            // repeat anything.
+            if node is BoundLoopStatement {
                 this.repeats += 1
                 base.VisitStatement(node)
-                if node is BoundLoopStatement {
-                    this.repeats -= 1
-                }
+                this.repeats -= 1
                 return
             }
+            if node is BoundLabelStatement label && this.backwardEdges?.ContainsKey(label.Label) == true {
+                this.repeats += 1
+            }
             base.VisitStatement(node)
+            if BackwardEdgeFinder.TargetOf(node) is {} target &&
+                this.backwardEdges?.TryGetValue(target, out var last) == true &&
+                object.ReferenceEquals(last, node) {
+                this.repeats -= 1
+            }
         }
 
         override func VisitExpression(node BoundExpression?) {
@@ -480,6 +509,41 @@ internal shared class StackAllocPlacement {
                 }
             }
             base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
+    }
+
+    /// PR #6740 review: maps each label that a later goto jumps back to onto
+    /// the last such goto, so the loop region runs from the label to it.
+    private class BackwardEdgeFinder : BoundTreeWalker {
+        private let seen HashSet[BoundLabel] = HashSet[BoundLabel]()
+        private let edges Dictionary[BoundLabel, BoundStatement] = Dictionary[BoundLabel, BoundStatement]()
+
+        shared {
+            func Find(statement BoundStatement) Dictionary[BoundLabel, BoundStatement] {
+                let finder = BackwardEdgeFinder()
+                finder.VisitStatement(statement)
+                return finder.edges
+            }
+
+            func TargetOf(statement BoundStatement) BoundLabel? -> switch statement {
+                case jump is BoundGotoStatement: jump.Label
+                case conditional is BoundConditionalGotoStatement: conditional.Label
+                default: nil
+            }
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            if node is BoundLabelStatement label {
+                this.seen.Add(label.Label)
+            } else if TargetOf(node) is {} target && this.seen.Contains(target) {
+                this.edges[target] = node
+            }
+            base.VisitStatement(node)
         }
 
         protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }

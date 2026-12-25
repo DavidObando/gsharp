@@ -2745,14 +2745,6 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'stackalloc' cannot be used in a 'catch' filter, a 'catch' body or a 'finally' body. Move the allocation out of the handler."
     )
-    // Issue #6711: a `stackalloc` outside an empty-stack position is emitted
-    // at the start of its statement, which is only behaviour-preserving when
-    // its operands read nothing the statement writes.
-    internal let StackAllocEvaluatedOutOfOrder DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0702",
-        DiagnosticSeverity.Error,
-        "'stackalloc' in this position is evaluated out of order; move it to its own statement."
-    )
     internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0699",
         DiagnosticSeverity.Error,
