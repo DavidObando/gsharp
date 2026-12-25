@@ -213,6 +213,67 @@ public static class Demo {
         Assert.Contains("Stored Node?", printed, StringComparison.Ordinal)
     }
 
+    /// #5524: the issue's own example. A call through the base passes `null!`, so the base
+    /// parameter and the override's parameter widen together, and the direct-read `var`
+    /// aliases read them as nullable.
+    @Fact
+    func Issue5524_WalkerExample_WidensTheHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public class Walker {
+    public virtual int Depth(Node parent) { var p = parent; return p == null ? 0 : 1; }
+    public int Go() => Depth(null!);
+}
+public class Deep : Walker { public override int Depth(Node child) { var c = child; return c == null ? 10 : 11; } }
+public static class Demo { public static string Run() => new Walker().Go() + "|" + new Deep().Go(); }
+`, strictIl: true, expectedOutput: "0|10")
+        Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("child Node?", printed, StringComparison.Ordinal)
+    }
+
+    /// #5524: a `var` alias is unannotated inferred storage, so it forwards a widened
+    /// constructor parameter into the field it is stored in.
+    @Fact
+    func Issue5524_VarAliasConstructorForwarding_WidensTheField() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public class Holder {
+    public Node Parent = new Node();
+    public Holder(Node parent) { var local = parent; Parent = local; }
+}
+public static class Demo { public static string Run() => ReferenceEquals(new Holder(null!).Parent, null).ToString(); }
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("Parent Node?", printed, StringComparison.Ordinal)
+    }
+
+    /// #5524/#6643: a `var` alias of an override's widened parameter forwards into an interface
+    /// property, which widens with its implementation (an output property of a closed hierarchy).
+    @Fact
+    func Issue5524_VarAliasThroughHierarchy_WidensTheInterfaceProperty() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public interface IStore { Node Value { get; set; } }
+public class Store : IStore { public virtual Node Value { get; set; } = new Node(); }
+public class Base { public virtual bool Accept(Node first, IStore s) => first == null; }
+public class Derived : Base {
+    public override bool Accept(Node second, IStore s) { var copy = second; s.Value = copy; return copy == null; }
+}
+public static class Demo {
+    public static string Run() { IStore s = new Store(); Base b = new Derived(); return b.Accept(null!, s) + "|" + (s.Value == null); }
+}
+`, strictIl: true, expectedOutput: "True|True")
+        Assert.Contains("first Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("second Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("Value Node?", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func NullAssignedToOverrideParameter_WidensTheHierarchy() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

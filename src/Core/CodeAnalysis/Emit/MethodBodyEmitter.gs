@@ -604,12 +604,7 @@ internal partial class MethodBodyEmitter {
         let natural = this.outer.signatures.ResolveDelegateClrType(sourceFn)
         let targetDefinition = OpenDefinition(target)
         let naturalDefinition = OpenDefinition(natural)
-        return string.Equals(targetDefinition.FullName, naturalDefinition.FullName, StringComparison.Ordinal) &&
-            string.Equals(
-                targetDefinition.Assembly.GetName().Name,
-                naturalDefinition.Assembly.GetName().Name,
-                StringComparison.Ordinal
-            )
+        return ClrTypeUtilities.AreSameDefinition(targetDefinition, naturalDefinition)
     }
 
     private func CollectLabels(statement BoundStatement, sink HashSet[BoundLabel]) {

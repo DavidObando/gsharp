@@ -350,29 +350,8 @@ internal shared class StatementBinderHandleQueries {
         return if mvidHandle.IsNil { Guid.Empty } else { reader.GetGuid(mvidHandle) }
     }
 
-    private func TryReadAssemblyMvid(assembly Assembly) Guid {
-        try {
-            return assembly.ManifestModule.ModuleVersionId
-        } catch (Exception) {
-            return Guid.Empty
-        }
-    }
-
-    private func MetadataDefinitionMatchesReflection(definition MetadataTypeSymbol, clrType Type) bool {
-        if !string.Equals(definition.FullName, clrType.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let mdMvid = TryReadModuleMvid(definition.Module)
-        let clrMvid = TryReadAssemblyMvid(clrType.Assembly)
-        if mdMvid != Guid.Empty && clrMvid != Guid.Empty && mdMvid == clrMvid {
-            return true
-        }
-        if definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) {
-            let clrToken = clrType.Assembly.GetName().GetPublicKeyToken()
-            return clrToken != nil && HasTrustedFrameworkPublicKeyToken(clrToken.AsSpan())
-        }
-        return false
-    }
+    private func MetadataDefinitionMatchesReflection(definition MetadataTypeSymbol, clrType Type) bool ->
+    MetadataTypeSymbolQueries.AreSameDefinition(definition, clrType)
 
     private func CreateImportContext(imageSet ReferenceImageSet, type TypeSymbol?) CompilationImportContext ->
     MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, type)

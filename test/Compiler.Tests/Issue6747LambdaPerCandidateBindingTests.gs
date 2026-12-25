@@ -167,7 +167,7 @@ func C(f ()->Task[int32]) string -> "C Task"
 func C(f ()->ValueTask[int32]) string -> "C ValueTask"
 let r = C(async () -> { return 7 })`, "percandidate6747sourcetaskvaluetask", true)
         Assert.NotEqual(0, code)
-        AssertDiagnosticAt(output, "(4,9,", "GS0266")
+        AssertDiagnosticAt(output, "(4,9,", "GS0160")
     }
 
     // The async lambda converts to its winner's ValueTask delegate itself, not to a Task-returning delegate.

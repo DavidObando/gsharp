@@ -7,12 +7,55 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 import FsCheck.Xunit
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Linq
 import System.Reflection
+import Xunit
 
 /// Property-based tests for (cref:ClrOverloadResolution).
 open class OverloadResolutionPropertyTests {
+    /// Array shapes are keyed by vector (`0`) or CLR rank, so the
+    /// more-specific comparison never relates arrays of different ranks.
+    @Fact
+    func SpecificityArrayKeys_EncodeVectorOrRank() {
+        let element = TypeSymbol.Int32
+        let parameter = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let key = (type TypeSymbol) -> {
+            Assert.Equal(
+                ClrOverloadResolution.SpecificityKind.Array,
+                ClrOverloadResolution.GetSpecificityShape(type, out var shapeKey, out var _)
+            )
+            return shapeKey
+        }
+        Assert.Equal(0, key(SliceTypeSymbol.Get(element)))
+        Assert.Equal(0, key(MetadataArrayTypeSymbol(element, isVector: true)))
+        Assert.Equal(1, key(MetadataArrayTypeSymbol(element, isVector: false)))
+        Assert.Equal(2, key(RectangularArrayTypeSymbol.Get(element, 2)))
+        Assert.Equal(3, key(RectangularArrayTypeSymbol.Get(element, 3)))
+        Assert.Equal(
+            0,
+            ClrOverloadResolution.CompareOpenTypeSpecificity(
+                MetadataArrayTypeSymbol(element, isVector: false),
+                RectangularArrayTypeSymbol.Get(parameter, 2)
+            )
+        )
+        Assert.Equal(
+            0,
+            ClrOverloadResolution.CompareOpenTypeSpecificity(
+                RectangularArrayTypeSymbol.Get(element, 3),
+                RectangularArrayTypeSymbol.Get(parameter, 2)
+            )
+        )
+        Assert.Equal(
+            1,
+            ClrOverloadResolution.CompareOpenTypeSpecificity(
+                RectangularArrayTypeSymbol.Get(element, 2),
+                RectangularArrayTypeSymbol.Get(parameter, 2)
+            )
+        )
+    }
+
     /// Resolving the same candidate set and arguments repeatedly is deterministic.
     /// @param candidates The generated candidate method set.
     /// @param argTypes The generated argument types.
