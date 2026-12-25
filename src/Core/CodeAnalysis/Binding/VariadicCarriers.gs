@@ -243,6 +243,12 @@ internal shared class VariadicCarriers {
                 functionLocalEscape
             )
         }
+        // Issue #6625: a C#13 params collection may be any collection type with
+        // an accessible parameterless constructor and an accessible `Add`; it is
+        // built by construction plus one `Add` per element, in source order.
+        if !IsCarrierType(carrier) && TryGetAddCarrier(carrierClr, out _, out _) {
+            return WrapAddCarrier(conversions, diagnostics, syntax, carrierClr, carrier, element, packedArray)
+        }
         return WrapPackedArray(
             conversions,
             diagnostics,
@@ -252,6 +258,200 @@ internal shared class VariadicCarriers {
             functionLocalEscape: functionLocalEscape,
             mutableInterfaceList: true
         )
+    }
+
+    /// Issue #6625: reports whether [`carrier`](paramref) is a C#13 params
+    /// collection built through `Add` — an instantiable collection type with a
+    /// parameterless constructor (implicit for a struct) and exactly one
+    /// applicable single-parameter `Add` instance method.
+    /// @param carrier The candidate carrier type.
+    /// @param element The resolved element type, when matched.
+    /// @param add The selected `Add` method, when matched.
+    /// @returns `true` when the carrier can be built by construction plus `Add`.
+    internal func TryGetAddCarrier(carrier Type, out element Type?, out add MethodInfo?) bool {
+        element = nil
+        add = nil
+        try {
+            if carrier.IsArray ||
+                carrier.IsInterface ||
+                carrier.IsAbstract ||
+                carrier.IsGenericTypeDefinition ||
+                carrier.IsPointer ||
+                carrier.IsByRef ||
+                carrier.IsEnum {
+                return false
+            }
+            if !carrier.IsValueType && GetParameterlessConstructor(carrier) == nil {
+                return false
+            }
+            let item = GetIterationElementType(carrier)
+            if item == nil {
+                return false
+            }
+            let selected = SelectAddMethod(carrier, item)
+            if selected == nil {
+                return false
+            }
+            element = item
+            add = selected
+            return true
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    private func GetParameterlessConstructor(carrier Type) ConstructorInfo? {
+        for constructor in carrier.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) {
+            if constructor.GetParameters().Length == 0 {
+                return constructor
+            }
+        }
+        return nil
+    }
+
+    // The C# iteration element type: the pattern-based `GetEnumerator().Current`
+    // when the type has one, else the single `IEnumerable<T>` the carrier
+    // implements. A non-generic-only collection has no element type here, so it
+    // is not treated as a params carrier.
+    private func GetIterationElementType(carrier Type) Type? {
+        for method in carrier.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
+            if method.Name == "GetEnumerator" && method.GetParameters().Length == 0 {
+                let current = method.ReturnType.GetProperty("Current", BindingFlags.Public | BindingFlags.Instance)
+                if current != nil {
+                    return current.PropertyType
+                }
+            }
+        }
+        var generic Type? = nil
+        for iface in carrier.GetInterfaces() {
+            let name = if iface.IsGenericType { iface.GetGenericTypeDefinition().FullName } else { iface.FullName }
+            if name == "System.Collections.Generic.IEnumerable`1" {
+                if generic != nil {
+                    return nil
+                }
+                generic = iface.GetGenericArguments()[0]
+            }
+        }
+        return generic
+    }
+
+    // Overload resolution over the single-parameter `Add` instance methods: an
+    // exact element match wins; otherwise a lone candidate is used. An ambiguous
+    // set is declined so the selection never depends on reflection order.
+    private func SelectAddMethod(carrier Type, element Type) MethodInfo? {
+        var exact MethodInfo? = nil
+        var single MethodInfo? = nil
+        var candidates = 0
+        for method in carrier.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) {
+            if method.Name != "Add" || method.IsGenericMethodDefinition {
+                continue
+            }
+            let parameters = method.GetParameters()
+            if parameters.Length != 1 || parameters[0].ParameterType.IsByRef {
+                continue
+            }
+            candidates++
+            single = method
+            if ClrTypeUtilities.AreSame(parameters[0].ParameterType, element) {
+                if exact != nil {
+                    return nil
+                }
+                exact = method
+            }
+        }
+        if exact != nil {
+            return exact
+        }
+        return if candidates == 1 { single } else { default(MethodInfo?) }
+    }
+
+    // `C c = new(); c.Add(e0); …; c` — the collection is created first and each
+    // element is evaluated and added in source order, as C# specifies.
+    private func WrapAddCarrier(
+        conversions ConversionClassifier,
+        diagnostics DiagnosticBag,
+        syntax SyntaxNode?,
+        carrierClr Type,
+        carrier TypeSymbol,
+        element TypeSymbol,
+        packedArray BoundExpression
+    ) BoundExpression {
+        let constructor = GetParameterlessConstructor(carrierClr)
+        if !TryGetAddCarrier(carrierClr, out var addElementClr, out var add) ||
+            add == nil ||
+            addElementClr == nil ||
+            !conversions.IsAccessibleBuilder(add) ||
+            (constructor != nil && !conversions.IsAccessibleBuilder(constructor)) ||
+            (constructor == nil && !carrierClr.IsValueType) ||
+            packedArray is not BoundArrayCreationExpression packed ||
+            packed.Elements.IsDefault {
+            diagnostics.ReportVariadicCarrierElementNotConstructible(
+                syntax?.Location ?? default(TextLocation),
+                carrier,
+                element
+            )
+            return BoundErrorExpression(syntax)
+        }
+        let creation BoundExpression = if constructor == nil {
+            BoundDefaultExpression(syntax, carrier)
+        } else {
+            BoundClrConstructorCallExpression(
+                syntax,
+                carrierClr,
+                constructor,
+                ImmutableArray[BoundExpression].Empty,
+                carrier
+            )
+        }
+        let temp = LocalVariableSymbol(conversions.NextSyntheticLocalName("paramsCarrier"), isReadOnly: false, carrier)
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        // The packed array is kept as ONE node, declared first, and the elements are read out of it.
+        // Named arguments reorder the fixed parameters around this packed array
+        // ((cref:OverloadResolver.PreserveExpandedArgumentEvaluationOrder) rewrites it), which it
+        // cannot do when the elements are spread across the `Add` calls instead.
+        let elementsTemp = LocalVariableSymbol(
+            conversions.NextSyntheticLocalName("paramsElements"),
+            isReadOnly: true,
+            packed.Type
+        )
+        statements.Add(BoundVariableDeclaration(syntax, elementsTemp, packed))
+        statements.Add(BoundVariableDeclaration(syntax, temp, creation))
+        let parameter = add.GetParameters()[0]
+        let addReturnType = ClrNullability.GetReturnTypeSymbol(add)
+        // The caller already converted each element to the carrier's element type,
+        // so only a widening `Add` parameter (for example `Add(object)` on an
+        // `IEnumerable<string>` collection) needs a further conversion.
+        let widens = !ClrTypeUtilities.AreSame(parameter.ParameterType, addElementClr)
+        for var index = 0; index < packed.Elements.Length; index++ {
+            let value BoundExpression = BoundIndexExpression(
+                syntax,
+                BoundVariableExpression(syntax, elementsTemp),
+                BoundLiteralExpression(syntax, index),
+                element
+            )
+            let argument = if widens {
+                conversions.BindConversion(
+                    syntax?.Location ?? default(TextLocation),
+                    value,
+                    ClrNullability.GetParameterTypeSymbol(parameter)
+                )
+            } else {
+                value
+            }
+            statements.Add(
+                BoundExpressionStatement(
+                    syntax,
+                    BoundImportedInstanceCallExpression(
+                        syntax,
+                        BoundVariableExpression(syntax, temp),
+                        add,
+                        addReturnType,
+                        ImmutableArray.Create(argument)
+                    )
+                )
+            )
+        }
+        return BoundBlockExpression(syntax, statements.ToImmutable(), BoundVariableExpression(syntax, temp))
     }
 
     internal func TryGetCollectionBuilder(carrier Type, out element Type?, out builder MethodInfo?) bool {

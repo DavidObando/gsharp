@@ -183,6 +183,57 @@ Console.WriteLine(obj.Last)
 `, "span:3\n")
     }
 
+    /// Issue #6625: an imported params collection that is built through a
+    /// parameterless constructor plus `Add`.
+    @Fact
+    func AddBasedCarrierBuildsInSourceOrder() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddItems())
+Console.WriteLine(Contracts.AddItems(1, 2, 3))
+Console.WriteLine(Contracts.AddItems(Contracts.GetAddBag()))
+Console.WriteLine(Contracts.AddStrings("a", "b"))
+Console.WriteLine(Contracts.AddGeneric(Local(), Local()))
+class Local { }
+`, "0:\n3:1,2,3\n2:8,9\na,b\n2\n")
+    }
+
+    /// Issue #6625: the selected `Add` may widen the element, and a struct
+    /// carrier is built from its implicit parameterless constructor.
+    @Fact
+    func AddBasedCarrierWidensAndSupportsStructs() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddWiden(1, 2))
+Console.WriteLine(Contracts.AddStruct())
+Console.WriteLine(Contracts.AddStruct(3, 4))
+`, "1,2\n0\n7\n")
+    }
+
+    /// Issue #6625: Add-based carriers participate in overload resolution and
+    /// in constructor and indexer calls like any other params collection.
+    @Fact
+    func AddBasedCarrierInConsumers() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddOrArray(1, 2))
+Console.WriteLine(Contracts.AddOrArray("a", "b"))
+Console.WriteLine(AddBase(1, 2, 3).Value)
+Console.WriteLine(AddIndexed()[1, 2, 3])
+`, "array\nadd\n1,2,3\n3\n")
+    }
+
+    /// Issue #6625: arguments are evaluated in source order, including when
+    /// named arguments reorder the fixed parameters.
+    @Fact
+    func AddBasedCarrierEvaluatesArgumentsInSourceOrder() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.OrderAdd(Contracts.Trace(1), Contracts.Trace(2), Contracts.Trace(3), Contracts.Trace(4)))
+Console.WriteLine(Contracts.OrderAdd(b: Contracts.Trace(5), a: Contracts.Trace(6)))
+`, "1\n2\n3\n4\n12\n5\n6\n65\n")
+    }
+
     private func AssertRuntime(source string, expected string) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1137,8 +1188,38 @@ namespace Probe {
  public class RequiredBase { public RequiredBase(params List<string> xs) { } }
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
+ public class AddBag<T> : IEnumerable<T> {
+  readonly List<T> values = new();
+  public void Add(T value) { values.Add(value); }
+  public IEnumerator<T> GetEnumerator() => values.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+  public int Count => values.Count;
+ }
+ public class AddWide : IEnumerable<int> {
+  public readonly List<string> Items = new();
+  public void Add(object value) { Items.Add(value == null ? "null" : value.ToString()); }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public struct AddCounter : IEnumerable<int> {
+  public int Total;
+  public void Add(int value) { Total += value; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class AddBase { public string Value; public AddBase(params AddBag<int> xs) { Value = string.Join(",", xs); } }
+ public class AddIndexed { public int this[int first, params AddBag<int> xs] => first + xs.Count; }
  public static class Contracts {
   public static string RequiredFixed(object x) => "object";
+  public static string AddItems(params AddBag<int> xs) => xs.Count + ":" + string.Join(",", xs);
+  public static string AddStrings(params AddBag<string> xs) => string.Join(",", xs);
+  public static string AddWiden(params AddWide xs) => string.Join(",", xs.Items);
+  public static int AddStruct(params AddCounter xs) => xs.Total;
+  public static int OrderAdd(int a, int b, params AddBag<int> xs) => a * 10 + b;
+  public static AddBag<int> GetAddBag() { var bag = new AddBag<int>(); bag.Add(8); bag.Add(9); return bag; }
+  public static int AddGeneric<T>(params AddBag<T> xs) => xs.Count;
+  public static string AddOrArray(params int[] xs) => "array";
+  public static string AddOrArray(params AddBag<string> xs) => "add";
   public static string RequiredFixed(int x, int y, params int[] tail) => "wrong";
   public static string RequiredOptional(int x, int y = 0, params int[] tail) => "optional";
   public static int RequiredSpan(int x, params ReadOnlySpan<int> tail) => x;

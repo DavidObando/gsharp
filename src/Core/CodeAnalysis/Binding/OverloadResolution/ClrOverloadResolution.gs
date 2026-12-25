@@ -1316,9 +1316,28 @@ internal shared class ClrOverloadResolution {
         if type.IsArray {
             return if type.GetArrayRank() == 1 { type.GetElementType() } else { nil }
         }
-        if !type.IsGenericType {
-            return nil
+        if type.IsGenericType {
+            if TryGetKnownParamsElementClrType(type, out var knownElement) {
+                return knownElement
+            }
         }
+        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
+            return element
+        }
+        // Issue #6625: any other collection type with a parameterless constructor
+        // and an applicable `Add` is a C#13 params collection carrier too.
+        if VariadicCarriers.TryGetAddCarrier(type, out var addElement, out _) {
+            return addElement
+        }
+        return nil
+    }
+
+    /// Issue #6625: the element type of a params collection the compiler knows by name.
+    /// @param type The generic carrier type.
+    /// @param element The element type, when the carrier is a known one.
+    /// @returns `true` when [`type`](paramref) is a known params collection.
+    private func TryGetKnownParamsElementClrType(type Type, out element Type?) bool {
+        element = nil
         let name = type.GetGenericTypeDefinition().FullName
         if name is "System.Span`1" or
             "System.ReadOnlySpan`1" or
@@ -1328,12 +1347,10 @@ internal shared class ClrOverloadResolution {
             "System.Collections.Generic.ICollection`1" or
             "System.Collections.Generic.IList`1" or
             "System.Collections.Generic.List`1" {
-            return type.GetGenericArguments()[0]
+            element = type.GetGenericArguments()[0]
+            return true
         }
-        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
-            return element
-        }
-        return nil
+        return false
     }
 
     /// Issue #506: returns the position of the trailing `params T[]`
