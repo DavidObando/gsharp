@@ -13009,14 +13009,18 @@ partial class CSharpToGSharpTranslator {
                     )
                     .Any(
                         (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberBindingExpressionSyntax or
-                        ElementBindingExpressionSyntax
+                            ElementBindingExpressionSyntax
                     ) {
                 return false
             }
             var child Microsoft.CodeAnalysis.SyntaxNode = access
             var parent = access.Parent
-            while !seamKeepsConditionalGuard && parent != nil && parent is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax && parent is not AnonymousFunctionExpressionSyntax {
-                if parent is ConditionalAccessExpressionSyntax conditional && object.ReferenceEquals(conditional.WhenNotNull, child) {
+            while !seamKeepsConditionalGuard &&
+                parent != nil &&
+                parent is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax &&
+                parent is not AnonymousFunctionExpressionSyntax {
+                if parent is ConditionalAccessExpressionSyntax conditional &&
+                    object.ReferenceEquals(conditional.WhenNotNull, child) {
                     return false
                 }
                 child = parent
