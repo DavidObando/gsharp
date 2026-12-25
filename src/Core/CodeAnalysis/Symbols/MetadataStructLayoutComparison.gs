@@ -87,7 +87,7 @@ internal shared class MetadataStructLayoutComparison {
             let hasSymbolic = MetadataStructLayout.TryComputeUnmanagedLayout(
                 primitive,
                 out var computed,
-                pointerSize: nint.Size
+                pointerSize: LayoutPointerSize.Host
             )
             let expected = if hasHost && hasBinder && hostSize == binderSize {
                 hostSize.ToString()
@@ -151,7 +151,11 @@ internal shared class MetadataStructLayoutComparison {
         if !LayoutHostTypes.TryGetBuiltInStorageSize(underlying, out var expectedSize) {
             return
         }
-        let actualSize = if MetadataStructLayout.TryComputeUnmanagedLayout(symbol, out var computed, nint.Size) &&
+        let actualSize = if MetadataStructLayout.TryComputeUnmanagedLayout(
+            symbol,
+            out var computed,
+            LayoutPointerSize.Host
+        ) &&
             computed != nil {
             computed.Size
         } else {
@@ -168,7 +172,11 @@ internal shared class MetadataStructLayoutComparison {
         moduleMvid Guid,
         result List[ModelDisagreement]
     ) {
-        if !MetadataStructLayout.TryComputeUnmanagedLayout(symbol, out var computed, pointerSize: nint.Size) ||
+        if !MetadataStructLayout.TryComputeUnmanagedLayout(
+            symbol,
+            out var computed,
+            pointerSize: LayoutPointerSize.Host
+        ) ||
             computed == nil {
             return
         }
