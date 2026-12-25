@@ -639,7 +639,7 @@ class Mixed {
 let m = Mixed()
 m[1, 2]
 `)
-        Assert.Contains(mixedAmbiguous.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(mixedAmbiguous.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
 
         let coalesceResult = Evaluate(`
 class NullableInIdx {
