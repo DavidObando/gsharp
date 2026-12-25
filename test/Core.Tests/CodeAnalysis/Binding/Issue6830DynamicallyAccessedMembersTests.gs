@@ -26,6 +26,7 @@ namespace DamFixture;
 public static class Sink {
     public static void Need([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
     public static void Plain(Type t) {}
+    public static void NeedOf<T>([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type t) {}
 }
 `
 
@@ -73,6 +74,33 @@ func RequiresLambda() {
     let f = func(u Type) { Sink.Need(u) }
     f(typeof(Object))
 }
+`
+
+        // Shapes from the #6873 review: an annotation on `object`, `this` of a Type-derived source method,
+        // a nested call and generic targets.
+        private let ReviewSource string = `package Dam
+import System
+import System.Diagnostics.CodeAnalysis
+import System.Reflection
+import DamFixture
+
+func Loose(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) x object) {}
+func Bad(p object) { Loose(p) }
+class Derived : TypeDelegator {
+    init(t Type) : base(t) {}
+    @DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)
+    func Need() {}
+}
+func ThisSource(p Derived) { p.Need() }
+func Wrap(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) Type -> t
+func Both(
+    @DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) a Type,
+    @DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) b Type
+) {}
+func Order(o Type) { Both(Wrap(o), o) }
+func GSink[T](@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {}
+func SourceGeneric(g Type) { GSink[Object](g) }
+func ImportedGeneric(h Type) { Sink.NeedOf[Object](h) }
 `
 
         private func Compile(
@@ -194,5 +222,64 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
             DiagnosticSeverityOptions.FromCommandLineArguments([]string{"/gsdiag:IL2067=error"})
         )
         Assert.Equal(DiagnosticSeverity.Error, Assert.Single(asError, (d Diagnostic) -> d.Id == "IL2067").Severity)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func AnnotationOnAnUninterestingType_IsIgnored(mode MetadataModelMode) {
+        let diagnostics = Compile(ReviewSource, mode, trim: true)
+        Assert.DoesNotContain(
+            diagnostics,
+            (d Diagnostic) -> d.Location.Span.Start > ReviewSource.IndexOf("func Bad(", StringComparison.Ordinal) &&
+                d.Location.Span.Start < ReviewSource.IndexOf("class Derived", StringComparison.Ordinal)
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func SourceInstanceMethodOfATypeDerivedType_AnnotatesThis(mode MetadataModelMode) {
+        let diagnostics = Compile(ReviewSource, mode, trim: true)
+        let site = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2070")
+        Assert.Equal(ReviewSource.IndexOf("p.Need()", StringComparison.Ordinal), site.Location.Span.Start)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func NestedCallSites_AreReportedInSourceOrder(mode MetadataModelMode) {
+        let diagnostics = Compile(ReviewSource, mode, trim: true)
+        let order = ReviewSource.IndexOf("func Order(", StringComparison.Ordinal)
+        let starts = diagnostics
+            .Where(
+                (d Diagnostic) -> d.Id == "IL2067" &&
+                    d.Location.Span.Start > order &&
+                    d.Location.Span.Start < ReviewSource.IndexOf("func GSink", StringComparison.Ordinal)
+            )
+            .Select((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(
+            []int32{
+                ReviewSource.IndexOf("Wrap(o)", StringComparison.Ordinal) + 5,
+                ReviewSource.IndexOf(", o)", StringComparison.Ordinal) + 2
+            },
+            starts
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericTargets_NameTheirGenericParameters(mode MetadataModelMode) {
+        let diagnostics = Compile(ReviewSource, mode, trim: true)
+        Assert.Contains(
+            "in call to 'GSink<T>(Type)'",
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'g'")).Message
+        )
+        Assert.Contains(
+            "in call to 'DamFixture.Sink.NeedOf<T>(Type)'",
+            diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'h'")).Message
+        )
     }
 }
