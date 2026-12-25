@@ -689,7 +689,8 @@ internal partial class OverloadResolver {
         callSyntax CallExpressionSyntax,
         out ambiguous bool,
         out nullSafetyFailure NullSafetyArgumentMismatch?,
-        explicitTypeArgCount int32 = 0
+        explicitTypeArgCount int32 = 0,
+        explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) FunctionSymbol? {
         CallCandidateRecorder.RecordFunctions(candidates)
         if candidates.Length == 1 && !candidates[0].IsGeneric {
@@ -703,7 +704,8 @@ internal partial class OverloadResolver {
             callSyntax,
             out ambiguous,
             out nullSafetyFailure,
-            explicitTypeArgCount
+            explicitTypeArgCount,
+            explicitTypeArguments
         )
     }
 
@@ -3488,7 +3490,7 @@ internal partial class OverloadResolver {
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }
-                return 0
+                return CompareOpenParameterSpecificity(w, o)
             }
             if !wHasDef {
                 let wParams = w
@@ -3503,7 +3505,23 @@ internal partial class OverloadResolver {
                     return if wParams > oParams { 1 } else { -1 }
                 }
             }
-            return 0
+            return CompareOpenParameterSpecificity(w, o)
+        }
+
+        /// C# §12.6.4.3: when the substituted parameter types tie, the candidate
+        /// whose original (uninstantiated) parameter types are more specific
+        /// wins, so `Add[T](f Func[IServiceProvider, T])` beats `Add[T](x T)`.
+        private func CompareOpenParameterSpecificity(w UserCandidateRankData, o UserCandidateRankData) int32 {
+            let count = Math.Min(w.OpenParamTypes.Length, o.OpenParamTypes.Length)
+            let wTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            let oTypes = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            for var i = 0; i < count; i++ {
+                if w.OpenParamTypes[i] is {} wType && o.OpenParamTypes[i] is {} oType {
+                    wTypes.Add(wType)
+                    oTypes.Add(oType)
+                }
+            }
+            return ClrOverloadResolution.CompareAllOpenTypeSpecificity(wTypes.ToImmutable(), oTypes.ToImmutable())
         }
 
         private func AreUserCandidateConversionsTied(

@@ -1362,7 +1362,7 @@ internal shared class MemberLookupHandleQueries {
     }
 
     /// Compares a handle-backed (cref:MetadataTypeSymbol) definition against a reflection (cref:Type)
-    /// using module MVID + handle/full name (or PKT-authenticated BCL equivalence), never unverified name-only.
+    /// by the shared definition rule of (cref:MetadataTypeSymbolQueries.AreSameDefinition(MetadataTypeSymbol,Type)).
     internal func MetadataDefinitionMatchesReflectionType(definition MetadataTypeSymbol, reflectionType Type?) bool {
         if reflectionType == nil {
             return false
@@ -1372,30 +1372,7 @@ internal shared class MemberLookupHandleQueries {
         } else {
             reflectionType
         }
-        if !string.Equals(definition.FullName, targetDef.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let defMvid = TryGetMetadataModuleMvid(definition.Module)
-        let refMvid = TryGetReflectionAssemblyMvid(targetDef.Assembly)
-        if defMvid != Guid.Empty && refMvid != Guid.Empty {
-            if defMvid == refMvid {
-                return true
-            }
-            return IsTrustedBclModule(definition.Module) && IsTrustedBclReflectionAssembly(targetDef.Assembly)
-        }
-        if IsTrustedBclModule(definition.Module) && IsTrustedBclReflectionAssembly(targetDef.Assembly) {
-            return true
-        }
-        let refAsmName = targetDef.Assembly.GetName()
-        let refToken = refAsmName.GetPublicKeyToken()
-        let sameToken = if refToken == nil || refToken.Length == 0 {
-            definition.Module.Identity.PublicKeyToken.IsDefaultOrEmpty
-        } else {
-            !definition.Module.Identity.PublicKeyToken.IsDefault &&
-                definition.Module.Identity.PublicKeyToken.AsSpan().SequenceEqual(refToken.AsSpan())
-        }
-        return sameToken &&
-            string.Equals(definition.Module.Identity.Name, refAsmName.Name, StringComparison.OrdinalIgnoreCase)
+        return MetadataTypeSymbolQueries.AreSameDefinition(definition, targetDef)
     }
 
     /// Matches two constructed generic types across handle-backed (`ConstructedMetadataTypeSymbol`)

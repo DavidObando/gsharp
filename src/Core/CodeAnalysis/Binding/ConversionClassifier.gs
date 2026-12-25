@@ -9663,7 +9663,7 @@ internal class ConversionClassifier {
 
         // Issue #1182: the written `default(T)` / `T()` must denote the same type as the
         // parameter. Symbol identity covers the common case (including user value types
-        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR full-name and
+        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR runtime-identity and
         // name fallbacks cover imported types and re-resolved symbol instances.
         private func DefaultTypeMatchesParameter(defType TypeSymbol?, paramType TypeSymbol?) bool {
             if defType == nil || paramType == nil {
@@ -9678,7 +9678,7 @@ internal class ConversionClassifier {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(defType, out var defClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(paramType, out var paramClr) {
-                return string.Equals(defClr.FullName, paramClr.FullName, StringComparison.Ordinal)
+                return ClrTypeUtilities.AreSame(defClr, paramClr)
             }
             return string.Equals(defType.Name, paramType.Name, StringComparison.Ordinal)
         }

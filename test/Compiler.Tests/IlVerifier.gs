@@ -6,9 +6,13 @@ package GSharp.Compiler.Tests
 
 import GSharp.Tests
 import System
+import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
+import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import System.Text
 import System.Threading.Tasks
 import SystemObject = System.Object
@@ -86,6 +90,10 @@ internal shared class IlVerifier {
     private let RuntimeReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
         BuildDefaultRuntimeReferences
     )
+    private let targetRuntimeReferences ConcurrentDictionary[int32, IReadOnlyList[string]] = ConcurrentDictionary[
+        int32,
+        IReadOnlyList[string]
+    ]()
     private var cachedToolCommand string?
     private var cachedToolArgs IReadOnlyList[string]?
 
@@ -612,7 +620,7 @@ internal shared class IlVerifier {
                 ordered.Add(path)
             }
         }
-        for r in RuntimeReferences.Value {
+        for r in RuntimeReferencesFor(TargetRuntimeMajor(assemblyPath)) {
             Add(r)
         }
         if additionalReferences != nil {
@@ -621,6 +629,197 @@ internal shared class IlVerifier {
             }
         }
         return ordered
+    }
+
+    /// The runtime references an assembly targeting [`major`](paramref) needs (issue #6628). A test that
+    /// emits for a framework newer than the test host must not be verified against the host's assemblies:
+    /// ilverify then reports missing members for every type the newer framework added.
+    /// @param major The major runtime version the assembly references, or 0 when it is unknown.
+    /// @returns The reference set, sorted by ordinal path for a stable command line.
+    private func RuntimeReferencesFor(major int32) IReadOnlyList[string] {
+        if major <= 0 || major <= Environment.Version.Major {
+            return RuntimeReferences.Value
+        }
+        return targetRuntimeReferences.GetOrAdd(major, ResolveTargetRuntimeReferences)
+    }
+
+    /// The major runtime version the assembly at [`assemblyPath`](paramref) was built against, read from
+    /// the versions of its framework assembly references.
+    /// @param assemblyPath The assembly to read.
+    /// @returns The major version, or 0 when the assembly carries no framework reference.
+    private func TargetRuntimeMajor(assemblyPath string) int32 {
+        using let stream = File.OpenRead(assemblyPath)
+        using let pe = PEReader(stream)
+        if !pe.HasMetadata {
+            return 0
+        }
+        let reader = pe.GetMetadataReader()
+        var major = 0
+        for handle in reader.AssemblyReferences {
+            let reference = reader.GetAssemblyReference(handle)
+            let name = reader.GetString(reference.Name)
+            if FrameworkIdentityAssemblies.Contains(name) && reference.Version.Major > major {
+                major = reference.Version.Major
+            }
+        }
+        return major
+    }
+
+    /// The assemblies whose reference version identifies the framework an assembly was built against.
+    /// Any other `System.*` name can come from a NuGet package with an unrelated assembly version, which
+    /// would send (cref:ResolveTargetRuntimeReferences) looking for a framework that does not exist.
+    private let FrameworkIdentityAssemblies HashSet[string] = HashSet[string](StringComparer.Ordinal){
+        "System.Runtime",
+        "System.Private.CoreLib",
+        "mscorlib"
+    }
+
+    /// Orders the framework/pack directories in [`directories`](paramref) from newest to oldest by their
+    /// parsed version, so `11.0.10` sorts above `11.0.9` (an ordinal sort puts it below). A directory
+    /// whose leaf is not a version is dropped; a release sorts above a prerelease of the same version,
+    /// prereleases of the same version are ordered by SemVer precedence (`rc.10` above `rc.9`, and a
+    /// numeric identifier below an alphanumeric one), build metadata (`+b`) takes no part in precedence,
+    /// and equal precedence falls back to an ordinal path compare so the choice is deterministic.
+    /// @param directories The candidate directories.
+    /// @returns The directories, newest first.
+    internal func ByDescendingFrameworkVersion(directories IEnumerable[string]) IReadOnlyList[string] {
+        let parsed = List[(Path string, Version Version, Prerelease string)]()
+        for directory in directories {
+            let name = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            // SemVer 2.0.0 rule 10: build metadata is not part of precedence, so it is removed before
+            // the version and the prerelease label are read.
+            let plus = name.IndexOf('+')
+            let leaf = if plus < 0 { name } else { name.Substring(0, plus) }
+            let dash = leaf.IndexOf('-')
+            let numeric = if dash < 0 { leaf } else { leaf.Substring(0, dash) }
+            if Version.TryParse(numeric, out var version) {
+                parsed.Add((directory, version, if dash < 0 { string.Empty } else { leaf.Substring(dash + 1) }))
+            }
+        }
+        parsed.Sort(
+            (
+                left(Path string, Version Version, Prerelease string),
+                right(Path string, Version Version, Prerelease string)
+            ) -> {
+                let byVersion = right.Version.CompareTo(left.Version)
+                if byVersion != 0 {
+                    return byVersion
+                }
+                let byPrerelease = ComparePrereleasePrecedence(right.Prerelease, left.Prerelease)
+                if byPrerelease != 0 {
+                    return byPrerelease
+                }
+                return string.CompareOrdinal(left.Path, right.Path)
+            }
+        )
+        return parsed.Select((entry(Path string, Version Version, Prerelease string)) -> entry.Path).ToList()
+    }
+
+    /// Compares two SemVer prerelease labels by precedence (SemVer 2.0.0 rule 11): an empty label is a
+    /// release and outranks any prerelease; dot-separated identifiers are compared one by one, numeric
+    /// identifiers numerically and below alphanumeric ones, and a shorter prefix ranks lower.
+    /// @param left The left label, empty for a release.
+    /// @param right The right label, empty for a release.
+    /// @returns A negative value when the left label is older, zero when equal, positive when newer.
+    internal func ComparePrereleasePrecedence(left string, right string) int32 {
+        if left.Length == 0 || right.Length == 0 {
+            // A release outranks a prerelease; two releases are equal.
+            return right.Length.CompareTo(left.Length)
+        }
+        let leftParts = left.Split('.')
+        let rightParts = right.Split('.')
+        var index = 0
+        while index < leftParts.Length && index < rightParts.Length {
+            let leftPart = leftParts[index]
+            let rightPart = rightParts[index]
+            let leftIsNumeric = IsNumericIdentifier(leftPart)
+            let rightIsNumeric = IsNumericIdentifier(rightPart)
+            if leftIsNumeric && rightIsNumeric {
+                // Numeric identifiers have no leading zeroes, so the longer one is the larger one and
+                // equal lengths compare as text. Parsing would overflow on a long identifier.
+                if leftPart.Length != rightPart.Length {
+                    return leftPart.Length.CompareTo(rightPart.Length)
+                }
+                let numeric = string.CompareOrdinal(leftPart, rightPart)
+                if numeric != 0 {
+                    return numeric
+                }
+            } else if leftIsNumeric {
+                return -1
+            } else if rightIsNumeric {
+                return 1
+            } else {
+                let ordinal = string.CompareOrdinal(leftPart, rightPart)
+                if ordinal != 0 {
+                    return ordinal
+                }
+            }
+            index = index + 1
+        }
+        return leftParts.Length.CompareTo(rightParts.Length)
+    }
+
+    /// Whether [`identifier`](paramref) is a SemVer numeric identifier: one or more digits and nothing
+    /// else, so a sign, whitespace or a digit-like character does not qualify.
+    /// @param identifier The dot-separated prerelease identifier.
+    /// @returns Whether every character is an ASCII digit.
+    private func IsNumericIdentifier(identifier string) bool {
+        if identifier.Length == 0 {
+            return false
+        }
+        for character in identifier {
+            if character < '0' || character > '9' {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Locates the reference assemblies for [`major`](paramref): the installed shared framework of that
+    /// version first, then the `Microsoft.NETCore.App.Ref` targeting pack, under each candidate dotnet
+    /// root in turn. Within a root the newest matching version wins.
+    /// @param major The major runtime version to resolve.
+    /// @returns The reference assemblies, sorted by ordinal path.
+    private func ResolveTargetRuntimeReferences(major int32) IReadOnlyList[string] {
+        let roots = List[string]()
+        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+        if !string.IsNullOrEmpty(dotnetRoot) {
+            roots.Add(dotnetRoot)
+        }
+        let processPath = Environment.ProcessPath
+        if !string.IsNullOrEmpty(processPath) &&
+            string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase) {
+            let processDir = Path.GetDirectoryName(processPath)
+            if !string.IsNullOrEmpty(processDir) {
+                roots.Add(processDir)
+            }
+        }
+        roots.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"))
+        roots.Add("/usr/local/share/dotnet")
+        roots.Add("/usr/share/dotnet")
+        roots.Add(Path.Combine("C:\\", "Program Files", "dotnet"))
+        for root in roots {
+            let sharedRoot = Path.Combine(root, "shared", "Microsoft.NETCore.App")
+            if Directory.Exists(sharedRoot) {
+                for framework in ByDescendingFrameworkVersion(Directory.GetDirectories(sharedRoot, "${major}.*")) {
+                    return HostRuntime.ManagedAssembliesIn(framework)
+                }
+            }
+            let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
+            if Directory.Exists(packRoot) {
+                for pack in ByDescendingFrameworkVersion(Directory.GetDirectories(packRoot, "${major}.*")) {
+                    let refDir = Path.Combine(pack, "ref", "net${major}.0")
+                    if Directory.Exists(refDir) {
+                        return HostRuntime.ManagedAssembliesIn(refDir)
+                    }
+                }
+            }
+        }
+        throw XunitException(
+            "ilverify: the assembly targets .NET ${major}, but no Microsoft.NETCore.App targeting pack or " +
+                "shared framework of that version was found; install it, or set $SkipEnvVar=1 to skip " +
+                "verification locally."
+        )
     }
 
     private func BuildDefaultRuntimeReferences() IReadOnlyList[string] {
