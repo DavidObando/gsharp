@@ -165,6 +165,24 @@ func FX[T](f func(T) T) string -> "fx-T"
         }
     }
 
+    /// Issue #6854: ADR-0088's constraint tie-break still ranks candidates with the
+    /// same open signature, such as same-named extensions from two classes that
+    /// differ only in `where T : struct`.
+    @Fact
+    func SameOpenSignature_StillRanksByConstraint() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine([]int32{1}.Pick())
+Console.WriteLine([]string{"s"}.Pick())
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            Assert.Equal(Encoding.UTF8.GetBytes("struct\nnone\n"), fixture.Run())
+        }
+    }
+
     /// Components that favour opposite overloads leave the call ambiguous, as
     /// in C# (CS0121): reference-nullable wrappers don't expose erased
     /// arguments, slices and arrays compare their element types whatever symbol
@@ -184,6 +202,7 @@ func FX[T](f func(T) T) string -> "fx-T"
     @InlineData("import Probe", "Spec.T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
     @InlineData("import Probe", "Spec.T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0160")
     @InlineData("import Probe", "Spec.R3[(int32, int32), int32]((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
+    @InlineData("import Probe", "Spec.R4[(int32, int32), int32]((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0160")
     @InlineData("import Probe", "Spec.Q[int32]([]int32{}, 1)", "GS0160")
     @InlineData("", "T1((1, 2, 3, 4, 5, 6, 7, 8, 9), 1)", "GS0266")
     @InlineData("", "T2[int32]((1, 2, 3, 4, 5, 6, 7, 8), 1)", "GS0266")
@@ -373,8 +392,16 @@ namespace Probe {
    public static string R2<T>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int>> a, T b) => "r-closed";
    public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, T> a, int b) where T : struct => "r-open";
    public static string R3<T, U>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, U b) where T : struct => "r-closed";
+   public static string R4<T, U>(ValueTuple<int, int, int, int, int, int, int, T> a, int b) where T : struct => "r-open";
+   public static string R4<T, U>(ValueTuple<int, int, int, int, int, int, int, ValueTuple<int, int>> a, U b) => "r-closed";
    public static string Q<T>(System.Collections.Generic.IEnumerable<int> a, T b) => "qa";
    public static string Q<T>(System.Collections.Generic.IEnumerable<T> a, int b) => "qb";
+ }
+ public static class StructSequenceExtensions {
+   public static string Pick<T>(this System.Collections.Generic.IEnumerable<T> s) where T : struct => "struct";
+ }
+ public static class AnySequenceExtensions {
+   public static string Pick<T>(this System.Collections.Generic.IEnumerable<T> s) => "none";
  }
  public static class Use {
    public static string Take(COpts? o) => "ok";

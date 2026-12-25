@@ -8291,6 +8291,9 @@ internal shared class ClrOverloadResolution {
         // and `Map<T>(T?, …) where T : struct` co-exist on the same name —
         // mirroring C# §11.6.4.6 which uses constraints as the final ranking
         // axis after parameter shape and arity.
+        // Issue #6854: constraints rank only candidates with the same open
+        // signature, the pairs ADR-0088 is about. C# never ranks overloads by
+        // constraints, so for any other pair a tie stays ambiguous (CS0121).
         if pool.Count > 1 {
             let mostConstrained = pool
                 .Where(
@@ -8313,7 +8316,8 @@ internal shared class ClrOverloadResolution {
                                     IsExpanded bool
                                 )
                             ) -> object.ReferenceEquals(w.Method, o.Method) ||
-                                CompareConstraintSpecificity(w.Method, o.Method) >= 0
+                                CompareConstraintSpecificity(w.Method, o.Method) >= 0 ||
+                                !HaveSameOpenSignature(w.Method, o.Method)
                         )
                 )
                 .ToList()
