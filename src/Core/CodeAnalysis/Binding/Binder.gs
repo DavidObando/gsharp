@@ -225,6 +225,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitConversionOperand: (
+                syntax ExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitCastOperand(syntax, targetType),
             bindRefArgumentExpression: (
                 refSyntax RefArgumentExpressionSyntax,
                 parameter ParameterSymbol?
@@ -744,6 +748,13 @@ partial class Binder {
         // statements/declarations still reference this.expressions through
         // the callbacks above; expressions is wired last so its constructor
         // sees fully-initialized siblings.
+        conversions.SetLambdaBinder(
+            (syntax LambdaExpressionSyntax, targetType FunctionTypeSymbol, inferReturn bool) ->
+            Diagnostics.SuppressDuplicateDiagnosticsIn(
+                syntax.Location,
+                () -> Lambdas.BindLambdaExpression(syntax, targetType, inferReturnTypeFromBody: inferReturn)
+            )
+        )
         statements.Overloads = overloads
         statements.Expressions = expressions
         this.function = function

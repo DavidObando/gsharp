@@ -1331,6 +1331,7 @@ internal class LambdaBinder {
         isExpressionTreeTarget bool,
         ref keptNaturalType bool
     ) BoundExpression {
+        LiteralBodyBound?.Invoke(syntax)
         let startMark = Diagnostics.Count
         if bindLambdaBodyExpression == nil {
             throw InvalidOperationException(
@@ -5518,6 +5519,9 @@ internal class LambdaBinder {
     }
 
     shared {
+        /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
+        internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
+
         /// Unwraps a bound expression to the underlying
         /// (cref:BoundFunctionLiteralExpression) if any. Handles
         /// both the direct case and the

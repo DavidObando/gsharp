@@ -8290,18 +8290,47 @@ internal shared class ClrOverloadResolution {
         // "If MP is a non-generic method and MQ is a generic method, then MP
         // is better than MQ." Without this tie-break, xUnit-style helpers like
         // `Assert.Equal<T>(T, T)` collide with the non-generic
-        // `Assert.Equal(string, string)` overload for two string arguments.
+        // `Assert.Equal(string, string)` overload for two string arguments. As in C#, the rule only separates
+        // candidates with the same argument targets: a generic candidate that converts the arguments to other
+        // types is not worse for being generic (#6805).
         if pool.Count > 1 {
-            let nonGeneric = List[
+            let kept = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ]()
             for candidate in pool {
                 if !IsGenericMethod(candidate.Method) {
-                    nonGeneric.Add(candidate)
+                    kept.Add(candidate)
                 }
             }
-            if nonGeneric.Count >= 1 && nonGeneric.Count < pool.Count {
-                pool = nonGeneric
+            let nonGenericCount = kept.Count
+            for candidate in pool {
+                if IsGenericMethod(candidate.Method) &&
+                    !kept
+                        .Take(nonGenericCount)
+                        .Any(
+                            (
+                                other(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> HaveIdenticalSymbolicTargets(
+                                ArgumentTargets(
+                                    candidate.Method,
+                                    candidate.Mapping,
+                                    candidate.IsExpanded,
+                                    candidate.ParamTypes.Length
+                                ),
+                                ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
+                            )
+                        ) {
+                    kept.Add(candidate)
+                }
+            }
+            if kept.Count >= 1 && kept.Count < pool.Count {
+                pool = kept
             }
             if pool.Count == 1 {
                 return Result[T].Single(
