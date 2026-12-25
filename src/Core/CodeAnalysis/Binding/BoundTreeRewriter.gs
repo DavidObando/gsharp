@@ -639,7 +639,7 @@ abstract class BoundTreeRewriter {
         if left == node.Left && right == node.Right {
             return node
         }
-        return BoundBinaryExpression(node.Syntax, left, node.Op, right, node.IsChecked)
+        return node.WithOperands(node.Syntax, left, right)
     }
 
     private func CompleteSelectedCallCopy(original BoundExpression, copy BoundExpression) BoundExpression {

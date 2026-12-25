@@ -649,6 +649,115 @@ class C {
         Assert.Contains("GS0176", stdout + stderr)
     }
 
+    /// Issue #6781: a spilled binary operand keeps the node's checked context,
+    /// so overflow still throws; an unchecked operation still wraps.
+    @Theory
+    @InlineData("A", "checked(n + await One())", "overflow")
+    @InlineData("B", "checked(await Max() + 1)", "overflow")
+    @InlineData("C", "checked(n * await Two())", "overflow")
+    @InlineData("D", "checked(-n - await Two())", "overflow")
+    @InlineData("E", "checked(n + (await One() + 0))", "overflow")
+    @InlineData("F", "n + await One()", "-2147483648")
+    func Await_In_Checked_Binary_Operand_Keeps_Overflow_Check(name string, expression string, expected string) {
+        let source = `package P6781` + name + `
+
+import System
+import System.Threading.Tasks
+
+public var outcome = ""
+
+async func One() Task[int32] {
+    await Task.Yield()
+    return 1
+}
+
+async func Two() Task[int32] {
+    await Task.Yield()
+    return 2
+}
+
+async func Max() Task[int32] {
+    await Task.Yield()
+    return int32.MaxValue
+}
+
+async func Run() Task {
+    var n = int32.MaxValue
+    try {
+        let r = ` + expression + `
+        outcome = "${r}"
+    } catch (ex OverflowException) {
+        outcome = "overflow"
+    }
+}
+
+Run().GetAwaiter().GetResult()`
+        let assembly = CompileAndInvokeEntry(source)
+        let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
+        let field = program.GetField("outcome", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+        Assert.Equal(expected, cast[string](field!!.GetValue(nil)))
+    }
+
+    /// Issue #6782: an addressable struct receiver of a call whose arguments
+    /// suspend keeps its storage, so the call mutates the caller's value, not
+    /// a copy.
+    @Theory
+    @InlineData("A", "var c = Counter{}\n    c.Bump(await One())\n    result = c.V")
+    @InlineData("B", "let h = Holder()\n    h.C.Bump(await One())\n    result = h.C.V")
+    @InlineData("C", "let arr = []Counter{Counter{}}\n    arr[0].Bump(await One())\n    result = arr[0].V")
+    @InlineData("D", "var o = Outer{}\n    o.Inner.Bump(await One())\n    result = o.Inner.V")
+    @InlineData("E", "let arr = []Counter{Counter{}}\n    arr[await Zero()].Bump(await One())\n    result = arr[0].V")
+    @InlineData("F", "var c = Counter{}\n    c.Add(await Zero(), await One())\n    result = c.V")
+    func Await_In_Argument_Mutates_Addressable_Struct_Receiver_In_Place(name string, body string) {
+        let source = `package P6782` + name + `
+
+import System
+import System.Threading.Tasks
+
+public var result = -1
+
+struct Counter {
+    var V int32
+
+    func Bump(x int32) {
+        this.V = this.V + x
+    }
+
+    func Add(x int32, y int32) {
+        this.V = this.V + x + y
+    }
+}
+
+struct Outer {
+    var Inner Counter
+}
+
+class Holder {
+    var C Counter
+
+    init() {}
+}
+
+async func Zero() Task[int32] {
+    await Task.Yield()
+    return 0
+}
+
+async func One() Task[int32] {
+    await Task.Yield()
+    return 1
+}
+
+async func Run() Task {
+    ` + body + `
+}
+
+Run().GetAwaiter().GetResult()`
+        let assembly = CompileAndInvokeEntry(source)
+        let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
+        Assert.Equal(1, ReadInt(program, "result"))
+    }
+
     shared {
         private func ReadInt(program Type, fieldName string) int32 {
             let field FieldInfo? = program.GetField(
