@@ -702,6 +702,49 @@ func Main() { Console.WriteLine(Use()) }`
     }
 
     @Fact
+    func StackAllocInASwitchGuard_AllocatesOnlyAfterThePatternMatches() {
+        // PR #6740 review: a guard runs only when its pattern matches, so its
+        // allocation and count stay behind the pattern test, in a switch
+        // statement and in a switch expression that is a later argument.
+        const source = `package i6740switchguard
+import System
+
+func Count() int32 {
+    Console.WriteLine("count")
+    return 2
+}
+
+func Take(a int32, b int32) int32 -> a + b
+
+func Use(x int32) int32 {
+    switch x {
+        case 1 when (stackalloc [Count()]int32).Length == 2 {
+            return 10
+        }
+        default {
+            return 20
+        }
+    }
+}
+
+func UseArgument(x int32) int32 -> Take(100, switch x {
+    case 1 when (stackalloc [Count()]int32).Length == 2: 1
+    default: 2
+})
+
+func Main() {
+    Console.WriteLine(Use(2))
+    Console.WriteLine(Use(1))
+    Console.WriteLine(UseArgument(2))
+    Console.WriteLine(UseArgument(1))
+}`
+        Assert.Equal(
+            "20${Environment.NewLine}count${Environment.NewLine}10${Environment.NewLine}102${Environment.NewLine}count${Environment.NewLine}101${Environment.NewLine}",
+            CompileAndRun(source, LocallocIlVerifyIgnored, ilVerifyScope: "<Program>\\.Use(Argument)?$$")
+        )
+    }
+
+    @Fact
     func StackAllocArgumentOfAValueTypeReceiverCall_CompilesAndRuns() {
         // Issue #6886: a value-type receiver call in a later argument, with a
         // count that calls user code, is allocated in source order instead of
@@ -856,7 +899,11 @@ func Main() { Console.WriteLine(Use(2.0)) }`
         // The raw-pointer form also reads and writes through the unmanaged pointer.
         private let PointerIlVerifyIgnored []string = []string{"Unverifiable", "UnmanagedPointer", "StackByRef"}
 
-        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
+        private func CompileAndRun(
+            source string,
+            ilVerifyIgnored []string,
+            ilVerifyScope string = "<Program>\\.Use$$"
+        ) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1522_exe_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")
@@ -881,7 +928,7 @@ stdout:
 ` + "$stdoutWriter" + `
 stderr:
 ` + "$stderrWriter"))
-                IlVerifier.Verify(dllPath, ignoredErrorCodes: ilVerifyIgnored, ignoredErrorScope: "<Program>\\.Use$$")
+                IlVerifier.Verify(dllPath, ignoredErrorCodes: ilVerifyIgnored, ignoredErrorScope: ilVerifyScope)
                 let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
                 if !File.Exists(rtConfig) {
                     File.WriteAllText(rtConfig, `{

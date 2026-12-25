@@ -390,8 +390,7 @@ shared class SpillSequenceSpiller {
             )
             if !anyPatternHasAwait &&
                 switchStatement.Arms.Any(
-                    (arm BoundPatternSwitchArm) -> arm.Guard != nil &&
-                        AsyncBoundTreeQueries.HasAwait(arm.Guard, awaitMemo)
+                    (arm BoundPatternSwitchArm) -> arm.Guard != nil && NeedsGuardedSpill(arm.Guard)
                 ) {
                 RewritePatternSwitchStatementWithGuardedAwait(switchStatement, discriminant, builder)
                 return true
@@ -560,6 +559,16 @@ shared class SpillSequenceSpiller {
             }
             builder.Add(BoundLabelStatement(nil, endLabel))
         }
+
+        // A guard runs only after its pattern matches. An await, or a `stackalloc` that
+        // must keep source order (#6740 review), has to stay behind that test, so the
+        // switch is expanded into per-arm tests. Other guard spills (lifted control
+        // flow) stay inside the guard.
+        private func NeedsGuardedSpill($guard BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
+            $guard,
+            awaitMemo
+        ) ||
+            ContainsOrderedStackAlloc($guard)
 
         private func SpillSwitchGuard($guard BoundExpression) BoundExpression {
             let spilled = SpillExpression($guard)
@@ -2020,7 +2029,7 @@ shared class SpillSequenceSpiller {
                 }
                 if arm.Guard != nil && HasAwait(arm.Guard) {
                     anyGuardHasAwait = true
-                    if AsyncBoundTreeQueries.HasAwait(arm.Guard, awaitMemo) {
+                    if NeedsGuardedSpill(arm.Guard) {
                         anyGuardHasAsyncAwait = true
                     }
                 }
