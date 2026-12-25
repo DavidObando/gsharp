@@ -26,7 +26,7 @@
          disables the packages. -->
     <_GsharpSdkVersionCandidate>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))))</_GsharpSdkVersionCandidate>
     <GsharpSdkVersion Condition=" '$(GsharpSdkVersion)'=='' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_GsharpSdkVersionCandidate)', '^[0-9]+\.[0-9]+\.[0-9]+')) ">$(_GsharpSdkVersionCandidate)</GsharpSdkVersion>
-    <GsharpCompilerPackRuntimeIdentifiers>linux-x64;linux-arm64;win-x64;win-arm64;osx-x64;osx-arm64</GsharpCompilerPackRuntimeIdentifiers>
+    <GsharpCompilerPackRuntimeIdentifiers>linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64</GsharpCompilerPackRuntimeIdentifiers>
     <GsharpCompilerPackTargetFramework>net10.0</GsharpCompilerPackTargetFramework>
     <!-- The RID of the host process that runs MSBuild, and so starts gsc (DOTNET_HOST_PATH).
          The exact value must be in the list. The restore and the build use the same rule.
@@ -42,6 +42,9 @@
     <!-- Runtime-side delta compiler/agent used by Debug net10.0 projects
          launched through dotnet watch. -->
     <GsharpHotReloadRuntimeAssemblyFullPath Condition=" '$(GsharpHotReloadRuntimeAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\hotreload\Gsharp.HotReload.Runtime.dll</GsharpHotReloadRuntimeAssemblyFullPath>
+
+    <!-- Opt-in G#-native ports of xunit.analyzers rules (#6714). -->
+    <GsharpXunitAnalyzersAssemblyFullPath Condition=" '$(GsharpXunitAnalyzersAssemblyFullPath)'=='' ">$(MSBuildThisFileDirectory)..\tools\analyzers\GSharp.Analyzers.Xunit.dll</GsharpXunitAnalyzersAssemblyFullPath>
 
     <!-- Selects the analyzers/dotnet/roslynX.Y/cs/ asset folder NuGet's
          ResolvePackageAssets picks when we re-resolve C# analyzers for gsgen

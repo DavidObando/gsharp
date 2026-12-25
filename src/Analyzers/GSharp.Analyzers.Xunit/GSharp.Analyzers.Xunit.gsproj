@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?><Project Sdk="Gsharp.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppTargetFramework)</TargetFramework>
+    <AssemblyName>GSharp.Analyzers.Xunit</AssemblyName>
+    <RootNamespace>GSharp.Analyzers.Xunit</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Stateless first-party analyzer assembly; safe for compiler worker reuse (#5138). -->
+    <AssemblyMetadata Include="GSharp.AnalyzerWorkerReuse" Value="Stateless" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ADR-0239: the SDK packs this assembly under tools/analyzers/ and gsc loads it with the
+         Core it ships with, so build against the in-tree Core. -->
+    <ProjectReference Include="../../Core/Core.gsproj" Private="false" />
+  </ItemGroup>
+
+</Project>

@@ -36,7 +36,7 @@
         "Usage": "Go for selected rules over bound calls, attributes, and symbols; not every syntactic pattern.",
         "Naming": "Conditional go, only when the project opts in to the policy. G# naming conventions and compiler-generated names differ from C#.",
         "Maintainability": "Deferred until there is evidence of value. C# structure, trivia, and generated-code assumptions do not carry over.",
-        "Documentation": "Not assessed. The family assessment does not cover this category; it needs a decision before any rule in it is considered."
+        "Documentation": "Not applicable. The only rule in this category, CA1200, is a C# syntax rule: it inspects `cref` attributes in C# documentation comments. The rule has no G# equivalent."
       }
     },
     "xunit": {
@@ -52,6 +52,9 @@
         "Extensibility": "Go for selected symbol rules after the first declaration rule is reassessed."
       }
     }
+  },
+  "supported": {
+    "xUnit1001": "Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix."
   },
   "rules": [
     {
