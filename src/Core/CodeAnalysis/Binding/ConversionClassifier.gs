@@ -1334,14 +1334,15 @@ internal class ConversionClassifier {
                 Diagnostics.ReportExpressionTreeTargetMustBeDelegate(diagnosticLocation, type!!)
                 return BoundErrorExpression(nil)
             }
-            // Issue #3518: expression-tree returns initially retain a lambda's
-            // natural body shape. Rebind only when its return needs a
-            // user-defined implicit conversion so LambdaBinder can choose the
-            // target return and EmitTrailingExpression can materialize it.
+            // Issue #3518/#6764: expression-tree returns initially retain a lambda's
+            // natural body shape. When the return needs an implicit conversion that
+            // changes the value's representation (numeric, nullable, boxing or
+            // user-defined), rebind against the target, as the delegate path does,
+            // so the body carries the conversion (`Expression.Convert`). A reference
+            // upcast keeps the natural body, as in C#.
             if expressionTreeLiteral.Syntax is LambdaExpressionSyntax lambdaSyntax &&
                 expressionTreeLiteral.FunctionType is FunctionTypeSymbol sourceFunction &&
-                sourceFunction.ReturnType != expressionTreeTargetFunction.ReturnType &&
-                HasUserDefinedImplicitConversionForTypes(
+                RequiresExpressionTreeReturnConversion(
                     sourceFunction.ReturnType,
                     expressionTreeTargetFunction.ReturnType
                 ) {
@@ -8964,6 +8965,18 @@ internal class ConversionClassifier {
                 targetReturn = unwrappedTarget
             }
             return sourceReturn != targetReturn && HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+        }
+
+        private func RequiresExpressionTreeReturnConversion(sourceReturn TypeSymbol, targetReturn TypeSymbol) bool {
+            if sourceReturn == TypeSymbol.Error ||
+                targetReturn == TypeSymbol.Error ||
+                targetReturn == TypeSymbol.Void ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceReturn, targetReturn) ||
+                Conversion.IsRepresentationPreservingImplicit(sourceReturn, targetReturn) {
+                return false
+            }
+            return Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit ||
+                HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(

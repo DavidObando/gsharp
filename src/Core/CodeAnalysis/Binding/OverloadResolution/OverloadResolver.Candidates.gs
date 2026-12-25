@@ -3169,6 +3169,13 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        if HasUnboundTypeParameter(candidate.TypeParameters, substitution) {
+            for var i = 0; i < fixedArguments.Length; i++ {
+                if fixedArguments[i] is {} lambdaArg {
+                    InferFromUserLambdaArgument(candidate.Parameters[i + parameterOffset].Type, lambdaArg, substitution)
+                }
+            }
+        }
         if requireAllBound {
             for tp in candidate.TypeParameters {
                 if !substitution.ContainsKey(tp) {

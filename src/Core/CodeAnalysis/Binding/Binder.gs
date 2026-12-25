@@ -317,6 +317,10 @@ partial class Binder {
                     () -> Lambdas.BindLambdaExpression(syntax, targetType)
                 )
             },
+            bindLambdaInferringReturn: (
+                syntax LambdaExpressionSyntax,
+                targetType FunctionTypeSymbol
+            ) -> Lambdas.BindLambdaExpression(syntax, targetType, inferReturnTypeFromBody: true),
             reportExplicitLambdaParameterMismatches: (
                 syntax LambdaExpressionSyntax,
                 boundLiteral BoundFunctionLiteralExpression,

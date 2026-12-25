@@ -85,6 +85,52 @@ internal partial class OverloadResolver {
         inferTypeArguments(target.ReturnType, candidateReturn, substitution)
     }
 
+    /// Issue #6788: the user-generic counterpart of the imported partial lambda
+    /// inference (C# §12.6.3.7 output-type inference). A deferred untyped
+    /// lambda has no type of its own, so a type parameter reachable only
+    /// through the target delegate's return never receives a bound from the
+    /// positional pass. Once the delegate's input types are closed, bind the
+    /// lambda speculatively, infer its return type from the body, and unify it
+    /// with the target return.
+    private func InferFromUserLambdaArgument(
+        parameterType TypeSymbol,
+        argument BoundExpression,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if bindLambdaInferringReturn == nil ||
+            argument.Type != TypeSymbol.Error ||
+            lambdaSyntax == nil ||
+            !IsUntypedArrowLambda(lambdaSyntax) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var target) ||
+            !TypeSymbol.ContainsTypeParameter(target.ReturnType) {
+            return
+        }
+        let closedInputs = ImmutableArray.CreateBuilder[TypeSymbol](target.ParameterTypes.Length)
+        for parameter in target.ParameterTypes {
+            let closedInput TypeSymbol? = substituteType(parameter, substitution)
+            if closedInput == nil || closedInput == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(closedInput) {
+                return
+            }
+            closedInputs.Add(closedInput)
+        }
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = bindLambdaInferringReturn!!(
+                lambdaSyntax,
+                FunctionTypeSymbol.Get(closedInputs.MoveToImmutable(), default(ImmutableArray[bool]), TypeSymbol.Object)
+            )
+            if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound.Type is FunctionTypeSymbol{ReturnType: var inferredReturn} &&
+                inferredReturn != TypeSymbol.Error &&
+                inferredReturn != TypeSymbol.Void {
+                inferTypeArguments(target.ReturnType, inferredReturn, substitution)
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
     private func TryGetSingleMethodGroupSignature(
         argument BoundExpression,
         delegateArity int32,
@@ -2775,6 +2821,11 @@ internal partial class OverloadResolver {
                 if HasUnboundTypeParameter(function.TypeParameters, substitution) {
                     for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
                         InferFromUserMethodGroupArgument(function.Parameters[i].Type, boundArguments[i], substitution)
+                    }
+                }
+                if HasUnboundTypeParameter(function.TypeParameters, substitution) {
+                    for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
+                        InferFromUserLambdaArgument(function.Parameters[i].Type, boundArguments[i], substitution)
                     }
                 }
                 for tp in function.TypeParameters {
