@@ -138,13 +138,43 @@ internal shared class VariadicCarriers {
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(carrier, out var carrierClr) ||
             !carrierClr.IsGenericType ||
             carrierClr.IsGenericTypeDefinition ||
-            carrierClr.GetGenericArguments().Length != 1 ||
             !TryGetAddCarrier(carrierClr, out var iteration, out _) ||
-            iteration == nil ||
-            ClrTypeUtilities.AreSame(iteration, carrierClr.GetGenericArguments()[0]) {
+            iteration == nil {
             return false
         }
+        let arguments = carrierClr.GetGenericArguments()
+        for var index = 0; index < arguments.Length; index++ {
+            if ClrTypeUtilities.AreSame(iteration, arguments[index]) {
+                // A single matching argument is what the symbolic paths already read.
+                if arguments.Length == 1 {
+                    return false
+                }
+                if TryGetSymbolicTypeArgument(carrier, index, arguments.Length, out element) {
+                    return true
+                }
+                break
+            }
+        }
         element = TypeSymbol.FromClrTypeWithoutNullability(iteration, NullabilityFreeReason.TypeStructure)
+        return true
+    }
+
+    private func TryGetSymbolicTypeArgument(
+        carrier TypeSymbol,
+        index int32,
+        arity int32,
+        out argument TypeSymbol
+    ) bool {
+        argument = TypeSymbol.Error
+        if carrier.TryGetAnnotatedTypeArgument(index, out var annotated) {
+            argument = annotated
+            return true
+        }
+        let symbolic = carrier.ConstructedTypeArguments
+        if symbolic.IsDefault || symbolic.Length != arity {
+            return false
+        }
+        argument = symbolic[index]
         return true
     }
 
@@ -425,7 +455,12 @@ internal shared class VariadicCarriers {
         if aExact != bExact {
             return if aExact { -1 } else { 1 }
         }
-        return ClrOverloadResolution.CompareNumericTargets(a, b, element)
+        let byTarget = ClrOverloadResolution.CompareNumericTargets(a, b, element)
+        if byTarget != 0 || first.IsGenericMethod == second.IsGenericMethod {
+            return byTarget
+        }
+        // C# tie-break: a non-generic method is better than a generic one.
+        return if first.IsGenericMethod { 1 } else { -1 }
     }
 
     // `C c = new(); c.Add(e0); …; c`: as in C#, the collection is created before

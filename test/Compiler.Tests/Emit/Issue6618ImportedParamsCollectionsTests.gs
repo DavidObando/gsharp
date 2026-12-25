@@ -262,7 +262,20 @@ Console.WriteLine(Contracts.AddGenericMethod(1, 2))
 Console.WriteLine(Contracts.Mismatched(3, 4))
 Console.WriteLine(Contracts.RankMismatched(3, 4))
 Console.WriteLine(Contracts.MismatchedGeneric[string](5, 6))
-`, "object\nlong\nbag\n1,2\n3,4\nbag\nString:5,6\n")
+Console.WriteLine(Contracts.PickNonGeneric("a"))
+`, "object\nlong\nbag\n1,2\n3,4\nbag\nString:5,6\nstring\n")
+    }
+
+    /// PR #6879 review: a carrier with several type arguments takes its element
+    /// from its iteration type, so it ranks like C# against `IEnumerable<string>`,
+    /// in the expanded and the empty call.
+    @Fact
+    func AddBasedCarrierWithSeveralTypeArgumentsRanksByItsElement() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.RankMulti("a", "b"))
+Console.WriteLine(Contracts.RankMulti())
+`, "bag\nbag\n")
     }
 
     private func AssertRuntime(source string, expected string) {
@@ -1272,6 +1285,18 @@ namespace Probe {
   public IEnumerator<int> GetEnumerator() => Items.GetEnumerator();
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
+ public class GenericOrString : IEnumerable<string> {
+  public string Last = "";
+  public void Add(string value) { Last = "string"; }
+  public void Add<T>(T value) { Last = "generic"; }
+  public IEnumerator<string> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class Multi<T, U> : IEnumerable<U> {
+  public void Add(U value) { }
+  public IEnumerator<U> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  public class SpecificBag : IEnumerable<int> {
   public void Add(int value) { }
   public IEnumerator<int> GetEnumerator() { yield break; }
@@ -1287,6 +1312,9 @@ namespace Probe {
   public static int Arg(int x) { Console.WriteLine("arg" + x); return x; }
   public static void TraceAdd(int a, int b, params TraceBag xs) { Console.WriteLine("call"); }
   public static string PickPrivate(params PrivateAdd xs) => xs.Last;
+  public static string PickNonGeneric(params GenericOrString xs) => xs.Last;
+  public static string RankMulti(params Multi<int, string> xs) => "bag";
+  public static string RankMulti(params IEnumerable<string> xs) => "enumerable";
   public static string AddGenericMethod(params GenericAdd xs) => string.Join(",", xs.Items);
   public static string Mismatched(params MismatchBag<string> xs) => string.Join(",", xs.Items);
   public static string MismatchedGeneric<T>(params MismatchBag<T> xs) => typeof(T).Name + ":" + string.Join(",", xs.Items);
