@@ -1240,7 +1240,7 @@ as their index-parameter signatures differ. Each is
 emitted as its own `Item` property, exactly as C# emits overloaded indexers.
 An element access (`obj[i]`, `obj[row, column]`) selects the indexer by
 ordinary overload resolution over the written arguments; an ambiguous access
-reports `GS0266` and an access no indexer accepts reports `GS0267`. A second
+reports `GS0160` and an access no indexer accepts reports `GS0267`. A second
 indexer with the same signature still reports `GS0102`. A derived type's
 indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared

@@ -109,6 +109,7 @@ PACKAGE_PAYLOAD_PROJECTS = (
     ("src/Sdk/Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj", "tools/hotreload/"),
     ("src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj", "tools/channels/"),
     ("src/Sdk/Gsharp.Runtime.Values/Gsharp.Runtime.Values.gsproj", "tools/values/"),
+    ("src/Analyzers/GSharp.Analyzers.NetAnalyzers/GSharp.Analyzers.NetAnalyzers.gsproj", "tools/analyzers/"),
     ("src/Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj", "tools/analyzers/"),
 )
 INPUT_ITEMS = (
@@ -159,6 +160,8 @@ ALLOWED_PROJECT_TARGETS = {
         "a5cdae11e88a4cadadc6f9c1e59c713f2f9a8150e14896c6ba5a01ae1d64019c",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpHotReloadRuntime"):
         "1acb9836d2fd29a80d1afdad36b4b71ebcd0b7d87994268dc1000ad8d4c7d4bd",
+    ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpNetAnalyzers"):
+        "ca2392245bd0b7f1cb3e167d8ade3dee4f58069369409577932483960f5cef15",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpXunitAnalyzers"):
         "18547074b17906d920df9257b76e5c9911742165db9b0bea536cca71054bc33c",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpChannelsRuntime"):
