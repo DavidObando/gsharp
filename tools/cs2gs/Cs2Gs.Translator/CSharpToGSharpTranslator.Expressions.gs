@@ -27489,13 +27489,18 @@ partial class CSharpToGSharpTranslator {
         // type `T!` (unconstrained, `notnull` or interface-bounded) already converts to `T` in
         // G#. C# erases the `!` and yields null for a reference argument, so `!!` would add a
         // throw that C# lacks.
-        private func IsPlatformTypeParameterDefault(operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+        private func IsPlatformTypeParameterDefault(
+            operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool {
             let value = Unparenthesize(operand)
             return (
                 value is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax ||
                     value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression)
             ) &&
-                this.context.GetRawCSharpExpressionType(value, RawRoslynTypeReason.SyntaxDispatch) is ITypeParameterSymbol typeParameter &&
+                this.context.GetRawCSharpExpressionType(
+                    value,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is ITypeParameterSymbol typeParameter &&
                 !typeParameter.IsValueType &&
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter)
         }
