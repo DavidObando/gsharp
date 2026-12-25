@@ -1085,6 +1085,38 @@ public static class C
         Assert.Equal(TranslationSeverity.Warning, site.Severity)
     }
 
+    /// Issue #6884: a lambda result decides a generic method's type argument, and the generic
+    /// result initializes a local that is passed to a widened (nullable) parameter AND dereferenced.
+    /// The parameter evidence does not cover the dereference, so the `!!` stays and the translation
+    /// binds; without it the local is `T?` and `mapped.IsNullable` reports GS0158.
+    @Fact
+    func Issue6884_LambdaResultFeedingDereferencedLocal_KeepsAssertion() {
+        let (printed, _) = Translate(`using System;
+
+public class GT { public bool IsNullable; }
+
+public class C
+{
+    public GT Map(Type type) => type == null ? null : new GT();
+
+    internal T W<T>(Func<T> map) => map();
+
+    private static GT WithNullable(GT reference, bool isNullable) => reference == null ? null : new GT { IsNullable = isNullable };
+
+    public GT F(Type type)
+    {
+        GT mapped = this.W(() => this.Map(type));
+        if (!mapped.IsNullable)
+        {
+            return mapped;
+        }
+        return WithNullable(mapped, false);
+    }
+}`)
+        Assert.Contains("this.W(() -> this.Map(type)!!)", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+    }
+
     /// Issue #6702: a later assignment to a local declared without an initializer is not an
     /// initializer, so the inferred-local check must not read the absent initializer. The
     /// declared `string` local keeps its asserted store, which is reported.
