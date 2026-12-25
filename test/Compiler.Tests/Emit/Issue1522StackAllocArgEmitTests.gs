@@ -173,6 +173,9 @@ func Main() {
 
     @Fact
     func IfExpressionThenArm_AllocatesAfterItsPrefixStatements() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         // PR #6740 review: an `if` expression's THEN arm is an empty-stack
         // position too, so a count that calls user code is not rejected there.
         const source = `package i6711ifthen
@@ -267,6 +270,9 @@ func Main() { Console.WriteLine(Use()) }`
 
     @Fact
     func DelegateCastOfLambdaConditional_KeepsTheLambdaTarget() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         const source = `package i6740lambdacast
 import System
 
@@ -302,6 +308,9 @@ func Main() { Console.WriteLine(Use()) }`
 
     @Fact
     func MutatingCallWithSpilledArgument_UpdatesTheReceiverStorage() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         // PR #6740 review: a struct receiver in a local, a field or an array
         // element is not copied when a later argument is spilled.
         const source = `package i6740receiver
@@ -334,6 +343,9 @@ func Main() { Console.WriteLine(Use()) }`
 
     @Fact
     func OutArgumentBesideSpilledStackAlloc_IsDefinitelyAssigned() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         // PR #6740 review: flow analysis reads the unspilled body, so `Fill`
         // still assigns `n` through its `out` argument.
         const source = `package i6740out
@@ -409,11 +421,17 @@ func Written(n int32) int32 {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(source, "StackAllocOutOfOrder6711", executable: false)
         Assert.Equal(1, code)
-        Assert.Equal(5, output.Split("error GS0702:").Length - 1)
+        // PR #6740 review: `Written` is accepted, because the write to `size`
+        // runs after the allocation in evaluation order, so hoisting the read
+        // cannot observe it. The other four stay rejected.
+        Assert.Equal(4, output.Split("error GS0702:").Length - 1)
     }
 
     @Fact
     func StackAllocWithHoistableOperands_StillCompilesAndRuns() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         // The counterpart of the rejection: a constant count keeps the
         // statement-start hoisting it always had. PR #6740 review: a local read
         // is only hoistable in a statement that cannot write it, and a call can,
@@ -522,6 +540,9 @@ func Main() { Console.WriteLine(Use(2)) }`
 
     @Fact
     func StatementOfARootBlockExpression_AllocatesInPlace() {
+        // PR #6740 review: a regression guard. This shape also compiles on the
+        // parent commit; it is kept so a later change to the placement rule
+        // cannot silently take the accepted placement away.
         // PR #6740 review (high): the statements of a block expression that is
         // itself at an empty stack are at an empty stack too, so a `stackalloc`
         // declared there allocates in place. The collector used to walk into
@@ -644,6 +665,86 @@ func Main() { Console.WriteLine(Use()) }`
             "before${Environment.NewLine}log 2${Environment.NewLine}2${Environment.NewLine}",
             CompileAndRun(source, LocallocIlVerifyIgnored)
         )
+    }
+
+    @Fact
+    func StackAllocPassedToTheConsumingCall_StillCompilesAndRuns() {
+        // PR #6740 review (high regression): the call that receives the buffer
+        // runs AFTER its own arguments, so it cannot change what the count
+        // reads. Only a write that runs before the allocation is a barrier.
+        const source = `package i6740consume
+import System
+import System.Text
+
+func Take(s Span[int32]) int32 -> s.Length
+
+func Use(n int32) int32 {
+    let a = Take(stackalloc [n]int32)
+    return a + Encoding.UTF8.GetBytes("hi", stackalloc [n]uint8)
+}
+
+func Main() { Console.WriteLine(Use(3)) }`
+        Assert.Equal("5${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocInASwitchArmAndNullCoalescingRightSide_AllocatesInPlace() {
+        // PR #6740 review (high regression): a switch arm and the right-hand
+        // side of `??` both start at an empty evaluation stack, so they are
+        // root positions like a conditional arm. The single pass-through
+        // enumeration carries the root position into them, and into the first
+        // argument of a receiverless call, which is the first thing that call
+        // pushes. Both allocations are emitted in place, with a count that
+        // could not have been hoisted.
+        const source = `package i6740roots
+import System
+
+func Count() int32 -> 3
+
+func Take(s Span[int32]) int32 -> s.Length
+
+func Use() int32 {
+    let picked = switch Count() {
+        case 3: Take(stackalloc [Count()]int32)
+        default: 0
+    }
+    let missing int32? = nil
+    return (missing ?? Take(stackalloc [Count()]int32)) + picked
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("6${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func StackAllocCountUsingADecimalConversion_IsRejected() {
+        // PR #6740 review (medium): a `decimal` conversion is a library call
+        // that can throw, so neither the earlier operand nor the count may move
+        // to the statement start; hoisting would report the overflow of the
+        // count before the overflow of the earlier conversion.
+        const source = `unsafe func Use(a decimal, m decimal) int32 ->
+    cast[int32](a) + (cast[*int32](stackalloc [cast[int32](m)]int32) != nil ? 1 : 0)`
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "StackAllocDecimalConversion6740", executable: false)
+        Assert.Equal(1, code)
+        Assert.Equal(1, output.Split("error GS0702:").Length - 1)
+        Assert.Equal(1, output.Split("error GS").Length - 1)
+    }
+
+    @Fact
+    func StackAllocCountUsingAPrimitiveConversion_IsAccepted() {
+        // The discriminator for the test above: a `float64` to `int32`
+        // conversion is a single non-trapping instruction, so the same shape
+        // keeps its statement-start hoisting.
+        const source = `package i6740primconv
+import System
+
+func Take(a int32, s Span[int32]) int32 -> a + s.Length
+
+func Use(m float64) int32 -> Take(1, stackalloc [cast[int32](m)]int32)
+
+func Main() { Console.WriteLine(Use(2.0)) }`
+        Assert.Equal("3${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
     }
 
     shared {

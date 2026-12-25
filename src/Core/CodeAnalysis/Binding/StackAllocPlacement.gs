@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System.Collections.Generic
+import System.Collections.Immutable
 
 /// Issue #6711 and PR #6740 review: the single decision about where a
 /// `stackalloc` may be emitted. The binder's GS0702 diagnostic and the
@@ -89,18 +90,28 @@ internal shared class StackAllocPlacement {
     /// @param node The stackalloc node.
     /// @returns Whether the operands may be hoisted to the statement start.
     internal func HasHoistableOperands(statement BoundStatement, node BoundStackAllocExpression) bool {
-        // A statement that could write anywhere could write what the operands
-        // read, so only constants survive it.
-        let allowsReads = !HasPossibleWrite(statement)
-        if !IsHoistableOperand(node.Count, allowsReads) {
+        // The operands themselves must be reorder-safe reads: a hoisted
+        // operand that can throw or write would move that effect ahead of the
+        // rest of the statement.
+        let reads = HashSet[VariableSymbol]()
+        if !CollectHoistableReads(node.Count, reads) {
             return false
         }
         for element in node.InitializerElements {
-            if !IsHoistableOperand(element, allowsReads) {
+            if !CollectHoistableReads(element, reads) {
                 return false
             }
         }
-        return true
+        if reads.Count == 0 {
+            return true
+        }
+        // PR #6740 review: only what runs BEFORE the allocation in evaluation
+        // order can change what those reads see. The call that consumes the
+        // buffer runs after its own arguments, and the declaration that stores
+        // the result runs after its initializer, so neither is a barrier.
+        let detector = PossibleWriteDetector(node, reads, HasAliasRisk(statement, reads))
+        detector.VisitStatement(statement)
+        return !detector.Found
     }
 
     /// The `stackalloc` nodes of [`statement`](paramref) that are neither
@@ -132,51 +143,139 @@ internal shared class StackAllocPlacement {
         return rejected
     }
 
-    /// Issue #6711: a root position carries through the parts that are still
-    /// evaluated at an empty stack: the statements and the trailing value of a
-    /// block expression, the arms of a conditional (the condition is consumed
-    /// by the branch), a conversion applied to the result, and the right-hand
-    /// side of an assignment to a local slot. A `let ref` alias instead pushes
-    /// the destination address first, so its right-hand side is not at an
-    /// empty stack.
+    /// Issue #6711 and PR #6740 review: a root position carries through every
+    /// construct whose subexpression still starts at an empty evaluation
+    /// stack, enumerated once by (cref:EnumerateEmptyStackChildren). Block
+    /// expressions are the one shape with statements of their own, so they are
+    /// handled here as well.
     private func AddRootPositionsOf(
         expression BoundExpression?,
         sink ICollection[BoundStackAllocExpression]?,
         ownBlocks ICollection[BoundBlockExpression]?
     ) {
-        switch expression {
-            case sa is BoundStackAllocExpression {
-                sink?.Add(sa)
-            }
-            case block is BoundBlockExpression {
-                // PR #6740 review: the block runs at an empty stack, so each of
-                // its statements does too and is classified on its own.
-                ownBlocks?.Add(block)
-                if sink is {} roots {
-                    for nested in block.Statements {
-                        OwnStatementRootCollector(roots).VisitStatement(nested)
-                    }
-                }
-                AddRootPositionsOf(block.Expression, sink, ownBlocks)
-            }
-            case conditional is BoundConditionalExpression {
-                AddRootPositionsOf(conditional.WhenTrue, sink, ownBlocks)
-                AddRootPositionsOf(conditional.WhenFalse, sink, ownBlocks)
-            }
-            case conversion is BoundConversionExpression {
-                AddRootPositionsOf(conversion.Expression, sink, ownBlocks)
-            }
-            case assignment is BoundAssignmentExpression {
-                if !(assignment.Variable is LocalVariableSymbol alias && alias.RefKind != RefKind.None) {
-                    AddRootPositionsOf(assignment.Expression, sink, ownBlocks)
+        if expression == nil {
+            return
+        }
+        if expression is BoundStackAllocExpression sa {
+            sink?.Add(sa)
+            return
+        }
+        if expression is BoundBlockExpression block {
+            // PR #6740 review: the block runs at an empty stack, so each of
+            // its statements does too and is classified on its own.
+            ownBlocks?.Add(block)
+            if sink is {} roots {
+                for nested in block.Statements {
+                    OwnStatementRootCollector(roots).VisitStatement(nested)
                 }
             }
-            default { }
+        }
+        for child in EnumerateEmptyStackChildren(expression) {
+            AddRootPositionsOf(child, sink, ownBlocks)
         }
     }
 
-    /// Whether [`expression`](paramref) reads nothing the statement can write.
-    private func IsHoistableOperand(expression BoundExpression?, allowsReads bool) bool {
+    /// PR #6740 review: the single enumeration of the subexpressions that run
+    /// at an empty evaluation stack whenever [`expression`](paramref) itself
+    /// does. The branch of a conditional or of a switch arm, the right-hand
+    /// operand of `??`, `&&` and `||` (the left operand is consumed by the
+    /// branch), the trailing value of a block expression, a conversion applied
+    /// to the result and the source of an assignment to a local slot all
+    /// qualify. A `let ref` alias instead pushes the destination address
+    /// first, so its source is not at an empty stack.
+    /// @param expression The expression that runs at an empty stack.
+    /// @returns Its subexpressions that also run at an empty stack.
+    private func EnumerateEmptyStackChildren(expression BoundExpression) IEnumerable[BoundExpression] {
+        let children = List[BoundExpression]()
+        switch expression {
+            case block is BoundBlockExpression {
+                if block.Expression is {} tail {
+                    children.Add(tail)
+                }
+            }
+            case conditional is BoundConditionalExpression {
+                children.Add(conditional.WhenTrue)
+                children.Add(conditional.WhenFalse)
+            }
+            case switchExpression is BoundSwitchExpression {
+                for arm in switchExpression.Arms {
+                    if arm.Guard is {} armGuard {
+                        children.Add(armGuard)
+                    }
+                    children.Add(arm.Result)
+                }
+            }
+            case binary is BoundBinaryExpression {
+                // The left operand runs first, so it starts at the same stack
+                // depth as the whole expression. The right operand of a
+                // short-circuiting operator starts at that depth too, because
+                // the left operand has been consumed by the branch.
+                children.Add(binary.Left)
+                if IsShortCircuiting(binary.Op.Kind) {
+                    children.Add(binary.Right)
+                }
+            }
+            case unary is BoundUnaryExpression {
+                children.Add(unary.Operand)
+            }
+            case conversion is BoundConversionExpression {
+                children.Add(conversion.Expression)
+            }
+            case assignment is BoundAssignmentExpression {
+                if !(assignment.Variable is LocalVariableSymbol alias && alias.RefKind != RefKind.None) {
+                    children.Add(assignment.Expression)
+                }
+            }
+            default {
+                // The first operand of any other expression also starts at the
+                // stack depth of that expression: nothing of it has been
+                // pushed yet.
+                if FirstEvaluatedOperand(expression) is {} first {
+                    children.Add(first)
+                }
+            }
+        }
+        return children
+    }
+
+    /// The operand of [`expression`](paramref) that is evaluated first, when
+    /// that operand is pushed before anything else of the expression.
+    /// @param expression The expression to inspect.
+    /// @returns The first evaluated operand, or `nil`.
+    private func FirstEvaluatedOperand(expression BoundExpression) BoundExpression? {
+        // Only a call without a receiver qualifies: the arguments of such a
+        // call are the first thing it pushes. A receiver, a delegate target or
+        // an indexed target is pushed first instead, and the emitter spills a
+        // value-type receiver to a temp, so those positions are left to the
+        // hoisting path.
+        if expression is BoundCallExpression ||
+            expression is BoundImportedCallExpression ||
+            expression is BoundClrStaticCallExpression ||
+            expression is BoundConstrainedStaticCallExpression {
+            let call = cast[BoundCallOperationExpression](expression)
+            if call.Arguments.Length > 0 {
+                return call.Arguments[0]
+            }
+        }
+        return nil
+    }
+
+    /// Whether [`kind`](paramref) evaluates its right operand only after the
+    /// left operand has been consumed by a branch, which leaves the stack
+    /// empty again.
+    private func IsShortCircuiting(kind BoundBinaryOperatorKind) bool -> kind ==
+    BoundBinaryOperatorKind.NullCoalesce ||
+        kind == BoundBinaryOperatorKind.LogicalAnd ||
+        kind == BoundBinaryOperatorKind.LogicalOr
+
+    /// Collects the locals and parameters that [`expression`](paramref) reads,
+    /// and reports whether the expression as a whole is a reorder-safe read:
+    /// a constant, a local or parameter read, or a built-in operation over
+    /// those that can neither write nor throw.
+    /// @param expression The operand to classify.
+    /// @param reads The set that receives the variables the operand reads.
+    /// @returns Whether the operand may move to the statement start.
+    private func CollectHoistableReads(expression BoundExpression?, reads HashSet[VariableSymbol]) bool {
         if expression == nil {
             return true
         }
@@ -185,32 +284,96 @@ internal shared class StackAllocPlacement {
         }
         return switch expression {
             case literal is BoundLiteralExpression: true
-            case variable is BoundVariableExpression: allowsReads
-            case conversion is BoundConversionExpression: !conversion.IsChecked &&
-                IsHoistableOperand(conversion.Expression, allowsReads)
-            case unary is BoundUnaryExpression: !unary.IsChecked && IsHoistableOperand(unary.Operand, allowsReads)
-            case binary is BoundBinaryExpression: !CanThrow(binary) &&
-                IsHoistableOperand(binary.Left, allowsReads) &&
-                IsHoistableOperand(binary.Right, allowsReads)
+            case variable is BoundVariableExpression: AddRead(variable, reads)
+            case conversion is BoundConversionExpression: IsReorderSafe(conversion) &&
+                CollectHoistableReads(conversion.Expression, reads)
+            case unary is BoundUnaryExpression: IsReorderSafe(unary) && CollectHoistableReads(unary.Operand, reads)
+            case binary is BoundBinaryExpression: IsReorderSafe(binary) &&
+                CollectHoistableReads(binary.Left, reads) &&
+                CollectHoistableReads(binary.Right, reads)
             default: false
         }
     }
 
-    /// PR #6740 review: checked arithmetic, a checked conversion and integer
-    /// `/` and `%` can throw, so moving them to the statement start can turn
-    /// one exception into another. Only a folded constant survives.
-    private func CanThrow(node BoundBinaryExpression) bool -> node.IsChecked ||
-        node.BinaryOperatorKind == BoundBinaryOperatorKind.Quotient ||
-        node.BinaryOperatorKind == BoundBinaryOperatorKind.Remainder
+    private func AddRead(variable BoundVariableExpression, reads HashSet[VariableSymbol]) bool {
+        if variable.Variable is {} symbol {
+            reads.Add(symbol)
+            return true
+        }
+        return false
+    }
 
-    /// Whether [`statement`](paramref) contains anything that could write a
-    /// local or parameter: everything that is not on the pure allow-list
-    /// counts, so calls, `ref`/`out` arguments, user-defined operators and
-    /// conversions, assignments and declarations all do.
-    private func HasPossibleWrite(statement BoundStatement) bool {
-        let detector = PossibleWriteDetector()
+    /// Whether the statement gives a call a way to write one of the hoisted
+    /// reads: the read is a `ref` alias, its address is taken, it is passed as
+    /// a `ref`/`out` argument, or a function literal captures it. Without such
+    /// an alias a call cannot reach a local or parameter of this body, so an
+    /// earlier call is not a barrier for it.
+    private func HasAliasRisk(statement BoundStatement, reads HashSet[VariableSymbol]) bool {
+        for read in reads {
+            if read is LocalVariableSymbol local && local.RefKind != RefKind.None {
+                return true
+            }
+        }
+        let detector = AliasDetector(reads)
         detector.VisitStatement(statement)
         return detector.Found
+    }
+
+    /// PR #6740 review: the single purity decision. Moving an operation ahead
+    /// of the rest of the statement is only sound when the operation itself
+    /// can neither write state nor throw, because hoisting would otherwise
+    /// replace one observable exception with another. Only an operation the
+    /// emitter turns into non-trapping primitive instructions qualifies: a
+    /// built-in conversion between primitive numeric types, outside a
+    /// `checked` context, and built-in arithmetic or comparison on primitives
+    /// that is neither checked nor integer division. A `decimal` operand, a
+    /// nullable unwrap, an unboxing or reference cast and a user-defined
+    /// operator or conversion all run user or library code that can throw, so
+    /// none of them is reorder-safe.
+    /// @param node The candidate operation.
+    /// @returns Whether the operation may move to the statement start.
+    private func IsReorderSafe(node BoundExpression) bool {
+        if node.ConstantValue.HasValue {
+            return true
+        }
+        return switch node {
+            case conversion is BoundConversionExpression: !conversion.IsChecked &&
+                IsNonTrappingPrimitive(conversion.Type) &&
+                IsNonTrappingPrimitive(conversion.Expression.Type)
+            case unary is BoundUnaryExpression: !unary.IsChecked &&
+                IsNonTrappingPrimitive(unary.Type) &&
+                IsNonTrappingPrimitive(unary.Operand.Type)
+            case binary is BoundBinaryExpression: !binary.IsChecked &&
+                binary.Op.Kind != BoundBinaryOperatorKind.Quotient &&
+                binary.Op.Kind != BoundBinaryOperatorKind.Remainder &&
+                IsNonTrappingPrimitive(binary.Op.LeftType) &&
+                IsNonTrappingPrimitive(binary.Op.RightType) &&
+                IsNonTrappingPrimitive(binary.Op.Type)
+            default: false
+        }
+    }
+
+    /// Whether [`type`](paramref) is a primitive the emitter operates on with
+    /// plain IL instructions. `decimal`, nullable and reference types are
+    /// excluded: their conversions and operators are method calls that throw.
+    private func IsNonTrappingPrimitive(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        return type == TypeSymbol.Int8 ||
+            type == TypeSymbol.UInt8 ||
+            type == TypeSymbol.Int16 ||
+            type == TypeSymbol.UInt16 ||
+            type == TypeSymbol.Int32 ||
+            type == TypeSymbol.UInt32 ||
+            type == TypeSymbol.Int64 ||
+            type == TypeSymbol.UInt64 ||
+            type == TypeSymbol.NInt ||
+            type == TypeSymbol.NUInt ||
+            type == TypeSymbol.Float32 ||
+            type == TypeSymbol.Float64 ||
+            type == TypeSymbol.Char ||
+            type == TypeSymbol.Bool
     }
 
     /// Adds the empty-stack `stackalloc` nodes of a statement that is itself
@@ -322,9 +485,93 @@ internal shared class StackAllocPlacement {
         protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
     }
 
-    /// Flags every node that is not a pure read or a pure built-in operation.
+    /// PR #6740 review: flags a write to one of the hoisted reads that runs
+    /// BEFORE the allocation in evaluation order. Children run before the node
+    /// that contains them, so the walk visits them first and only then judges
+    /// the node itself; once the allocation is reached, nothing later can
+    /// affect its operands. When the statement gives a call a way to reach one
+    /// of the reads (see (cref:HasAliasRisk)), every earlier node that is not a
+    /// reorder-safe built-in operation counts as a write.
     private class PossibleWriteDetector : BoundTreeWalker {
-        /// Gets a value indicating whether a possible write was found.
+        private let target BoundStackAllocExpression
+        private let reads HashSet[VariableSymbol]
+        private let aliasRisk bool
+
+        init(target BoundStackAllocExpression, reads HashSet[VariableSymbol], aliasRisk bool) {
+            this.target = target
+            this.reads = reads
+            this.aliasRisk = aliasRisk
+        }
+
+        /// Gets a value indicating whether an earlier write was found.
+        prop Found bool {
+            get;
+            private set;
+        }
+
+        /// Gets a value indicating whether the allocation has been reached.
+        prop Reached bool {
+            get;
+            private set;
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if node == nil || this.Found || this.Reached {
+                return
+            }
+            if object.ReferenceEquals(node, this.target) {
+                this.Reached = true
+                return
+            }
+            base.VisitExpression(node)
+            if this.Found || this.Reached {
+                return
+            }
+            if node is BoundAssignmentExpression assignment && this.reads.Contains(assignment.Variable) {
+                this.Found = true
+                return
+            }
+            if this.aliasRisk && !IsPureExpression(node) {
+                this.Found = true
+            }
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil || this.Found || this.Reached {
+                return
+            }
+            base.VisitStatement(node)
+            if this.Found || this.Reached {
+                return
+            }
+            // A declaration writes a local the operands could read; the write
+            // itself happens after its initializer.
+            if node is BoundVariableDeclaration declaration && this.reads.Contains(declaration.Variable) {
+                this.Found = true
+            }
+        }
+
+        private func IsPureExpression(node BoundExpression) bool -> switch node {
+            case literal is BoundLiteralExpression: true
+            case variable is BoundVariableExpression: true
+            case stackAlloc is BoundStackAllocExpression: true
+            case block is BoundBlockExpression: true
+            case conditional is BoundConditionalExpression: true
+            default: IsReorderSafe(node)
+        }
+    }
+
+    /// Reports whether the statement contains an alias through which a call
+    /// could write one of the hoisted reads: an address-of, a `ref`/`out`
+    /// argument, or a function literal that captures it.
+    private class AliasDetector : BoundTreeWalker {
+        private let reads HashSet[VariableSymbol]
+
+        init(reads HashSet[VariableSymbol]) {
+            this.reads = reads
+        }
+
+        /// Gets a value indicating whether such an alias was found.
         prop Found bool {
             get;
             private set;
@@ -334,36 +581,68 @@ internal shared class StackAllocPlacement {
             if node == nil || this.Found {
                 return
             }
-            if !IsPureExpression(node) {
+            if node is BoundAddressOfExpression address && this.ReadsOneOfTheOperands(address.Operand) {
+                this.Found = true
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                for captured in literal.CapturedVariables {
+                    if this.reads.Contains(captured) {
+                        this.Found = true
+                        return
+                    }
+                }
+            }
+            if HasRefArgument(node) {
                 this.Found = true
                 return
             }
             base.VisitExpression(node)
         }
 
-        override func VisitStatement(node BoundStatement?) {
-            if node == nil || this.Found {
-                return
-            }
-            // A declaration writes a local the operands could read, and the
-            // write happens after the hoisted position.
-            if node is BoundVariableDeclaration {
-                this.Found = true
-                return
-            }
-            base.VisitStatement(node)
+        /// A local function body is bound separately, so its writes are not
+        /// visible here; a capture of one of the reads is the alias.
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            this.Found = true
         }
 
-        private func IsPureExpression(node BoundExpression) bool -> switch node {
-            case literal is BoundLiteralExpression: true
-            case variable is BoundVariableExpression: true
-            case stackAlloc is BoundStackAllocExpression: true
-            case conversion is BoundConversionExpression: node.ConstantValue.HasValue || !conversion.IsChecked
-            case unary is BoundUnaryExpression: node.ConstantValue.HasValue || !unary.IsChecked
-            case binary is BoundBinaryExpression: node.ConstantValue.HasValue || !CanThrow(binary)
-            case block is BoundBlockExpression: true
-            case conditional is BoundConditionalExpression: true
-            default: node.ConstantValue.HasValue
+        private func ReadsOneOfTheOperands(node BoundExpression?) bool -> node is
+        BoundVariableExpression variable && variable.Variable is {} symbol && this.reads.Contains(symbol)
+
+        private func HasRefArgument(node BoundExpression) bool {
+            let kinds = switch node {
+                case call is BoundImportedCallExpression: call.ArgumentRefKinds
+                case call is BoundImportedInstanceCallExpression: call.ArgumentRefKinds
+                case call is BoundClrStaticCallExpression: call.ArgumentRefKinds
+                case call is BoundClrConstructorCallExpression: call.ArgumentRefKinds
+                case call is BoundIndirectCallExpression: call.ArgumentRefKinds
+                case call is BoundConstrainedStaticCallExpression: call.ArgumentRefKinds
+                default: default(ImmutableArray[RefKind])
+            }
+            if kinds.IsDefaultOrEmpty {
+                // A call to a source function carries its `ref` parameters on
+                // the symbol, which the argument walk cannot see, so any call
+                // with a by-reference parameter counts.
+                return HasByReferenceParameter(node)
+            }
+            for kind in kinds {
+                if kind != RefKind.None {
+                    return true
+                }
+            }
+            return HasByReferenceParameter(node)
+        }
+
+        private func HasByReferenceParameter(node BoundExpression) bool {
+            if node is not BoundCallExpression call {
+                return false
+            }
+            for parameter in call.Function.Parameters {
+                if parameter.RefKind != RefKind.None {
+                    return true
+                }
+            }
+            return false
         }
     }
 }
