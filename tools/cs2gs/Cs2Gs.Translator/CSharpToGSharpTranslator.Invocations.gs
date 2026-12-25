@@ -13051,7 +13051,8 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let hasFlowState = this.context.HasFlowState(unwrappedReceiver)
-            return hasFlowState && !this.context.IsFlowNonNull(unwrappedReceiver) ||
+            return hasFlowState &&
+                !this.context.IsFlowNonNull(unwrappedReceiver) ||
                 this.MayHoldNullDespiteCSharpFlow(
                     unwrappedReceiver!!,
                     HashSet[ISymbol](SymbolEqualityComparer.Default),
@@ -13076,12 +13077,15 @@ partial class CSharpToGSharpTranslator {
                 declarator.Initializer == nil ||
                 declarator.Parent?.Parent is not LocalDeclarationStatementSyntax {
                 if requireCreation {
-                    return this.context.SemanticModel.GetOperation(unwrapped) is not (
-                        IObjectCreationOperation or
-                            IArrayCreationOperation or
-                            IAnonymousObjectCreationOperation or
-                            IDelegateCreationOperation
-                    )
+                    return this
+                        .context
+                        .SemanticModel
+                        .GetOperation(unwrapped) is not(
+                            IObjectCreationOperation or
+                                IArrayCreationOperation or
+                                IAnonymousObjectCreationOperation or
+                                IDelegateCreationOperation
+                        )
                 }
                 return this.YieldsValueNilableBeyondItsCSharpType(unwrapped)
             }
@@ -13091,16 +13095,22 @@ partial class CSharpToGSharpTranslator {
             if this.MayHoldNullDespiteCSharpFlow(declarator.Initializer!!.Value, visited, requireCreation) {
                 return true
             }
-            let enclosing Microsoft.CodeAnalysis.SyntaxNode = declarator
+            let enclosing Microsoft
+                .CodeAnalysis
+                .SyntaxNode = declarator
                 .Ancestors()
                 .FirstOrDefault(
                     (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberDeclarationSyntax or
                         Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
-                ) ?? declarator.AncestorsAndSelf().Last()
+                ) ??
+                declarator.AncestorsAndSelf().Last()
             for node in enclosing.DescendantNodes() {
                 if node is ArgumentSyntax argument &&
                     argument.RefKindKeyword.RawKind != 0 &&
-                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(argument.Expression).Symbol, local) {
+                    SymbolEqualityComparer.Default.Equals(
+                        this.context.GetSymbolInfo(argument.Expression).Symbol,
+                        local
+                    ) {
                     return true
                 }
                 if node is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment &&
@@ -13345,9 +13355,10 @@ partial class CSharpToGSharpTranslator {
                     size.ConstantValue.Value is int dimension &&
                     dimension >= 0
             ): creation.Initializer == nil ||
-                creation.Initializer!!.ElementValues.All(
-                    (element IOperation) -> this.OperandEffectIsAtMostNullDereference(element)
-                )
+                creation
+                    .Initializer!!
+                    .ElementValues
+                    .All((element IOperation) -> this.OperandEffectIsAtMostNullDereference(element))
             default: this.ArgumentIsInert(value)
         }
 
@@ -13384,14 +13395,24 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     let isGetter = accessor.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration)
-                    let read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = if accessor.ExpressionBody != nil {
-                        accessor.ExpressionBody!!.Expression
-                    } else if accessor.Body!!.Statements.Count == 1 &&
-                        accessor.Body!!.Statements[0] is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax returnStatement {
-                        returnStatement.Expression
-                    } else {
-                        default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
-                    }
+                    let read Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ExpressionSyntax? = if accessor.ExpressionBody != nil {
+                            accessor.ExpressionBody!!.Expression
+                        } else if accessor.Body!!.Statements.Count == 1 &&
+                            accessor
+                                .Body!!
+                                .Statements[0] is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ReturnStatementSyntax returnStatement {
+                            returnStatement.Expression
+                        } else {
+                            default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                        }
                     if !isGetter || !this.GetterOnlyReadsAField(read, property.ContainingType) {
                         return false
                     }
@@ -13413,8 +13434,7 @@ partial class CSharpToGSharpTranslator {
                     member.Name is IdentifierNameSyntax: member.Name.Identifier.ValueText
                 default: default(string?)
             }
-            return name != nil &&
-                containingType.GetMembers(name).Any((member ISymbol) -> member is IFieldSymbol)
+            return name != nil && containingType.GetMembers(name).Any((member ISymbol) -> member is IFieldSymbol)
         }
 
         private func GetInvocationReceiverSyntax(invocation InvocationExpressionSyntax, method IMethodSymbol) Microsoft
