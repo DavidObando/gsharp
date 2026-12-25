@@ -73,7 +73,8 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         ) List[DynamicallyAccessedMembersSite] {
             let walker = DynamicallyAccessedMembersDataflow(context, cache, returnCache)
             walker.Visit(body)
-            return walker.sites
+            // The walk checks an outer call before its arguments; report in source order (OrderBy is stable).
+            return walker.sites.OrderBy((site DynamicallyAccessedMembersSite) -> site.Location.Span.Start).ToList()
         }
 
         /// Reads the `DynamicallyAccessedMemberTypes` of a source attribute list, or 0.
@@ -142,21 +143,97 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         }
 
         private func FormatMethod(method MethodBase) string {
+            let definition = if method is MethodInfo{IsGenericMethod: true} info {
+                info.GetGenericMethodDefinition()
+            } else {
+                method
+            }
             let parameters = List[string]()
             for parameter in method.GetParameters() {
                 parameters.Add(parameter.ParameterType.Name)
             }
-            return "${method.DeclaringType?.FullName ?? string.Empty}.${method.Name}(${string.Join(", ", parameters)})"
+            let owner = if method.DeclaringType is {} declaring { "${FormatType(declaring)}." } else { string.Empty }
+            let generics = if definition.IsGenericMethod {
+                FormatGenericParameters(definition.GetGenericArguments().Select((t Type) -> t.Name))
+            } else {
+                string.Empty
+            }
+            return "${owner}${method.Name}${generics}(${string.Join(", ", parameters)})"
         }
 
+        // ILLink's display: `Namespace.Outer.Inner<T>`, with the definition's generic parameter names.
+        private func FormatType(type Type) string {
+            let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
+            let tick = definition.Name.IndexOf('`')
+            let name = if tick < 0 { definition.Name } else { definition.Name.Substring(0, tick) }
+            let own = definition
+                .GetGenericArguments()
+                .Skip(definition.DeclaringType?.GetGenericArguments().Length ?? 0)
+                .Select((t Type) -> t.Name)
+            let generics = if tick < 0 { string.Empty } else { FormatGenericParameters(own) }
+            let prefix = if definition.DeclaringType is {} outer {
+                "${FormatType(outer)}."
+            } else if string.IsNullOrEmpty(definition.Namespace) {
+                string.Empty
+            } else {
+                "${definition.Namespace}."
+            }
+            return "${prefix}${name}${generics}"
+        }
+
+        private func FormatGenericParameters(names IEnumerable[string]) string -> "<${string.Join(",", names)}>"
+
         private func FormatFunction(function FunctionSymbol) string {
+            let definition = function.OriginalDefinition ?? function
             let parameters = List[string]()
-            for parameter in function.Parameters {
+            for parameter in definition.Parameters {
                 parameters.Add(ShortName(parameter.Type.Name))
             }
-            let owner = function.ContainingType?.Name
-            let name = if string.IsNullOrEmpty(owner) { function.Name } else { "${owner}.${function.Name}" }
-            return "${name}(${string.Join(", ", parameters)})"
+            let owner = definition.ContainingType?.Name
+            let name = if string.IsNullOrEmpty(owner) { definition.Name } else { "${owner}.${definition.Name}" }
+            let generics = if definition.IsGeneric {
+                FormatGenericParameters(definition.TypeParameters.Select((t TypeParameterSymbol) -> t.Name))
+            } else {
+                string.Empty
+            }
+            return "${name}${generics}(${string.Join(", ", parameters)})"
+        }
+
+        // ILLink keeps an annotation only on a string, System.Type or a type derived from it (looking through a
+        // byref); it ignores every other annotation. ponytail: IReflect implementations that do not derive from
+        // System.Type are treated as uninteresting, which only under-reports.
+        private func IsInteresting(type Type?) bool {
+            var current = if type != nil && type.IsByRef { type.GetElementType() } else { type }
+            if current?.FullName == "System.String" {
+                return true
+            }
+            while current != nil {
+                if current.FullName == "System.Type" {
+                    return true
+                }
+                current = current.BaseType
+            }
+            return false
+        }
+
+        private func IsInteresting(type TypeSymbol?) bool {
+            var current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            if current is ByRefTypeSymbol byRef {
+                current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(byRef.PointeeType)
+            }
+            if current != nil &&
+                MetadataTypeSymbolQueries.TryGetFullName(current, out var first) &&
+                first == "System.String" {
+                return true
+            }
+            var depth = 0
+            while current != nil && depth++ < 64 {
+                if MetadataTypeSymbolQueries.TryGetFullName(current, out var name) && name == "System.Type" {
+                    return true
+                }
+                current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current.BaseType)
+            }
+            return false
         }
 
         // ILLink names parameter types without their namespace.
@@ -416,10 +493,20 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         }
         let parameters = method.GetParameters()
         let builder = ImmutableArray.CreateBuilder[int32](parameters.Length + 1)
-        builder.Add(if method.IsStatic { NoAnnotation } else { Read(method.GetCustomAttributesData()) })
+        builder.Add(
+            if method.IsStatic || !IsInteresting(method.DeclaringType) {
+                NoAnnotation
+            } else {
+                Read(method.GetCustomAttributesData())
+            }
+        )
         var any = builder[0] != NoAnnotation
         for parameter in parameters {
-            let value = Read(parameter.GetCustomAttributesData())
+            let value = if IsInteresting(parameter.ParameterType) {
+                Read(parameter.GetCustomAttributesData())
+            } else {
+                NoAnnotation
+            }
             any = any || value != NoAnnotation
             builder.Add(value)
         }
@@ -439,12 +526,15 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             let count = definition.Parameters.Length
             let values = ImmutableArray.CreateBuilder[int32](count + 1)
             values.Count = count + 1
-            if (methodDefinition.Attributes & MethodAttributes.Static) == 0 {
+            if (methodDefinition.Attributes & MethodAttributes.Static) == 0 &&
+                IsInteresting(definition.ContainingType) {
                 values[0] = Read(reader, metadata.Handle)
             }
             for handle in methodDefinition.GetParameters() {
                 let parameter = reader.GetParameter(handle)
-                if parameter.SequenceNumber > 0 && parameter.SequenceNumber <= count {
+                if parameter.SequenceNumber > 0 &&
+                    parameter.SequenceNumber <= count &&
+                    IsInteresting(definition.Parameters[parameter.SequenceNumber - 1].Type) {
                     values[parameter.SequenceNumber] = Read(reader, handle)
                 }
             }
@@ -458,10 +548,21 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         }
         // Source functions: a bound attribute list, read on each call (no cache: the symbol is per compilation).
         let builder = ImmutableArray.CreateBuilder[int32](definition.Parameters.Length + 1)
-        builder.Add(NoAnnotation)
-        var any = false
+        builder.Add(
+            if definition.IsInstanceMethod && IsInteresting(definition.ContainingType) {
+                Read(
+                    definition
+                        .Attributes
+                        .Where((a BoundAttribute) -> a.Target != AttributeTargetKind.Return)
+                        .ToImmutableArray()
+                )
+            } else {
+                NoAnnotation
+            }
+        )
+        var any = builder[0] != NoAnnotation
         for parameter in definition.Parameters {
-            let value = Read(parameter.Attributes)
+            let value = if IsInteresting(parameter.Type) { Read(parameter.Attributes) } else { NoAnnotation }
             any = any || value != NoAnnotation
             builder.Add(value)
         }
