@@ -1380,8 +1380,19 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
+                // PR #6864 review: a call-site key hashes the whole file text, so an
+                // edited file that contains an interceptor target must take the same
+                // decision here as in the fork planner. Reusing it in place would keep
+                // the initializer trees of its type symbols pointing at the old text,
+                // where a stale `@InterceptsLocation` still matches.
+                let editedTreeHasInterceptorTarget = declarations is {} scopeForInterceptors &&
+                    IncrementalForkPlanner.TreesHaveInterceptorTarget(
+                        scopeForInterceptors,
+                        []SyntaxTree{oldTree, newTree}
+                    )
                 if !isForkCompilation &&
                     !sharedWithForks &&
+                    !editedTreeHasInterceptorTarget &&
                     CanReuseBoundStateFor(successor) &&
                     IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                         declarations,

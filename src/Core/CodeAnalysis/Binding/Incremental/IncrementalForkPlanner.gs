@@ -436,6 +436,24 @@ internal shared class IncrementalForkPlanner {
     // Call-site identities include the whole source text. Editing any body in a file can
     // therefore change an unchanged call's interception even if its own body was reused.
     private func EditedTreeHasInterceptorTarget(baseScope BoundGlobalScope, treePairs List[TreePair]) bool {
+        let trees = List[SyntaxTree]()
+        for pair in treePairs {
+            trees.Add(pair.OldTree)
+            trees.Add(pair.NewTree)
+        }
+        return TreesHaveInterceptorTarget(baseScope, trees)
+    }
+
+    /// PR #6864 review: the one decision both incremental paths take about an
+    /// edited file and interception. The fork planner and the in-place
+    /// body-only re-point of (cref:CompilationType.ReplaceSyntaxTree) must
+    /// decline the same edits, because a call-site key hashes the whole file
+    /// text: reusing an initializer or body tree that still points at the old
+    /// text keeps a stale `@InterceptsLocation` matching.
+    /// @param baseScope The declarations of the compilation being edited.
+    /// @param trees The trees the edit replaces, old and new.
+    /// @returns Whether one of those trees contains an interceptor target call.
+    internal func TreesHaveInterceptorTarget(baseScope BoundGlobalScope, trees IEnumerable[SyntaxTree]) bool {
         let declared = List[FunctionSymbol](baseScope.Functions)
         for type in baseScope.Structs {
             declared.AddRange(type.Methods)
@@ -451,12 +469,10 @@ internal shared class IncrementalForkPlanner {
         if targetKeys.Count == 0 {
             return false
         }
-        for pair in treePairs {
-            for tree in[]SyntaxTree{pair.OldTree, pair.NewTree} {
-                for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                    if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
-                        return true
-                    }
+        for tree in trees {
+            for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+                if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
+                    return true
                 }
             }
         }
