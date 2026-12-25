@@ -6780,7 +6780,8 @@ internal partial class ExpressionBinder {
     /// candidate takes the argument count, the first argument that it rejects
     /// gets GS0154, naming the parameter and both types. When more than one
     /// candidate takes the count, the call gets GS0267. When the only
-    /// candidate takes a fixed, different count, the call gets GS0144.
+    /// candidate takes a fixed, different count, the call gets GS0144. A
+    /// generic candidate that takes the count leaves the call to GS0159.
     private func TryReportSoleClrCandidateMismatch(
         candidates IReadOnlyList[MethodInfo],
         arguments ImmutableArray[BoundExpression],
@@ -6803,6 +6804,11 @@ internal partial class ExpressionBinder {
                 out var isExpanded,
                 out _
             ) {
+                // Generic candidates fail on inference, constraints or lambda
+                // shape, which these diagnostics do not describe.
+                if candidate.ContainsGenericParameters {
+                    return false
+                }
                 matches++
                 sole = if isExpanded { default(MethodInfo?) } else { candidate }
                 soleMapping = mapping
@@ -6832,7 +6838,7 @@ internal partial class ExpressionBinder {
             Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
             return true
         }
-        if sole == nil || sole.ContainsGenericParameters {
+        if sole == nil {
             return false
         }
         let parameters = sole.GetParameters()
