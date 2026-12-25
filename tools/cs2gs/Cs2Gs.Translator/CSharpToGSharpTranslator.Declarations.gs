@@ -876,8 +876,16 @@ partial class CSharpToGSharpTranslator {
             if !this.CanEmitConstructorPrologue(node, members, kind) {
                 let dropped = members
                     .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                    .Where((p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> this.IsConstructorMovedPropertyInitializer(p))
-                    .Select((p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> "'${p.Identifier.ValueText}'")
+                    .Where(
+                        (
+                            p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                        ) -> this.IsConstructorMovedPropertyInitializer(p)
+                    )
+                    .Select(
+                        (
+                            p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                        ) -> "'${p.Identifier.ValueText}'"
+                    )
                     .ToList()
                 if dropped.Count > 0 {
                     let reason = if kind == TypeDeclarationKind.Class {

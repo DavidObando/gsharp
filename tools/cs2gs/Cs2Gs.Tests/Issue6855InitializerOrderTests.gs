@@ -114,7 +114,7 @@ class Issue6855InitializerOrderTests {
         Assert.Contains("The initializer(s) of 'A' are dropped.", dropped.Message)
     }
 
-    private func Translate(source string) (string, IReadOnlyList[TranslationDiagnostic]) {
+    private func Translate(source string)(string, IReadOnlyList[TranslationDiagnostic]) {
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", "#nullable enable\n" + LogSource + source)}
         )
