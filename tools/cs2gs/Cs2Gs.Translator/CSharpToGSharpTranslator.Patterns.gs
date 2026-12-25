@@ -633,7 +633,8 @@ partial class CSharpToGSharpTranslator {
                     if ObliviousNullabilityAnalyzer.IsAuthoredNullValue(
                         this.context.SemanticModel,
                         suppressNullable.Operand
-                    ) {
+                    ) ||
+                        this.IsPlatformTypeParameterDefault(suppressNullable.Operand) {
                         return this.TranslateExpression(suppressNullable.Operand)
                     }
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
