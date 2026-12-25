@@ -436,19 +436,14 @@ internal shared class IncrementalForkPlanner {
     // Call-site identities include the whole source text. Editing any body in a file can
     // therefore change an unchanged call's interception even if its own body was reused.
     private func EditedTreeHasInterceptorTarget(baseScope BoundGlobalScope, treePairs List[TreePair]) bool {
-        let declared = List[FunctionSymbol](baseScope.Functions)
-        for type in baseScope.Structs {
-            declared.AddRange(type.Methods)
-            declared.AddRange(type.StaticMethods)
+        // A bound scope already knows its interceptor index (nil when it has none); rebuild it
+        // from the declarations only for a scope whose set is unknown.
+        let targetKeys = if baseScope.InterceptorFunctions.IsDefault {
+            CollectTargetIndex(baseScope)
+        } else {
+            baseScope.InterceptorIndex
         }
-        for type in baseScope.Interfaces {
-            declared.AddRange(type.Methods)
-            declared.AddRange(type.StaticMethods)
-            declared.AddRange(type.PrivateMethods)
-            declared.AddRange(type.StaticPrivateMethods)
-        }
-        let targetKeys = InvocationInterceptorLowerer.TargetIndex(declared)
-        if targetKeys.Count == 0 {
+        if targetKeys == nil || targetKeys.Count == 0 {
             return false
         }
         for pair in treePairs {
@@ -461,6 +456,21 @@ internal shared class IncrementalForkPlanner {
             }
         }
         return false
+    }
+
+    private func CollectTargetIndex(baseScope BoundGlobalScope) Dictionary[string, InterceptorMapping] {
+        let declared = List[FunctionSymbol](baseScope.Functions)
+        for type in baseScope.Structs {
+            declared.AddRange(type.Methods)
+            declared.AddRange(type.StaticMethods)
+        }
+        for type in baseScope.Interfaces {
+            declared.AddRange(type.Methods)
+            declared.AddRange(type.StaticMethods)
+            declared.AddRange(type.PrivateMethods)
+            declared.AddRange(type.StaticPrivateMethods)
+        }
+        return InvocationInterceptorLowerer.TargetIndex(declared)
     }
 
     // ---- Path 1: Non-mutating body-only fork (#6269) ----

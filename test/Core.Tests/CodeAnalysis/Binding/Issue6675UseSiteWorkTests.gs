@@ -29,6 +29,29 @@ open class Issue6675UseSiteWorkTests {
         Assert.True(violations.Count == 0, "Superlinear interceptor work:\n" + string.Join("\n", violations))
     }
 
+    /// PR #6765 review: a body-only fork reads the base scope's known interceptor index. With no
+    /// interceptors it does not rebuild one from the declarations.
+    @Fact
+    func BodyOnlyFork_WithoutInterceptors_DoesNotRebuildTheInterceptorIndex() {
+        let source = "package App\nfunc A() int32 {\n    return 1\n}\n"
+        let before = SyntaxTree.Parse(SourceText.From(source, "A.gs"))
+        let after = SyntaxTree.Parse(SourceText.From(source.Replace("return 1", "return 2"), "A.gs"))
+        let other = SyntaxTree.Parse(SourceText.From("package App\nfunc B() int32 -> 2\n", "B.gs"))
+        let original = Compilation(before, other){IsLibrary = true}
+        Assert.DoesNotContain(original.GetDiagnostics(), (d Diagnostic) -> d.IsError)
+        var kind = IncrementalReuseKind.None
+        let counters = CompilerEventRecorder.Measure(
+            "fork-interceptor-index",
+            () -> {
+                let fork = original.Fork(before, after)
+                Assert.DoesNotContain(fork.GetDiagnostics(), (d Diagnostic) -> d.IsError)
+                kind = fork.IncrementalReuse!!.Kind
+            }
+        )
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, kind)
+        Assert.False(counters.ContainsKey("interceptor.target-index-builds"))
+    }
+
     /// Issue #6685: a use of an unannotated source symbol does not scan the declaration contexts,
     /// and an annotated use still reports.
     @Fact
