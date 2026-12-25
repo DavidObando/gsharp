@@ -1133,9 +1133,25 @@ internal partial class OverloadResolver {
             let paramsElements = paramsArray.Elements.ToBuilder()
             let evaluations = ImmutableArray.CreateBuilder[BoundStatement]()
             let sourceCaptures = Dictionary[int32, BoundExpression]()
+            // PR #6879 review: the params argument is evaluated last, so an element
+            // after every fixed argument in source order already runs in order where
+            // it is, inside the packed array or its carrier's `Add` call. Only an
+            // element that a later fixed argument follows needs a capture. Handler
+            // forwarding reads captures by source index, so it keeps every capture.
+            var lastFixedSource = -1
+            for var sourceIndex = 0; sourceIndex < sourceToParameterMapping.Length; sourceIndex++ {
+                if sourceToParameterMapping[sourceIndex] != paramsIndex {
+                    lastFixedSource = sourceIndex
+                }
+            }
+            let keepTrailingElements = !HasHandlerSourceForwarding(parameterOrderedArguments)
             paramsElementIndex = 0
             for var sourceIndex = 0; sourceIndex < sourceToParameterMapping.Length; sourceIndex++ {
                 let parameterIndex = sourceToParameterMapping[sourceIndex]
+                if parameterIndex == paramsIndex && keepTrailingElements && sourceIndex > lastFixedSource {
+                    paramsElementIndex++
+                    continue
+                }
                 var argument = if parameterIndex == paramsIndex {
                     paramsElements[paramsElementIndex]
                 } else {

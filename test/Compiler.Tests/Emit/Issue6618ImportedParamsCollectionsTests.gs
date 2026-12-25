@@ -241,7 +241,11 @@ Console.WriteLine(Contracts.OrderAdd(b: Contracts.Trace(5), a: Contracts.Trace(6
         AssertRuntime(`import System
 import Probe
 Contracts.TraceAdd(Contracts.Arg(3), Contracts.Arg(4), Contracts.Arg(5), Contracts.Arg(6))
-`, "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n")
+Contracts.TraceAdd(a: Contracts.Arg(3), b: Contracts.Arg(4), Contracts.Arg(5), Contracts.Arg(6))
+Contracts.TraceAdd(b: Contracts.Arg(4), a: Contracts.Arg(3), Contracts.Arg(5), Contracts.Arg(6))
+`, "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n" +
+            "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n" +
+            "arg4\narg3\nctor\narg5\nadd5\narg6\nadd6\ncall\n")
     }
 
     /// PR #6879 review: `Add` is chosen by C# overload resolution over the
@@ -254,7 +258,11 @@ import Probe
 Console.WriteLine(Contracts.PickPrivate(1))
 Console.WriteLine(Contracts.PickWidest(1))
 Console.WriteLine(Contracts.PickBag(1, 2))
-`, "object\nlong\nbag\n")
+Console.WriteLine(Contracts.AddGenericMethod(1, 2))
+Console.WriteLine(Contracts.Mismatched(3, 4))
+Console.WriteLine(Contracts.RankMismatched(3, 4))
+Console.WriteLine(Contracts.MismatchedGeneric[string](5, 6))
+`, "object\nlong\nbag\n1,2\n3,4\nbag\nString:5,6\n")
     }
 
     private func AssertRuntime(source string, expected string) {
@@ -1252,6 +1260,18 @@ namespace Probe {
   public IEnumerator<int> GetEnumerator() { yield break; }
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
+ public class GenericAdd : IEnumerable<int> {
+  public readonly List<int> Items = new();
+  public void Add<T>(T value) { Items.Add(Convert.ToInt32(value)); }
+  public IEnumerator<int> GetEnumerator() => Items.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class MismatchBag<T> : IEnumerable<int> {
+  public readonly List<int> Items = new();
+  public void Add(int value) { Items.Add(value); }
+  public IEnumerator<int> GetEnumerator() => Items.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  public class SpecificBag : IEnumerable<int> {
   public void Add(int value) { }
   public IEnumerator<int> GetEnumerator() { yield break; }
@@ -1267,6 +1287,11 @@ namespace Probe {
   public static int Arg(int x) { Console.WriteLine("arg" + x); return x; }
   public static void TraceAdd(int a, int b, params TraceBag xs) { Console.WriteLine("call"); }
   public static string PickPrivate(params PrivateAdd xs) => xs.Last;
+  public static string AddGenericMethod(params GenericAdd xs) => string.Join(",", xs.Items);
+  public static string Mismatched(params MismatchBag<string> xs) => string.Join(",", xs.Items);
+  public static string MismatchedGeneric<T>(params MismatchBag<T> xs) => typeof(T).Name + ":" + string.Join(",", xs.Items);
+  public static string RankMismatched(params MismatchBag<string> xs) => "bag";
+  public static string RankMismatched(params long[] xs) => "array";
   public static string PickWidest(params WidestAdd xs) => xs.Last;
   public static string PickBag(params SpecificBag xs) => "bag";
   public static string PickBag(params IEnumerable<int> xs) => "enumerable";

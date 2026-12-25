@@ -111,6 +111,9 @@ internal shared class VariadicCarriers {
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
         let stripped = StripReferenceNullability(carrierType)
+        if TryGetReflectedAddCarrierElement(stripped, out var reflectedElement) {
+            return reflectedElement
+        }
         return switch stripped {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
@@ -123,6 +126,26 @@ internal shared class VariadicCarriers {
             ): resolvedElement
             default: TypeSymbol.Error
         }
+    }
+
+    /// PR #6879 review: a custom `Add`-built carrier's element is its C# iteration
+    /// type, which need not be its type argument (`Bag<string> : IEnumerable<int>`
+    /// has `int` elements). Only that mismatch is read from metadata here; when the
+    /// iteration type is the type argument, the symbolic argument keeps its
+    /// nullability and generic substitution.
+    private func TryGetReflectedAddCarrierElement(carrier TypeSymbol, out element TypeSymbol) bool {
+        element = TypeSymbol.Error
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(carrier, out var carrierClr) ||
+            !carrierClr.IsGenericType ||
+            carrierClr.IsGenericTypeDefinition ||
+            carrierClr.GetGenericArguments().Length != 1 ||
+            !TryGetAddCarrier(carrierClr, out var iteration, out _) ||
+            iteration == nil ||
+            ClrTypeUtilities.AreSame(iteration, carrierClr.GetGenericArguments()[0]) {
+            return false
+        }
+        element = TypeSymbol.FromClrTypeWithoutNullability(iteration, NullabilityFreeReason.TypeStructure)
+        return true
     }
 
     /// Wraps a freshly packed element array in the carrier's construction
@@ -345,8 +368,13 @@ internal shared class VariadicCarriers {
     // never depends on reflection order.
     private func SelectAddMethod(carrier Type, element Type) MethodInfo? {
         let applicable = System.Collections.Generic.List[MethodInfo]()
-        for method in carrier.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
-            if method.Name != "Add" || method.IsGenericMethodDefinition {
+        for declared in carrier.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
+            if declared.Name != "Add" {
+                continue
+            }
+            // A generic `Add<T>(T)` is closed over the element, as C# infers it.
+            let method = if declared.IsGenericMethodDefinition { CloseGenericAdd(declared, element) } else { declared }
+            if method == nil {
                 continue
             }
             let parameters = method.GetParameters()
@@ -371,6 +399,21 @@ internal shared class VariadicCarriers {
             }
         }
         return nil
+    }
+
+    private func CloseGenericAdd(method MethodInfo, element Type) MethodInfo? {
+        let typeParameters = method.GetGenericArguments()
+        let parameters = method.GetParameters()
+        if typeParameters.Length != 1 ||
+            parameters.Length != 1 ||
+            !object.ReferenceEquals(parameters[0].ParameterType, typeParameters[0]) {
+            return nil
+        }
+        try {
+            return method.MakeGenericMethod(element)
+        } catch (ex ArgumentException) {
+            return nil
+        }
     }
 
     // Negative when [`first`](paramref) is the better `Add` for [`element`](paramref).
@@ -445,6 +488,11 @@ internal shared class VariadicCarriers {
         let statements = ImmutableArray.CreateBuilder[BoundStatement](elements.Elements.Length + 1)
         statements.Add(BoundVariableDeclaration(syntax, temp, creation))
         let addReturnType = ClrNullability.GetReturnTypeSymbol(add)
+        let addTypeArguments = if add.IsGenericMethod {
+            ImmutableArray.Create[TypeSymbol?](element)
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
         for value in elements.Elements {
             statements.Add(
                 BoundExpressionStatement(
@@ -454,7 +502,8 @@ internal shared class VariadicCarriers {
                         BoundVariableExpression(syntax, temp),
                         add,
                         addReturnType,
-                        ImmutableArray.Create(value)
+                        ImmutableArray.Create(value),
+                        typeArgumentSymbols: addTypeArguments
                     )
                 )
             )
@@ -486,7 +535,8 @@ internal shared class VariadicCarriers {
                         call.Receiver,
                         call.Method,
                         call.Type,
-                        ImmutableArray.Create(elements.Elements[i - 1])
+                        ImmutableArray.Create(elements.Elements[i - 1]),
+                        typeArgumentSymbols: call.TypeArgumentSymbols
                     )
                 )
             )
