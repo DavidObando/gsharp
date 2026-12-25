@@ -5346,10 +5346,7 @@ partial class CSharpToGSharpTranslator {
             while operation is IConversionOperation {
                 operation = operation.Parent
             }
-            return TranslationContext.GetRawCSharpSymbolType(
-                (operation as IArgumentOperation)?.Parameter,
-                RawRoslynTypeReason.SyntaxDispatch
-            ) as IArrayTypeSymbol
+            return this.ProjectedArgumentParameterType(operation as IArgumentOperation) as IArrayTypeSymbol
         }
 
         private func TranslateInitializerExpression(initializer InitializerExpressionSyntax) GExpression {

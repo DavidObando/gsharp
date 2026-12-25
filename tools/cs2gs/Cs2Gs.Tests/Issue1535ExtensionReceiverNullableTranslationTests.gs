@@ -204,7 +204,8 @@ public static class Demo {
     }
 
     // Issue #6750: an annotated `T?` slot keeps its `?` when the call's explicit type
-    // argument is substituted into the hoisted handler-argument temp.
+    // argument is substituted into the hoisted handler-argument temp. Regression guard: main
+    // already passes; this pins a defect an earlier revision of this change introduced.
     @Fact
     func AnnotatedTypeParameterSlot_KeepsTheAnnotationUnderAnExplicitTypeArgument() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -339,8 +340,56 @@ public static class Demo {
         Assert.DoesNotContain(notEmitted, printed)
     }
 
+    // Issue #6750: a `T?` nested inside an array, a tuple or a generic argument follows the
+    // same projection as a top-level one, so the hoisted temp and the argument agree.
+    @Theory
+    @InlineData("Ext.TouchA(new[] { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchT((new Row<string>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchL(new List<Row<string>> { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchCA(new[] { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchCT((new Row<string>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchCL(new List<Row<string>> { new Row<string>() }, $\"x{1}\")")
+    func NestedAnnotatedTypeParameterSlot_FollowsTheProjectionAtEveryDepth(call string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct HN<T> {
+    public readonly bool Missing;
+    public HN(int literalLength, int formattedCount, Row<T?>[] rows) { Missing = rows[0].Value == null; }
+    public HN(int literalLength, int formattedCount, (Row<T?>, T?) pair) { Missing = pair.Item1.Value == null; }
+    public HN(int literalLength, int formattedCount, List<Row<T?>> rows) { Missing = rows[0].Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+[InterpolatedStringHandler]
+public ref struct HC<T> where T : class {
+    public readonly bool Missing;
+    public HC(int literalLength, int formattedCount, Row<T?>[] rows) { Missing = rows[0].Value == null; }
+    public HC(int literalLength, int formattedCount, (Row<T?>, T?) pair) { Missing = pair.Item1.Value == null; }
+    public HC(int literalLength, int formattedCount, List<Row<T?>> rows) { Missing = rows[0].Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Ext {
+    public static string TouchA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
+    public static string TouchT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HN<T> h) => h.Missing.ToString();
+    public static string TouchL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
+    public static string TouchCA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
+    public static string TouchCT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HC<T> h) where T : class => h.Missing.ToString();
+    public static string TouchCL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
+}
+public static class Demo {
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+    }
+
     // Issue #6750: the hoisted handler-argument temp and the handler take their structure from
     // the call-site parameter type, so the containing type's type arguments are substituted too.
+    // Regression guard: main already passes; this pins a defect an earlier revision introduced.
     @Theory
     @InlineData("Box<string>.Touch<int>(new Row<string>(), 1, $\"x{1}\")")
     @InlineData("new Inst<string>().Touch<int>(new Row<string>(), 1, $\"x{1}\")")
@@ -560,3 +609,4 @@ Printed:
         }
     }
 }
+

@@ -14357,7 +14357,16 @@ partial class CSharpToGSharpTranslator {
             }
             let location = call.Syntax.GetLocation()
             let declaredMapped = this.typeMapper.Map(declared, this.context, location)
-            let siteMapped = this.typeMapper.Map(site, this.context, location)
+            let siteMapped = this.typeMapper.Map(
+                this.ProjectCallSiteType(
+                    declared,
+                    site,
+                    call.TargetMethod,
+                    call.SemanticModel?.Compilation ?? this.context.Compilation
+                ),
+                this.context,
+                location
+            )
             if declaredMapped == nil || siteMapped == nil {
                 return mapped
             }
@@ -14407,9 +14416,7 @@ partial class CSharpToGSharpTranslator {
                         siteMapped
                     }
                     return if !argument.IsNullable &&
-                        declaredMapped.IsNullable &&
-                        typeArgument != nil &&
-                        CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArgument) {
+                        this.SubstitutedSlotKeepsAnnotation(declaredMapped.IsNullable, typeArgument) {
                         CSharpTypeMapper.WithNullable(argument, true)!!
                     } else {
                         argument
@@ -14525,6 +14532,151 @@ partial class CSharpToGSharpTranslator {
                 owner = owner.ContainingType
             }
             return nil
+        }
+
+        // Issue #6750: the one rule for a substituted type-parameter slot. The declaration's
+        // `?` reaches the type argument only when the declaration mapping kept it and the
+        // argument can carry it in G#.
+        private func SubstitutedSlotKeepsAnnotation(
+            declarationAnnotatesSlot bool,
+            typeArgument ITypeSymbol?
+        ) bool -> declarationAnnotatesSlot &&
+            typeArgument != nil &&
+            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArgument)
+
+        // Issue #6750: a call parameter's type as the translation spells it at the call. The
+        // structure is Roslyn's substituted call-site type; at every depth, a type-parameter
+        // slot keeps the declaration's `?` only by (cref:SubstitutedSlotKeepsAnnotation), so a
+        // `Row<T?>[]` of an unconstrained `T` is `Row<string>[]`, as G# declares `[]Row[T]`.
+        // The hoisted handler temps, the argument's sink positions and an argument array
+        // literal all read this one projection.
+        private func ProjectedArgumentParameterType(argument IArgumentOperation?) ITypeSymbol? {
+            let parameter = argument?.Parameter
+            if parameter == nil {
+                return nil
+            }
+            let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            let target IMethodSymbol? = switch argument?.Parent {
+                case invocation is IInvocationOperation: invocation.TargetMethod
+                case creation is IObjectCreationOperation: creation.Constructor
+                default: nil
+            }
+            if target == nil ||
+                site == nil ||
+                !SymbolEqualityComparer.Default.Equals(
+                    parameter.ContainingSymbol?.OriginalDefinition,
+                    target.OriginalDefinition
+                ) {
+                return site
+            }
+            let declared = TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) {
+                return site
+            }
+            let compilation = argument?.SemanticModel?.Compilation ?? this.context.Compilation
+            return this.ProjectCallSiteType(declared, site, target, compilation)
+        }
+
+        private func ProjectCallSiteType(
+            declared ITypeSymbol?,
+            site ITypeSymbol,
+            target IMethodSymbol,
+            compilation Compilation
+        ) ITypeSymbol {
+            switch declared {
+                case typeParameter is ITypeParameterSymbol {
+                    let typeArgument = this.CallTypeArgument(typeParameter, target) ?? site
+                    return if !NullabilityImportAdapter.IsDeclaredNullable(typeArgument) &&
+                        !typeArgument.IsValueType &&
+                        this.SubstitutedSlotKeepsAnnotation(
+                            NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                                CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter),
+                            typeArgument
+                        ) {
+                        NullabilityImportAdapter.WithDeclaredNullable(typeArgument)
+                    } else {
+                        typeArgument
+                    }
+                }
+                case array is IArrayTypeSymbol {
+                    if site is IArrayTypeSymbol siteArray {
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.CreateArrayTypeSymbol(
+                                compilation,
+                                this.ProjectCallSiteType(array.ElementType, siteArray.ElementType, target, compilation),
+                                siteArray.Rank
+                            ),
+                            site
+                        )
+                    }
+                }
+                case named is INamedTypeSymbol {
+                    if site is not INamedTypeSymbol siteNamed {
+                        return site
+                    }
+                    if named.IsTupleType &&
+                        siteNamed.IsTupleType &&
+                        named.TupleElements.Length == siteNamed.TupleElements.Length {
+                        let elements = ImmutableArray.CreateBuilder[ITypeSymbol](siteNamed.TupleElements.Length)
+                        let names = ImmutableArray.CreateBuilder[string?](siteNamed.TupleElements.Length)
+                        for var i = 0; i < siteNamed.TupleElements.Length; i++ {
+                            elements.Add(
+                                this.ProjectCallSiteType(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    NullabilityImportAdapter.GetEffectiveTupleElementType(siteNamed, i),
+                                    target,
+                                    compilation
+                                )
+                            )
+                            names.Add(
+                                if siteNamed.TupleElements[i].IsExplicitlyNamedTupleElement {
+                                    siteNamed.TupleElements[i].Name
+                                } else {
+                                    nil
+                                }
+                            )
+                        }
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.CreateTupleTypeSymbol(
+                                compilation,
+                                elements.MoveToImmutable(),
+                                names.MoveToImmutable()
+                            ),
+                            site
+                        )
+                    }
+                    if !named.IsTupleType &&
+                        named.TypeArguments.Length > 0 &&
+                        named.TypeArguments.Length == siteNamed.TypeArguments.Length &&
+                        siteNamed.ContainingType?.IsGenericType != true {
+                        let arguments = ImmutableArray.CreateBuilder[ITypeSymbol](named.TypeArguments.Length)
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            arguments.Add(
+                                this.ProjectCallSiteType(
+                                    NullabilityImportAdapter.GetEffectiveTypeArgument(named, i),
+                                    NullabilityImportAdapter.GetEffectiveTypeArgument(siteNamed, i),
+                                    target,
+                                    compilation
+                                )
+                            )
+                        }
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.ConstructWithArgumentNullability(
+                                siteNamed.OriginalDefinition,
+                                arguments.MoveToImmutable()
+                            ),
+                            site
+                        )
+                    }
+                }
+            }
+            return site
         }
 
         private func EmitInterpolatedStringHandlerStatements(
