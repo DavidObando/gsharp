@@ -187,6 +187,13 @@
           "xunit.extensibility.core": "[2.9.2]"
         }
       },
+      "gsharp.analyzers.xunit": {
+        "type": "Project",
+        "dependencies": {
+          "GSharp.Core": "[1.0.0, )",
+          "Microsoft.VisualStudio.Validation": "[17.8.8, )"
+        }
+      },
       "GSharp.Core": {
         "type": "Project",
         "dependencies": {
