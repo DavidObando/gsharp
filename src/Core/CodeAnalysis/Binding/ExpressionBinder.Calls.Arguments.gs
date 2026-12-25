@@ -491,6 +491,10 @@ internal partial class ExpressionBinder {
     private var activePreCallArgumentsNarrowing StatementBinder.NarrowingBindSnapshot?
     private var lastSelectedCallablePropertyLoad BoundExpression?
     private var lastSelectedIndexedCalleeLoad BoundExpression?
+    private let pendingDefaultConstructorFailures Dictionary[
+        CallExpressionSyntax,
+        ClrOverloadResolution.DefaultConstructorConstraintFailure
+    ] = Dictionary[CallExpressionSyntax, ClrOverloadResolution.DefaultConstructorConstraintFailure]()
 
     private func ApplyCallableMemberNarrowing(load BoundExpression) BoundExpression {
         if activePreCallArgumentsNarrowing is not{} saved {
@@ -3199,6 +3203,9 @@ internal partial class ExpressionBinder {
                     )
                     result = BoundErrorExpression(ce)
                     return true
+                }
+                if resolution.DefaultConstructorConstraintFailure != nil {
+                    pendingDefaultConstructorFailures.TryAdd(ce, resolution.DefaultConstructorConstraintFailure)
                 }
                 return false
             }

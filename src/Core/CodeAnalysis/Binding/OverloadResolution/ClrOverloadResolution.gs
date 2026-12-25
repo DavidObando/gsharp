@@ -106,6 +106,7 @@ internal shared class ClrOverloadResolution {
         internal var MissingConstraintMethod MethodInfo? = nil
         internal var RelaxDefaultConstructorConstraint bool = false
         internal var DefaultConstructorConstraintFailed bool = false
+        internal var DefaultConstructorFailure DefaultConstructorConstraintFailure? = nil
 
         internal func Record(argType Type) {
             First ??= argType
@@ -871,6 +872,24 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
+        // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
+        // candidate is applicable apart from `new()`.
+        let recoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = if recoverTypeArgSymbols == nil {
+            nil
+        } else {
+            (method MethodInfo, expanded bool) -> {
+                let recovered = MemberLookup.ResolveDeferredDefaultConstructorConflict(
+                    recoverTypeArgSymbols(method, expanded),
+                    relaxDefaultConstructorConstraint,
+                    out var deferred
+                )
+                if deferred && !relaxDefaultConstructorConstraint {
+                    missingArgHierarchy.DefaultConstructorConstraintFailed = true
+                }
+                return recovered
+            }
+        }
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
@@ -903,7 +922,7 @@ internal shared class ClrOverloadResolution {
                     applicable,
                     interpolatedStringArgs,
                     argumentNames,
-                    recoverTypeArgSymbols,
+                    recoverSymbols,
                     supplementaryInterfaceCheck,
                     constantNarrowingArgumentCheck,
                     structuralProjectionArgumentCheck,
@@ -963,7 +982,7 @@ internal shared class ClrOverloadResolution {
                     applicable,
                     interpolatedStringArgs,
                     argumentNames,
-                    recoverTypeArgSymbols,
+                    recoverSymbols,
                     supplementaryInterfaceCheck,
                     constantNarrowingArgumentCheck,
                     structuralProjectionArgumentCheck,
@@ -1037,11 +1056,26 @@ internal shared class ClrOverloadResolution {
                     symbolicParameterType,
                     relaxDefaultConstructorConstraint: true
                 )
+                if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
+                    return Result[T].NoneApplicable()
+                }
+                let relaxedRecoverSymbols(
+                    (MethodInfo, bool) -> ImmutableArray[TypeSymbol?]
+                )? = if recoverTypeArgSymbols == nil {
+                    nil
+                } else {
+                    (method MethodInfo, expanded bool) -> MemberLookup.ResolveDeferredDefaultConstructorConflict(
+                        recoverTypeArgSymbols(method, expanded),
+                        relaxDefaultConstructor: true,
+                        out _
+                    )
+                }
                 return Result[T].NoneApplicable(
                     defaultConstructorConstraintFailure: FindDefaultConstructorConstraintFailure(
                         relaxed,
-                        recoverTypeArgSymbols
-                    )
+                        relaxedRecoverSymbols
+                    ) ??
+                        missingArgHierarchy.DefaultConstructorFailure
                 )
             }
             return Result[T].NoneApplicable(
@@ -1120,7 +1154,7 @@ internal shared class ClrOverloadResolution {
             argumentNames,
             trailingParameterCountToIgnore,
             symbolicParameterType,
-            recoverTypeArgSymbols,
+            recoverSymbols,
             symbolicArgTypes,
             anonymousFunctionArgumentCheck
         )
@@ -6528,7 +6562,8 @@ internal shared class ClrOverloadResolution {
                                 gmi,
                                 explicitTypeArgsArray,
                                 recoveredSymbols,
-                                ex
+                                ex,
+                                missingArgHierarchy
                             )
                             return
                         }
@@ -6747,7 +6782,13 @@ internal shared class ClrOverloadResolution {
                     if TryCloseOverUserValueTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
                         paramTypeRewrite = RewriteUserValueTypePlaceholder
                     } else if !TryCloseOverUserReferenceTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
-                        RejectConstraintFailureOrThrowCompilerInvariant(mi, typeArgs, recoveredSymbols, ex)
+                        RejectConstraintFailureOrThrowCompilerInvariant(
+                            mi,
+                            typeArgs,
+                            recoveredSymbols,
+                            ex,
+                            missingArgHierarchy
+                        )
                         return
                     }
                 }
@@ -7226,7 +7267,8 @@ internal shared class ClrOverloadResolution {
                             gmi,
                             explicitTypeArgsArray,
                             recoveredSymbols,
-                            ex
+                            ex,
+                            missingArgHierarchy
                         )
                         return
                     }
@@ -7353,7 +7395,13 @@ internal shared class ClrOverloadResolution {
                 if TryCloseOverUserValueTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
                     paramTypeRewrite = RewriteUserValueTypePlaceholder
                 } else if !TryCloseOverUserReferenceTypePlaceholders(mi, typeArgs, recoveredSymbols, out closed) {
-                    RejectConstraintFailureOrThrowCompilerInvariant(mi, typeArgs, recoveredSymbols, ex)
+                    RejectConstraintFailureOrThrowCompilerInvariant(
+                        mi,
+                        typeArgs,
+                        recoveredSymbols,
+                        ex,
+                        missingArgHierarchy
+                    )
                     return
                 }
             }
@@ -9752,9 +9800,30 @@ internal shared class ClrOverloadResolution {
         out missingConstraintMethod MethodInfo?,
         out missingArgumentHierarchyType Type?,
         references ReferenceResolver? = nil
+    ) bool -> SatisfiesMethodConstraintsWithReceiver(
+        openDeclaringType,
+        receiverTypeArgs,
+        closedOrOpenMethod,
+        methodTypeArgSymbols,
+        out missingConstraintMethod,
+        out missingArgumentHierarchyType,
+        out _,
+        references
+    )
+
+    internal func SatisfiesMethodConstraintsWithReceiver(
+        openDeclaringType Type?,
+        receiverTypeArgs ImmutableArray[TypeSymbol],
+        closedOrOpenMethod MethodInfo?,
+        methodTypeArgSymbols ImmutableArray[TypeSymbol?],
+        out missingConstraintMethod MethodInfo?,
+        out missingArgumentHierarchyType Type?,
+        out defaultConstructorFailure DefaultConstructorConstraintFailure?,
+        references ReferenceResolver? = nil
     ) bool {
         missingConstraintMethod = nil
         missingArgumentHierarchyType = nil
+        defaultConstructorFailure = nil
         if openDeclaringType == nil ||
             receiverTypeArgs.IsDefaultOrEmpty ||
             closedOrOpenMethod == nil ||
@@ -9827,9 +9896,10 @@ internal shared class ClrOverloadResolution {
         }
         let combinedSymbolsImmutable = combinedSymbols.MoveToImmutable()
         let probe = MissingArgHierarchyBox()
+        let normalisedArgs = NormaliseErasedTypeArgsForConstraintCheck(combinedClrArgs, combinedSymbolsImmutable)
         let ok = SatisfiesDeclaredConstraints(
             combinedParams,
-            NormaliseErasedTypeArgsForConstraintCheck(combinedClrArgs, combinedSymbolsImmutable),
+            normalisedArgs,
             combinedSymbolsImmutable,
             out _,
             out _,
@@ -9840,6 +9910,15 @@ internal shared class ClrOverloadResolution {
         if !ok {
             missingConstraintMethod = probe.MissingConstraintMethod
             missingArgumentHierarchyType = probe.First
+            if probe.DefaultConstructorConstraintFailed {
+                defaultConstructorFailure = FindDefaultConstructorOnlyFailure(
+                    combinedParams,
+                    normalisedArgs,
+                    combinedSymbolsImmutable,
+                    declaringTypeParams.Length,
+                    openMethod
+                )
+            }
         }
         return ok
     }
@@ -10887,9 +10966,19 @@ internal shared class ClrOverloadResolution {
         openMethod MethodInfo,
         typeArgs []Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
-        failure ArgumentException
+        failure ArgumentException,
+        missingArgHierarchy MissingArgHierarchyBox?
     ) {
         if !SatisfiesGenericConstraints(openMethod, typeArgs, typeArgSymbols) {
+            // #6797: live reflection rejects the closure before the applicability pass can record a `new()`-only
+            // failure, so record it here for the terminal diagnostic.
+            if missingArgHierarchy != nil {
+                let defaultCtorFailure = FindDefaultConstructorOnlyFailure(openMethod, typeArgs, typeArgSymbols)
+                if defaultCtorFailure != nil {
+                    missingArgHierarchy.DefaultConstructorConstraintFailed = true
+                    missingArgHierarchy.DefaultConstructorFailure ??= defaultCtorFailure
+                }
+            }
             return
         }
         let hasErasedSymbol = !typeArgSymbols.IsDefaultOrEmpty &&
@@ -11345,6 +11434,76 @@ internal shared class ClrOverloadResolution {
             return false
         }
         return false
+    }
+
+    private func FindDefaultConstructorOnlyFailure(
+        openMethod MethodInfo,
+        typeArgs []Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) DefaultConstructorConstraintFailure? {
+        try {
+            return FindDefaultConstructorOnlyFailure(
+                openMethod.GetGenericArguments(),
+                typeArgs,
+                typeArgSymbols,
+                0,
+                openMethod
+            )
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    /// #6797: names the type argument whose `new()` constraint alone keeps [`typeArgs`](paramref) from satisfying
+    /// the declared constraints from [`startIndex`](paramref) on, or `nil` when another constraint also fails.
+    /// The reported index is relative to [`startIndex`](paramref).
+    private func FindDefaultConstructorOnlyFailure(
+        typeParams []Type,
+        typeArgs []Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        startIndex int32,
+        constraintOwnerMethod MethodInfo?
+    ) DefaultConstructorConstraintFailure? {
+        let relaxed = MissingArgHierarchyBox()
+        relaxed.RelaxDefaultConstructorConstraint = true
+        if !SatisfiesDeclaredConstraints(
+            typeParams,
+            typeArgs,
+            typeArgSymbols,
+            out _,
+            out _,
+            startIndex: startIndex,
+            missingArgHierarchy: relaxed,
+            constraintOwnerMethod: constraintOwnerMethod
+        ) {
+            return nil
+        }
+        let strict = MissingArgHierarchyBox()
+        if SatisfiesDeclaredConstraints(
+            typeParams,
+            typeArgs,
+            typeArgSymbols,
+            out var failedIndex,
+            out _,
+            startIndex: startIndex,
+            missingArgHierarchy: strict,
+            constraintOwnerMethod: constraintOwnerMethod
+        ) ||
+            !strict.DefaultConstructorConstraintFailed ||
+            failedIndex < startIndex {
+            return nil
+        }
+        let symbol = if !typeArgSymbols.IsDefault && failedIndex < typeArgSymbols.Length {
+            typeArgSymbols[failedIndex]
+        } else {
+            nil
+        }
+        return DefaultConstructorConstraintFailure(
+            failedIndex - startIndex,
+            typeParams[failedIndex].Name,
+            typeArgs[failedIndex],
+            symbol
+        )
     }
 
     private func FindDefaultConstructorConstraintFailure[T MethodBase](
@@ -12962,7 +13121,7 @@ internal shared class ClrOverloadResolution {
             // a type argument from a void return, so a `(...)->TResult` overload
             // is not applicable when the supplied delegate returns void. Failing
             // inference here prunes that overload, leaving a `(...)->void`
-            // overload as the unique match instead of a spurious GS0266.
+            // overload as the unique match instead of a spurious GS0160.
             if parameterDelegateReturn != nil &&
                 argumentDelegateReturn != nil &&
                 string.Equals(argumentDelegateReturn.FullName, "System.Void", StringComparison.Ordinal) &&

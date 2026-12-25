@@ -31,7 +31,7 @@ open class Issue1631UserOverloadBetterMemberTests {
         // widenings, but int64 is the "smaller"/closer numeric target
         // (int64 -> float64 is implicit, float64 -> int64 is not), so C#
         // picks F(int64). The previous ad-hoc score tied both at 0 and
-        // reported a spurious GS0266.
+        // reported a spurious GS0160.
         const source = `
 package p
 func Issue1631NwF(x int64) int32 -> 1
@@ -40,7 +40,7 @@ func Issue1631NwUse() int32 -> Issue1631NwF(5)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631NwF")
         Assert.NotNull(selected)
@@ -60,7 +60,7 @@ func Issue1631ChUse(n int16) int32 -> Issue1631ChF(n)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631ChF")
         Assert.NotNull(selected)
@@ -68,11 +68,11 @@ func Issue1631ChUse(n int16) int32 -> Issue1631ChF(n)
     }
 
     @Fact
-    func GenuineAmbiguity_NeitherNumericTargetDominates_ReportsGS0266() {
+    func GenuineAmbiguity_NeitherNumericTargetDominates_ReportsGS0160() {
         // From an int32 argument, neither float32 -> decimal nor
         // decimal -> float32 is implicit, and neither appears in the signed-
         // vs-unsigned table, so the two widenings genuinely tie and a real
-        // GS0266 must still be reported (not silently resolved).
+        // GS0160 must still be reported (not silently resolved).
         const source = `
 package p
 func Issue1631AmbF(x float32) int32 -> 1
@@ -81,7 +81,7 @@ func Issue1631AmbUse(n int32) int32 -> Issue1631AmbF(n)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
@@ -97,7 +97,7 @@ func Issue1631GenUse(s string) int32 -> Issue1631GenF(s)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631GenF")
         Assert.NotNull(selected)
@@ -117,7 +117,7 @@ func Issue1631VarUse() int32 -> Issue1631VarF(1, 2)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631VarF")
         Assert.NotNull(selected)
@@ -143,7 +143,7 @@ func Issue1631VarWUse() int32 -> Issue1631VarWF(1, 2)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631VarWF")
         Assert.NotNull(selected)
@@ -165,7 +165,7 @@ func Issue1631VarTieUse() int32 -> Issue1631VarTieF(1, 2)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631VarTieF")
         Assert.NotNull(selected)
@@ -186,7 +186,7 @@ func Issue1631VarSoleUse() int32 -> Issue1631VarSoleF(1, 2, 3)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631VarSoleF")
         Assert.NotNull(selected)
@@ -205,7 +205,7 @@ func Issue1631VarVsVarUse() int32 -> Issue1631VarVsVarF(1, 2)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631VarVsVarF")
         Assert.NotNull(selected)
@@ -230,7 +230,7 @@ func Issue1631NamedUse() int32 -> Issue1631NamedF(b: 2, a: 1)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1631NamedF")
         Assert.NotNull(selected)
@@ -241,7 +241,7 @@ func Issue1631NamedUse() int32 -> Issue1631NamedF(b: 2, a: 1)
     func PerArgumentPairwiseTie_ReportsAmbiguity() {
         // S2: each candidate is strictly better on a DIFFERENT argument, so
         // neither dominates the other under §7.5.3.2 pairwise comparison —
-        // a genuine GS0266 must be reported.
+        // a genuine GS0160 must be reported.
         const source = `
 package p
 func Issue1631PairF(a int32, b int64) int32 -> 1
@@ -250,7 +250,7 @@ func Issue1631PairUse(x int32, y int32) int32 -> Issue1631PairF(x, y)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
@@ -335,7 +335,7 @@ func Use() string {
     }
 
     @Fact
-    func Issue6466_OmittedInWithDefaultAndGeneric_IncomparableConversions_ReportsGS0266AtCallSpan() {
+    func Issue6466_OmittedInWithDefaultAndGeneric_IncomparableConversions_ReportsGS0160AtCallSpan() {
         const source = `package p
 func F(a string, in b object, c int32 = 0) int32 -> 1
 func F[T](a object, b T) int32 -> 2
@@ -343,7 +343,7 @@ func Use() int32 -> F("a", "b")
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.Equal(3, ambiguous.Location.StartLine)
         Assert.Equal(20, ambiguous.Location.StartCharacter)
         Assert.Equal(3, ambiguous.Location.EndLine)
@@ -351,7 +351,7 @@ func Use() int32 -> F("a", "b")
     }
 
     @Fact
-    func Issue6466_OmittedInWithoutDefaultsOrGenerics_IncomparableConversions_ReportsGS0266AtCallSpan() {
+    func Issue6466_OmittedInWithoutDefaultsOrGenerics_IncomparableConversions_ReportsGS0160AtCallSpan() {
         const source = `package p
 func G(a string, in b object) int32 -> 1
 func G(a object, b string) int32 -> 2
@@ -359,7 +359,7 @@ func Use() int32 -> G("a", "b")
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.Equal(3, ambiguous.Location.StartLine)
         Assert.Equal(20, ambiguous.Location.StartCharacter)
         Assert.Equal(3, ambiguous.Location.EndLine)
@@ -370,7 +370,7 @@ func Use() int32 -> G("a", "b")
     func Issue6466_OmittedInThreeWayPool_TiedPairEliminatesInButRemainsAmbiguousWithIncomparable() {
         // A and B tie on conversions (B beats A via omitted-in), while C is
         // incomparable with both; B must not dominate C, leaving B and C
-        // ambiguous (GS0266).
+        // ambiguous (GS0160).
         const source = `package p
 func M(a string, in b object) int32 -> 1
 func M(a string, b object) int32 -> 2
@@ -379,7 +379,7 @@ func Use() int32 -> M("a", "b")
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.Equal(4, ambiguous.Location.StartLine)
         Assert.Equal(20, ambiguous.Location.StartCharacter)
         Assert.Equal(4, ambiguous.Location.EndLine)
@@ -406,7 +406,7 @@ func UseExplicit(s string) int32 -> H("a", in s)
     }
 
     @Fact
-    func Issue6466_TaskLambdaTieBreak_IncomparableConversions_ReportsGS0266AtCallSpan() {
+    func Issue6466_TaskLambdaTieBreak_IncomparableConversions_ReportsGS0160AtCallSpan() {
         const source = `package p
 import System.Threading.Tasks
 func Run[T](f () -> T, a string, b object) int32 -> 1
@@ -415,7 +415,7 @@ func Use() int32 -> Run(async () -> 1, "a", "b")
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.Equal(4, ambiguous.Location.StartLine)
         Assert.Equal(20, ambiguous.Location.StartCharacter)
         Assert.Equal(4, ambiguous.Location.EndLine)
@@ -423,7 +423,7 @@ func Use() int32 -> Run(async () -> 1, "a", "b")
     }
 
     @Fact
-    func Issue6466_ConstructorAndIndexerOmittedIn_IncomparableConversions_ReportGS0266() {
+    func Issue6466_ConstructorAndIndexerOmittedIn_IncomparableConversions_ReportGS0160() {
         const source = `package p
 class CtorBox {
     init(a string, in b object) { }
@@ -438,11 +438,11 @@ func UseIdx(box IdxBox) int32 -> box["a", "b"]
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        let ctorAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266" && d.Location.StartLine == 9)
+        let ctorAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160" && d.Location.StartLine == 9)
         Assert.Equal(26, ctorAmbiguous.Location.StartCharacter)
         Assert.Equal(9, ctorAmbiguous.Location.EndLine)
         Assert.Equal(33, ctorAmbiguous.Location.EndCharacter)
-        let idxAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266" && d.Location.StartLine == 10)
+        let idxAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160" && d.Location.StartLine == 10)
         Assert.Equal(33, idxAmbiguous.Location.StartCharacter)
         Assert.Equal(10, idxAmbiguous.Location.EndLine)
         Assert.Equal(36, idxAmbiguous.Location.EndCharacter)

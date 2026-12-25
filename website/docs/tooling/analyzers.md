@@ -23,6 +23,24 @@ Member checks include the selected property, indexer, or event accessor. Unused 
 
 A matching caller annotation suppresses the diagnostic inside nested functions and declaration signatures. Assembly and module `UnconditionalSuppressMessage` annotations require a matching `Scope` (`member` or `type`) and documentation-ID `Target`. They do not suppress unrelated callers.
 
+### Built-in .NET code-analysis rules
+
+The SDK includes G#-native versions of selected [.NET code-analysis rules](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/), because the Roslyn NetAnalyzers package can't inspect G# source. Turn them on with one property:
+
+```xml
+<PropertyGroup>
+  <GsharpEnableNetAnalyzers>true</GsharpEnableNetAnalyzers>
+</PropertyGroup>
+```
+
+C#'s `EnableNETAnalyzers` property doesn't select them.
+
+| Rule | Reports | Default severity |
+| --- | --- | --- |
+| [CA1018](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1018) | A non-abstract class that derives directly from `System.Attribute` and has no `@AttributeUsage`. | Info |
+
+Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.CA1018.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("CA1018")`. As upstream does, CA1018 reports at the class name and ignores a class that derives from another attribute class, because that class inherits its base's usage.
+
 ### Built-in xUnit rules
 
 The SDK includes G#-native versions of selected [xunit.analyzers](https://xunit.net/xunit.analyzers/rules/) rules, because the Roslyn package can't inspect G# source. Turn them on with one property:
@@ -39,10 +57,12 @@ The SDK includes G#-native versions of selected [xunit.analyzers](https://xunit.
 
 Each rule keeps its upstream ID, title, message and default severity. Configure it like any other analyzer rule, for example `dotnet_diagnostic.xUnit1001.severity = warning` in `.editorconfig`, or suppress one site with `@SuppressDiagnostic("xUnit1001")`. As in C#, `<NoWarn>` doesn't hide a rule whose severity is error. The rules match attributes by full name, so xUnit v2 (`xunit.core`) and v3 (`xunit.v3.core`) behave the same. As upstream does, xUnit1001 ignores attributes derived from `FactAttribute`, such as `@Theory` or a custom fact attribute.
 
-Limitations:
+Limitations of the built-in .NET and xUnit rules:
 
 - There are no code fixes.
+- CA1018 doesn't analyze generated (`.g.gs`) files; xUnit1001 does, as upstream does.
 - Abstract and interface functions aren't analyzed, because the analyzer driver visits only functions that have a body.
+- CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
 - xUnit1001 registers one symbol action for functions and does no body, syntax or operation work: it runs once per declared function and reads only its parameter count and attributes.
 
 ## Using analyzers in a project

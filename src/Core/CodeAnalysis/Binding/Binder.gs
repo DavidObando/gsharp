@@ -16325,7 +16325,7 @@ partial class Binder {
                 // against a `(...)->TResult` (type-parameter-return) delegate
                 // parameter: binding `TResult := void` would wrongly make that
                 // value-returning overload applicable and tie it with the intended
-                // `(...)->void` overload (spurious GS0266). Skipping the binding
+                // `(...)->void` overload (spurious GS0160). Skipping the binding
                 // leaves the type parameter un-inferred, so the candidate is
                 // rejected and the `(...)->void` overload wins unambiguously.
                 // A nested throw-only result supplies no emittable type argument (issue #5273).

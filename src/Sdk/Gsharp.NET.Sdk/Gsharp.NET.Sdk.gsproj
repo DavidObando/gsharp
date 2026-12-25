@@ -64,6 +64,7 @@
     <ProjectReference Include="../../../tools/gsgen/Gsgen.Cli/Gsgen.Cli.gsproj" Private="false" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="../Gsharp.Extensions/Gsharp.Extensions.csproj" Private="false" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="../Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj" Private="false" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="../../Analyzers/GSharp.Analyzers.NetAnalyzers/GSharp.Analyzers.NetAnalyzers.gsproj" Private="false" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="../../Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj" Private="false" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <!-- ADR-0174 D1: the channel runtime is packed under tools/channels/ and
          auto-referenced by every consumer .gsproj (build/Gsharp.NET.Sdk.props). -->
@@ -234,6 +235,22 @@
     <Error Condition="!Exists('$(_GsharpHotReloadRuntimeOutputDir)Gsharp.HotReload.Runtime.dll')" Text="Expected Gsharp.HotReload.Runtime output not found under '$(_GsharpHotReloadRuntimeOutputDir)'." />
     <ItemGroup>
       <None Include="@(_GsharpHotReloadRuntimePayload)" Pack="true" PackagePath="tools\hotreload\" Visible="false" />
+    </ItemGroup>
+  </Target>
+
+  <!-- ADR-0239 slice 4 (#6715): pack the opt-in G#-native .NET analyzer rule ports under
+       tools/analyzers/. GsharpEnableNetAnalyzers selects them (Gsharp.NET.Core.Sdk.targets). -->
+  <Target Name="PackGsharpNetAnalyzers" BeforeTargets="_GetPackageFiles" DependsOnTargets="Build">
+    <PropertyGroup>
+      <_GsharpNetAnalyzersOutputDir>$(BaseOutputPath)\GSharp.Analyzers.NetAnalyzers\</_GsharpNetAnalyzersOutputDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_GsharpNetAnalyzersPayload Include="$(_GsharpNetAnalyzersOutputDir)GSharp.Analyzers.NetAnalyzers.dll" />
+      <_GsharpNetAnalyzersPayload Include="$(_GsharpNetAnalyzersOutputDir)GSharp.Analyzers.NetAnalyzers.pdb" Condition="Exists('$(_GsharpNetAnalyzersOutputDir)GSharp.Analyzers.NetAnalyzers.pdb')" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(_GsharpNetAnalyzersOutputDir)GSharp.Analyzers.NetAnalyzers.dll')" Text="Expected GSharp.Analyzers.NetAnalyzers output not found under '$(_GsharpNetAnalyzersOutputDir)'." />
+    <ItemGroup>
+      <None Include="@(_GsharpNetAnalyzersPayload)" Pack="true" PackagePath="tools\analyzers\" Visible="false" />
     </ItemGroup>
   </Target>
 

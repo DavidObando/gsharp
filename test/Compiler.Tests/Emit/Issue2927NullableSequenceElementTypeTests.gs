@@ -633,14 +633,14 @@ func relay[U](box Box, u U) { let values = box.opt(u) }`
     }
 
     @Fact
-    func UserWrittenOverloadAmbiguityStillReportsGS0266() {
+    func UserWrittenOverloadAmbiguityStillReportsGS0160() {
         const Source = `package Issue2958UserAmbiguityGuard
 func pick(value int32, left int32 = 0) int32 -> 1
 func pick(value int32, right string = "") int32 -> 2
 let result = pick(1)`
         AssertSingleDiagnostic(
-            InvokeCompiler(Source, "UserWrittenOverloadAmbiguityStillReportsGS0266"),
-            "GS0266",
+            InvokeCompiler(Source, "UserWrittenOverloadAmbiguityStillReportsGS0160"),
+            "GS0160",
             "Disambiguate with explicit types or named arguments."
         )
     }
@@ -666,7 +666,7 @@ func relay[U](u U) { let values = opt(u) }`
     }
 
     @Fact
-    func MultipleNullableIteratorDeclarationsStillReportGS0266() {
+    func MultipleNullableIteratorDeclarationsStillReportGS0160() {
         const Source = `package Issue2958MultipleIteratorAmbiguityGuard
 func opt[T](v T, left int32 = 0) sequence[T?] {
     yield v
@@ -677,7 +677,7 @@ func opt[T](v T, right string = "") sequence[T?] {
     yield nil
 }
 func relay[U](u U) { let values = opt(u) }`
-        Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(Source, []string{"T"}, 2, []string{"GS0266"})
+        Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(Source, []string{"T"}, 2, []string{"GS0160"})
     }
 
     shared {
