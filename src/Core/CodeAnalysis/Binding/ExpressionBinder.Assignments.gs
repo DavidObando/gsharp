@@ -3398,7 +3398,8 @@ internal partial class ExpressionBinder {
             // Issue #1132: compound-mutating a property of a read-only value-type
             // receiver mutates the value in the read-only slot — reject it. A ref-returning receiver (#6851) reports the
             // setter-receiver GS0499 instead, the same as a plain `=` through it.
-            if !RefCapabilities.IsRefReturningAccess(boundReceiver) && ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
+            if !RefCapabilities.IsRefReturningAccess(boundReceiver) &&
+                ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, memberName)
             } else if ReportStructSetterThroughNonWritableReceiver(
                 prop,
