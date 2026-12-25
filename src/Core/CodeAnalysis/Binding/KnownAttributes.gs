@@ -2099,7 +2099,7 @@ internal shared class KnownAttributes {
             return nil
         }
         for info in PseudoAttributeMap {
-            if attributeType.FullName == info.AttributeType.FullName {
+            if ClrTypeUtilities.AreSame(attributeType, info.AttributeType) {
                 return info
             }
         }
