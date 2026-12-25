@@ -1827,7 +1827,8 @@ internal partial class OverloadResolver {
         explicitTypeArgCount int32 = 0,
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         receiverType TypeSymbol? = nil,
-        receiverPrepended bool = false
+        receiverPrepended bool = false,
+        bindLambdasPerCandidate bool = true
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -2070,6 +2071,8 @@ internal partial class OverloadResolver {
         // (fewest defaulted parameters, then non-variadic, then non-generic)
         // run, matching the CLR path's phase ordering.
         let data = List[UserCandidateRankData](applicable.Count)
+        let inferredLambdaTypesByCandidate = Dictionary[FunctionSymbol, Dictionary[int32, TypeSymbol]]()
+        let lambdaFailedCandidates = HashSet[FunctionSymbol]()
         for cand in applicable {
             let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = cand.Parameters.Length - parameterOffset
@@ -2233,7 +2236,6 @@ internal partial class OverloadResolver {
                     kinds[i] = ClassifyUserArgumentConversionKind(tailArgType, elementType)
                     continue
                 }
-                let argType = boundArguments[i]?.Type
                 let openParamType = cand.Parameters[slot + parameterOffset].Type
                 openParamTypes[i] = openParamType
                 var paramType = openParamType
@@ -2241,6 +2243,23 @@ internal partial class OverloadResolver {
                     paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, candSubstitution)
                 }
                 paramTypes[i] = paramType
+                var lambdaBodyFails = false
+                let inferredLambdaType = if bindLambdasPerCandidate {
+                    InferDeferredLambdaArgumentType(boundArguments[i], paramType, out lambdaBodyFails)
+                } else {
+                    nil
+                }
+                if lambdaBodyFails {
+                    lambdaFailedCandidates.Add(cand)
+                }
+                if inferredLambdaType != nil {
+                    if !inferredLambdaTypesByCandidate.TryGetValue(cand, out var candidateInferred) {
+                        candidateInferred = Dictionary[int32, TypeSymbol]()
+                        inferredLambdaTypesByCandidate[cand] = candidateInferred
+                    }
+                    candidateInferred[i] = inferredLambdaType
+                }
+                let argType = inferredLambdaType ?? boundArguments[i]?.Type
                 // Issue #4422: a by-reference slot ranks on its storage type:
                 // an exact match beats one that differs only in reference
                 // nullability, as in C#.
@@ -2308,6 +2327,31 @@ internal partial class OverloadResolver {
                 )
             )
         }
+        // Issue #6748: a candidate whose delegate a lambda argument does not convert to is not applicable. When no
+        // candidate remains, rank them as before per-candidate binding, so the call reports its usual error. The
+        // lambda's argument type is the function type that every remaining candidate infers.
+        let lambdaApplicableCount = data.Count(
+            (rank UserCandidateRankData) -> !lambdaFailedCandidates.Contains(rank.Candidate)
+        )
+        if lambdaApplicableCount == 0 && lambdaFailedCandidates.Count > 0 {
+            return SelectBestUserOverloadCore(
+                candidates,
+                argumentCount,
+                argumentNames,
+                boundArguments,
+                callSyntax,
+                out ambiguous,
+                out nullSafetyFailure,
+                explicitTypeArgCount,
+                explicitTypeArguments,
+                receiverType,
+                receiverPrepended,
+                bindLambdasPerCandidate: false
+            )
+        }
+        if lambdaApplicableCount > 0 {
+            data.RemoveAll((rank UserCandidateRankData) -> lambdaFailedCandidates.Contains(rank.Candidate))
+        }
         // C# §12.6.4.1 ("Best function member"): a candidate `w` is the unique
         // winner iff `w` is strictly better than EVERY other applicable candidate
         // `o` in `data` (Condorcet winner). This handles pairwise conversion
@@ -2316,13 +2360,30 @@ internal partial class OverloadResolver {
         // preference (#4421) uniformly, while ensuring non-transitive tie-break
         // cycles `{A > B > C > A}` never eliminate tied candidates and falsely
         // promote an incomparable bystander `D` (#6388, #6466).
-        let argTypes = [boundArguments.Count]TypeSymbol?
         let anonymousFunctionArgs = [boundArguments.Count]bool
         for var i = 0; i < boundArguments.Count; i++ {
-            argTypes[i] = boundArguments[i]?.Type
-            anonymousFunctionArgs[i] = boundArguments[i] is BoundFunctionLiteralExpression
+            anonymousFunctionArgs[i] = ExpressionBinder.IsAnonymousFunctionArgument(boundArguments[i])
+        }
+        // Better conversion from a lambda is pairwise (C# §12.6.4.5): each pair compares with the function type the
+        // lambda infers against both candidates, which agree exactly when their delegate parameters do.
+        let PairArgTypes = func(w UserCandidateRankData, o UserCandidateRankData) []TypeSymbol? {
+            let types = [boundArguments.Count]TypeSymbol?
+            for var i = 0; i < boundArguments.Count; i++ {
+                types[i] = boundArguments[i]?.Type
+            }
+            let wInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(w.Candidate)
+            let oInferred = inferredLambdaTypesByCandidate.GetValueOrDefault(o.Candidate)
+            for var i = 0; i < boundArguments.Count; i++ {
+                let wType = if wInferred != nil { wInferred.GetValueOrDefault(i) } else { nil }
+                let oType = if oInferred != nil { oInferred.GetValueOrDefault(i) } else { nil }
+                if wType != nil || oType != nil {
+                    types[i] = if wType != nil && wType.Equals(oType) { wType } else { nil }
+                }
+            }
+            return types
         }
         let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
+            let argTypes = PairArgTypes(w, o)
             if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
                 return true
             }
@@ -2358,6 +2419,41 @@ internal partial class OverloadResolver {
         }
         ambiguous = true
         return nil
+    }
+
+    /// Issue #6748: a lambda argument is applicable to a candidate only when it binds against that candidate's
+    /// delegate. An implicitly typed lambda has no type until then: C# infers its return type from the body with
+    /// each candidate's parameter types and ranks that inferred type.
+    /// @param argument The bound argument; a placeholder for a deferred lambda.
+    /// @param paramType The candidate's parameter type.
+    /// @param bodyFails Set when the lambda does not convert to this candidate's delegate.
+    /// @returns The function type inferred for this candidate, or `null`.
+    private func InferDeferredLambdaArgumentType(
+        argument BoundExpression?,
+        paramType TypeSymbol,
+        out bodyFails bool
+    ) TypeSymbol? {
+        bodyFails = false
+        // A deferred lambda has no type yet, and a parameterless lambda's body decides which delegate it fits;
+        // an explicitly typed lambda with parameters already bound to its own type.
+        if !(argument is {Syntax: LambdaExpressionSyntax lambda}) ||
+            argument is not BoundErrorExpression &&
+            lambda.Parameters.Count > 0 ||
+            TypeSymbol.ContainsTypeParameter(paramType) ||
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) ||
+            target.Arity != lambda.Parameters.Count {
+            return nil
+        }
+        if !conversions.IsLambdaApplicableToTarget(lambda, target, paramType) {
+            bodyFails = true
+            return nil
+        }
+        return if IsUntypedArrowLambda(lambda) {
+            conversions.InferLambdaFunctionType(lambda, target.ParameterTypes)
+        } else {
+            nil
+        }
     }
 
     private func IsBetterOmittedInPassingMode(
@@ -2618,7 +2714,7 @@ internal partial class OverloadResolver {
                 bindLambdaWithTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var asyncTarget) &&
                 !TypeSymbol.ContainsTypeParameter(asyncTarget) {
-                if !IsContextuallyApplicableAsyncLambda(lambdaSyntax, asyncTarget, paramType!!) {
+                if !conversions.IsLambdaApplicableToTarget(lambdaSyntax, asyncTarget, paramType!!) {
                     return false
                 }
                 continue
@@ -2810,25 +2906,6 @@ internal partial class OverloadResolver {
             }
         }
         return true
-    }
-
-    private func IsContextuallyApplicableAsyncLambda(
-        lambda LambdaExpressionSyntax,
-        target FunctionTypeSymbol,
-        parameterType TypeSymbol
-    ) bool {
-        let diagnosticMark = Diagnostics.Count
-        try {
-            let bound = Invariant.Required(
-                bindLambdaWithTarget,
-                "contextual async-lambda applicability requires a lambda binder",
-                expression: "bindLambdaWithTarget"
-            )(lambda, target)
-            let converted = conversions.BindConversion(lambda.Location, bound, parameterType)
-            return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
-        } finally {
-            Diagnostics.TruncateTo(diagnosticMark)
-        }
     }
 
     // Issue #3465: overload applicability must honor explicit return shape

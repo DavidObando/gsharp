@@ -729,6 +729,38 @@ internal class BinderContext {
         LambdaBinder.RetriedFunctionLiteralEntry
     ]?
 
+    /// Issue #5578 / #6805: starts the caches that let each function literal bind once per target, when no
+    /// enclosing bind has started them.
+    /// @returns Whether this call started the caches; pass it to (cref:EndRetriedBindingCaches).
+    internal func BeginRetriedBindingCaches() bool {
+        if RetriedFunctionLiterals != nil {
+            return false
+        }
+        RetriedValueVariables = Dictionary[SyntaxNode, VariableSymbol](ReferenceEqualityComparer.Instance)
+        RetriedTypeParameters = Dictionary[TypeParameterListSyntax, ImmutableArray[TypeParameterSymbol]](
+            ReferenceEqualityComparer.Instance
+        )
+        RetriedLocalFunctions = Dictionary[VariableDeclarationSyntax, FunctionSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+        RetriedFunctionLiterals = Dictionary[
+            LambdaBinder.RetriedFunctionLiteralKey,
+            LambdaBinder.RetriedFunctionLiteralEntry
+        ]()
+        return true
+    }
+
+    /// Issue #5578 / #6805: ends the caches that (cref:BeginRetriedBindingCaches) started.
+    /// @param started The result of (cref:BeginRetriedBindingCaches).
+    internal func EndRetriedBindingCaches(started bool) {
+        if started {
+            RetriedValueVariables = nil
+            RetriedTypeParameters = nil
+            RetriedLocalFunctions = nil
+            RetriedFunctionLiterals = nil
+        }
+    }
+
     internal func IsolateRetriedFunctionLiterals() Dictionary[
         LambdaBinder.RetriedFunctionLiteralKey,
         LambdaBinder.RetriedFunctionLiteralEntry

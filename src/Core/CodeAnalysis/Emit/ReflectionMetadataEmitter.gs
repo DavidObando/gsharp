@@ -6360,7 +6360,7 @@ internal class ReflectionMetadataEmitter {
         private let typePatternScratchSlots Dictionary[BoundTypePattern, int32]
         private let switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)]
         private let channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)]
-        private let receiverSpillSlots Dictionary[BoundExpression, int32]
+        private let receiverSpillSlots SpillSlotMap
         private let stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]
         private let stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32]
         private let indexAssignmentValueSlots Dictionary[BoundExpression, int32]

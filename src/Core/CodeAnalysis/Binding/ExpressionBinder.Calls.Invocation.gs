@@ -1376,19 +1376,37 @@ internal partial class ExpressionBinder {
             // sharing a call with a deferred lambda still resolves/rebinds
             // correctly overall.
             let deferredArgumentNames IReadOnlyList[string?]? = BuildDeferredArgumentNames(ce, offset)
+            let symbolicArgumentClassifier = MakeSymbolicArgumentConversionClassifier(
+                boundArgs,
+                argumentOffset: offset,
+                nativeConversions: conversions,
+                receiverType: receiverType,
+                explicitMethodTypeArguments: explicitTypeArgSymbols
+            )
+            // Issue #6748: rank with every literal bound against each candidate before any candidate is dropped.
+            if methods.Count > 1 &&
+                TryBindDeferredLambdasPerCandidate(
+                    methods,
+                    offset,
+                    receiverType,
+                    ce,
+                    deferredIndices,
+                    boundArgs,
+                    collectedTargets,
+                    argTypes,
+                    explicitTypeArgs,
+                    deferredArgumentNames,
+                    symbolicArgumentClassifier
+                ) {
+                return
+            }
             let resolution = ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,
                 explicitTypeArgs,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: deferredArgumentNames,
-                symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
-                    boundArgs,
-                    argumentOffset: offset,
-                    nativeConversions: conversions,
-                    receiverType: receiverType,
-                    explicitMethodTypeArguments: explicitTypeArgSymbols
-                )
+                symbolicArgumentConversionClassifier: symbolicArgumentClassifier
             )
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                 resolution.Best is not{} probeMethod {
@@ -1680,6 +1698,241 @@ internal partial class ExpressionBinder {
                 return
             }
         }
+    }
+
+    /// Issue #6748: C# overload resolution for implicitly typed literals. (1) Each literal binds against the delegate
+    /// of each candidate, and a candidate stays applicable only when every literal binds. (2) The applicable
+    /// candidates' complete argument vectors are then ranked by the shared better-function comparison, where a
+    /// literal's position compares by better conversion from expression (#6705). (3) A unique winner supplies each
+    /// literal's target. When candidates tie and share each literal's parameter types, the literal binds once with
+    /// those types and an inferred return so the final resolution reports the ambiguity.
+    /// @param candidates The candidates whose arity fits the literals.
+    /// @param offset The receiver parameter offset.
+    /// @param receiverType The receiver type, or `nil`.
+    /// @param ce The call.
+    /// @param deferredIndices The source indices of the deferred literals.
+    /// @param boundArgs The bound arguments; receives the bound literals.
+    /// @param collectedTargets Receives the targets instead of binding, when set.
+    /// @param argTypes The CLR argument types, `nil` at each literal.
+    /// @param explicitTypeArgs The explicit method type arguments.
+    /// @param argumentNames The argument names.
+    /// @param symbolicArgumentClassifier The symbolic argument classifier for the other arguments.
+    /// @returns `true` when every deferred literal has a target.
+    private func TryBindDeferredLambdasPerCandidate(
+        candidates IReadOnlyList[MethodInfo],
+        offset int32,
+        receiverType TypeSymbol?,
+        ce CallExpressionSyntax,
+        deferredIndices List[int32],
+        boundArgs []BoundExpression,
+        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]?,
+        argTypes []Type?,
+        explicitTypeArgs []?Type,
+        argumentNames IReadOnlyList[string?]?,
+        symbolicArgumentClassifier(
+            (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
+        )?
+    ) bool {
+        let survivors = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
+        let baseArgs = [argTypes.Length]TypeSymbol
+        if offset == 1 {
+            baseArgs[0] = receiverType ?? TypeSymbol.Error
+        }
+        for var i = 0; i < boundArgs.Length; i++ {
+            baseArgs[i + offset] = boundArgs[i].Type
+        }
+        let Rank = func(methods List[MethodInfo], symbolicArgs []TypeSymbol, typeArgs []?Type) ClrOverloadResolution
+            .Result[MethodInfo] {
+            return ClrOverloadResolution.Resolve(
+                methods,
+                argTypes,
+                typeArgs,
+                $scope.References!!.MapClrTypeToReferences,
+                argumentNames: argumentNames,
+                symbolicArgTypes: symbolicArgs,
+                symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
+                    deferredIndices.Contains(index - offset)
+            )
+        }
+        let survivorShapes = List[MethodInfo]()
+        for method in candidates {
+            // A generic candidate takes part once the other arguments (or explicit type arguments) close it. One
+            // whose type arguments depend on the literal keeps the whole call on the inference path: leaving it out
+            // could crown a candidate it beats (`M[T](Func[int32, T])` over `M(Func[int32, int64])`).
+            var shape = method
+            if method.IsGenericMethod {
+                let closed = Rank(List[MethodInfo]{method}, baseArgs, explicitTypeArgs)
+                if closed.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
+                    closed.Best is not{} closedMethod ||
+                    closedMethod.ContainsGenericParameters {
+                    return false
+                }
+                shape = closedMethod
+            }
+            let parameters = shape.GetParameters()
+            let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
+            var applicable = true
+            for idx in deferredIndices {
+                let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
+                let lambda = OverloadResolver.GetLambdaArgumentSyntax(
+                    OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                )
+                if lambda == nil ||
+                    paramIndex < 0 ||
+                    paramIndex >= parameters.Length ||
+                    parameters[paramIndex].ParameterType.IsByRef {
+                    return false
+                }
+                let parameterType = if receiverType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, shape, paramIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                }
+                let delegateType = StripTopLevelNullability(parameterType)
+                if TypeSymbol.ContainsTypeParameter(delegateType) ||
+                    !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
+                    target == nil {
+                    return false
+                }
+                if !conversions.IsLambdaApplicableToTarget(lambda, target, delegateType) {
+                    applicable = false
+                    break
+                }
+                targets[idx] = (target, delegateType)
+            }
+            if applicable {
+                survivors.Add(targets)
+                survivorShapes.Add(shape)
+            }
+        }
+        if survivors.Count == 0 {
+            return false
+        }
+        let SharesParameters = func(a int32, b int32, idx int32) bool {
+            let left = survivors[a][idx]
+            let right = survivors[b][idx]
+            if left.FunctionType.Arity != right.FunctionType.Arity ||
+                !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    GetDelegateTargetRefKinds(left.DelegateType, left.FunctionType.Arity),
+                    GetDelegateTargetRefKinds(right.DelegateType, right.FunctionType.Arity)
+                ) {
+                return false
+            }
+            for var i = 0; i < left.FunctionType.Arity; i++ {
+                if !DeclarationBinder.TypeSignaturesEquivalent(
+                    left.FunctionType.ParameterTypes[i],
+                    right.FunctionType.ParameterTypes[i]
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        var winner = 0
+        if survivors.Count > 1 {
+            // The other arguments decide applicability; better conversion from a literal is then pairwise
+            // (C# §12.6.4.5), so each pair ranks with the function type the literal infers from the parameters
+            // that pair shares, and the winner must beat every other applicable candidate.
+            let applicable = List[int32]()
+            for var c = 0; c < survivors.Count; c++ {
+                if Rank(List[MethodInfo]{survivorShapes[c]}, baseArgs, nil).Outcome ==
+                ClrOverloadResolution.ResolutionOutcome.Resolved {
+                    applicable.Add(c)
+                }
+            }
+            if applicable.Count == 0 {
+                return false
+            }
+            winner = -1
+            for w in applicable {
+                var beatsAll = true
+                for o in applicable {
+                    if o == w {
+                        continue
+                    }
+                    let pairArgs = cast[[]TypeSymbol](baseArgs.Clone())
+                    for idx in deferredIndices {
+                        if !SharesParameters(w, o, idx) {
+                            continue
+                        }
+                        if conversions.InferLambdaFunctionType(
+                            OverloadResolver.GetLambdaArgumentSyntax(
+                                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                            )!!,
+                            survivors[w][idx].FunctionType.ParameterTypes
+                        ) is {} inferred {
+                            pairArgs[idx + offset] = inferred
+                        }
+                    }
+                    // Rank on the closed shapes that passed applicability, so the pair is not inferred again.
+                    let pair = Rank(List[MethodInfo]{survivorShapes[w], survivorShapes[o]}, pairArgs, nil)
+                    if pair.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
+                        pair.Best is not{} best ||
+                        !object.Equals(best, survivorShapes[w]) {
+                        beatsAll = false
+                        break
+                    }
+                }
+                if beatsAll {
+                    winner = w
+                    break
+                }
+            }
+            if winner < 0 && collectedTargets == nil {
+                // The literals have no single target, so report the tie here (CS0121) and leave error
+                // placeholders that suppress the terminal no-match diagnostic.
+                Diagnostics.ReportAmbiguousOverload(
+                    ce.Location,
+                    ce.Identifier.ValueText,
+                    applicable.Count,
+                    applicable.Select((c int32) -> ClrOverloadResolution.FormatMethodSignature(survivorShapes[c]))
+                )
+                for idx in deferredIndices {
+                    boundArgs[idx] = BoundErrorExpression(nil)
+                }
+                return true
+            }
+        }
+        for idx in deferredIndices {
+            let lambdaSyntax = OverloadResolver.GetLambdaArgumentSyntax(
+                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+            )!!
+            let slotIndex = idx
+            if winner >= 0 {
+                let target = survivors[winner][idx]
+                let refKinds = GetDelegateTargetRefKinds(target.DelegateType, target.FunctionType.Arity)
+                if collectedTargets != nil {
+                    collectedTargets[idx] = (target.FunctionType, refKinds)
+                    continue
+                }
+                boundArgs[idx] = BindLambdaWithCandidateTarget(
+                    lambdaSyntax,
+                    CollectProbeParameterLists(List[MethodInfo]{survivorShapes[winner]}),
+                    (parameters []ParameterInfo) -> MapSourceArgumentToParameter(parameters, ce, slotIndex, offset),
+                    target.FunctionType,
+                    false,
+                    (literal BoundExpression) -> ConvertLiteralToNominalDelegate(
+                        ce.Arguments[slotIndex],
+                        literal,
+                        target.DelegateType
+                    )
+                )
+                continue
+            }
+            // A tie while only collecting targets: offer the parameter types every candidate shares.
+            for var c = 1; c < survivors.Count; c++ {
+                if !SharesParameters(0, c, idx) {
+                    return false
+                }
+            }
+            let shared = survivors[0][idx].FunctionType
+            collectedTargets!![idx] = (
+                FunctionTypeSymbol.Get(shared.ParameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object),
+                GetDelegateTargetRefKinds(survivors[0][idx].DelegateType, shared.Arity)
+            )
+        }
+        return true
     }
 
     private func TryMapDeferredLambdaParameterTargets(

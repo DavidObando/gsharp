@@ -53,6 +53,9 @@
       }
     }
   },
+  "supported": {
+    "xUnit1001": "Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix."
+  },
   "rules": [
     {
       "id": "CA1000",

@@ -58,7 +58,7 @@ internal partial class MethodBodyEmitter {
     private let typePatternScratchSlots Dictionary[BoundTypePattern, int32]
     private let switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)]
     private let channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)]
-    private let receiverSpillSlots Dictionary[BoundExpression, int32]
+    private let receiverSpillSlots SpillSlotMap
     private let stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]
     private let stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32]
     private let materializedStackAllocs HashSet[BoundStackAllocExpression] = HashSet[BoundStackAllocExpression]()
@@ -161,7 +161,7 @@ internal partial class MethodBodyEmitter {
         typePatternScratchSlots Dictionary[BoundTypePattern, int32],
         switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)],
         channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)],
-        receiverSpillSlots Dictionary[BoundExpression, int32],
+        receiverSpillSlots SpillSlotMap,
         indexAssignmentValueSlots Dictionary[BoundExpression, int32],
         liftedBinarySlots Dictionary[BoundExpression, LiftedBinarySlots]? = nil,
         nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32]? = nil,
