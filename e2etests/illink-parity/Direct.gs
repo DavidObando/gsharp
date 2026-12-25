@@ -12,9 +12,9 @@ class Widget {
 
 func Pick() Type -> typeof(Widget)
 
-func Create(t Type) object? -> Activator.CreateInstance(t) // illink: IL2067
+func Create(t Type) object? -> Activator.CreateInstance(t) // illink: IL2067 build: IL2067
 
-func Methods(t Type) []MethodInfo -> t.GetMethods() // illink: IL2070
+func Methods(t Type) []MethodInfo -> t.GetMethods() // illink: IL2070 build: IL2070
 
 func CreatePicked() object? -> Activator.CreateInstance(Pick()) // illink: IL2072
 

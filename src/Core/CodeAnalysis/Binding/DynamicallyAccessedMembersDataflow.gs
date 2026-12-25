@@ -94,7 +94,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 }
                 if value == DynamicallyAccessedMemberTypes.PublicParameterlessConstructor &&
                     (missing & cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors)) ==
-                        cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) {
+                cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) {
                     continue
                 }
                 names.Add("'DynamicallyAccessedMemberTypes.${value}'")
@@ -162,11 +162,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
                 current = conversion.Expression
             }
-            return if current is BoundVariableExpression{Variable: ParameterSymbol parameter} {
-                parameter
-            } else {
-                nil
-            }
+            return if current is BoundVariableExpression{Variable: ParameterSymbol parameter} { parameter } else { nil }
         }
     }
 
@@ -223,18 +219,26 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             return
         }
         let context = contexts.Peek()
-        let targetName = if method != nil { FormatMethod(method) } else { FormatFunction(function!!) }
+        let targetName = if method != nil {
+            FormatMethod(method)
+        } else if function != nil {
+            FormatFunction(function)
+        } else {
+            return
+        }
         let arguments = call.Arguments
         if arguments.Length == annotations.Length - 1 {
             for var i = 0; i < arguments.Length; i++ {
                 let required = annotations[i + 1]
-                if required == NoAnnotation || BareParameter(arguments[i]) is not {} source {
+                if required == NoAnnotation || BareParameter(arguments[i]) is not{} source {
                     continue
                 }
                 let targetParameter = if method != nil {
                     method.GetParameters()[i].Name ?? string.Empty
+                } else if function != nil {
+                    function.Parameters[i].Name
                 } else {
-                    function!!.Parameters[i].Name
+                    string.Empty
                 }
                 Report(
                     arguments[i],
@@ -267,7 +271,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         prefix string
     ) {
         // A captured parameter of an enclosing function is not a direct operand.
-        if operand.Syntax is not {} syntax || !context.Parameters.Contains(source) {
+        if operand.Syntax is not{} syntax || !context.Parameters.Contains(source) {
             return
         }
         let available = Read(source.Attributes)
