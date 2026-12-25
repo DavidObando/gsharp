@@ -22,7 +22,8 @@ import System.Collections.Immutable
 /// `NotEqual`, `StartsWith`, `EndsWith`, `Contains` or `DoesNotContain`
 /// call whose expected argument is a constant string that holds `\n`, when
 /// the actual argument is raw program output:
-/// - `Output` or `ErrorOutput` of `EmittedOracleResult`;
+/// - a property or a call to a method marked `@RawProgramOutput` (issue
+/// #6836), such as `EmittedOracleResult.Output` and `ErrorOutput`;
 /// - `ReadToEnd()` (or an awaited `ReadToEndAsync()`) of a
 /// `Process.StandardOutput` / `Process.StandardError` stream;
 /// - `Trim`, `TrimEnd` or `TrimStart` of raw output;
@@ -30,9 +31,11 @@ import System.Collections.Immutable
 /// The expected argument is a literal, a `const`, or a local whose every
 /// assignment in the body is one.
 ///
-/// Limitations: the rule reads one body, so output returned by a helper
-/// function or captured through `Console.SetOut` is not seen. Such helpers
-/// normalize at their return (see `ProgramOutput`).
+/// Limitations: the rule reads one body, so output returned by an unmarked
+/// helper or captured through `Console.SetOut` is not seen. Such helpers
+/// normalize at their return (see `ProgramOutput`) or carry
+/// `@RawProgramOutput`. The attribute is read from same-compilation members
+/// only; imported members do not expose their CLR attributes here.
 @GSharpDiagnosticAnalyzer
 class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     /// ```xmldoc
@@ -55,6 +58,8 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     }
 
     shared {
+        private const RawOutputAttributeName string = "RawProgramOutputAttribute"
+
         private func AnalyzeBlock(context BoundBodyAnalysisContext) {
             var sources Dictionary[Symbol, List[BoundExpression]]? = nil
             for block in context.Bodies {
@@ -175,9 +180,10 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             let value = Unwrap(expression)
             if value is BoundPropertyReferenceOperationExpression property {
                 let referenced = property.ReferencedProperty
-                return referenced != nil &&
-                    IsType(referenced.ContainingType, "GSharp.Tests", "EmittedOracleResult") &&
-                    (referenced.Name == "Output" || referenced.Name == "ErrorOutput")
+                return referenced != nil && IsMarkedRaw(referenced)
+            }
+            if value is BoundCallOperationExpression marked && IsMarkedRaw(marked.CalledFunction) {
+                return true
             }
             if value is BoundAwaitExpression awaited {
                 return Unwrap(awaited.Expression) is BoundImportedInstanceCallExpression asyncRead &&
@@ -206,6 +212,15 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                     visited,
                     (source BoundExpression) -> IsRawOutput(source, sources, visited)
                 )
+            }
+            return false
+        }
+
+        private func IsMarkedRaw(member Symbol) bool {
+            for attribute in member.GetAttributes() {
+                if attribute.AttributeClass?.Name == RawOutputAttributeName {
+                    return true
+                }
             }
             return false
         }

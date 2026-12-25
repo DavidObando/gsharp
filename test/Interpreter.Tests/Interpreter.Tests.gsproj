@@ -21,6 +21,7 @@
     <Compile Include="..\Shared\EmittedOracle.gs" Link="EmittedOracle.cs" />
     <Compile Include="..\Shared\EmittedOracleOptions.gs" Link="EmittedOracleOptions.cs" />
     <Compile Include="..\Shared\EmittedOracleResult.gs" Link="EmittedOracleResult.cs" />
+    <Compile Include="..\Shared\RawProgramOutputAttribute.gs" Link="RawProgramOutputAttribute.cs" />
     <ProjectReference Include="TestAssets/Issue3119.CrossConstants/Issue3119.CrossConstants.gsproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

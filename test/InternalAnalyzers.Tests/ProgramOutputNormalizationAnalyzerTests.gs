@@ -37,9 +37,16 @@ shared class Assert {
 // ---8<--- cs2gs:next-compilation-unit ---
 package GSharp.Tests
 
+import System
+
+@AttributeUsage(AttributeTargets.Property | AttributeTargets.Method)
+class RawProgramOutputAttribute : Attribute { }
+
 class EmittedOracleResult {
+    @RawProgramOutput
     prop Output string -> ""
 
+    @RawProgramOutput
     prop ErrorOutput string -> ""
 
     prop ValueText string? -> nil
@@ -116,6 +123,55 @@ async func U(process Process) {
     Assert.Equal("ok\n", [|stdout|])
 }
 `,
+        "GSA0011",
+        "GSA0011",
+        "GSA0011",
+        "GSA0011"
+    )
+
+    /// Issue #6836: output returned by a member marked `@RawProgramOutput` is raw, whether it is
+    /// a package function, a shared or instance method, or a property; unmarked helpers are not.
+    @Fact
+    func ReportsOutputFromMarkedHelpers() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
+        ProgramOutputNormalizationAnalyzer(),
+        Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import Xunit
+
+@RawProgramOutput
+func Run(source string) string -> source
+
+func Plain(source string) string -> source
+
+class Runner {
+    @RawProgramOutput
+    func Execute() string -> ""
+
+    @RawProgramOutput
+    prop Captured string -> ""
+
+    shared {
+        @RawProgramOutput
+        func Start() string -> ""
+    }
+}
+
+func T(runner Runner) {
+    Assert.Equal("1\n", [|Run("")|])
+    Assert.Equal("1\n", [|runner.Execute()|])
+    Assert.Equal("1\n", [|runner.Captured|])
+    Assert.Equal("1\n", [|Runner.Start()|])
+    Assert.StartsWith("1\n", [|Run("").TrimEnd()|])
+    let output = Run("")
+    Assert.Equal("1\n", [|output|])
+    Assert.Equal("1\n", Plain(""))
+    Assert.Equal("1\n", ProgramOutput.Text(Run("")))
+    Assert.Equal("1", Run(""))
+}
+`,
+        "GSA0011",
+        "GSA0011",
         "GSA0011",
         "GSA0011",
         "GSA0011",
