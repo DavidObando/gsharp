@@ -5002,6 +5002,29 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
+                // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
+                // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
+                // candidate whenever that return differs from the natural one.
+                if !clrParameterType.IsByRef &&
+                    LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out var asyncLiteral) &&
+                    asyncLiteral.Function.IsAsync &&
+                    asyncLiteral.Syntax is LambdaExpressionSyntax asyncLambda &&
+                    asyncLiteral.FunctionType is FunctionTypeSymbol asyncSource &&
+                    !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nativeTarget, out var asyncTarget) &&
+                    !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncTarget.ReturnType, out _) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        asyncSource.ReturnType,
+                        asyncTarget.ReturnType
+                    ) &&
+                    nativeConversions != nil {
+                    return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
                 if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
                     return ClassifyDeferredBranchyArgumentForClr(
                         boundArguments[argIndex],
@@ -5854,7 +5877,15 @@ internal partial class ExpressionBinder {
             let argumentOffset = if receiver != nil { 1 } else { 0 }
             return (index int32) -> index >= argumentOffset &&
                 index - argumentOffset < boundArguments.Count &&
-                boundArguments[index - argumentOffset] is BoundFunctionLiteralExpression
+                IsAnonymousFunctionArgument(boundArguments[index - argumentOffset])
+        }
+
+        /// Whether a call argument is an anonymous function: a bound function literal, or a lambda whose
+        /// binding is deferred until a candidate supplies its delegate type.
+        internal func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
+            return argument is BoundFunctionLiteralExpression ||
+                argument is BoundErrorExpression &&
+                argument.Syntax is LambdaExpressionSyntax
         }
 
         /// Issue #5536: the delegate-parameter callback that every imported overload resolution with bound
