@@ -380,6 +380,48 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "11")
     }
 
+    // Issue #6016: the receiver keeps its inline check when no operand has an effect beyond a null
+    // dereference (a field-reading getter, an auto-property, a new array) or the receiver is proven
+    // non-null at run time (a null-guarded parameter, an oblivious local only assigned new objects).
+    @Fact
+    func DeferredReceiverSeam_KeepsTheInlineCheckWhenTheOrderIsNotObservable() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Row { int v = 3; public int V => v; public int Auto { get; set; } = 4; public object? O; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 0; }
+    static void Fill(Row row, Row source) {
+        if (row == null) { return; }
+        row.O = new int[2];
+        row.Auto = source!.V + source.Auto;
+        row.Auto = Mark();
+    }
+    public static string Run() {
+        var target = new Row();
+        Fill(null!, null!);
+        Fill(target, new Row());
+        Row? missing = null;
+        try { missing!.O = new string[1]; } catch (NullReferenceException) { trace += "!"; }
+        try { missing!.Auto = target!.V; } catch (NullReferenceException) { trace += "!"; }
+        return trace + Oblivious.Run() + target.Auto;
+    }
+}
+#nullable disable
+public static class Oblivious {
+    static int Mark() { return 0; }
+    public static int Run() {
+        var rows = new int[1];
+        rows[Mark()] = 5;
+        return rows[0];
+    }
+}
+`, strictIl: true, expectedOutput: "m!!50")
+        Assert.DoesNotContain("__spill", printed, StringComparison.Ordinal)
+    }
+
     /// Issue #6698: a spilled receiver that leads a lambda's expression body
     /// stays an operand instead of parsing as the lambda's block body.
     @Fact
