@@ -70,7 +70,10 @@ func GetS() S -> S{}
         )
         Assert.NotEqual(0, code)
         let line = (Prelude.Split('\n').Length + 3).ToString()
-        Assert.Contains(location.Replace("(4,", "(" + line + ",").Replace(",4,", "," + line + ",") + ": error GS0499", output)
+        Assert.Contains(
+            location.Replace("(4,", "(" + line + ",").Replace(",4,", "," + line + ",") + ": error GS0499",
+            output
+        )
     }
 
     @Fact
@@ -86,7 +89,10 @@ func GetS() S -> S{}
     @Fact
     func SetterThroughWritableReceiver_WritesStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let source = Prelude.Replace("V.Y = 1", "let _ = 0").Replace("V.Y += 1", "let _ = 1").Replace("V.Y++", "let _ = 2") +
+        let source = Prelude
+            .Replace("V.Y = 1", "let _ = 0")
+            .Replace("V.Y += 1", "let _ = 1")
+            .Replace("V.Y++", "let _ = 2") +
             `func Main() {
     let b = B()
     b.W.Y = 3

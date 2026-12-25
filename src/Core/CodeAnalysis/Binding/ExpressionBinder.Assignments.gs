@@ -5216,7 +5216,12 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
-                if ReportStructSetterThroughNonWritableReceiver(prop, receiver, structSym, syntax.EqualsToken.Location) {
+                if ReportStructSetterThroughNonWritableReceiver(
+                    prop,
+                    receiver,
+                    structSym,
+                    syntax.EqualsToken.Location
+                ) {
                     return BoundErrorExpression(syntax)
                 }
                 EnforceInitOnlyAssignment(prop, receiver, syntax.EqualsToken.Location)
