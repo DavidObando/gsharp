@@ -60,6 +60,12 @@ func GetS() S -> S{}
     @InlineData("Holder.V.Y = 1", "(4,16,4,17)")
     @InlineData("Holder.R.Y = 1", "(4,16,4,17)")
     @InlineData("b.R.Y = 1", "(4,11,4,12)")
+    @InlineData("b.R.Y += 1", "(4,11,4,13)")
+    @InlineData("b.R.Y++", "(4,10,4,12)")
+    @InlineData("Holder.R.Y += 1", "(4,16,4,18)")
+    @InlineData("Holder.R.Y++", "(4,15,4,17)")
+    @InlineData("b[0].Y += 1", "(4,12,4,14)")
+    @InlineData("b[0].Y++", "(4,11,4,13)")
     @InlineData("b[0].Y = 1", "(4,12,4,13)")
     func SetterThroughNonWritableReceiver_ReportsGS0499(statement string, location string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -74,6 +80,7 @@ func GetS() S -> S{}
             location.Replace("(4,", "(" + line + ",").Replace(",4,", "," + line + ",") + ": error GS0499",
             output
         )
+        Assert.DoesNotContain("GS0127", output)
     }
 
     @Fact
