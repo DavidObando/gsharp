@@ -757,6 +757,10 @@ public static class Demo
         "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int g = Log.Add(\"g\", 0); public int A { get; } = Log.Add(\"A\", 1); }",
         "VgA:21"
     )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A => 1; public P(int _iR_V = 5) { Log.Add(\"ctor\", _iR_V); } }",
+        "Vctor:21"
+    )
     func Issue6839_PartialParts_CarryMovedInitializersInOnePart(parts string, expected string) {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable

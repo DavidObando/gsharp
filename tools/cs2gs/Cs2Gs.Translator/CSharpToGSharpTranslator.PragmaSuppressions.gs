@@ -341,13 +341,25 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #6641: the part that emits the parameterless constructor: the
         // part that synthesizes `init()` for the constructor prologue (issue
-        // #6839, (cref:FirstConstructorProloguePart)), or else the first part.
-        // Every unit decides the same way.
+        // #6839, (cref:ConstructorPrologueSynthesizingPart)), or else the first
+        // translated part. Every unit decides the same way.
         private func ImplicitBaseOwnerPart(symbol INamedTypeSymbol?) TypeDeclarationSyntax? {
-            if symbol?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not TypeDeclarationSyntax first {
+            if symbol == nil {
                 return nil
             }
-            return if this.preservePartialParts { this.FirstConstructorProloguePart(first) ?? first } else { first }
+            var first TypeDeclarationSyntax? = nil
+            if this.preservePartialParts {
+                first = this.TranslatedDeclarationParts(symbol).FirstOrDefault()
+            }
+            first ??= symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as TypeDeclarationSyntax
+            if first == nil {
+                return nil
+            }
+            return if this.preservePartialParts {
+                this.ConstructorPrologueSynthesizingPart(first) ?? first
+            } else {
+                first
+            }
         }
 
         private func IsWholeSpanPragmaDisabled(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
