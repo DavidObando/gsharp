@@ -46,6 +46,7 @@ class GSharpAnalyzerDriver {
         (Owner GSharpDiagnosticAnalyzer, Id string)
     ]()
     private var suppressions DiagnosticSuppressionMap?
+    private var suppressMessages SuppressMessageMap?
     // Issue #6165: the function or field whose body the driver is dispatching, and for each report that
     // entered the bag, in order, the dispatch that made it. An analyzer can report one Diagnostic object
     // more than once, so the origin belongs to the occurrence, not to the object.
@@ -180,7 +181,7 @@ class GSharpAnalyzerDriver {
             return
         }
         var dispatchedStatement = false
-        for (function, body) in program.Functions {
+        for (function, body) in program.OrderedFunctions {
             cancellationToken.ThrowIfCancellationRequested()
             let isGenerated = if object.ReferenceEquals(body, program.Statement) {
                 IsEntirelyGenerated(program.Statement)
@@ -202,7 +203,7 @@ class GSharpAnalyzerDriver {
         if registry.BoundBodyActions.Count == 0 {
             return
         }
-        for (function, body) in program.Functions {
+        for (function, body) in program.OrderedFunctions {
             cancellationToken.ThrowIfCancellationRequested()
             DispatchBoundBody(function, body, ProvenanceTree(function, body))
         }
@@ -213,9 +214,9 @@ class GSharpAnalyzerDriver {
             // The owning field must answer ContainingType/ContainingNamespace,
             // as the symbol-action path anchors them (idempotent).
             SymbolContainment.AnchorMembers(declaredStruct)
-            for (field, initializer) in declaredStruct.StaticFieldInitializers.Concat(
-                declaredStruct.InstanceFieldInitializers
-            ) {
+            for (field, initializer) in BoundProgramOrder
+                .FieldInitializers(declaredStruct.StaticFieldInitializers)
+                .Concat(BoundProgramOrder.FieldInitializers(declaredStruct.InstanceFieldInitializers)) {
                 cancellationToken.ThrowIfCancellationRequested()
                 let tree = field.Declaration?.SyntaxTree ?? initializer.FirstAnchoredSyntax()?.SyntaxTree
                 DispatchBoundBody(field, initializer, tree)
@@ -306,6 +307,11 @@ class GSharpAnalyzerDriver {
         // GSharpAnalyzerVerifier all honour the same scoping rule.
         suppressions ??= compilation.DiagnosticSuppressions
         if suppressions!!.IsSuppressed(diagnostic) {
+            return
+        }
+        // Issue #6716: a `[SuppressMessage]` of the compilation covering it drops it too.
+        suppressMessages ??= SuppressMessageMap.Get(compilation, cancellationToken)
+        if suppressMessages!!.IsSuppressed(diagnostic) {
             return
         }
         Record(diagnostic)
@@ -664,7 +670,7 @@ class GSharpAnalyzerDriver {
             body.FirstAnchoredSyntax()?.SyntaxTree
 
         private func EnumerateDeclaredSymbols(program BoundProgram) sequence[Symbol] {
-            for function in program.Functions.Keys {
+            for (function, _) in program.OrderedFunctions {
                 yield function
             }
             for global in program.Globals {

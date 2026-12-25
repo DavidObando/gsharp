@@ -151,19 +151,20 @@ open class SelectWaiterStressTests {
                 w.Return()
             }
         }
-        await Task.WhenAll(
-            producer,
-            Task.Run(
-                func() Task? {
-                    return Selector(a, b)
-                }
-            ),
-            Task.Run(
-                func() Task? {
-                    return Selector(b, a)
-                }
+        await Task
+            .WhenAll(
+                producer,
+                Task.Run(
+                    func() Task? {
+                        return Selector(a, b)
+                    }
+                ),
+                Task.Run(
+                    func() Task? {
+                        return Selector(b, a)
+                    }
+                )
             )
-        )
             .WaitAsync(SelectWaiterStressTests.Timeout)
     }
 

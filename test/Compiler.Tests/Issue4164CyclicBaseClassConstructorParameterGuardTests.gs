@@ -292,7 +292,6 @@ open class C : B {
                 proc.Kill(entireProcessTree: true)
             } catch (InvalidOperationException) {
                 // Already exited.
-
             }
             proc.WaitForExit(5_000)
         }

@@ -168,13 +168,14 @@ public static class NativeConsumer
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
-                let methods = images.Select(
-                    func(image Assembly) []MethodInfo {
-                        return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
-                            BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
-                        )
-                    }
-                )
+                let methods = images
+                    .Select(
+                        func(image Assembly) []MethodInfo {
+                            return image
+                                .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                                .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                        }
+                    )
                     .ToArray()
                 Assert.Equal(6, methods[0].Length)
                 Assert.Equal(
@@ -245,14 +246,12 @@ public static class NativeConsumer
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
                 for name in[]string{"Slot", "BlockSlot"} {
-                    let expected MethodInfo? = images[0].GetType(
-                        "Issue4790.Contracts.Holder",
-                        throwOnError: true
-                    )!!.GetMethod(name, BindingFlags.Public | BindingFlags.Static)
-                    let original MethodInfo? = images[1].GetType(
-                        "Issue4790.Contracts.Holder",
-                        throwOnError: true
-                    )!!.GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+                    let expected MethodInfo? = images[0]
+                        .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                        .GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+                    let original MethodInfo? = images[1]
+                        .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                        .GetMethod(name, BindingFlags.Public | BindingFlags.Static)
                     Assert.NotNull(expected)
                     Assert.NotNull(original)
                     Assert.True(expected!!.ReturnType.IsByRef)
@@ -265,10 +264,9 @@ public static class NativeConsumer
                         original!!.ReturnParameter.GetRequiredCustomModifiers().Select((type Type) -> type.FullName)
                     )
                     Assert.Null(
-                        images[1].GetType("Issue4790.Contracts.Node", throwOnError: true)!!.GetMethod(
-                            name,
-                            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                        )
+                        images[1]
+                            .GetType("Issue4790.Contracts.Node", throwOnError: true)!!
+                            .GetMethod(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                     )
                 }
             },
@@ -351,25 +349,22 @@ public static class NativeConsumer
                 Assert.Equal("0,4,23,2,0,4232,1", RunConsumer(emitted, consumer))
                 let expected = consumer.LoadTogether(File.ReadAllBytes(native))[0]
                 let actual = consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
-                let original MethodInfo? = actual.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethod(
-                    "Values",
-                    BindingFlags.Public | BindingFlags.Static
-                )
+                let original MethodInfo? = actual
+                    .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                    .GetMethod("Values", BindingFlags.Public | BindingFlags.Static)
                 Assert.NotNull(original)
                 Assert.Equal(
                     Issue4790StaticExtensionHolderAbiTests.Contract(
-                        expected.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethod(
-                            "Values",
-                            BindingFlags.Public | BindingFlags.Static
-                        )
+                        expected
+                            .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                            .GetMethod("Values", BindingFlags.Public | BindingFlags.Static)
                     ),
                     Issue4790StaticExtensionHolderAbiTests.Contract(original)
                 )
                 Assert.Null(
-                    actual.GetType("Issue4790.Contracts.Node", throwOnError: true)!!.GetMethod(
-                        "Values",
-                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    )
+                    actual
+                        .GetType("Issue4790.Contracts.Node", throwOnError: true)!!
+                        .GetMethod("Values", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 )
             },
             source,
@@ -428,10 +423,9 @@ public static class NativeConsumer {
                 Assert.Equal("1,1,0", RunConsumer(emitted, consumer))
                 let actual = consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 Assert.Null(
-                    actual.GetType("Issue4790.Contracts.Node", throwOnError: true)!!.GetMethod(
-                        "Value",
-                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    )
+                    actual
+                        .GetType("Issue4790.Contracts.Node", throwOnError: true)!!
+                        .GetMethod("Value", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 )
             },
             source,
@@ -671,10 +665,9 @@ public static class NativeConsumer
                 }
                 let methods = images
                     .Select(
-                        (image Assembly) -> image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethod(
-                            "Try",
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-                        )!!
+                        (image Assembly) -> image
+                            .GetType("Issue4790.Contracts.Holder", throwOnError: true)!!
+                            .GetMethod("Try", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
                     )
                     .ToArray()
                 Assert.All(
@@ -892,10 +885,9 @@ public static class NativeConsumer
                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
                     )
                 )
-                let hosted MethodInfo? = image.GetType("Issue4790.NonGeneric.Holder", throwOnError: true)!!.GetMethod(
-                    "Pass",
-                    BindingFlags.Public | BindingFlags.Static
-                )
+                let hosted MethodInfo? = image
+                    .GetType("Issue4790.NonGeneric.Holder", throwOnError: true)!!
+                    .GetMethod("Pass", BindingFlags.Public | BindingFlags.Static)
                 Assert.NotNull(hosted)
                 Assert.Equal(if valueTask { typeof(ValueTask) } else { typeof(Task) }, hosted!!.ReturnType)
             }

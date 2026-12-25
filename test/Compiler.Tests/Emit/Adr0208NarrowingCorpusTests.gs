@@ -1563,7 +1563,7 @@ func Run(x IA) string {
     if x is Both { } else { return "" }
     return Factory.Take(x)
 }
-func Main() { Console.WriteLine(Run(Both())) }`, "GS0266@12:20", "reject", "", ""}
+func Main() { Console.WriteLine(Run(Both())) }`, "GS0160@12:20", "reject", "", ""}
             yield []object{"g5_yield_after_guard", `func Get() string? { return "a" }
 func Items() sequence[int32] {
     var s string? = Get()
@@ -10702,7 +10702,6 @@ func Main() { Console.WriteLine(Run()) }`, "", "run", "4", "R6 (#5301)"}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "", "timed out after ${RunTimeout / 1000}s.")
             }

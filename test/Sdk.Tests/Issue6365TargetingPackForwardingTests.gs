@@ -83,10 +83,11 @@ class Issue6365TargetingPackForwardingTests : IDisposable {
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup><Compile Include="Consumer.gs" /></ItemGroup>
-</Project>`.Replace(
-                "__TFM__",
-                targetFramework
-            ).Replace("__TARGETS__", targets).Replace("__TOOL__", tool).Replace("__COMPILER__", compiler))
+</Project>`
+            .Replace("__TFM__", targetFramework)
+            .Replace("__TARGETS__", targets)
+            .Replace("__TOOL__", tool)
+            .Replace("__COMPILER__", compiler))
         File.WriteAllText(Path.Combine(project, "Consumer.gs"), "package Consumer\n\nclass Consumer { }\n")
         let result = Run("build", Path.Combine(project, "Consumer.gsproj"), "-c", "Release", "-nr:false", "-v:q")
         Assert.True(result.ExitCode == 0, result.Output)

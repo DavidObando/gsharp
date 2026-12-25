@@ -79,7 +79,8 @@ class Issue6107ReceiverAssignmentNarrowingTests {
                     .Load(program)
                     .GetTypes()
                     .Single((t Type) -> t.Name == "Consumer")
-                    .GetMethod("Run")!!.Invoke(nil, nil)
+                    .GetMethod("Run")!!
+                    .Invoke(nil, nil)
             )
             Assert.Equal(expected, Encoding.UTF8.GetBytes(actual + Environment.NewLine))
         } else {
@@ -143,10 +144,9 @@ class Issue6107ReceiverAssignmentNarrowingTests {
         return value.Length.ToString() + ":" + CALLS.ToString() + ":" + Effects.ToString() + ":" + Arguments.ToString() + ":" + TRACE
     }
 }
-Console.WriteLine(Consumer.Run())`).Replace(
-                "CALLS",
-                if imported { "Extensions.Calls" } else { "Calls" }
-            ).Replace("TRACE", if imported { "Trace + Extensions.Trace" } else { "Trace" })
+Console.WriteLine(Consumer.Run())`)
+            .Replace("CALLS", if imported { "Extensions.Calls" } else { "Calls" })
+            .Replace("TRACE", if imported { "Trace + Extensions.Trace" } else { "Trace" })
 
         private const SourceExtensions string = `import System
 func (self string?) KeepExtension(length int32) {

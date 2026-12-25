@@ -185,7 +185,6 @@ var y = x + 1
         Assert.Equal(2, lenses.Count)
         Assert.Equal("1 reference", lenses[0].Command!!.Title) // x referenced in y's initializer
         Assert.Equal("0 references", lenses[1].Command!!.Title) // y not referenced
-
     }
 
     @Fact

@@ -2253,10 +2253,10 @@ class Api {
             Assert.Equal(expected, Invoke(assemblies.Last(), "Consumer4755"))
         }
 
-        private func Invoke(assembly Assembly, typeName string, methodName string? = "Run") object? -> assembly.GetType(
-            typeName,
-            throwOnError: true
-        )!!.GetMethod(methodName!!)!!.Invoke(nil, nil)
+        private func Invoke(assembly Assembly, typeName string, methodName string? = "Run") object? -> assembly
+            .GetType(typeName, throwOnError: true)!!
+            .GetMethod(methodName!!)!!
+            .Invoke(nil, nil)
 
         private func Compile(directory string, source string, references ...string) string {
             let result = TryCompile(directory, source, references)

@@ -229,8 +229,83 @@ run()`
         Assert.Equal("34${Environment.NewLine}", output)
     }
 
+    // Issue #6843: a stackalloc that is itself a spilled receiver or indexed
+    // operand (`(stackalloc [n]T).Length`, `(stackalloc [n]T{…})[i]`) shared
+    // its int32 count slot with the receiver spill, so the Span/pointer was
+    // stored into an int32 local. Each row is an expression-bodied callable or
+    // a func literal, with a Span or pointer target and a constant or variable count.
+    @Theory
+    @InlineData("top-span-var", "func F(n int32) int32 -> (stackalloc [n]int32).Length", "", "F(4)", "4", false)
+    @InlineData("top-span-const", "func F() int32 -> (stackalloc [3]int64).Length", "", "F()", "3", false)
+    @InlineData(
+        "top-ptr-var",
+        "unsafe func F(n int32) int32 -> (stackalloc [n]int32{1, 2, 3, 4})[n - 1]",
+        "",
+        "F(4)",
+        "4",
+        true
+    )
+    @InlineData("top-ptr-const", "unsafe func F() int32 -> (stackalloc [4]int32{5, 6, 7, 8})[2]", "", "F()", "7", true)
+    @InlineData(
+        "method-span-var",
+        "class Holder { func F(n int32) int32 -> (stackalloc [n]uint8).Length }",
+        "",
+        "Holder().F(6)",
+        "6",
+        false
+    )
+    @InlineData("lambda-span-var", "", "let g = (n int32) -> (stackalloc [n]int32).Length", "g(4)", "4", false)
+    @InlineData("lambda-span-const", "", "let g = () -> (stackalloc [3]int64).Length", "g()", "3", false)
+    @InlineData(
+        "lambda-span-capture",
+        "",
+        "let m = 2\nlet g = (n int32) -> (stackalloc [n + m]uint8).Length",
+        "g(3)",
+        "5",
+        false
+    )
+    @InlineData("lambda-ptr-var", "", "let g = (n int32) -> (stackalloc [n]int32{9, 8, 7})[n - 1]", "g(3)", "7", true)
+    @InlineData(
+        "lambda-ptr-capture",
+        "",
+        "let m = 2\nlet g = () -> (stackalloc [3]int32{9, 8, 7})[m]",
+        "g()",
+        "7",
+        true
+    )
+    @InlineData(
+        "local-func-span-var",
+        "",
+        "let f = func(n int32) int32 { return (stackalloc [n]int32).Length }",
+        "f(5)",
+        "5",
+        false
+    )
+    @InlineData(
+        "local-func-ptr-var",
+        "",
+        "let f = func(n int32) int32 { return (stackalloc [n]int32{4, 5})[n - 1] }",
+        "f(2)",
+        "5",
+        true
+    )
+    func StackAllocOperandOfMemberOrIndex_InExpressionBodies_VerifiesAndRuns(
+        name string,
+        declarations string,
+        statements string,
+        call string,
+        expected string,
+        pointer bool
+    ) {
+        let source = "package Probe\nimport System\n${declarations}\nunsafe func run() {\n${statements}\nConsole.WriteLine(${call})\n}\nrun()"
+        let output = CompileAndRun(source, if pointer { PointerIndexIlVerifyIgnored } else { SafeSpanIlVerifyIgnored })
+        Assert.True(output == "${expected}${Environment.NewLine}", "${name}: ${output}")
+    }
+
     shared {
         private let SafeSpanIlVerifyIgnored []string = []string{"Unverifiable"}
+        // Indexing the localloc pointer is a ByRef-from-native-int read; StackUnexpected stays an error.
+        private let PointerIndexIlVerifyIgnored []string = []string{"Unverifiable", "StackByRef"}
         private let UnsafePointerIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
@@ -302,7 +377,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // ignored
-
                 }
             }
         }

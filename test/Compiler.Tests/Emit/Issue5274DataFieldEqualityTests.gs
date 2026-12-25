@@ -270,19 +270,15 @@ func Main() {
     Console.WriteLine(a.Equals(b))
     Console.WriteLine(a.GetHashCode() == b.GetHashCode())
     Console.WriteLine(a.GetHashCode() == expected)
-}`.Replace(
-                "NINTH",
-                ninth,
-                StringComparison.Ordinal
-            ).Replace(
-                "LAST",
-                lastArgument,
-                StringComparison.Ordinal
-            ).Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
+}`
+            .Replace("NINTH", ninth, StringComparison.Ordinal)
+            .Replace("LAST", lastArgument, StringComparison.Ordinal)
+            .Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
         IlVerifier.Verify(dll)
-        let type = EmittedFixture.Load(dll).GetType("HashBoundary.Many`1", throwOnError: true)!!.MakeGenericType(
-            typeof(int32)
-        )
+        let type = EmittedFixture
+            .Load(dll)
+            .GetType("HashBoundary.Many`1", throwOnError: true)!!
+            .MakeGenericType(typeof(int32))
         let fields = []Type{
             typeof(int32),
             typeof(float64),
@@ -328,14 +324,12 @@ func Main() {
             eight,
             Assert.Single(HashSpecifications(assembly.GetType("HashReuse.EightAgain", throwOnError: true)!!))
         )
-        let openType = assembly.GetType("HashReuse.Open`2", throwOnError: true)!!.MakeGenericType(
-            typeof(int32),
-            typeof(int64)
-        )
-        let other = assembly.GetType("HashReuse.OpenAgain`2", throwOnError: true)!!.MakeGenericType(
-            typeof(int64),
-            typeof(int32)
-        )
+        let openType = assembly
+            .GetType("HashReuse.Open`2", throwOnError: true)!!
+            .MakeGenericType(typeof(int32), typeof(int64))
+        let other = assembly
+            .GetType("HashReuse.OpenAgain`2", throwOnError: true)!!
+            .MakeGenericType(typeof(int64), typeof(int32))
         let openSpecs = HashSpecifications(openType)
         Assert.Equal(9, openSpecs.Length)
         Assert.Equal(6, openSpecs.Distinct().Count())

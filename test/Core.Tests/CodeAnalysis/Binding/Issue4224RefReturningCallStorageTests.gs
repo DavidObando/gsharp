@@ -515,4 +515,140 @@ var answer = Run()`)
         Assert.Empty(result.Diagnostics)
         Assert.Equal(99007, result.ReadGlobals()["answer"])
     }
+
+    // Issue #6762: a shared (static) writable-ref getter with no setter stores
+    // through the getter in its bare, type-qualified and generic forms.
+    @Fact
+    func SharedRefGetter_Assignment_WritesThroughTheGetter() {
+        let result = EmittedOracle.Evaluate(`class Holder {
+    shared {
+        var slot int32
+        prop Value ref int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+class Cell[T class] {
+    shared {
+        var slot T? = nil
+        prop Value ref T? -> slot
+    }
+}
+func Run() string {
+    Holder.SetBare(4)
+    let bare = Holder.slot
+    Holder.Value = 2
+    Cell[string].Value = "ok"
+    return "${bare}${Holder.slot}${Cell[string].slot}"
+}
+var answer = Run()`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("42ok", result.ReadGlobals()["answer"])
+    }
+
+    @Fact
+    func SharedReadOnlyRefGetter_StaysProtectedFromWrites() {
+        let result = EmittedOracle.Evaluate(`class Holder {
+    shared {
+        var slot int32
+        prop Value ref readonly int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+func Run() {
+    Holder.Value = 2
+}`)
+        Assert.Equal(2, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0127"))
+    }
+
+    // Issue #6762: a member write through a writable ref getter is storage for every receiver spelling.
+    @Fact
+    func RefGetterReceiver_MemberWrites_StoreThroughEveryReceiverForm() {
+        let result = EmittedOracle.Evaluate(`struct Point { var X int32 }
+struct Inner { var X int32 }
+struct Outer { var Inner Inner }
+class Holder {
+    shared {
+        var slot Point
+        var nested Outer
+        prop P ref Point -> slot
+        prop Q ref Outer -> nested
+        func Run() {
+            P.X = 5
+            P.X += 1
+            P.X++
+            Q.Inner.X = 1
+            Holder.P.X += 10
+        }
+    }
+}
+class Box {
+    var slot Point
+    prop P ref Point -> slot
+    func Run() {
+        P.X = 3
+        P.X++
+    }
+}
+func Run() string {
+    Holder.Run()
+    let box = Box()
+    box.Run()
+    box.P.X += 10
+    return "${Holder.slot.X} ${Holder.nested.Inner.X} ${box.slot.X}"
+}
+var answer = Run()`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("17 1 14", result.ReadGlobals()["answer"])
+    }
+
+    @Fact
+    func ReadOnlyRefGetterReceiver_MemberWrites_StayRejected() {
+        let result = EmittedOracle.Evaluate(`struct Point { var X int32 }
+class Holder {
+    shared {
+        var slot Point
+        prop R ref readonly Point -> slot
+        func Run() {
+            R.X = 5
+            R.X += 1
+            R.X++
+        }
+    }
+}`)
+        Assert.Equal(3, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0499"))
+    }
+
+    // Issue #6762: the write-through still reports an obsolete getter, in the bare and qualified forms.
+    @Fact
+    func SharedRefGetter_ObsoleteWriteThrough_ReportsUse() {
+        let result = EmittedOracle.Evaluate(`import System
+class Holder {
+    shared {
+        var slot int32
+        @Obsolete("old")
+        prop Value ref int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+class Box {
+    var slot int32
+    @Obsolete("old")
+    prop Value ref int32 -> slot
+    func SetBare(v int32) {
+        Value = v
+    }
+}
+func Run() {
+    Holder.Value = 2
+    let box = Box()
+    box.Value = 3
+}`)
+        Assert.Equal(4, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204"))
+    }
 }

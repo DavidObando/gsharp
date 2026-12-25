@@ -45,11 +45,11 @@ partial class CSharpToGSharpTranslator {
             if ids.Count == 0 {
                 return translated
             }
-            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span)
             let name = this.NewSpillName()
             this.patternSuppressionDeclarations!!.Add(
                 LocalDeclarationStatement(BindingKind.Const, name, initializer: translated){SuppressedDiagnostics = ids}
             )
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, ids)
             return IdentifierExpression(name)
         }
 
@@ -265,13 +265,18 @@ partial class CSharpToGSharpTranslator {
                         this.WithParameterShadows(
                             lambda,
                             BlockStatement(
-                                this.WithSpillSeam(
-                                    func() IReadOnlyList[GStatement] {
-                                        return this.TranslateExpressionStatements(
-                                            cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
-                                        )!!.ToList()
-                                    }
-                                )
+                                this
+                                    .WithSpillSeam(
+                                        func() IReadOnlyList[GStatement] {
+                                            return this
+                                                .TranslateExpressionStatements(
+                                                    cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
+                                                        lambda.Body
+                                                    )
+                                                )!!
+                                                .ToList()
+                                        }
+                                    )
                                     .ToList()
                             )
                         )
@@ -332,13 +337,18 @@ partial class CSharpToGSharpTranslator {
                         blockBody: this.WithParameterShadows(
                             lambda,
                             BlockStatement(
-                                this.WithSpillSeam(
-                                    func() IReadOnlyList[GStatement] {
-                                        return this.TranslateExpressionStatements(
-                                            cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
-                                        )!!.ToList()
-                                    }
-                                )
+                                this
+                                    .WithSpillSeam(
+                                        func() IReadOnlyList[GStatement] {
+                                            return this
+                                                .TranslateExpressionStatements(
+                                                    cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
+                                                        lambda.Body
+                                                    )
+                                                )!!
+                                                .ToList()
+                                        }
+                                    )
                                     .ToList()
                             )
                         ),
@@ -357,23 +367,26 @@ partial class CSharpToGSharpTranslator {
                         blockBody: this.WithParameterShadows(
                             lambda,
                             BlockStatement(
-                                this.WithSpillSeam(
-                                    func() IReadOnlyList[GStatement] {
-                                        return this.TranslateExpressionStatements(
-                                            if hasUnderscoreParameter &&
-                                                (
-                                                    assignmentBody.Left is IdentifierNameSyntax and
-                                                        {Identifier: {ValueText: "_"}}
-                                                ) {
-                                                assignmentBody.Right
-                                            } else {
-                                                cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
-                                                    assignmentBody
-                                                )
-                                            }
-                                        )!!.ToList()
-                                    }
-                                )
+                                this
+                                    .WithSpillSeam(
+                                        func() IReadOnlyList[GStatement] {
+                                            return this
+                                                .TranslateExpressionStatements(
+                                                    if hasUnderscoreParameter &&
+                                                        (
+                                                            assignmentBody.Left is IdentifierNameSyntax and
+                                                                {Identifier: {ValueText: "_"}}
+                                                        ) {
+                                                        assignmentBody.Right
+                                                    } else {
+                                                        cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
+                                                            assignmentBody
+                                                        )
+                                                    }
+                                                )!!
+                                                .ToList()
+                                        }
+                                    )
                                     .ToList()
                             )
                         ),
@@ -392,11 +405,12 @@ partial class CSharpToGSharpTranslator {
                         blockBody: this.WithParameterShadows(
                             lambda,
                             BlockStatement(
-                                this.WithSpillSeam(
-                                    func() IReadOnlyList[GStatement] {
-                                        return this.TranslateExpressionStatements(voidAsyncBody)!!.ToList()
-                                    }
-                                )
+                                this
+                                    .WithSpillSeam(
+                                        func() IReadOnlyList[GStatement] {
+                                            return this.TranslateExpressionStatements(voidAsyncBody)!!.ToList()
+                                        }
+                                    )
                                     .ToList()
                             )
                         ),
@@ -1597,16 +1611,23 @@ partial class CSharpToGSharpTranslator {
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
         ) BlockStatement {
             return BlockStatement(
-                this.WithSpillSeam(
-                    func() IReadOnlyList[GStatement] {
-                        if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ThrowExpressionSyntax throwExpression {
-                            return []GStatement{
-                                cast[GStatement](ThrowStatement(this.TranslateThrowOperand(throwExpression.Expression)))
+                this
+                    .WithSpillSeam(
+                        func() IReadOnlyList[GStatement] {
+                            if expression is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ThrowExpressionSyntax throwExpression {
+                                return []GStatement{
+                                    cast[GStatement](
+                                        ThrowStatement(this.TranslateThrowOperand(throwExpression.Expression))
+                                    )
+                                }
                             }
+                            return this.TranslateExpressionStatements(expression, hoistPostfix: false)!!.ToList()
                         }
-                        return this.TranslateExpressionStatements(expression, hoistPostfix: false)!!.ToList()
-                    }
-                )
+                    )
                     .ToList()
             )
         }
@@ -1814,18 +1835,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if this.RequiresEnumStatementFallback(node) {
-                // Empty blocks do not round-trip, so discard a literal as the
-                // canonical side-effect-free statement.
-                cases.Add(
-                    SwitchStatementCase(
-                        nil,
-                        BlockStatement(
-                            []GStatement{
-                                LocalDeclarationStatement(BindingKind.Let, "_", initializer: LiteralExpression.Int("0"))
-                            }
-                        )
-                    )
-                )
+                cases.Add(SwitchStatementCase(nil, BlockStatement(List[GStatement]())))
             }
             for declaration in this.RecordPatternCacheDeclarations(node) {
                 yield declaration
@@ -3328,7 +3338,6 @@ partial class CSharpToGSharpTranslator {
                                 extendedFieldTrees[rootName] = tree
                                 extendedFieldRootOrder.Add(rootName)
                                 fields.Add(default(PropertyPatternField)) // placeholder, filled in after the loop
-
                             }
                             tree.Insert(names, 1, sub.Pattern)
                             continue
@@ -3488,7 +3497,8 @@ partial class CSharpToGSharpTranslator {
                 this.SynthesizePatternDesignator(recursive, usedDesignators)
             }
             if recursive!!.PropertyPatternClause != nil {
-                let sharedPrefixes Dictionary[string, GExpression]? = if recursive!!.PropertyPatternClause!!
+                let sharedPrefixes Dictionary[string, GExpression]? = if recursive!!
+                    .PropertyPatternClause!!
                     .Subpatterns
                     .Count((sub SubpatternSyntax) -> sub.NameColon == nil && sub.ExpressionColon != nil) > 1 {
                     Dictionary[string, GExpression](StringComparer.Ordinal)

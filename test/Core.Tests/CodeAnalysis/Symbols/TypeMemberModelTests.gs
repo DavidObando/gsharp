@@ -302,7 +302,6 @@ interface Child : Base {
         Assert.Contains("BaseProp", names)
         Assert.Contains("BaseMethod", names)
         Assert.DoesNotContain("Count", names) // static excluded
-
     }
 
     @Fact

@@ -216,10 +216,12 @@ namespace Native {
             return index <= 2;
         }
     }
-}`.Replace(
+}`
+            .Replace(
                 "CURRENT_MEMBER",
                 if field { "public B? Current;" } else { "public B? Current => index == 1 ? null : value;" }
-            ).Replace("FIELD_UPDATE", if field { "Current = index == 1 ? null : value;" } else { "" }))
+            )
+            .Replace("FIELD_UPDATE", if field { "Current = index == 1 ? null : value;" } else { "" }))
         AssertOutput(`package NullableCurrent
 import System
 import Native

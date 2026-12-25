@@ -1626,27 +1626,28 @@ internal shared class RefCapabilities {
             ClrTypeUtilities.IsUnfinishedEmitType(declaringType) {
             return false
         }
-        return UnscopedRefPropertyAccessors.GetValue(
-            declaringType,
-            (owner Type) -> {
-                let accessors = HashSet[(Module Module, MetadataToken int32)]()
-                for property in ClrTypeUtilities.SafeGetProperties(
-                    owner,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
-                ) {
-                    if !HasUnscopedRefAttribute(SafeGetCustomAttributesData(property)) {
-                        continue
+        return UnscopedRefPropertyAccessors
+            .GetValue(
+                declaringType,
+                (owner Type) -> {
+                    let accessors = HashSet[(Module Module, MetadataToken int32)]()
+                    for property in ClrTypeUtilities.SafeGetProperties(
+                        owner,
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
+                    ) {
+                        if !HasUnscopedRefAttribute(SafeGetCustomAttributesData(property)) {
+                            continue
+                        }
+                        if property.GetMethod != nil {
+                            accessors.Add((property.GetMethod!!.Module, property.GetMethod!!.MetadataToken))
+                        }
+                        if property.SetMethod != nil {
+                            accessors.Add((property.SetMethod!!.Module, property.SetMethod!!.MetadataToken))
+                        }
                     }
-                    if property.GetMethod != nil {
-                        accessors.Add((property.GetMethod!!.Module, property.GetMethod!!.MetadataToken))
-                    }
-                    if property.SetMethod != nil {
-                        accessors.Add((property.SetMethod!!.Module, property.SetMethod!!.MetadataToken))
-                    }
+                    return accessors
                 }
-                return accessors
-            }
-        )
+            )
             .Contains((metadataMethod.Module, metadataMethod.MetadataToken))
     }
 

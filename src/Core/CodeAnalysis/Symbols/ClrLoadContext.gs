@@ -128,7 +128,6 @@ shared class ClrLoadContext {
         } catch (Exception) {
             // Cross-context constructed Func<>/Action<> — fall back to the
             // generic-argument decomposition below.
-
         }
         let fullName string? = delegateType.FullName
         if fullName == nil || !delegateType.IsGenericType {
