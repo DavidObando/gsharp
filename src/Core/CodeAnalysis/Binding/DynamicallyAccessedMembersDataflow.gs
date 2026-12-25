@@ -172,25 +172,129 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         private func FormatGenericParameters(names IEnumerable[string]) string -> "<${string.Join(",", names)}>"
 
-        private func FormatFunction(function FunctionSymbol) string {
+        // ILLink's method display: the declaring type with its namespace, then the name, the method's generic
+        // parameters and the parameter types without namespaces. A top-level function lives in the emitted
+        // `<Program>` type of its package's namespace.
+        private func FormatFunction(function FunctionSymbol, owner TypeSymbol? = nil) string {
             let definition = function.OriginalDefinition ?? function
             let parameters = List[string]()
             for parameter in definition.Parameters {
-                parameters.Add(ShortName(parameter.Type.Name))
+                parameters.Add(DisplayType(parameter.Type))
             }
-            // ILLink names a nested type through its outer types; a top-level function stays unqualified.
-            var name = definition.Name
-            var owner = definition.ContainingType
-            while owner != nil && !string.IsNullOrEmpty(owner.Name) {
-                name = "${owner.Name}.${name}"
-                owner = owner.ContainingType
+            let declaring = owner ?? function.ContainingType
+            let ownerName = if declaring != nil && !string.IsNullOrEmpty(declaring.Name) {
+                Qualify(Namespace(declaring), DisplayType(declaring))
+            } else {
+                Qualify(definition.Package?.Name, "<Program>")
             }
             let generics = if definition.IsGeneric {
                 FormatGenericParameters(definition.TypeParameters.Select((t TypeParameterSymbol) -> t.Name))
             } else {
                 string.Empty
             }
-            return "${name}${generics}(${string.Join(", ", parameters)})"
+            return "${ownerName}.${definition.Name}${generics}(${string.Join(", ", parameters)})"
+        }
+
+        private func Qualify(ns string?, name string) string -> if string.IsNullOrEmpty(ns) {
+            name
+        } else {
+            "${ns}.${name}"
+        }
+
+        // The namespace of a nested type is its outermost type's namespace.
+        private func Namespace(type TypeSymbol) string? {
+            var outermost = type
+            while outermost.ContainingType is {} containing && !string.IsNullOrEmpty(containing.Name) {
+                outermost = containing
+            }
+            return switch MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(outermost) {
+                case structType is StructSymbol: structType.PackageName
+                case interfaceType is InterfaceSymbol: interfaceType.PackageName
+                default: nil
+            }
+        }
+
+        // A source member of a type nested in a generic type is named through the receiver's construction
+        // (`Box<Object>.Slot`), found on the receiver's base chain by definition.
+        private func ConstructedOwner(function FunctionSymbol, receiver BoundExpression?) TypeSymbol? {
+            if function.ContainingType is not StructSymbol containing ||
+                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiver?.Type) is not StructSymbol start {
+                return function.ContainingType
+            }
+            let target = containing.Definition ?? containing
+            var candidate StructSymbol? = start
+            var depth = 0
+            while candidate != nil && depth++ < 64 {
+                if object.ReferenceEquals(candidate.Definition ?? candidate, target) {
+                    return candidate
+                }
+                candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate.BaseType) as StructSymbol
+            }
+            return function.ContainingType
+        }
+
+        // ILLink's GetDisplayNameWithoutNamespace for a source type: each enclosing level keeps its own generic
+        // arguments (or its parameter names when open), and nested names are joined with '.'.
+        private func DisplayType(type TypeSymbol?) string {
+            let current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            if current is TypeParameterSymbol parameter {
+                return parameter.Name
+            }
+            if current is StructSymbol || current is InterfaceSymbol {
+                let chain = List[TypeSymbol]()
+                var level TypeSymbol? = current
+                while level != nil && !string.IsNullOrEmpty(level.Name) {
+                    chain.Insert(0, level)
+                    level = level.ContainingType
+                }
+                let enclosing = Queue[TypeSymbol](
+                    if current is StructSymbol nested {
+                        nested.EnclosingTypeArguments
+                    } else {
+                        ImmutableArray[TypeSymbol].Empty
+                    }
+                )
+                let parts = List[string]()
+                for part in chain {
+                    let arguments = OwnTypeArguments(part)
+                    let parameters = OwnTypeParameters(part)
+                    let names = List[string]()
+                    if !arguments.IsDefaultOrEmpty {
+                        for argument in arguments {
+                            names.Add(DisplayType(argument))
+                        }
+                    } else {
+                        for typeParameter in parameters {
+                            names.Add(
+                                if !object.ReferenceEquals(part, current) && enclosing.Count > 0 {
+                                    DisplayType(enclosing.Dequeue())
+                                } else {
+                                    typeParameter.Name
+                                }
+                            )
+                        }
+                    }
+                    let generics = if names.Count == 0 { string.Empty } else { FormatGenericParameters(names) }
+                    parts.Add("${ShortName(part.Name)}${generics}")
+                }
+                return string.Join(".", parts)
+            }
+            if current != nil && MetadataTypeSymbolQueries.TryGetFullName(current, out var fullName) {
+                return ShortName(fullName.Replace('+', '.'))
+            }
+            return ShortName(current?.Name ?? string.Empty)
+        }
+
+        private func OwnTypeArguments(type TypeSymbol) ImmutableArray[TypeSymbol] -> switch type {
+            case structType is StructSymbol: structType.TypeArguments
+            case interfaceType is InterfaceSymbol: interfaceType.TypeArguments
+            default: ImmutableArray[TypeSymbol].Empty
+        }
+
+        private func OwnTypeParameters(type TypeSymbol) ImmutableArray[TypeParameterSymbol] -> switch type {
+            case structType is StructSymbol: structType.DeclaredTypeParameters
+            case interfaceType is InterfaceSymbol: interfaceType.DeclaredTypeParameters
+            default: ImmutableArray[TypeParameterSymbol].Empty
         }
 
         // ILLink keeps an annotation only on a string, System.Type or a type derived from it (looking through a
@@ -239,9 +343,14 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         // ILLink names parameter types without their namespace.
         private func ShortName(name string) string {
+            if name.StartsWith("[]", StringComparison.Ordinal) {
+                return "${ShortName(name.Substring(2))}[]"
+            }
             let generic = name.IndexOf('[')
-            let dot = if generic < 0 { name.LastIndexOf('.') } else { name.LastIndexOf('.', generic) }
-            return name.Substring(dot + 1)
+            let bare = if generic < 0 { name } else { name.Substring(0, generic) }
+            let tick = bare.IndexOf('`')
+            let simple = if tick < 0 { bare } else { bare.Substring(0, tick) }
+            return simple.Substring(simple.LastIndexOf('.') + 1)
         }
 
         // A compiler-inserted conversion shares the operand's syntax; an explicit cast has its own.
@@ -311,7 +420,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         let targetName = if method != nil {
             FormatMethod(method)
         } else if function != nil {
-            FormatFunction(function)
+            FormatFunction(function, ConstructedOwner(function, receiver))
         } else {
             return
         }
