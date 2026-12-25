@@ -1384,22 +1384,28 @@ partial class CSharpToGSharpTranslator {
                         IsConcurrencyRuntimeNamespace(attributeType.ContainingNamespace) {
                         continue
                     }
-                    this.typeMapper.TrackAttributeType(attributeType, sourceAlias)
-                    let arguments = List[AttributeArgument]()
-                    if attribute.ArgumentList != nil {
-                        for argument in attribute.ArgumentList!!.Arguments {
-                            let value GExpression? = this.MapAttributeArgumentValue(argument)
-                            let name string? = this.TranslateAttributeArgumentName(argument, attributeType)
-                            arguments.Add(
-                                AttributeArgument(value, name, isMemberAssignment: argument.NameEquals != nil)
-                            )
-                        }
-                    }
-                    let attributeName string? = this.TranslateAttributeName(attribute, attributeType, sourceAlias)
-                    attributes.Add(AttributeUse(attributeName, arguments, target))
+                    attributes.Add(this.MapAttributeUse(attribute, attributeType, sourceAlias, target))
                 }
             }
             return attributes
+        }
+
+        private func MapAttributeUse(
+            attribute AttributeSyntax,
+            attributeType INamedTypeSymbol?,
+            sourceAlias IAliasSymbol?,
+            target string?
+        ) AttributeUse {
+            this.typeMapper.TrackAttributeType(attributeType, sourceAlias)
+            let arguments = List[AttributeArgument]()
+            if attribute.ArgumentList != nil {
+                for argument in attribute.ArgumentList!!.Arguments {
+                    let value GExpression? = this.MapAttributeArgumentValue(argument)
+                    let name string? = this.TranslateAttributeArgumentName(argument, attributeType)
+                    arguments.Add(AttributeArgument(value, name, isMemberAssignment: argument.NameEquals != nil))
+                }
+            }
+            return AttributeUse(this.TranslateAttributeName(attribute, attributeType, sourceAlias), arguments, target)
         }
 
         /// ADR-0184/#4294/#4523: maps a property, indexer, or explicit-event
@@ -1456,11 +1462,42 @@ partial class CSharpToGSharpTranslator {
                         ?.GetAttributes()
                         .Any((attribute AttributeData) -> this.IsUnscopedRefAttribute(attribute.AttributeClass)) == true
                 )
+            // Issue #6763: a method-targeted attribute that every accessor of a
+            // property or indexer carries means exactly G#'s member-level
+            // `@method:` annotation, which gsc applies to each accessor. Partial
+            // members are left out because their accessor attributes merge
+            // across parts. The common attributes are a multiset intersection,
+            // so repeated `AllowMultiple` occurrences keep their count.
+            let methodHoistCounts = Dictionary[string, int32](StringComparer.Ordinal)
+            if definitionNode == nil && node is not EventDeclarationSyntax && node.AccessorList is {} accessorList {
+                for (index, accessor) in accessorList.Accessors.Index() {
+                    let counts = Dictionary[string, int32](StringComparer.Ordinal)
+                    for list in accessor.AttributeLists {
+                        if this.IsMethodTargetedAttributeList(list) {
+                            for attribute in list.Attributes {
+                                let key = this.AccessorAttributeKey(accessor, attribute)
+                                counts[key] = counts.GetValueOrDefault(key) + 1
+                            }
+                        }
+                    }
+                    if index == 0 {
+                        for key in counts.Keys {
+                            methodHoistCounts[key] = counts[key]
+                        }
+                    } else {
+                        for key in methodHoistCounts.Keys.ToArray() {
+                            methodHoistCounts[key] = Math.Min(methodHoistCounts[key], counts.GetValueOrDefault(key))
+                        }
+                    }
+                }
+            }
+            let hoistedCounts = Dictionary[string, int32](StringComparer.Ordinal)
             for declaration in declarations {
                 if declaration.AccessorList == nil {
                     continue
                 }
                 for accessor in declaration.AccessorList!!.Accessors {
+                    let accessorCounts = Dictionary[string, int32](StringComparer.Ordinal)
                     for list in accessor.AttributeLists {
                         for attribute in list.Attributes {
                             var attributeType INamedTypeSymbol? = nil
@@ -1500,6 +1537,20 @@ partial class CSharpToGSharpTranslator {
                                         )
                                     }
                                     hasUnscopedRef = true
+                                }
+                                continue
+                            }
+                            let key = this.AccessorAttributeKey(accessor, attribute)
+                            if this.IsMethodTargetedAttributeList(list) &&
+                                accessorCounts.GetValueOrDefault(key) < methodHoistCounts.GetValueOrDefault(key) {
+                                let seen = accessorCounts.GetValueOrDefault(key) + 1
+                                accessorCounts[key] = seen
+                                if seen > hoistedCounts.GetValueOrDefault(key) {
+                                    hoistedCounts[key] = seen
+                                    using let modelScope = this.context.UseSemanticModelFor(attribute.SyntaxTree)
+                                    attributes.Add(
+                                        this.MapAttributeUse(attribute, attributeType, sourceAlias, "method")
+                                    )
                                 }
                                 continue
                             }
@@ -1582,6 +1633,54 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return reconciled
+        }
+
+        private func IsMethodTargetedAttributeList(list AttributeListSyntax) bool ->
+        list.Target == nil || list.Target!!.Identifier.ValueText == "method"
+
+        // Issue #6763: identifies an accessor attribute by its bound AttributeData so
+        // spacing, aliases and qualification don't split the common set.
+        private func AccessorAttributeKey(accessor AccessorDeclarationSyntax, attribute AttributeSyntax) string {
+            using let modelScope = this.context.UseSemanticModelFor(attribute.SyntaxTree)
+            if this.context.GetDeclaredSymbol(accessor) is IMethodSymbol{} symbol {
+                for data in symbol.GetAttributes() {
+                    if data.ApplicationSyntaxReference is {} reference &&
+                        reference.SyntaxTree == attribute.SyntaxTree &&
+                        reference.Span == attribute.Span {
+                        let positional = String.Join(
+                            ",",
+                            data.ConstructorArguments.Select((argument TypedConstant) -> TypedConstantKey(argument))
+                        )
+                        let named = String.Join(
+                            ",",
+                            data
+                                .NamedArguments
+                                .OrderBy(
+                                    (argument KeyValuePair[string, TypedConstant]) -> argument.Key,
+                                    StringComparer.Ordinal
+                                )
+                                .Select(
+                                    (argument KeyValuePair[string, TypedConstant]) ->
+                                    argument.Key + "=" + TypedConstantKey(argument.Value)
+                                )
+                        )
+                        return "${data.AttributeClass?.ToDisplayString()}|${data.AttributeConstructor?.ToDisplayString()}|${positional}|${named}"
+                    }
+                }
+            }
+            return attribute.ToString()
+        }
+
+        // `1`, `1L` and `(short)1` print alike, so the key carries each constant's type, through array elements.
+        private func TypedConstantKey(constant TypedConstant) string {
+            let type = constant.Type?.ToDisplayString() ?? "null"
+            if constant.Kind != TypedConstantKind.Array {
+                return "${type}:${constant.ToCSharpString()}"
+            }
+            if constant.IsNull {
+                return "${type}:null"
+            }
+            return "${type}[${String.Join(",", constant.Values.Select((element TypedConstant) -> TypedConstantKey(element)))}]"
         }
 
         private func MapRelocatedAttributes(

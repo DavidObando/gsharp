@@ -29,7 +29,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-x64", "osx-arm64")
+RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-arm64")
 COMPILER_PACKAGES = tuple(f"Gsharp.NET.Sdk.Compiler.{rid}" for rid in RIDS)
 # Gsharp.NET.Sdk comes first: the group is pushed in this order.
 SDK_PACKAGES = ("Gsharp.NET.Sdk", "Gsharp.Compiler", "Gsharp.Templates", "Gsharp.Repl", "Gsharp.Gsfmt", "Gsharp.Cs2Gs",
