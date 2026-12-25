@@ -60,7 +60,7 @@ Each rule keeps its upstream ID, title, message and default severity. Configure 
 Limitations of the built-in .NET and xUnit rules:
 
 - There are no code fixes.
-- Generated (`.g.gs`) files aren't analyzed.
+- CA1018 doesn't analyze generated (`.g.gs`) files; xUnit1001 does, as upstream does.
 - Abstract and interface functions aren't analyzed, because the analyzer driver visits only functions that have a body.
 - CA1018 registers one symbol action for types and does no body, syntax or operation work: it runs once per declared type and reads only its base class and attributes.
 - xUnit1001 registers one symbol action for functions and does no body, syntax or operation work: it runs once per declared function and reads only its parameter count and attributes.
