@@ -353,7 +353,7 @@ internal shared class VariadicCarriers {
             if parameters.Length != 1 ||
                 parameters[0].ParameterType.IsByRef ||
                 ClrOverloadResolution.ClassifyImplicit(parameters[0].ParameterType, element) ==
-                    ClrOverloadResolution.ImplicitConversionKind.None {
+            ClrOverloadResolution.ImplicitConversionKind.None {
                 continue
             }
             applicable.Add(method)
