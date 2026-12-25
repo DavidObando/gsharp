@@ -142,15 +142,30 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             return blob.ReadInt32()
         }
 
-        private func FormatMethod(method MethodBase) string {
-            let definition = if method is MethodInfo{IsGenericMethod: true} info {
+        private func OpenDefinition(method MethodBase) MethodBase {
+            var definition = if method is MethodInfo{IsGenericMethod: true} info {
                 info.GetGenericMethodDefinition()
             } else {
                 method
             }
+            if definition.DeclaringType is {IsConstructedGenericType: true} declaring {
+                let token = definition.MetadataToken
+                let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance |
+                BindingFlags.DeclaredOnly
+                for candidate in declaring.GetGenericTypeDefinition().GetMembers(flags) {
+                    if candidate is MethodBase generic && generic.MetadataToken == token {
+                        definition = generic
+                    }
+                }
+            }
+            return definition
+        }
+
+        private func FormatMethod(method MethodBase) string {
+            let definition = OpenDefinition(method)
             let parameters = List[string]()
-            for parameter in method.GetParameters() {
-                parameters.Add(parameter.ParameterType.Name)
+            for parameter in definition.GetParameters() {
+                parameters.Add(DisplayClr(parameter.ParameterType))
             }
             let owner = if method.DeclaringType is {} declaring { "${FormatType(declaring)}." } else { string.Empty }
             let generics = if definition.IsGenericMethod {
@@ -179,6 +194,40 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 "${definition.Namespace}."
             }
             return "${prefix}${name}${generics}"
+        }
+
+        // ILLink's GetDisplayNameWithoutNamespace for a reflection type: generic arguments (or open parameter
+        // names) on the level that declares them, nested levels joined with '.', arrays as `T[]`.
+        private func DisplayClr(type Type) string {
+            if type.IsGenericParameter {
+                return type.Name
+            }
+            if type.IsArray && type.GetElementType() is {} element {
+                return "${DisplayClr(element)}[${string.Empty.PadLeft(type.GetArrayRank() - 1, ',')}]"
+            }
+            let arguments = if type.IsGenericType { type.GetGenericArguments() } else { Type.EmptyTypes }
+            let levels = List[Type]()
+            var level Type? = type
+            while level != nil {
+                levels.Insert(0, level)
+                level = level.DeclaringType
+            }
+            var next = 0
+            let parts = List[string]()
+            for part in levels {
+                let tick = part.Name.IndexOf('`')
+                if tick < 0 {
+                    parts.Add(part.Name)
+                    continue
+                }
+                let arity = int32.Parse(part.Name.Substring(tick + 1), CultureInfo.InvariantCulture)
+                let names = List[string]()
+                for var i = 0; i < arity && next < arguments.Length; i++ {
+                    names.Add(DisplayClr(arguments[next++]))
+                }
+                parts.Add(part.Name.Substring(0, tick) + FormatGenericParameters(names))
+            }
+            return string.Join(".", parts)
         }
 
         private func FormatGenericParameters(names IEnumerable[string]) string -> "<${string.Join(",", names)}>"
@@ -228,18 +277,31 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         // A source member of a type nested in a generic type is named through the receiver's construction
         // (`Box<Object>.Slot`), found on the receiver's base chain by definition.
         private func ConstructedOwner(function FunctionSymbol, receiver BoundExpression?) TypeSymbol? {
-            if function.ContainingType is not StructSymbol containing ||
-                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiver?.Type) is not StructSymbol start {
-                return function.ContainingType
-            }
-            let target = containing.Definition ?? containing
-            var candidate StructSymbol? = start
-            var depth = 0
-            while candidate != nil && depth++ < 64 {
-                if object.ReferenceEquals(candidate.Definition ?? candidate, target) {
-                    return candidate
+            let start = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiver?.Type)
+            switch function.ContainingType {
+                case containing is StructSymbol {
+                    let target = containing.Definition ?? containing
+                    var candidate StructSymbol? = start as StructSymbol
+                    var depth = 0
+                    while candidate != nil && depth++ < 64 {
+                        if object.ReferenceEquals(candidate.Definition ?? candidate, target) {
+                            return candidate
+                        }
+                        candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                            candidate.BaseType
+                        ) as StructSymbol
+                    }
                 }
-                candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate.BaseType) as StructSymbol
+                case containingInterface is InterfaceSymbol {
+                    if start is InterfaceSymbol receiverInterface &&
+                        object.ReferenceEquals(
+                            receiverInterface.Definition ?? receiverInterface,
+                            containingInterface.Definition ?? containingInterface
+                        ) {
+                        return receiverInterface
+                    }
+                }
+                default { }
             }
             return function.ContainingType
         }
@@ -259,10 +321,10 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                     level = level.ContainingType
                 }
                 let enclosing = Queue[TypeSymbol](
-                    if current is StructSymbol nested {
-                        nested.EnclosingTypeArguments
-                    } else {
-                        ImmutableArray[TypeSymbol].Empty
+                    switch current {
+                        case nested is StructSymbol: nested.EnclosingTypeArguments
+                        case nestedInterface is InterfaceSymbol: nestedInterface.EnclosingTypeArguments
+                        default: ImmutableArray[TypeSymbol].Empty
                     }
                 )
                 let parts = List[string]()
@@ -291,9 +353,47 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 return string.Join(".", parts)
             }
             if current != nil && MetadataTypeSymbolQueries.TryGetFullName(current, out var fullName) {
-                return ShortName(fullName.Replace('+', '.'))
+                return DisplayImported(fullName, current)
             }
             return ShortName(current?.Name ?? string.Empty)
+        }
+
+        // An imported type: drop the namespace, name nested levels with '.', and give each level the symbolic
+        // arguments its backtick arity owns (`Outer`1+Inner`1` takes one argument each, outermost first).
+        private func DisplayImported(fullName string, type TypeSymbol) string {
+            // A closed reflection name carries assembly-qualified arguments after '['.
+            let bracket = fullName.IndexOf('[')
+            let name = if bracket < 0 { fullName } else { fullName.Substring(0, bracket) }
+            let plus = name.IndexOf('+')
+            let head = if plus < 0 { name } else { name.Substring(0, plus) }
+            let levels = name.Substring(head.LastIndexOf('.') + 1).Split('+')
+            let arguments = if StatementBinderHandleQueries.TryGetImportedGenericArguments(type, out var symbolic) {
+                symbolic
+            } else {
+                ImmutableArray[TypeSymbol].Empty
+            }
+            var next = 0
+            let parts = List[string]()
+            for level in levels {
+                let tick = level.IndexOf('`')
+                if tick < 0 {
+                    parts.Add(level)
+                    continue
+                }
+                let arity = int32.Parse(level.Substring(tick + 1), CultureInfo.InvariantCulture)
+                let names = List[string]()
+                for var i = 0; i < arity && next < arguments.Length; i++ {
+                    names.Add(DisplayType(arguments[next++]))
+                }
+                parts.Add(
+                    level.Substring(0, tick) + if names.Count == arity {
+                        FormatGenericParameters(names)
+                    } else {
+                        string.Empty
+                    }
+                )
+            }
+            return string.Join(".", parts)
         }
 
         private func OwnTypeArguments(type TypeSymbol) ImmutableArray[TypeSymbol] -> switch type {
@@ -650,25 +750,6 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         let result = if any { builder.MoveToImmutable() } else { ImmutableArray[int32].Empty }
         cache[method] = result
         return result
-    }
-
-    private func OpenDefinition(method MethodBase) MethodBase {
-        var definition = if method is MethodInfo{IsGenericMethod: true} info {
-            info.GetGenericMethodDefinition()
-        } else {
-            method
-        }
-        if definition.DeclaringType is {IsConstructedGenericType: true} declaring {
-            let token = definition.MetadataToken
-            let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance |
-            BindingFlags.DeclaredOnly
-            for candidate in declaring.GetGenericTypeDefinition().GetMembers(flags) {
-                if candidate is MethodBase generic && generic.MetadataToken == token {
-                    definition = generic
-                }
-            }
-        }
-        return definition
     }
 
     private func ReadAnnotations(function FunctionSymbol) ImmutableArray[int32] {
