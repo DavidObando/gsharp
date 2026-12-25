@@ -872,6 +872,24 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
+        // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
+        // candidate is applicable apart from `new()`.
+        let recoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = if recoverTypeArgSymbols == nil {
+            nil
+        } else {
+            (method MethodInfo, expanded bool) -> {
+                let recovered = MemberLookup.ResolveDeferredDefaultConstructorConflict(
+                    recoverTypeArgSymbols(method, expanded),
+                    relaxDefaultConstructorConstraint,
+                    out var deferred
+                )
+                if deferred && !relaxDefaultConstructorConstraint {
+                    missingArgHierarchy.DefaultConstructorConstraintFailed = true
+                }
+                return recovered
+            }
+        }
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
@@ -904,7 +922,7 @@ internal shared class ClrOverloadResolution {
                     applicable,
                     interpolatedStringArgs,
                     argumentNames,
-                    recoverTypeArgSymbols,
+                    recoverSymbols,
                     supplementaryInterfaceCheck,
                     constantNarrowingArgumentCheck,
                     structuralProjectionArgumentCheck,
@@ -964,7 +982,7 @@ internal shared class ClrOverloadResolution {
                     applicable,
                     interpolatedStringArgs,
                     argumentNames,
-                    recoverTypeArgSymbols,
+                    recoverSymbols,
                     supplementaryInterfaceCheck,
                     constantNarrowingArgumentCheck,
                     structuralProjectionArgumentCheck,
@@ -1038,10 +1056,22 @@ internal shared class ClrOverloadResolution {
                     symbolicParameterType,
                     relaxDefaultConstructorConstraint: true
                 )
+                if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
+                    return Result[T].NoneApplicable()
+                }
+                let relaxedRecoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = if recoverTypeArgSymbols == nil {
+                    nil
+                } else {
+                    (method MethodInfo, expanded bool) -> MemberLookup.ResolveDeferredDefaultConstructorConflict(
+                        recoverTypeArgSymbols(method, expanded),
+                        relaxDefaultConstructor: true,
+                        out _
+                    )
+                }
                 return Result[T].NoneApplicable(
                     defaultConstructorConstraintFailure: FindDefaultConstructorConstraintFailure(
                         relaxed,
-                        recoverTypeArgSymbols
+                        relaxedRecoverSymbols
                     ) ??
                         missingArgHierarchy.DefaultConstructorFailure
                 )
@@ -1122,7 +1152,7 @@ internal shared class ClrOverloadResolution {
             argumentNames,
             trailingParameterCountToIgnore,
             symbolicParameterType,
-            recoverTypeArgSymbols,
+            recoverSymbols,
             symbolicArgTypes,
             anonymousFunctionArgumentCheck
         )

@@ -579,7 +579,6 @@ class ImportedClassSymbol : Symbol {
         // typed argument erases to `object`, so a static imported call like
         // `ImmutableArray.Create[Base](T())` found no applicable candidate
         // even though `T -> Base` is a constraint-proven implicit conversion.
-        let receiverDefaultConstructorFailures = List[ClrOverloadResolution.DefaultConstructorConstraintFailure?]()
         let result = ClrOverloadResolution.Resolve[MethodInfo](
             filteredNameMatches,
             argTypes,
@@ -597,17 +596,13 @@ class ImportedClassSymbol : Symbol {
                     argumentNames,
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
-                let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiverForResolution(
                     ConstructedReceiver ??
                         SymbolicReceiver ??
                         TypeSymbol.FromClrTypeWithoutNullability(ClassType, NullabilityFreeReason.TypeStructure),
                     closed,
-                    recovered,
-                    out var receiverDefaultConstructorFailure
+                    recovered
                 )
-                // #6797: the receiver-aware check rejects a candidate before resolution records a `new()`-only failure.
-                receiverDefaultConstructorFailures.Add(receiverDefaultConstructorFailure)
-                return validated
             },
             supplementaryInterfaceCheck: supplementaryInterfaceCheck,
             constantNarrowingArgumentCheck: ExpressionBinder.MakeConstantNarrowingArgumentCheck(arguments),
@@ -713,18 +708,7 @@ class ImportedClassSymbol : Symbol {
                 missingAssemblyReference = result.MissingAssemblyReference
                 missingArgumentHierarchyType = result.MissingArgumentHierarchyType
                 missingConstraintMethod = result.MissingConstraintMethod
-                defaultConstructorConstraintFailure = result.DefaultConstructorConstraintFailure ??
-                    (
-                        if result.MissingAssemblyReference == nil &&
-                            result.MissingArgumentHierarchyType == nil &&
-                            result.MissingConstraintMethod == nil {
-                            receiverDefaultConstructorFailures.FirstOrDefault(
-                                (f ClrOverloadResolution.DefaultConstructorConstraintFailure?) -> f != nil
-                            )
-                        } else {
-                            nil
-                        }
-                    )
+                defaultConstructorConstraintFailure = result.DefaultConstructorConstraintFailure
                 return false
             }
         }

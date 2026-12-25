@@ -5744,13 +5744,11 @@ internal partial class ExpressionBinder {
                         },
                         recoverInstMethodGroupSlots
                     )
-                    let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                    let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiverForResolution(
                         effectiveReceiverType,
                         closed,
-                        recovered,
-                        out var receiverDefaultConstructorFailure
+                        recovered
                     )
-                    instanceDefaultConstructorFailure ??= receiverDefaultConstructorFailure
                     recoveredTypeArgsCache[(closed, isExpanded)] = validated
                     return validated
                 }
