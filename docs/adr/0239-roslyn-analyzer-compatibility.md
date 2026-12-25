@@ -102,3 +102,14 @@ ILLink and other post-compile tools can analyze emitted CLR shape and reachable 
 ### No additional support
 
 This has the lowest implementation and maintenance cost and preserves the existing notice, native use-site warnings and ILLink publish checks. It leaves meaningful xUnit and CA feedback absent during development. Reject as the long-term default, but prefer it to a speculative or unsound bridge; defer any rule whose value and fidelity are not established.
+
+## Amendment 2026-12-24: packaging, opt-in and IDs of native ports (#6714, #6715)
+
+**Status**: Accepted (approved by the maintainer, 2026-12-24).
+
+The Decision section does not say how ported rules ship or which IDs and severities they use. The maintainer approved this policy for every native port:
+
+- **Packaging.** Ported rules ship inside `Gsharp.NET.Sdk` (under `tools/analyzers/`), not as separate NuGet packages.
+- **Opt-in.** Each upstream family has one MSBuild property that adds its ported rules to `@(GsharpCodeAnalyzer)`, such as `GsharpEnableXunitAnalyzers` for xunit.analyzers. The default is off.
+- **IDs.** A port keeps the upstream ID where the semantics are equivalent, as the Decision section requires. A port whose behavior differs materially uses a distinct G# ID.
+- **Severity.** A port keeps the upstream default severity.

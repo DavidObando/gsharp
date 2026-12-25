@@ -29,7 +29,7 @@ import Xunit
 /// `class Derived[T] : Base[T]` gives each level its own
 /// `TypeParameterSymbol` named `T`, so `Commit(value T)` on the
 /// base and on the override were not signature-equal by symbol identity. Both
-/// entered the overload set and every call became `GS0266 ambiguous between
+/// entered the overload set and every call became `GS0160 ambiguous between
 /// multiple overloads` — which is what `SelectNode[DateTime].TryCommitReceive`
 /// hit in `Timers`. The dedup now also consults the override link the
 /// binder already recorded.

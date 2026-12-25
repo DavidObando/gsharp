@@ -203,7 +203,8 @@ internal class MethodBodyPlanner {
         typePatternScratchSlots Dictionary[BoundTypePattern, int32],
         switchExpressionSlots Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)],
         channelOpSlots Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)],
-        receiverSpillSlots Dictionary[BoundExpression, int32],
+        receiverSpillSlots SpillSlotMap,
+        stackAllocCountSlots Dictionary[BoundStackAllocExpression, int32],
         indexAssignmentValueSlots Dictionary[BoundExpression, int32],
         liftedBinarySlots Dictionary[BoundExpression, LiftedBinarySlots],
         nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32],
@@ -266,10 +267,13 @@ internal class MethodBodyPlanner {
             // mirroring the `!!`/`??` value-type spill slots) so the emitter
             // can store the real wrapper, probe `HasValue` off its address,
             // and only then unwrap into `nc.Capture` on the non-nil path.
-            if nc.Receiver.Type.IsValueTypeNullable && !receiverSpillSlots.ContainsKey(nc.Receiver) {
-                let wrapperSlot = localTypes.Count
-                localTypes.Add(nc.Receiver.Type)
-                receiverSpillSlots[nc.Receiver] = wrapperSlot
+            if nc.Receiver.Type.IsValueTypeNullable {
+                receiverSpillSlots.Reserve(
+                    SpillSlotPurpose.NullConditionalWrapper,
+                    nc.Receiver,
+                    localTypes,
+                    nc.Receiver.Type
+                )
             }
         }
         for literal in scratch.StructLiterals {
@@ -334,15 +338,18 @@ internal class MethodBodyPlanner {
         // (count * sizeof(T) feeding `localloc`) and, for the safe Span<T> form,
         // the `Span<T>(void*, int)` length argument (the pointer produced by
         // `localloc` must sit beneath the length on the stack, and CIL has no
-        // swap). Reuse receiverSpillSlots — keyed by the stackalloc node it
-        // cannot collide with any receiver/assignment spill.
+        // swap). Issue #6843: the count slot has its own map. It used to share
+        // the node-keyed receiver spill map, but a stackalloc can itself be a spilled receiver
+        // (`(stackalloc [n]T).Length`), and the receiver spill then reused the
+        // int32 count slot for the Span, reading garbage.
         for sa in scratch.StackAllocs {
-            if receiverSpillSlots.ContainsKey(sa) {
+            if stackAllocCountSlots.TryGetValue(sa, out var existingCount) {
+                SpillSlotMap.RequireSlotType(localTypes, existingCount, TypeSymbol.Int32, "stackalloc count", sa)
                 continue
             }
             let slot = localTypes.Count
             localTypes.Add(TypeSymbol.Int32)
-            receiverSpillSlots[sa] = slot
+            stackAllocCountSlots[sa] = slot
         }
         // Issue #1522: a `stackalloc` used as a sub-expression (method/ctor
         // argument, or any operand evaluated with a non-empty stack) must be
@@ -357,7 +364,11 @@ internal class MethodBodyPlanner {
         if stackAllocResultSlots != nil && scratch.StackAllocs.Count != 0 {
             let rootStackAllocs = scratch.RootStackAllocs
             for sa in scratch.StackAllocs {
-                if rootStackAllocs.Contains(sa) || stackAllocResultSlots.ContainsKey(sa) {
+                if rootStackAllocs.Contains(sa) {
+                    continue
+                }
+                if stackAllocResultSlots.TryGetValue(sa, out var existingResult) {
+                    SpillSlotMap.RequireSlotType(localTypes, existingResult, sa.Type, "stackalloc result", sa)
                     continue
                 }
                 let slot = localTypes.Count
@@ -366,12 +377,7 @@ internal class MethodBodyPlanner {
             }
         }
         for receiver in this.CollectReceiverSpills(body, function, locals, scratch) {
-            if receiverSpillSlots.ContainsKey(receiver) {
-                continue
-            }
-            let slot = localTypes.Count
-            localTypes.Add(receiver.Type)
-            receiverSpillSlots[receiver] = slot
+            receiverSpillSlots.Reserve(SpillSlotPurpose.Receiver, receiver, localTypes, receiver.Type)
         }
         // Issue #418 (P1-1): each index-assignment expression needs a scratch
         // local typed as the value's type. The emit sites use dup + stloc tmp
@@ -379,7 +385,8 @@ internal class MethodBodyPlanner {
         // exactly once even though the assignment expression's result is the
         // assigned value.
         for ixa in scratch.IndexAssignmentValueSpills {
-            if indexAssignmentValueSlots.ContainsKey(ixa) {
+            if indexAssignmentValueSlots.TryGetValue(ixa, out var existingValue) {
+                SpillSlotMap.RequireSlotType(localTypes, existingValue, ixa.Type, "index assignment value", ixa)
                 continue
             }
             let slot = localTypes.Count
@@ -397,18 +404,12 @@ internal class MethodBodyPlanner {
         // does not collide with receiver-spill entries (which are keyed by
         // the receiver subexpression).
         for assn in scratch.AssignmentValueSpills {
-            if receiverSpillSlots.ContainsKey(assn) {
-                continue
-            }
-            let slot = localTypes.Count
-            localTypes.Add(assn.Type)
-            receiverSpillSlots[assn] = slot
+            receiverSpillSlots.Reserve(SpillSlotPurpose.AssignmentValue, assn, localTypes, assn.Type)
         }
         // Issue #504 / #2544: `!!` and lifted unary operators on a value-type
         // `Nullable<T>` need a `Nullable<T>` spill so emit can call
-        // HasValue/get_Value from its address. Reuse receiverSpillSlots — the
-        // dictionary already aggregates several distinct-by-node-identity
-        // scratch-slot kinds (receiver spills and assignment-value spills).
+        // HasValue/get_Value from its address. The slot is a
+        // SpillSlotPurpose.NullableOperand entry in receiverSpillSlots.
         //
         // Issue #1591: the slot is keyed by the unwrap's OPERAND node, NOT by
         // the BoundUnaryExpression node itself. When the smart-cast-narrowed
@@ -426,12 +427,12 @@ internal class MethodBodyPlanner {
         // NullableTypeSymbol, which `EncodeTypeSymbol` lowers to
         // `System.Nullable<T>` in the local-sig blob.
         for unwrap in scratch.NullableUnwraps {
-            if receiverSpillSlots.ContainsKey(unwrap.Operand) {
-                continue
-            }
-            let slot = localTypes.Count
-            localTypes.Add(unwrap.Operand.Type)
-            receiverSpillSlots[unwrap.Operand] = slot
+            receiverSpillSlots.Reserve(
+                SpillSlotPurpose.NullableOperand,
+                unwrap.Operand,
+                localTypes,
+                unwrap.Operand.Type
+            )
         }
         // Issue #519 / #752 / ADR-0084 L3: `??` whose LHS is a value-type
         // `Nullable<T>` lowers at emit time to a HasValue/GetValueOrDefault
@@ -451,7 +452,14 @@ internal class MethodBodyPlanner {
         // overwrote the Nullable<T> spill type and the HasValue call
         // received the wrong receiver address.
         for coalesce in scratch.NullableCoalesces {
-            if nullableCoalesceSpillSlots.ContainsKey(coalesce) {
+            if nullableCoalesceSpillSlots.TryGetValue(coalesce, out var existingCoalesce) {
+                SpillSlotMap.RequireSlotType(
+                    localTypes,
+                    existingCoalesce,
+                    coalesce.Left.Type,
+                    "nullable coalesce",
+                    coalesce
+                )
                 continue
             }
             let slot = localTypes.Count
@@ -470,13 +478,19 @@ internal class MethodBodyPlanner {
         // issue #2388 — a BoundClrBinaryOperatorExpression from a
         // nullable-lifted Stream C/D custom operator) and stored in
         // liftedBinarySlots so the emitter can look it up at lowering time.
-        // Skip nodes already owned by other collectors (NullCoalesce uses
-        // receiverSpillSlots) to avoid double allocation.
+        // A node already planned here keeps its slots after a type check.
         for lifted in scratch.LiftedBinaryOperators {
-            if liftedBinarySlots.ContainsKey(lifted) {
+            let (liftedLeft, liftedRight, liftedType) = DecomposeLiftedBinary(lifted)
+            if liftedBinarySlots.TryGetValue(lifted, out var existingLifted) {
+                SpillSlotMap.RequireSlotType(
+                    localTypes,
+                    existingLifted.LhsSlot,
+                    liftedLeft.Type,
+                    "lifted binary operand",
+                    lifted
+                )
                 continue
             }
-            let (liftedLeft, liftedRight, liftedType) = DecomposeLiftedBinary(lifted)
             let lhsSlot = localTypes.Count
             localTypes.Add(liftedLeft.Type)
             // `value-type Nullable<T> == nil` / `!= nil` only needs an
@@ -501,16 +515,15 @@ internal class MethodBodyPlanner {
         // conversion needs two consecutive scratch slots — the source
         // Nullable<T1> (spilled so the emitter can take its address for
         // get_HasValue / get_Value) and a result Nullable<T2> (to
-        // initobj a default value on the null branch). The slot index of the
-        // source is stored in receiverSpillSlots (already an aggregate of
-        // distinct-by-node scratch-slot kinds); the emitter derives the result
-        // slot as source + 1. Reference-result lifts share the source spill;
-        // type-parameter results use a typed default, others produce ldnull.
-        // Skip nodes already owned by another collector.
+        // initobj a default value on the null branch). The source slot is a
+        // SpillSlotPurpose.LiftedConversion entry in receiverSpillSlots; the
+        // emitter derives the result slot as source + 1. Reference-result lifts
+        // share the source spill; type-parameter results use a typed default,
+        // others produce ldnull. Issue #6847: this used to skip any node that
+        // already had a receiver-spill or `!!`-operand slot and then read that
+        // `Nullable<T2>` slot as the `Nullable<T1>` source; the purpose key
+        // keeps the slots apart.
         for conversion in scratch.NullableConversions {
-            if receiverSpillSlots.ContainsKey(conversion) {
-                continue
-            }
             let source = switch conversion {
                 case builtIn is BoundConversionExpression: builtIn.Expression
                 case clr is BoundClrConversionCallExpression: clr.Source
@@ -518,10 +531,13 @@ internal class MethodBodyPlanner {
                     "Unexpected lifted nullable conversion node '${conversion.Kind}'."
                 )
             }
-            let srcSlot = localTypes.Count
-            localTypes.Add(source.Type)
-            localTypes.Add(conversion.Type)
-            receiverSpillSlots[conversion] = srcSlot
+            receiverSpillSlots.Reserve(
+                SpillSlotPurpose.LiftedConversion,
+                conversion,
+                localTypes,
+                source.Type,
+                second: conversion.Type
+            )
         }
     }
 

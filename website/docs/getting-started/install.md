@@ -12,6 +12,8 @@ Create and run a G# project with your usual .NET tools. The recommended path use
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for your operating system. The runtime alone is not enough to create and build projects.
 
+G# supports Windows and Linux on x64 and arm64, and macOS on Apple silicon (arm64). macOS on Intel (x64) is no longer supported: G# is not built, tested or released for it.
+
 Check that the SDK is available:
 
 ```bash

@@ -189,7 +189,7 @@ old * 100 + values[0] * 10 + values[2]`, runtime)
     prop this[a int64, b int32] string -> "right"
 }
 Pair()[1, 1]`)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
