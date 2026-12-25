@@ -85,14 +85,12 @@ class EmittedOracleResult {
     /// ((cref:Environment.NewLine)), matching a test-owned
     /// (cref:System.IO.StringWriter) capture around
     /// `Compilation.Evaluate`.
-    @RawProgramOutput
     prop Output string {
         get;
     }
 
     /// Gets everything the program wrote to standard error, captured for the
     /// duration of the run.
-    @RawProgramOutput
     prop ErrorOutput string {
         get;
     }

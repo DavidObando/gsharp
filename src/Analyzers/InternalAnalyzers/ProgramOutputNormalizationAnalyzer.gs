@@ -22,8 +22,9 @@ import System.Collections.Immutable
 /// `NotEqual`, `StartsWith`, `EndsWith`, `Contains` or `DoesNotContain`
 /// call whose expected argument is a constant string that holds `\n`, when
 /// the actual argument is raw program output:
+/// - `Output` or `ErrorOutput` of `EmittedOracleResult`;
 /// - a property or a call to a method marked `@RawProgramOutput` (issue
-/// #6836), such as `EmittedOracleResult.Output` and `ErrorOutput`;
+/// #6836);
 /// - `ReadToEnd()` (or an awaited `ReadToEndAsync()`) of a
 /// `Process.StandardOutput` / `Process.StandardError` stream;
 /// - `Trim`, `TrimEnd` or `TrimStart` of raw output;
@@ -180,7 +181,12 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             let value = Unwrap(expression)
             if value is BoundPropertyReferenceOperationExpression property {
                 let referenced = property.ReferencedProperty
-                return referenced != nil && IsMarkedRaw(referenced)
+                return referenced != nil &&
+                    (
+                        IsType(referenced.ContainingType, "GSharp.Tests", "EmittedOracleResult") &&
+                            (referenced.Name == "Output" || referenced.Name == "ErrorOutput") ||
+                            IsMarkedRaw(referenced)
+                    )
             }
             if value is BoundCallOperationExpression marked && IsMarkedRaw(marked.CalledFunction) {
                 return true
@@ -206,14 +212,37 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                 }
             }
             if value is BoundVariableExpression variable {
-                return AllSources(
-                    variable.Variable,
-                    sources,
-                    visited,
-                    (source BoundExpression) -> IsRawOutput(source, sources, visited)
-                )
+                // `output = output.Trim()` keeps raw output raw when another assignment proves it raw.
+                let local = variable.Variable
+                if !visited.Add(local) || !sources.TryGetValue(local, out var assigned) {
+                    return false
+                }
+                var grounded = false
+                for source in assigned {
+                    if IsTrimOf(source, local) {
+                        continue
+                    }
+                    if !IsRawOutput(source, sources, visited) {
+                        return false
+                    }
+                    grounded = true
+                }
+                return grounded
             }
             return false
+        }
+
+        /// Whether [`source`](paramref) is `Trim`, `TrimEnd` or `TrimStart`, possibly repeated, of
+        /// [`variable`](paramref) itself.
+        private func IsTrimOf(source BoundExpression, variable Symbol) bool {
+            var current = Unwrap(source)
+            while current is BoundImportedInstanceCallExpression call &&
+                (call.Method.Name == "Trim" || call.Method.Name == "TrimEnd" || call.Method.Name == "TrimStart") &&
+                call.Method.DeclaringType?.FullName == "System.String" {
+                current = Unwrap(call.Receiver)
+            }
+            return current is BoundVariableExpression self &&
+                SymbolEqualityComparer.Default.Equals(self.Variable, variable)
         }
 
         private func IsMarkedRaw(member Symbol) bool {

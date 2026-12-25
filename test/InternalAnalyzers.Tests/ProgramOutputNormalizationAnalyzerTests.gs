@@ -4,15 +4,18 @@
 
 package GSharp.InternalAnalyzers.Tests
 
+import GSharp.CodeAnalysis.Analyzers.Testing
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.CodeFixes
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.InternalAnalyzers
 import System
 import System.Collections.Immutable
+import System.IO
 import System.Linq
 import System.Threading.Tasks
 import Xunit
@@ -43,10 +46,8 @@ import System
 class RawProgramOutputAttribute : Attribute { }
 
 class EmittedOracleResult {
-    @RawProgramOutput
     prop Output string -> ""
 
-    @RawProgramOutput
     prop ErrorOutput string -> ""
 
     prop ValueText string? -> nil
@@ -177,6 +178,76 @@ func T(runner Runner) {
         "GSA0011",
         "GSA0011"
     )
+
+    /// A local that another assignment proves raw stays raw when it is reassigned to a trim of
+    /// itself. A local copied from a parameter and trimmed in place has no such proof.
+    @Fact
+    func ReportsRawOutput_ReassignedToATrimOfItself() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
+        ProgramOutputNormalizationAnalyzer(),
+        Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import Xunit
+
+@RawProgramOutput
+func Run(source string) string -> source
+
+func T(text string) {
+    var output = Run("")
+    output = output.Trim()
+    Assert.Equal("1\n", [|output|])
+    var oracle = EmittedOracle.Evaluate("").Output
+    oracle = oracle.TrimEnd().TrimStart()
+    Assert.Equal("1\n", [|oracle|])
+    var plain = text
+    plain = plain.Trim()
+    Assert.Equal("1\n", plain)
+}
+`,
+        "GSA0011",
+        "GSA0011"
+    )
+
+    /// `EmittedOracleResult.Output` is raw when the type is imported, whose attributes the
+    /// analyzer cannot read: the fixed list still names it.
+    @Fact
+    func ReportsImportedOracleOutput_WithoutTheAttribute() {
+        let units = Stubs.Split(GSharpAnalyzerVerifier.UnitSeparator)
+        let directory = Directory.CreateTempSubdirectory("gsa0011_imported_").FullName
+        try {
+            let library = Path.Combine(directory, "Oracle6836.dll")
+            using let libraryCompilation = Compilation(SyntaxTree.Parse(SourceText.From(units[1], "oracle.gs")))
+            using let peStream = File.Create(library)
+            let emitted = libraryCompilation.Emit(peStream, nil, nil, assemblyName: "Oracle6836")
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            peStream.Dispose()
+            using let references = ReferenceResolver.WithReferences([]string{library})
+            using let compilation = Compilation(
+                references,
+                SyntaxTree.Parse(SourceText.From(units[0], "xunit.gs")),
+                SyntaxTree.Parse(SourceText.From(`package GSharp.Tests.Sample
+
+import GSharp.Tests
+import Xunit
+
+func T() {
+    let result = EmittedOracle.Evaluate("")
+    Assert.Equal("1\n", result.Output)
+    Assert.Equal("1\n", result.ErrorOutput)
+}
+`, "sample.gs"))
+            )
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+            let produced = GSharpAnalyzerDriver
+                .Run(compilation, ImmutableArray.Create[GSharpDiagnosticAnalyzer](ProgramOutputNormalizationAnalyzer()))
+                .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+                .Select((d Diagnostic) -> d.Id + " " + d.Location.Text!!.ToString(d.Location.Span))
+                .ToArray()
+            Assert.Equal([]string{"GSA0011 result.Output", "GSA0011 result.ErrorOutput"}, produced)
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
 
     /// In a real build, `string` comes from a MetadataLoadContext, so the `Trim` check must not compare
     /// runtime `Type` identity.
