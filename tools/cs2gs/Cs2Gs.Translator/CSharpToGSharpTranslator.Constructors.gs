@@ -409,7 +409,7 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateConstructor(
             node Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax,
-            propertyCtorInits IReadOnlyList[GStatement]?
+            prologueBodies List[List[GStatement]]?
         ) GMember? {
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             if node.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
@@ -455,15 +455,17 @@ partial class CSharpToGSharpTranslator {
             }
             this.state.PendingStatementSuppressions = outerSuppressions
             var body = this.TranslateBody(node, "constructor on '${node.Identifier.Text}'")
-            if delegatingArguments == nil && propertyCtorInits != nil && propertyCtorInits.Count > 0 {
+            if delegatingArguments == nil && prologueBodies != nil {
                 // OD-T1: move get-only auto-property inline initializers into the
                 // designated constructor body (G# has no property member
-                // initializer). Prepend them so the property is initialized before
-                // the original constructor body runs, matching C# member-initializer
-                // ordering. Delegating (`: this(...)`) constructors are skipped — the
-                // designated target already runs the initializers.
-                let statements = List[GStatement](propertyCtorInits)
-                statements.AddRange(body.Statements)
+                // initializer), with the field initializers that follow them
+                // (issue #6855). The aggregate prepends them once every member is
+                // translated, so the instance initializers run before the original
+                // constructor body, in C# source order. Delegating (`: this(...)`)
+                // constructors are skipped — the designated target already runs
+                // the initializers.
+                let statements = List[GStatement](body.Statements)
+                prologueBodies.Add(statements)
                 body = BlockStatement(statements)
             }
             let constructorDeclaration = ConstructorDeclaration(

@@ -480,17 +480,8 @@ internal shared class DeclarationBinderHandleQueries {
         return false
     }
 
-    private func MetadataDefinitionMatchesReflection(definition MetadataTypeSymbol, clrType Type) bool {
-        if !string.Equals(definition.FullName, clrType.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let mdMvid = TryReadModuleMvid(definition.Module)
-        let clrMvid = TryReadAssemblyMvid(clrType.Assembly)
-        if mdMvid != Guid.Empty && clrMvid != Guid.Empty && mdMvid == clrMvid {
-            return true
-        }
-        return definition.Module.IsCoreLibrary && IsPlatformAssemblyName(clrType.Assembly.GetName())
-    }
+    private func MetadataDefinitionMatchesReflection(definition MetadataTypeSymbol, clrType Type) bool ->
+    MetadataTypeSymbolQueries.AreSameDefinition(definition, clrType)
 
     /// Tells whether [`type`](paramref) represents non-nullable `System.Threading.CancellationToken`.
     internal func IsCancellationToken(type TypeSymbol?) bool {
@@ -2748,61 +2739,10 @@ internal shared class DeclarationBinderHandleQueries {
         return false
     }
 
-    private func MatchesRuntimeAssemblyIdentity(candidate AssemblyIdentity, expected AssemblyName) bool {
-        let expectedToken = expected.GetPublicKeyToken() ?? Array.Empty[uint8]()
-        let candidateToken = candidate.PublicKeyToken.AsSpan()
-        if string.Equals(candidate.Name, expected.Name, StringComparison.OrdinalIgnoreCase) &&
-            candidateToken.SequenceEqual(expectedToken) {
-            return true
-        }
-        return IsPlatformAssemblyIdentity(candidate.Name, candidateToken) &&
-            IsPlatformAssemblyIdentity(expected.Name, expectedToken)
-    }
+    private func MatchesRuntimeAssemblyIdentity(candidate AssemblyIdentity, expected AssemblyName) bool ->
+    AssemblyIdentity.DefineSameRuntimeTypes(candidate, AssemblyIdentity.FromName(expected))
 
-    private func MatchesRuntimeAssemblyIdentity(candidate Type, expected Type, expectedFullName string?) bool {
-        if !string.Equals(candidate.FullName, expectedFullName ?? expected.FullName, StringComparison.Ordinal) {
-            return false
-        }
-        let candidateAssembly = candidate.Assembly.GetName()
-        let expectedAssembly = expected.Assembly.GetName()
-        let candidateToken = candidateAssembly.GetPublicKeyToken() ?? Array.Empty[uint8]()
-        let expectedToken = expectedAssembly.GetPublicKeyToken() ?? Array.Empty[uint8]()
-        return (
-            string.Equals(candidateAssembly.Name, expectedAssembly.Name, StringComparison.OrdinalIgnoreCase) &&
-                candidateToken.AsSpan().SequenceEqual(expectedToken)
-        ) ||
-            (
-                IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
-                    IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
-            )
-    }
-
-    private func IsPlatformAssemblyName(assemblyName AssemblyName) bool -> IsPlatformAssemblyIdentity(
-        assemblyName.Name,
-        (assemblyName.GetPublicKeyToken() ?? Array.Empty[uint8]()).AsSpan()
-    )
-
-    private func IsPlatformAssemblyIdentity(name string?, publicKeyToken ReadOnlySpan[uint8]) bool -> switch (
-        name?.ToLowerInvariant(),
-        Convert.ToHexString(publicKeyToken).ToLowerInvariant()
-    ) {
-        case {Item1: "system.private.corelib", Item2: "7cec85d7bea7798e"}: true
-        case {Item1: "system.runtime", Item2: "b03f5f7f11d50a3a"}: true
-        case {Item1: "mscorlib", Item2: "b77a5c561934e089"}: true
-        case {Item1: "netstandard", Item2: "cc7b13ffcd2ddd51"}: true
-        default: false
-    }
-
-    private func TryReadModuleMvid(module MetadataModule) Guid {
-        let mvidHandle = module.Reader.GetModuleDefinition().Mvid
-        return if mvidHandle.IsNil { Guid.Empty } else { module.Reader.GetGuid(mvidHandle) }
-    }
-
-    private func TryReadAssemblyMvid(assembly Assembly) Guid {
-        try {
-            return assembly.ManifestModule.ModuleVersionId
-        } catch (Exception) {
-            return Guid.Empty
-        }
-    }
+    private func MatchesRuntimeAssemblyIdentity(candidate Type, expected Type, expectedFullName string?) bool ->
+    string.Equals(candidate.FullName, expectedFullName ?? expected.FullName, StringComparison.Ordinal) &&
+        AssemblyIdentity.DefineSameRuntimeTypes(candidate.Assembly, expected.Assembly)
 }

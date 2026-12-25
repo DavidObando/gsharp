@@ -277,18 +277,14 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             // The emitted constructor also carries the moved property
-            // initializers; a use there that C# reports keeps it unannotated.
+            // initializers and the field initializers after them (#6855); a use there that C# reports keeps it unannotated.
             // They come from the syntax of every part, not from what this
             // unit has translated so far.
             let moved = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]()
             for reference in symbol.DeclaringSyntaxReferences {
                 if reference.GetSyntax() is TypeDeclarationSyntax part {
-                    for property in part
-                        .Members
-                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
-                        if this.IsConstructorMovedPropertyInitializer(property) {
-                            moved.Add((reference.SyntaxTree, property.Initializer!!.Value.Span))
-                        }
+                    for member in this.ConstructorPrologueInitializers(part) {
+                        moved.Add((reference.SyntaxTree, this.ConstructorPrologueInitializerValue(member).Span))
                     }
                 }
             }
