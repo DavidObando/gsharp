@@ -19,9 +19,9 @@ import System.Reflection.Metadata
 
 /// One candidate ILLink dataflow warning found in a bound body (ADR-0241).
 /// @param Location The argument or receiver span.
-/// @param Id `IL2067` or `IL2070`.
+/// @param Id `IL2067`, `IL2070`, `IL2072` or `IL2075`.
 /// @param Message The ILLink message text.
-/// @param Context The function whose parameter is the source value.
+/// @param Context The function whose body contains the operand.
 internal data struct DynamicallyAccessedMembersSite(
     Location TextLocation,
     Id string,
@@ -29,17 +29,24 @@ internal data struct DynamicallyAccessedMembersSite(
     Context FunctionSymbol
 ) { }
 
-/// Finds the ADR-0241 slice-2 dataflow warnings of a bound body: a bare parameter of the enclosing
-/// function flows into a `DynamicallyAccessedMembers`-annotated parameter (IL2067) or `this` (IL2070)
-/// and its own annotation does not declare every required member type. Every other operand reports
-/// nothing, so the result is a subset of what ILLink reports at publish.
+/// Finds the ADR-0241 dataflow warnings of a bound body. The source is a direct operand of a call to a
+/// `DynamicallyAccessedMembers`-annotated parameter or `this`: a bare parameter of the enclosing function
+/// (IL2067, IL2070) or the return value of a call (IL2072, IL2075). The warning is reported when the source's
+/// own annotation does not declare every required member type. Every other operand reports nothing, so the
+/// result is a subset of what ILLink reports at publish.
 internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
     private let contexts Stack[FunctionSymbol] = Stack[FunctionSymbol]()
     private let sites List[DynamicallyAccessedMembersSite] = List[DynamicallyAccessedMembersSite]()
     private let cache ConcurrentDictionary[object, ImmutableArray[int32]]
+    private let returnCache ConcurrentDictionary[object, int32]
 
-    private init(context FunctionSymbol?, cache ConcurrentDictionary[object, ImmutableArray[int32]]) {
+    private init(
+        context FunctionSymbol?,
+        cache ConcurrentDictionary[object, ImmutableArray[int32]],
+        returnCache ConcurrentDictionary[object, int32]
+    ) {
         this.cache = cache
+        this.returnCache = returnCache
         if context != nil {
             contexts.Push(context)
         }
@@ -48,19 +55,23 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
     shared {
         /// Annotation value meaning "no annotation".
         private let NoAnnotation int32 = 0
+        /// Return annotation value meaning "this call's return is not a classified source".
+        private let NotASource int32 = int32.MinValue
         private let AttributeFullName string = "System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"
 
         /// Collects the candidate sites of one body in source (tree) order.
         /// @param body The bound body.
         /// @param context The function that owns the body, or `null` for top-level statements.
-        /// @param cache The per-compilation annotation cache.
+        /// @param cache The per-compilation parameter annotation cache.
+        /// @param returnCache The per-compilation return annotation cache.
         /// @returns The candidate sites.
         internal func Collect(
             body BoundNode,
             context FunctionSymbol?,
-            cache ConcurrentDictionary[object, ImmutableArray[int32]]
+            cache ConcurrentDictionary[object, ImmutableArray[int32]],
+            returnCache ConcurrentDictionary[object, int32]
         ) List[DynamicallyAccessedMembersSite] {
-            let walker = DynamicallyAccessedMembersDataflow(context, cache)
+            let walker = DynamicallyAccessedMembersDataflow(context, cache, returnCache)
             walker.Visit(body)
             return walker.sites
         }
@@ -155,15 +166,74 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             return name.Substring(dot + 1)
         }
 
-        // A compiler-inserted conversion shares the operand's syntax; an explicit cast has its own.
-        private func BareParameter(expression BoundExpression) ParameterSymbol? {
+        // Looks through what the compiler inserted around an operand: an implicit conversion shares the operand's
+        // syntax (an explicit cast has its own), and an ADR-0186 platform check carries a `PlatformCheckMessage`.
+        private func Operand(expression BoundExpression) BoundExpression {
             var current = expression
-            while current is BoundConversionExpression conversion &&
-                object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
-                current = conversion.Expression
+            while true {
+                if current is BoundConversionExpression conversion &&
+                    object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
+                    current = conversion.Expression
+                } else if current is BoundUnaryExpression unary && unary.PlatformCheckMessage != nil {
+                    current = unary.Operand
+                } else {
+                    return current
+                }
             }
-            return if current is BoundVariableExpression{Variable: ParameterSymbol parameter} { parameter } else { nil }
         }
+
+        private func BareParameter(expression BoundExpression) ParameterSymbol? {
+            return if Operand(expression) is BoundVariableExpression{Variable: ParameterSymbol parameter} {
+                parameter
+            } else {
+                nil
+            }
+        }
+
+        private func SourceCall(expression BoundExpression) BoundCallOperationExpression? {
+            return if Operand(expression) is BoundCallOperationExpression call && !call.IsElidedConditionalCall {
+                call
+            } else {
+                nil
+            }
+        }
+
+        private func Resolve(
+            call BoundCallOperationExpression,
+            out receiver BoundExpression?,
+            out method MethodBase?,
+            out function FunctionSymbol?
+        ) {
+            receiver = nil
+            method = nil
+            function = nil
+            switch call {
+                case instance is BoundImportedInstanceCallExpression {
+                    receiver = instance.Receiver
+                    method = instance.Method
+                }
+                case imported is BoundImportedCallExpression {
+                    method = imported.Function.Method
+                }
+                case clr is BoundClrStaticCallExpression {
+                    method = clr.Method
+                }
+                case user is BoundUserInstanceCallExpression {
+                    receiver = user.Receiver
+                    function = user.Method
+                    method = user.Method.ImportedMember
+                }
+                default {
+                    function = call.CalledFunction as FunctionSymbol
+                    method = function?.ImportedMember
+                }
+            }
+        }
+
+        // ponytail: every ILLink intrinsic (Type.GetType, Object.GetType, MakeGenericType, ...) is declared under
+        // System, so System methods are never sources; this also drops their non-intrinsic returns (under-report).
+        private func IsFrameworkNamespace(ns string?) bool -> ns == "System" ||
+            (ns?.StartsWith("System.", StringComparison.Ordinal) ?? false)
     }
 
     override func VisitExpression(node BoundExpression?) {
@@ -179,30 +249,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
     }
 
     private func Check(call BoundCallOperationExpression) {
-        var receiver BoundExpression? = nil
-        var method MethodBase? = nil
-        var function FunctionSymbol? = nil
-        switch call {
-            case instance is BoundImportedInstanceCallExpression {
-                receiver = instance.Receiver
-                method = instance.Method
-            }
-            case imported is BoundImportedCallExpression {
-                method = imported.Function.Method
-            }
-            case clr is BoundClrStaticCallExpression {
-                method = clr.Method
-            }
-            case user is BoundUserInstanceCallExpression {
-                receiver = user.Receiver
-                function = user.Method
-                method = function.ImportedMember
-            }
-            default {
-                function = call.CalledFunction as FunctionSymbol
-                method = function?.ImportedMember
-            }
-        }
+        Resolve(call, out var receiver, out var method, out var function)
         // The annotations: index 0 is `this`, then one entry per parameter.
         let annotations = if method != nil {
             ReadAnnotations(method)
@@ -230,7 +277,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         if arguments.Length == annotations.Length - 1 {
             for var i = 0; i < arguments.Length; i++ {
                 let required = annotations[i + 1]
-                if required == NoAnnotation || BareParameter(arguments[i]) is not{} source {
+                if required == NoAnnotation {
                     continue
                 }
                 let targetParameter = if method != nil {
@@ -240,49 +287,127 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 } else {
                     string.Empty
                 }
-                Report(
-                    arguments[i],
-                    source,
-                    context,
-                    required,
-                    "IL2067",
-                    "'${targetParameter}' argument does not satisfy {0} in call to '${targetName}'. "
-                )
+                let prefix = "'${targetParameter}' argument does not satisfy {0} in call to '${targetName}'. "
+                Report(arguments[i], context, required, "IL2067", "IL2072", prefix)
             }
         }
-        if annotations[0] != NoAnnotation && receiver != nil && BareParameter(receiver) is {} thisSource {
-            Report(
-                receiver,
-                thisSource,
-                context,
-                annotations[0],
-                "IL2070",
-                "'this' argument does not satisfy {0} in call to '${targetName}'. "
-            )
+        if annotations[0] != NoAnnotation && receiver != nil {
+            let prefix = "'this' argument does not satisfy {0} in call to '${targetName}'. "
+            Report(receiver, context, annotations[0], "IL2070", "IL2075", prefix)
         }
     }
 
     private func Report(
         operand BoundExpression,
-        source ParameterSymbol,
+        context FunctionSymbol,
+        required int32,
+        parameterId string,
+        returnId string,
+        prefix string
+    ) {
+        if BareParameter(operand) is {} parameter {
+            // A captured parameter of an enclosing function is not a direct operand.
+            if context.Parameters.Contains(parameter) {
+                let source = "The parameter '${parameter.Name}' of method '${FormatFunction(context)}'"
+                Report(operand, Read(parameter.Attributes), context, required, parameterId, prefix, source)
+            }
+        } else if SourceCall(operand) is {} sourceCall {
+            Resolve(sourceCall, out var _, out var method, out var function)
+            let available = if method != nil {
+                ReadReturnAnnotation(method)
+            } else if function != nil {
+                ReadReturnAnnotation(function)
+            } else {
+                NotASource
+            }
+            if available != NotASource {
+                let name = if method != nil {
+                    FormatMethod(method)
+                } else if function != nil {
+                    FormatFunction(function)
+                } else {
+                    string.Empty
+                }
+                let source = "The return value of method '${name}'"
+                Report(operand, available, context, required, returnId, prefix, source)
+            }
+        }
+    }
+
+    private func Report(
+        operand BoundExpression,
+        available int32,
         context FunctionSymbol,
         required int32,
         id string,
-        prefix string
+        prefix string,
+        source string
     ) {
-        // A captured parameter of an enclosing function is not a direct operand.
-        if operand.Syntax is not{} syntax || !context.Parameters.Contains(source) {
-            return
-        }
-        let available = Read(source.Attributes)
-        if available == -1 || (required & ~available) == 0 {
+        if operand.Syntax is not{} syntax || available == -1 || (required & ~available) == 0 {
             return
         }
         let message = string.Format(CultureInfo.InvariantCulture, prefix, FormatMissing(required, available)) +
-            "The parameter '${source.Name}' of method '${FormatFunction(context)}' does not have matching " +
-            "annotations. The source value must declare at least the same requirements as those declared on " +
-            "the target location it is assigned to."
+            source +
+            " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
         sites.Add(DynamicallyAccessedMembersSite(syntax.Location, id, message, context))
+    }
+
+    // ponytail: a generic source method or a method of a generic type is not classified (its return may be a
+    // type parameter); this under-reports, which ADR-0241 permits.
+    private func ReadReturnAnnotation(method MethodBase) int32 {
+        if returnCache.TryGetValue(method, out var cached) {
+            return cached
+        }
+        let result = if method is not MethodInfo info ||
+            method.IsGenericMethod ||
+            method.DeclaringType is not{} owner ||
+            owner.IsGenericType ||
+            IsFrameworkNamespace(owner.Namespace) {
+            NotASource
+        } else {
+            Read(info.ReturnParameter.GetCustomAttributesData())
+        }
+        returnCache[method] = result
+        return result
+    }
+
+    private func ReadReturnAnnotation(function FunctionSymbol) int32 {
+        let definition = function.OriginalDefinition ?? function
+        if definition.MetadataMember is {} metadata {
+            if returnCache.TryGetValue(metadata, out var cached) {
+                return cached
+            }
+            let reader = metadata.Owner.Module.Reader
+            let methodDefinition = reader.GetMethodDefinition(metadata.Handle)
+            let owner = reader.GetTypeDefinition(methodDefinition.GetDeclaringType())
+            var result = NotASource
+            if methodDefinition.GetGenericParameters().Count == 0 &&
+                owner.GetGenericParameters().Count == 0 &&
+                !IsFrameworkNamespace(reader.GetString(owner.Namespace)) {
+                result = NoAnnotation
+                for handle in methodDefinition.GetParameters() {
+                    if reader.GetParameter(handle).SequenceNumber == 0 {
+                        result = Read(reader, handle)
+                    }
+                }
+            }
+            returnCache[metadata] = result
+            return result
+        }
+        if definition.IsGeneric || definition.Type is TypeParameterSymbol {
+            return NotASource
+        }
+        var result = NoAnnotation
+        for attribute in definition.Attributes {
+            if attribute.Target == AttributeTargetKind.Return {
+                let value = Read(ImmutableArray.Create(attribute))
+                if value != NoAnnotation {
+                    result = value
+                }
+            }
+        }
+        return result
     }
 
     private func ReadAnnotations(method MethodBase) ImmutableArray[int32] {

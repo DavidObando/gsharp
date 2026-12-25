@@ -7583,7 +7583,8 @@ partial class Binder {
         let sites = DynamicallyAccessedMembersDataflow.Collect(
             body,
             function,
-            binderCtx.Services.DynamicallyAccessedMembersCache
+            binderCtx.Services.DynamicallyAccessedMembersCache,
+            binderCtx.Services.DynamicallyAccessedMembersReturnCache
         )
         let previousFunction = function
         try {

@@ -135,6 +135,8 @@ internal class BindingServices {
     Dictionary[Module, UseSiteAttributeInfo?]()
     internal let DynamicallyAccessedMembersCache ConcurrentDictionary[object, ImmutableArray[int32]] =
     ConcurrentDictionary[object, ImmutableArray[int32]](ReferenceEqualityComparer.Instance)
+    internal let DynamicallyAccessedMembersReturnCache ConcurrentDictionary[object, int32] =
+    ConcurrentDictionary[object, int32](ReferenceEqualityComparer.Instance)
 
     /// Gets or sets the per-member body diagnostics of this pass, keyed by the member, for the
     /// body-local check of the diagnostic-delta gate (ADR-0227 D4, issue #6128). Independent-body
