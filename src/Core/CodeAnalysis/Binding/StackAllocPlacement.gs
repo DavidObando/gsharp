@@ -135,10 +135,9 @@ internal shared class StackAllocPlacement {
     /// @param statement The statement to classify.
     /// @param ownedLocals The locals the body declares that no closure captures.
     /// @returns The nodes to spill, in syntax order.
-    internal func CollectOutOfOrder(
-        statement BoundStatement,
-        ownedLocals IReadOnlySet[VariableSymbol]
-    ) IReadOnlyList[BoundStackAllocExpression] {
+    internal func CollectOutOfOrder(statement BoundStatement, ownedLocals IReadOnlySet[VariableSymbol]) IReadOnlyList[
+        BoundStackAllocExpression
+    ] {
         let candidates = List[BoundStackAllocExpression]()
         let repeated = HashSet[BoundStackAllocExpression](ReferenceEqualityComparer.Instance)
         StackAllocCollector(candidates, repeated, CollectOwnStatementBlocks(statement)).VisitStatement(statement)

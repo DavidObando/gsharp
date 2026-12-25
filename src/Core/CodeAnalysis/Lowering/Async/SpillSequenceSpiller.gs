@@ -4262,7 +4262,7 @@ shared class SpillSequenceSpiller {
             SpillSequenceSpiller.HasYieldInBlockExpression(expression, yieldInBlockMemo)
 
         private func ContainsOrderedStackAlloc(node BoundNode) bool {
-            if this.orderedStackAllocs is not {} ordered || ordered.Count == 0 {
+            if this.orderedStackAllocs is not{} ordered || ordered.Count == 0 {
                 return false
             }
             if this.orderedStackAllocMemo.TryGetValue(node, out var cached) {
@@ -4495,9 +4495,7 @@ shared class SpillSequenceSpiller {
         if !HasControlFlowInBlockExpression(body) && ordered.Count == 0 {
             return body
         }
-        let result = Spiller(includeControlFlowInBlockExpressions: true, orderedStackAllocs: ordered).RewriteBlock(
-            body
-        )
+        let result = Spiller(includeControlFlowInBlockExpressions: true, orderedStackAllocs: ordered).RewriteBlock(body)
         if AsyncBoundTreeQueries.HasAwait(result) || BodyFacts.ContainsYield(result) {
             MarkCrossSuspensionFixedBufferLocals(result)
         }
@@ -4594,7 +4592,8 @@ shared class SpillSequenceSpiller {
             if this.Found {
                 return
             }
-            if node is BoundStackAllocExpression stackAlloc && (this.targets == nil || this.targets.Contains(stackAlloc)) {
+            if node is BoundStackAllocExpression stackAlloc &&
+                (this.targets == nil || this.targets.Contains(stackAlloc)) {
                 this.Found = true
                 return
             }
