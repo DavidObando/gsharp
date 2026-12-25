@@ -463,6 +463,19 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         return result
     }
 
+    // The same exclusion the metadata paths apply to a method of a generic type.
+    private func HasGenericOwner(function FunctionSymbol) bool {
+        var owner = function.ContainingType
+        while owner != nil {
+            if owner is StructSymbol{TypeParameters: {IsDefaultOrEmpty: false}} ||
+                owner is InterfaceSymbol{TypeParameters: {IsDefaultOrEmpty: false}} {
+                return true
+            }
+            owner = owner.ContainingType
+        }
+        return false
+    }
+
     private func ReadReturnAnnotation(function FunctionSymbol) int32 {
         let definition = function.OriginalDefinition ?? function
         if definition.MetadataMember is {} metadata {
@@ -486,7 +499,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             returnCache[metadata] = result
             return result
         }
-        if definition.IsGeneric || definition.Type is TypeParameterSymbol {
+        if definition.IsGeneric || definition.Type is TypeParameterSymbol || HasGenericOwner(definition) {
             return NotASource
         }
         var result = NoAnnotation

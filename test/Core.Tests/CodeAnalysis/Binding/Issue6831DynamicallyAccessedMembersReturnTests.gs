@@ -196,4 +196,47 @@ func Silenced() []MethodInfo -> Pick().GetMethods()
         )
         Assert.DoesNotContain(noWarn, (d Diagnostic) -> d.Id == "IL2075")
     }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func TopLevelStatements_ReportReturnSources(mode MetadataModelMode) {
+        let source = `import System
+import System.Reflection
+func Pick() Type -> typeof(Object)
+let created = Activator.CreateInstance(Pick())
+let methods = Pick().GetMethods()
+`
+        let diagnostics = Compile(source, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        Assert.Equal(
+            source.IndexOf("Pick())", StringComparison.Ordinal),
+            Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2072").Location.Span.Start
+        )
+        Assert.Equal(
+            source.IndexOf("Pick().GetMethods()", StringComparison.Ordinal),
+            Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2075").Location.Span.Start
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericOwnerSources_AreNotClassifiedInSourceOrMetadata(mode MetadataModelMode) {
+        let source = `package DamReturn
+import System
+import DamReturnFixture
+
+class SourceHolder[T] {
+    shared {
+        func Get() Type -> typeof(T)
+    }
+}
+func FromSource() object? -> Activator.CreateInstance(SourceHolder[Object].Get())
+func FromMetadata() object? -> Activator.CreateInstance(Holder[Object].Get())
+`
+        let diagnostics = Compile(source, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> IsDataflow(d))
+    }
 }
