@@ -454,6 +454,27 @@ internal shared class IncrementalForkPlanner {
     /// @param trees The trees the edit replaces, old and new.
     /// @returns Whether one of those trees contains an interceptor target call.
     internal func TreesHaveInterceptorTarget(baseScope BoundGlobalScope, trees IEnumerable[SyntaxTree]) bool {
+        // A bound scope already knows its interceptor index (nil when it has none); rebuild it
+        // from the declarations only for a scope whose set is unknown.
+        let targetKeys = if baseScope.InterceptorFunctions.IsDefault {
+            CollectTargetIndex(baseScope)
+        } else {
+            baseScope.InterceptorIndex
+        }
+        if targetKeys == nil || targetKeys.Count == 0 {
+            return false
+        }
+        for tree in trees {
+            for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+                if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func CollectTargetIndex(baseScope BoundGlobalScope) Dictionary[string, InterceptorMapping] {
         let declared = List[FunctionSymbol](baseScope.Functions)
         for type in baseScope.Structs {
             declared.AddRange(type.Methods)
@@ -465,18 +486,7 @@ internal shared class IncrementalForkPlanner {
             declared.AddRange(type.PrivateMethods)
             declared.AddRange(type.StaticPrivateMethods)
         }
-        let targetKeys = InvocationInterceptorLowerer.TargetIndex(declared)
-        if targetKeys.Count == 0 {
-            return false
-        }
-        for tree in trees {
-            for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
-                    return true
-                }
-            }
-        }
-        return false
+        return InvocationInterceptorLowerer.TargetIndex(declared)
     }
 
     // ---- Path 1: Non-mutating body-only fork (#6269) ----

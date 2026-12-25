@@ -210,6 +210,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         /// #6675: maps each interceptor location to its one interceptor, read once per binding pass.
         /// A location that more than one attribute names maps to no interceptor.
         internal func TargetIndex(functions IEnumerable[FunctionSymbol]) Dictionary[string, InterceptorMapping] {
+            CompilerEventSource.Log.Count("interceptor.target-index-builds")
             let index = Dictionary[string, InterceptorMapping](StringComparer.Ordinal)
             for function in CandidateFunctions(functions) {
                 for attribute in function.Attributes {
