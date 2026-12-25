@@ -866,7 +866,7 @@ func Choose(action ()->Task[int32]) int32 -> 1
 func Choose(action ()->ValueTask[int32]) int32 -> 2
 
 Choose(async () -> { return 7 })`)
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
+        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0160"))
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0154" or "GS0155"))
     }
 
@@ -880,7 +880,7 @@ func Choose(action ()->Task[int32]) int32 -> 1
 func Choose(action ()->ValueTask[int32]) int32 -> 2
 
 ` + "$call"))
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
+        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0160"))
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0154" or "GS0155"))
     }
 

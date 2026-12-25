@@ -58,6 +58,6 @@ func Main() {
     Console.WriteLine(MP(map[string, int32]{}, 1))
 }`, "MapAmbiguity6828", true)
         Assert.NotEqual(0, result.Code)
-        Assert.Contains("GS0266", result.Output)
+        Assert.Contains("GS0160", result.Output)
     }
 }
