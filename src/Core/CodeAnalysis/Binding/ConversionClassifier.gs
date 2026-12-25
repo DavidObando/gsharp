@@ -139,6 +139,70 @@ internal class ConversionClassifier {
             WhenFalse BoundExpression
         )
     )?
+    private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
+
+    /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
+    /// creates after this classifier.
+    /// @param bind Binds a function literal against a delegate target, optionally inferring the return type from
+    /// the body.
+    internal func SetLambdaBinder(bind(LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression) {
+        bindLambdaWithTarget = bind
+    }
+
+    /// Issue #6747 / #6748: binds [`lambda`](paramref) against one candidate's delegate target, as C# does for
+    /// each candidate, and reports whether the body and its returns convert without an error. Source and
+    /// imported overload resolution share this check.
+    /// @param lambda The function literal.
+    /// @param target The candidate's delegate shape.
+    /// @param parameterType The candidate's parameter type.
+    /// @returns `true` when the literal converts to the candidate's parameter.
+    internal func IsLambdaApplicableToTarget(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "per-candidate literal applicability requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, target, false)
+            let converted = BindConversion(lambda.Location, bound, parameterType)
+            return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    /// Issue #6748: binds [`lambda`](paramref) with one candidate's parameter types and infers its return type
+    /// from the body, as C# does to rank a lambda argument against each candidate.
+    /// @param lambda The implicitly typed function literal.
+    /// @param parameterTypes The candidate's delegate parameter types.
+    /// @returns The inferred function type, or `null` when the body does not bind without an error.
+    internal func InferLambdaFunctionType(
+        lambda LambdaExpressionSyntax,
+        parameterTypes ImmutableArray[TypeSymbol]
+    ) FunctionTypeSymbol? {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "lambda return inference requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, FunctionTypeSymbol.Get(parameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object), true)
+            return if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound is BoundFunctionLiteralExpression literal &&
+                literal.FunctionType is FunctionTypeSymbol inferred &&
+                inferred.ReturnType != TypeSymbol.Error {
+                inferred
+            } else {
+                nil
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
 
     internal func SetExpressionNarrowingHooks(
         expressionNarrowingVersion() -> int32,

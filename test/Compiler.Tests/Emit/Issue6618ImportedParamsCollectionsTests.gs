@@ -868,14 +868,14 @@ class B { }
 func f() string -> Dual[A, B](0)[nil]
 `, library: true)
             Assert.NotEqual(0, indexExit)
-            Assert.True(indexLog.Contains("GS0266", StringComparison.Ordinal), indexLog)
+            Assert.True(indexLog.Contains("GS0160", StringComparison.Ordinal), indexLog)
             let (emptyIndexExit, emptyIndexLog) = fixture.Compile(`import Probe
 class A { }
 class B { }
 func f() string -> Dual[A, B](0)[0]
 `, library: true)
             Assert.NotEqual(0, emptyIndexExit)
-            Assert.True(emptyIndexLog.Contains("GS0266", StringComparison.Ordinal), emptyIndexLog)
+            Assert.True(emptyIndexLog.Contains("GS0160", StringComparison.Ordinal), emptyIndexLog)
         }
         AssertRuntime(`import System
 import Probe

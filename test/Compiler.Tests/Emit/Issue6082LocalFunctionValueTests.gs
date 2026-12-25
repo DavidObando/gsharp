@@ -236,7 +236,7 @@ public static class CallbackContract {
     }
 
     @Fact
-    func CaptureFreeInnerSameSignature_WithOuterCallable_StillReportsGS0266() {
+    func CaptureFreeInnerSameSignature_WithOuterCallable_StillReportsGS0160() {
         const source = `package Issue6082
 func later(n int32) int32 { return n + 100 }
 shared class Probe {
@@ -250,7 +250,7 @@ shared class Probe {
         let (code, output) = fixture.TryCompile(source, "Issue6082CaptureFreeShadow", executable: false)
         Assert.NotEqual(0, code)
         let error = Assert.Single(Regex.Matches(output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`))
-        Assert.Equal("GS0266", error.Groups[5].Value)
+        Assert.Equal("GS0160", error.Groups[5].Value)
         Assert.Equal("7", error.Groups[1].Value)
     }
 
