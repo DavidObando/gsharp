@@ -9,6 +9,7 @@ import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Tests
 import System
+import System.Collections.Generic
 import Xunit
 
 /// Issue #6855: C# runs every instance initializer (fields, get-only auto-properties and
@@ -89,5 +90,38 @@ class Issue6855InitializerOrderTests {
         Assert.True(result.Diagnostics.IsEmpty, string.Join(Environment.NewLine, result.Diagnostics) + "\n" + text)
         Assert.Null(result.UnhandledException)
         Assert.True(expected == cast[string?](result.Value), "${result.Value}\n" + text)
+    }
+
+    /// When the prologue can't be emitted (a primary-constructor parameter is also
+    /// captured by a method), nothing moves: the field keeps its initializer and only
+    /// the property initializer is dropped, and the diagnostic names exactly it.
+    @Fact
+    func AbandonedPrologue_KeepsFieldInitializers() {
+        let (text, diagnostics) = Translate(`public class Probe(int x) {
+    public int A { get; } = Log.Add("a", x);
+    private int f = Log.Add("f", 2);
+    public int X() => x;
+    public static string Run() { var p = new Probe(1); return Log.Text + p.A + p.f; }
+}`)
+        let result = EmittedOracle.Evaluate(text + "\nProbe.Run()")
+        Assert.True(result.Diagnostics.IsEmpty, string.Join(Environment.NewLine, result.Diagnostics) + "\n" + text)
+        Assert.Null(result.UnhandledException)
+        Assert.True("f02" == cast[string?](result.Value), "${result.Value}\n" + text)
+        let dropped = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("The initializer(s) of 'A' are dropped.", dropped.Message)
+    }
+
+    private func Translate(source string) (string, IReadOnlyList[TranslationDiagnostic]) {
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("Probe.cs", "#nullable enable\n" + LogSource + source)}
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        return (text, context.Diagnostics)
     }
 }

@@ -743,7 +743,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Tells whether [`prop`](paramref)'s inline initializer moves into the
-        /// type's constructors (see (cref:CollectGetOnlyAutoPropertyInitializers)).
+        /// type's constructors (see (cref:ConstructorPrologueInitializers)).
         internal func IsConstructorMovedPropertyInitializer(
             prop Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
         ) bool {
@@ -861,7 +861,43 @@ partial class CSharpToGSharpTranslator {
         /// built here (G# has no property member initializer, so it moves into
         /// the type's `init(...)` body, OD-T1); fields and backing-field
         /// properties record theirs when they are translated.
-        private func PlanConstructorPrologue(members IReadOnlyList[MemberDeclarationSyntax]) List[SyntaxNode] {
+        ///
+        /// Whether the prologue can be emitted at all is decided first, before
+        /// any member moves: when it cannot, nothing moves, every field keeps
+        /// its initializer, and the dropped get-only auto-property initializers
+        /// are reported by name.
+        /// @remarks [`members`](paramref) may come from several partial parts;
+        /// each part's initializers are ordered within that part.
+        private func PlanConstructorPrologue(
+            node TypeDeclarationSyntax,
+            members IReadOnlyList[MemberDeclarationSyntax],
+            kind TypeDeclarationKind?
+        ) List[SyntaxNode] {
+            if !this.CanEmitConstructorPrologue(node, members, kind) {
+                let dropped = members
+                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
+                    .Where((p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> this.IsConstructorMovedPropertyInitializer(p))
+                    .Select((p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> "'${p.Identifier.ValueText}'")
+                    .ToList()
+                if dropped.Count > 0 {
+                    let reason = if kind == TypeDeclarationKind.Class {
+                        "has a C# 12 primary constructor whose parameter is also captured elsewhere in the type, " +
+                            "so get-only auto-property initializers cannot be moved into a designated 'init(...)'"
+                    } else {
+                        "declares no designated instance constructor to carry get-only auto-property initializers"
+                    }
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            "PropertyDeclaration",
+                            "'${node.Identifier.Text}' ${reason}. The initializer(s) of ${string.Join(", ", dropped)} " +
+                                "are dropped.",
+                            node.Identifier.GetLocation(),
+                            TranslationSeverity.Unsupported
+                        )
+                    )
+                }
+                return List[SyntaxNode]()
+            }
             let planned = HashSet[SyntaxNode]()
             for part in members
                 .Select((m MemberDeclarationSyntax) -> m.Parent)
@@ -917,6 +953,26 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return slots
+        }
+
+        /// Whether a constructor prologue can run: a designated instance
+        /// constructor carries it, or a class gets a synthesized `init(...)`,
+        /// which can take a C# 12 primary constructor's parameters only when
+        /// (cref:CanMovePrimaryParametersToSynthesizedInit) allows it.
+        private func CanEmitConstructorPrologue(
+            node TypeDeclarationSyntax,
+            members IReadOnlyList[MemberDeclarationSyntax],
+            kind TypeDeclarationKind?
+        ) bool {
+            if HasDesignatedInstanceConstructor(members) {
+                return true
+            }
+            return kind == TypeDeclarationKind.Class &&
+                (
+                    node.ParameterList == nil ||
+                        node.ParameterList!!.Parameters.Count == 0 ||
+                        this.CanMovePrimaryParametersToSynthesizedInit(node)
+                )
         }
 
         /// The planned prologue statements, in source order; a slot whose
@@ -1416,7 +1472,7 @@ partial class CSharpToGSharpTranslator {
             // initializers join them, so all of them still run in source order.
             let prologueSlots = if !lift.DropConstructor &&
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
-                this.PlanConstructorPrologue(mergedMembers)
+                this.PlanConstructorPrologue(node, mergedMembers, kind)
             } else {
                 List[SyntaxNode]()
             }
@@ -1636,7 +1692,6 @@ partial class CSharpToGSharpTranslator {
             if propertyCtorInits.Count > 0 &&
                 kind == TypeDeclarationKind.Class &&
                 !HasDesignatedInstanceConstructor(mergedMembers) {
-                var initStatements List[GStatement]? = List[GStatement](propertyCtorInits)
                 // Issue #3770: when the type ALSO carries a C# 12 primary
                 // constructor, a *parameterless* `init()` is unreachable — every
                 // construction goes through the primary constructor, so the
@@ -1652,32 +1707,15 @@ partial class CSharpToGSharpTranslator {
                 // are only read by member initializers has exactly that meaning.
                 // When a parameter is captured anywhere else (a method body, a
                 // field initializer, a `: Base(...)` forward), it must stay a
-                // primary-constructor parameter field, so the move is skipped and
-                // the conflict is reported instead of being emitted silently.
+                // primary-constructor parameter field; PlanConstructorPrologue
+                // then plans no prologue at all and reports the conflict, so
+                // reaching here means the parameters can move.
                 let initParameters = List[Parameter]()
                 if primaryCtor != nil && primaryCtor.Count > 0 {
-                    if this.CanMovePrimaryParametersToSynthesizedInit(node) {
-                        initParameters.AddRange(primaryCtor)
-                        primaryCtor = nil
-                    } else {
-                        let conflictMessage = "'${node.Identifier.Text}' has a C# 12 primary constructor and get-only auto-property " +
-                            "initializer(s), but a primary-constructor parameter is also captured elsewhere in " +
-                            "the type, so the initializers cannot be moved into a designated 'init(...)'. The " +
-                            "property initializer(s) are dropped."
-                        this.context.Report(
-                            TranslationDiagnostic(
-                                "PropertyDeclaration",
-                                conflictMessage,
-                                node.Identifier.GetLocation(),
-                                TranslationSeverity.Unsupported
-                            )
-                        )
-                        initStatements = nil
-                    }
+                    initParameters.AddRange(primaryCtor)
+                    primaryCtor = nil
                 }
-                if initStatements != nil {
-                    instanceMembers.Insert(0, ConstructorDeclaration(initParameters, BlockStatement(initStatements)))
-                }
+                instanceMembers.Insert(0, ConstructorDeclaration(initParameters, BlockStatement(propertyCtorInits)))
             }
             let members = List[GMember](instanceMembers)
             if sharedMembers.Count > 0 {
@@ -2236,7 +2274,7 @@ partial class CSharpToGSharpTranslator {
         private func AnalyzeAutoPropertyLift(
             record RecordDeclarationSyntax,
             symbol INamedTypeSymbol?,
-            kind TypeDeclarationKind
+            kind TypeDeclarationKind?
         ) ConstructorLift {
             if symbol == nil {
                 return ConstructorLift.None
@@ -2420,7 +2458,7 @@ partial class CSharpToGSharpTranslator {
             node TypeDeclarationSyntax,
             members IReadOnlyList[MemberDeclarationSyntax],
             symbol INamedTypeSymbol?,
-            kind TypeDeclarationKind
+            kind TypeDeclarationKind?
         ) ConstructorLift {
             // Issues #2746/#2766: replacing any explicit class or plain-struct constructor with a G#
             // primary constructor changes its CLR contract. Assignment-target
