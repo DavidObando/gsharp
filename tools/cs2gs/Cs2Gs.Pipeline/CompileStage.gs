@@ -167,11 +167,14 @@ class CompileStage : IMigrationStage {
                 // no parseable diagnostic" — and the first one cost a whole
                 // investigation through raw sdk.build.log to tell apart. When
                 // the build output carries a managed crash signature, say so.
-                let crash = DescribeCompilerCrash(sdkResult.Output)
-                let sdkSyntheticMessage = "dotnet build (--via-sdk) exited with code " +
-                    sdkResult.ExitCode.ToString() +
-                    " and no parseable diagnostic." +
-                    crash +
+                // PR #6841 review: one builder composes the no-diagnostic text for every compile
+                // path, so the crash description cannot be lost in one of them.
+                let sdkSyntheticMessage = SdkCompileRunner.ComposeFallbackMessage(
+                    "dotnet build (--via-sdk)",
+                    sdkResult.ExitCode,
+                    sdkResult.Output,
+                    Array.Empty[(Path string, Text string)]()
+                ) +
                     " Output: " +
                     Truncate(sdkResult.Output)
                 return Task.FromResult(BuildFailureOutcome(context, sdkResult.Errors, sdkSyntheticMessage))
@@ -894,46 +897,6 @@ class CompileStage : IMigrationStage {
             using let stream = File.OpenRead(path)
             using let reader = PEReader(stream)
             return reader.HasMetadata
-        }
-
-        /// Issue #3905: recognises a compiler process that DIED rather than
-        /// reported. A stack overflow cannot be caught, so gsc leaves nothing but
-        /// "Stack overflow." and a managed stack trace on stdout and exits
-        /// non-zero — which the diagnostic parser reads as "no diagnostics", the
-        /// same shape a mis-parsed error line produces. Naming the crash (and the
-        /// first compiler frame beneath it) in the synthetic message turns a
-        /// dig through raw sdk.build.log into a line of gate output.
-        /// @param output The captured build output.
-        /// @returns A leading-space-prefixed sentence, or the empty string when the output shows no crash.
-        private func DescribeCompilerCrash(output string?) string {
-            if string.IsNullOrEmpty(output) {
-                return string.Empty
-            }
-            var kind string? = nil
-            if output.Contains("Stack overflow.") {
-                kind = "stack overflow"
-            } else if output.Contains("Unhandled exception.") {
-                kind = "unhandled exception"
-            }
-            if kind == nil {
-                return string.Empty
-            }
-            // The first compiler frame names the recursion/fault site, which is the
-            // one thing a reader needs before opening the log.
-            var frame string? = nil
-            for rawLine in output.Replace("\r\n", "\n").Split('\n') {
-                let line = rawLine.Trim()
-                if line.StartsWith("at GSharp.", StringComparison.Ordinal) {
-                    frame = line
-                    break
-                }
-            }
-            let where = if frame == nil { string.Empty } else { " First compiler frame: " + Truncate(frame) + "." }
-            return " THE COMPILER CRASHED (" +
-                kind +
-                ") — this is a gsc bug, not a translation error;" +
-                " no diagnostics exist because the process died." +
-                where
         }
 
         private func Truncate(value string?) string {
