@@ -147,6 +147,29 @@ struct NullableOverlap6786 {
     }
 
     @Fact
+    func AnExplicitLayoutOverlapWithAStructThatHoldsAReference_IsReported() {
+        // PR #6820 review: a struct holding a managed reference has no unmanaged layout, so the
+        // measurement failed and GS0518 was dropped; the program then failed with a TypeLoadException.
+        const source = `
+package P
+import System.Runtime.InteropServices
+
+struct InnerM6820 {
+    var A int64
+    var B object
+}
+
+@StructLayout(LayoutKind.Explicit, Size: 32)
+struct OuterM6820 {
+    @FieldOffset(0) var I InnerM6820
+    @FieldOffset(0) var R object
+}
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0518")
+    }
+
+    @Fact
     func TheDefaultPointerSize_MeasuresWithTheHostsPointers_ForComparisonsAgainstReflection() {
         Assert.True(StructLayoutBinder.TryGetStorageSize(TypeSymbol.NInt, out var size))
         Assert.Equal(LayoutPointerSize.Host, size)

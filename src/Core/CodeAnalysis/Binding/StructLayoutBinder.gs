@@ -22,6 +22,9 @@ import System.Runtime.InteropServices
 /// layout flag and to write the matching `ClassLayout` /
 /// `FieldLayout` rows. Reports GS0346–GS0350 on any malformed input.
 internal shared class StructLayoutBinder {
+    /// Bounds the nested-field walk of (cref:TryGetOverlapStorageSize).
+    private const MaxFieldNestingDepth int32 = 16
+
     /// When [`structSymbol`](paramref) carries a
     /// `@StructLayout(LayoutKind.…)` annotation, validates the shape,
     /// builds a (cref:StructLayoutMetadata), and attaches it to the
@@ -209,7 +212,7 @@ internal shared class StructLayoutBinder {
         nonReferenceType TypeSymbol
     ) bool {
         for pointerSize in LayoutPointerSize.Targets {
-            if !TryGetStorageSize(nonReferenceType, out var nonReferenceSize, pointerSize) {
+            if !TryGetOverlapStorageSize(nonReferenceType, out var nonReferenceSize, pointerSize) {
                 continue
             }
             let referenceEnd = int64(referenceOffset) + int64(pointerSize)
@@ -217,6 +220,48 @@ internal shared class StructLayoutBinder {
             if int64(referenceOffset) < nonReferenceEnd && int64(nonReferenceOffset) < referenceEnd {
                 return true
             }
+        }
+        return false
+    }
+
+    /// Measures [`type`](paramref) for the overlap check at [`pointerSize`](paramref), allowing managed
+    /// references. A sequential struct that holds a managed reference is promoted to auto layout by
+    /// CoreCLR, so it has no exact computable size; its fields still occupy at least their own storage,
+    /// so the sum of the field sizes is a sound lower bound for deciding that a reference overlaps it.
+    /// PR #6820 review: without this the measurement failed and GS0518 was silently dropped.
+    /// @param type The non-reference field type to measure.
+    /// @param size The storage size, or a lower bound on it, on success.
+    /// @param pointerSize Target pointer size in bytes.
+    /// @param depth The recursion depth guard.
+    /// @returns Whether a sound size (or lower bound) is known.
+    private func TryGetOverlapStorageSize(type TypeSymbol, out size int32, pointerSize int32, depth int32 = 0) bool {
+        size = 0
+        if depth > MaxFieldNestingDepth {
+            return false
+        }
+        if TryGetStorageSize(type, out size, pointerSize) {
+            return true
+        }
+        if IsReferenceFieldType(type) {
+            size = pointerSize
+            return true
+        }
+        if type is StructSymbol structType && !structType.IsClass {
+            var total int64 = 0
+            for field in structType.Fields {
+                if field.IsStatic || field.IsConst {
+                    continue
+                }
+                if !TryGetOverlapStorageSize(field.Type, out var fieldSize, pointerSize, depth + 1) {
+                    return false
+                }
+                total = total + int64(fieldSize)
+            }
+            if total <= 0 || total > int64(int32.MaxValue) {
+                return false
+            }
+            size = int32(total)
+            return true
         }
         return false
     }
@@ -299,7 +344,15 @@ internal shared class StructLayoutBinder {
         if pointerSize == 0 {
             return false
         }
-        if !MetadataStructLayout.TryComputeUnmanagedLayout(type, out var layout, pointerSize: pointerSize) {
+        // PR #6820 review: a struct that contains a managed reference still occupies a known number of
+        // bytes at a given pointer size, and dropping it here silently dropped GS0518 for an overlap
+        // with such a field. Managed references measure as pointer-sized slots.
+        if !MetadataStructLayout.TryComputeLayout(
+            type,
+            out var layout,
+            pointerSize: pointerSize,
+            allowManagedReferences: true
+        ) {
             return false
         }
         if layout is {} computed {
