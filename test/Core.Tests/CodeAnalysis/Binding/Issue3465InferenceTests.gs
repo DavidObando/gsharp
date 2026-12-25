@@ -562,8 +562,10 @@ func Choose(action (int32)->void) int32 -> 1
 func Choose(action (int32)->int32) int32 -> 2
 
 Choose((value) -> ` + "$body" + `)`))
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
-        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0154" or "GS0155"))
+        // Issue #6748: like Roslyn, a non-completing body converts to both delegates and §12.6.4.5 prefers the
+        // value-returning one.
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(2, result.Value)
     }
 
     @Fact
@@ -576,8 +578,10 @@ Choose((value) -> {
         for { break }
     }
 })`)
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
-        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0154" or "GS0155"))
+        // Issue #6748: like Roslyn, a non-completing body converts to both delegates and §12.6.4.5 prefers the
+        // value-returning one.
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(2, result.Value)
     }
 
     @Fact
@@ -591,8 +595,10 @@ Choose((value) -> {
         repeat: let copy = value
     }
 })`)
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
-        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0154" or "GS0155"))
+        // Issue #6748: like Roslyn, a non-completing body converts to both delegates and §12.6.4.5 prefers the
+        // value-returning one.
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(2, result.Value)
     }
 
     @Fact
@@ -617,7 +623,10 @@ Choose((value) -> {
         inner: for { break inner }
     }
 })`)
-        Assert.Equal(1, result.Diagnostics.Count((diagnostic Diagnostic) -> diagnostic.Id == "GS0266"))
+        // Issue #6748: like Roslyn, a non-completing body converts to both delegates and §12.6.4.5 prefers the
+        // value-returning one.
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(2, result.Value)
     }
 
     @Fact

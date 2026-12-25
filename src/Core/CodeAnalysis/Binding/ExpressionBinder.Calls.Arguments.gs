@@ -3771,7 +3771,24 @@ internal partial class ExpressionBinder {
                     // (already symbolic) function type instead of erasing it.
                     targetFunctionType = literal.FunctionType
                 }
-                if literal.FunctionType != targetFunctionType {
+                // Issue #6747: the target's builder supplies an async literal's task, so an adapter over
+                // the natural `Task[T]` cannot produce another task type or awaited type. Bind the body
+                // against the target whenever the full task return types differ.
+                if literal.Function.IsAsync &&
+                    literal.Syntax is LambdaExpressionSyntax asyncLambda &&
+                    literal.FunctionType is FunctionTypeSymbol asyncSource &&
+                    !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncSource.ReturnType, out _) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(targetFunctionType.ReturnType, out _) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        asyncSource.ReturnType,
+                        targetFunctionType.ReturnType
+                    ) {
+                    rebound = Diagnostics.SuppressDuplicateDiagnosticsIn(
+                        asyncLambda.Location,
+                        () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
+                    )
+                } else if literal.FunctionType != targetFunctionType {
                     rebound = lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType)
                 }
             }

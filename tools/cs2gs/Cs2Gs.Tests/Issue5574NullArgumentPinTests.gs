@@ -184,6 +184,28 @@ namespace Demo
         Assert.DoesNotContain("p!!", printed)
     }
 
+    /// A `nameof` operand reads no value, so a parameter or property named only there is not
+    /// pinned even when the name is handed to a fixed slot.
+    @Fact
+    func ANameofOnlyUse_DoesNotPin() {
+        let printed = TranslateBound(("Sink.cs", `
+namespace Demo
+{
+    public class Node { }
+    public class Sink
+    {
+        public Node Stored { get; set; }
+        public virtual string Take(string s) => s;
+        public string Name(Node p) => Take(nameof(p));
+        public string Prop() => Take(nameof(this.Stored));
+        public void Go() { Name(null!); Stored = null!; }
+    }
+}`))
+        Assert.Contains("Name(p Node?)", printed)
+        Assert.Contains("Stored Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+    }
+
     /// A generic slot is read as the call binds it. `Sink<Node>(p)` names `Node`, and an inferred
     /// `Sink(q)` binds `Node` too: the translator asserts a value C# proved non-null even where G#
     /// infers the type argument (#5254), so both forwards pin.
@@ -1448,6 +1470,282 @@ namespace Demo
         Assert.Contains("ThroughLocal(sinks Sinks, node Node) string", printed)
         Assert.Contains("ThroughConditional(sinks Sinks, node Node, b bool) string", printed)
         Assert.DoesNotContain("!!", printed)
+    }
+
+    /// Issue #6730: a value that reaches a sink rejecting null, directly, through
+    /// another source forward, or through a generic, whole-params or expanded-params
+    /// sink (imported or source), pins the forwarding hierarchy. A sink that accepts
+    /// null lets it widen.
+    @Theory
+    @InlineData(
+        "public static bool Accept(string x) => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string x) => x == null;",
+        "public interface IInner { bool Accept(string x); }\npublic sealed class Inner : IInner { public bool Accept(string x) => External.Accept(x); }\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { private readonly IInner inner = new Inner(); public bool Check(string x) => inner.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept<T>(T x) where T : class => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept<string>(x); }",
+        "string",
+        "func Accept[T class](x T?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(params string[] xs) => xs == null;",
+        "public interface ICheck { bool Check(string[] x); }\npublic sealed class Checker : ICheck { public bool Check(string[] x) => External.Accept(x); }",
+        "string[]",
+        nil,
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string? x) => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        true
+    )
+    @InlineData(
+        "public static bool Accept(params string[] xs) => xs[0] == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x, \"sentinel\"); }",
+        "string",
+        "func Accept(xs ...string?) bool -> xs[0] == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string? x) => x == null;",
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept<T>(T x) where T : class => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept<string>(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
+    )
+    func AForwardToAnImportedSink_FollowsTheSinkContract(
+        sink string,
+        types string,
+        argumentType string,
+        externalStandIn string?,
+        widens bool
+    ) {
+        let (_, image) = Compile(
+            "namespace Demo\n{\n    public static class External { " + sink + " }\n}",
+            "External",
+            NullableContextOptions.Enable,
+            Array.Empty[MetadataReference]()
+        )
+        let (app, _) = Compile(
+            "namespace Demo\n{\n" +
+                types +
+                "\n    public static class Probe\n    {\n        public static bool Run() => new Checker().Check(default(" +
+                argumentType +
+                "));\n    }\n}",
+            "App",
+            NullableContextOptions.Disable,
+            []MetadataReference{image}
+        )
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        Assert.Equal(widens, printed.Contains("Check(x string?)", StringComparison.Ordinal))
+        if externalStandIn is {} standIn {
+            let external = "package Demo\n\nclass External {\n    shared {\n        " + standIn + "\n    }\n}\n"
+            Assert.Equal("True", CompileAndRun([]string{printed, external}, "Demo.Probe.Run()").Trim())
+        }
+    }
+
+    /// Issue #6730: a hierarchy parameter handed to a fixed non-null slot through any
+    /// flow position stays pinned, so the translation asserts nothing that C# lets
+    /// through. Each row names its (cref:NullFlowPosition); the enumeration below
+    /// keeps a new position from going untested. `External` is imported when given.
+    @Theory
+    @InlineData(
+        "Argument",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(string x) => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept(x); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Argument",
+        nil,
+        "public class Node { }\npublic static class Sinks { public static bool Accept(params Node[] xs) => xs == null; }\npublic interface ICheck { bool Check(Node[] x); }\npublic sealed class Checker : ICheck { public bool Check(Node[] x) => Sinks.Accept(x); }",
+        "new Checker().Check(default(Node[]))"
+    )
+    @InlineData(
+        "ExpandedParamsElement",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(params string[] xs) => xs[0] == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept(x, \"sentinel\"); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "ConversionOperand",
+        nil,
+        "#nullable enable\npublic sealed class Box\n{\n    public Box(bool empty) { Empty = empty; }\n    public bool Empty { get; }\n    public static implicit operator Box(string s) => new Box(s == null);\n}\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { Box b = x; return b.Empty; } }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "OperatorOperand",
+        nil,
+        "#nullable enable\npublic sealed class Box\n{\n    public static bool operator +(Box b, string s) => s == null;\n}\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => new Box() + x; }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "ExtensionReceiver",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool IsNil(this string s) => s == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => x.IsNil(); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Return",
+        "#nullable enable\n    public interface ICheck { string Check(string? x); }\n#nullable restore",
+        "public sealed class Checker : ICheck { public string Check(string x) => x; }",
+        "new Checker().Check(default(string)) == null"
+    )
+    @InlineData(
+        "Return",
+        nil,
+        "#nullable enable\npublic interface ICheck { string Check(string? x); }\n#nullable restore\npublic sealed class Checker : ICheck { public string Check(string x) => x; }",
+        "new Checker().Check(default(string)) == null"
+    )
+    @InlineData(
+        "AssignmentTarget",
+        nil,
+        "#nullable enable\npublic sealed class Holder { public string Value = \"\"; }\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { var h = new Holder(); h.Value = x; return h.Value == null; } }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Initializer",
+        nil,
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck\n{\n    public bool Check(string x)\n    {\n#nullable enable\n        string y = x;\n#nullable restore\n        return y == null;\n    }\n}",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Unmodelled",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(string x) => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { System.Func<bool> f = () => Sinks.Accept(x); return f(); } }",
+        "new Checker().Check(default(string))"
+    )
+    func AHierarchyValueInAnyFlowPositionIntoAFixedSlot_IsPinnedAndDoesNotThrow(
+        position string,
+        external string?,
+        types string,
+        probe string
+    ) {
+        Assert.Contains(position, Enum.GetNames[NullFlowPosition]())
+        let references = List[MetadataReference]()
+        if external is {} imported {
+            let (_, image) = Compile(
+                "namespace Demo\n{\n    " + imported + "\n}",
+                "External",
+                NullableContextOptions.Enable,
+                Array.Empty[MetadataReference]()
+            )
+            references.Add(image)
+        }
+        let (app, _) = Compile(
+            "namespace Demo\n{\n" +
+                types +
+                "\n    public static class Probe\n    {\n        public static bool Run() => " +
+                probe +
+                ";\n    }\n}",
+            "App",
+            NullableContextOptions.Disable,
+            references.ToArray()
+        )
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        if external == nil {
+            Assert.Equal("True", CompileAndRun([]string{printed}, "Demo.Probe.Run()").Trim())
+        }
+    }
+
+    @Fact
+    func EveryNullFlowPosition_HasAFixedSlotRegression() {
+        let theory = typeof(Issue5574NullArgumentPinTests).GetMethod(
+            nameof(AHierarchyValueInAnyFlowPositionIntoAFixedSlot_IsPinnedAndDoesNotThrow)
+        )!!
+        let covered = theory
+            .GetCustomAttributes(typeof(InlineDataAttribute), false)
+            .Cast[InlineDataAttribute]()
+            .SelectMany((data InlineDataAttribute) -> data.GetData(theory))
+            .Select((row []object?) -> row[0] as string)
+            .ToHashSet()
+        for position in Enum.GetNames[NullFlowPosition]() {
+            Assert.Contains(position, covered)
+        }
+    }
+
+    /// Issue #6730: a dereference whose evaluation order G# cannot keep (`x.Value = Effect()`,
+    /// `x[0] = Effect()`) is a fixed sink. Widening `x` would emit `x!!`, which throws before the
+    /// effect that C# runs first, so the hierarchy stays pinned and the effect precedes the failure.
+    @Theory
+    @InlineData("Box", "x.Value = Log.Effect();")
+    @InlineData("string[]", "x[0] = Log.Effect();")
+    func AFailedDereferenceOrderProof_IsAFixedSinkAndRunsTheEffectFirst(parameterType string, body string) {
+        let (app, _) = Compile(`namespace Demo
+{
+    public class Box { public string Value; }
+    public static class Log { public static string Trace = ""; public static string Effect() { Trace += "effect"; return "v"; } }
+    public interface ICheck { void Check(` + parameterType + ` x); }
+    public sealed class Checker : ICheck { public void Check(` + parameterType + ` x) { ` + body + ` } }
+    public static class Probe
+    {
+        public static string Run()
+        {
+            try { new Checker().Check(default(` + parameterType + `)); return "none"; }
+            catch (System.Exception) { return Log.Trace + " threw"; }
+        }
+    }
+}`, "App", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        Assert.Equal("effect threw", CompileAndRun([]string{printed}, "Demo.Probe.Run()").Trim())
+    }
+
+    /// Issue #6730: a source-owned EF entity property read through a sibling's emitted reference is
+    /// classified by its consumer, exactly as a read in its own project is. Handing it to an
+    /// imported non-null `Accept(string x)` is a fixed sink, so the property hierarchy stays pinned
+    /// rather than EF-promoted, and the read gets no `!!` that would throw where C# passes the null.
+    @Fact
+    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer() {
+        let (data, image) = Compile(`namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+namespace Demo
+{
+    public interface IConversion { string DownloadFileName { get; } }
+    public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
+    public interface IStore { void Set(Conversion c, string v); }
+    public sealed class Store : IStore { public void Set(Conversion c, string v) { c.DownloadFileName = v; } }
+}`, "Data", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
+        let (_, external) = Compile(
+            "namespace Demo { public static class External { public static bool Accept(string x) => x == null; } }",
+            "External",
+            NullableContextOptions.Enable,
+            Array.Empty[MetadataReference]()
+        )
+        let (core, _) = Compile(`namespace Demo.App
+{
+    public static class Probe
+    {
+        public static bool Run()
+        {
+            var conv = new Demo.Conversion();
+            new Demo.Store().Set(conv, default(string));
+            return Demo.External.Accept(conv.DownloadFileName);
+        }
+    }
+}`, "Core", NullableContextOptions.Disable, []MetadataReference{image, external})
+        let repository = []CSharpCompilation{data, core}
+        let dataPrinted = Translate(data, repository)
+        let corePrinted = Translate(core, repository)
+        Assert.False(corePrinted.Contains("!!", StringComparison.Ordinal), dataPrinted + "\n----\n" + corePrinted)
+        Assert.Contains("prop DownloadFileName string\n", dataPrinted.ReplaceLineEndings("\n"))
+        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string?) bool -> x == nil\n    }\n}\n"
+        Assert.Equal("True", CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()").Trim())
     }
 
     shared {
