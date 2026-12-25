@@ -248,7 +248,7 @@ internal class SessionScratch {
         BoundNode,
         (VT int32, TA int32, Result int32, Spare int32)
     ]()
-    internal let ReceiverSpillSlots Dictionary[BoundExpression, int32] = Dictionary[BoundExpression, int32]()
+    internal let ReceiverSpillSlots SpillSlotMap = SpillSlotMap()
     internal let StackAllocResultSlots Dictionary[BoundStackAllocExpression, int32] = Dictionary[
         BoundStackAllocExpression,
         int32

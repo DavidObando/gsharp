@@ -440,57 +440,7 @@ internal partial class MethodBodyEmitter {
             } else {
                 expectedParam
             }
-            if !string.Equals(candidate.FullName, expected.FullName, StringComparison.Ordinal) {
-                return false
-            }
-            if object.ReferenceEquals(candidate.Assembly, expected.Assembly) {
-                return true
-            }
-            // Allow matching across System.Runtime facade and System.Private.CoreLib implementation
-            // only when both assemblies carry verified Microsoft core-library identity and public key tokens.
-            let candidateName = candidate.Assembly.GetName()
-            let expectedName = expected.Assembly.GetName()
-            if !IsCoreBclAssemblyIdentity(candidateName) || !IsCoreBclAssemblyIdentity(expectedName) {
-                return false
-            }
-            return true
+            return ClrTypeUtilities.AreSameDefinition(candidate, expected)
         }
-
-        private func IsCoreBclAssemblyIdentity(assemblyName AssemblyName) bool {
-            let simpleName = assemblyName.Name
-            if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(simpleName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(simpleName, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) {
-                return false
-            }
-            let token = assemblyName.GetPublicKeyToken()
-            if token == nil || token.Length != 8 {
-                return false
-            }
-            // Known Microsoft core-library public key tokens: b03f5f7f11d50a3a, 7cec85d7bea7798e, b77a5c561934e089.
-            return MatchesPublicKeyToken(token, 0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A) ||
-                MatchesPublicKeyToken(token, 0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E) ||
-                MatchesPublicKeyToken(token, 0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89)
-        }
-
-        private func MatchesPublicKeyToken(
-            token []uint8,
-            b0 uint8,
-            b1 uint8,
-            b2 uint8,
-            b3 uint8,
-            b4 uint8,
-            b5 uint8,
-            b6 uint8,
-            b7 uint8
-        ) bool -> token[0] == b0 &&
-            token[1] == b1 &&
-            token[2] == b2 &&
-            token[3] == b3 &&
-            token[4] == b4 &&
-            token[5] == b5 &&
-            token[6] == b6 &&
-            token[7] == b7
     }
 }

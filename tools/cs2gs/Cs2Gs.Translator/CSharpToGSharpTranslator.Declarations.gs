@@ -755,7 +755,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Tells whether [`prop`](paramref)'s inline initializer moves into the
-        /// type's constructors (see (cref:CollectGetOnlyAutoPropertyInitializers)).
+        /// type's constructors (see (cref:ConstructorPrologueInitializers)).
         internal func IsConstructorMovedPropertyInitializer(
             prop Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
         ) bool {
@@ -776,52 +776,257 @@ partial class CSharpToGSharpTranslator {
                 !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol, includeInitializedExplicitImplementation: false)
         }
 
-        /// Issue #6839: the members whose moved get-only auto-property initializers this part's
-        /// constructors carry. With partial parts kept, ONE part carries every part's moved
-        /// initializers, in C# order (parts in declaration order, members in source order): each
-        /// part that declares a designated instance constructor, or, when no part does, the first
-        /// part, which synthesizes `init()`. Every other part carries none, so two parts never
-        /// synthesize clashing `init()` constructors.
-        private func ConstructorMovedInitializerMembers(
-            node TypeDeclarationSyntax,
-            symbol INamedTypeSymbol?,
-            mergedMembers IReadOnlyList[MemberDeclarationSyntax]
-        ) IReadOnlyList[MemberDeclarationSyntax] {
-            if !this.preservePartialParts ||
-                symbol == nil ||
-                !this.partialTypeParts.TryGetValue(symbol, out var parts) ||
-                parts.Count < 2 {
-                return mergedMembers
+        /// Issue #6855: the instance member initializers of [`part`](paramref)
+        /// that run in the constructor prologue, in C# source order. A
+        /// get-only/get+init auto-property initializer moves into the
+        /// constructors (OD-T1, see (cref:IsConstructorMovedPropertyInitializer));
+        /// every later instance field or backing-field property initializer
+        /// moves with it, because G# runs field initializers before the `init`
+        /// body and C# runs all instance initializers in source order. Earlier
+        /// field initializers stay on their declarations, where they already
+        /// run first. Each entry is a property or a field
+        /// `VariableDeclaratorSyntax`.
+        /// @remarks Issue #6839: the decision runs over every part of the type
+        /// (see (cref:TypeConstructorPrologueInitializers)); this returns the
+        /// entries [`part`](paramref) declares.
+        internal func ConstructorPrologueInitializers(part TypeDeclarationSyntax) List[SyntaxNode] -> this
+            .TypeConstructorPrologueInitializers(part)
+            .Where((member SyntaxNode) -> this.IsSamePart(this.DeclaringPart(member), part))
+            .ToList()
+
+        /// Issue #6839: every constructor prologue initializer of
+        /// [`node`](paramref)'s type, in C# order: parts in declaration order
+        /// (see (cref:DeclarationParts)), members in source order. Once a part
+        /// moves a get-only auto-property initializer, every later instance
+        /// initializer of that part and of the later parts moves too.
+        internal func TypeConstructorPrologueInitializers(node TypeDeclarationSyntax) List[SyntaxNode] {
+            let result = List[SyntaxNode]()
+            var moving = false
+            for part in this.DeclarationParts(node) {
+                for member in part.Members {
+                    switch member {
+                        case prop is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax {
+                            if this.IsConstructorMovedPropertyInitializer(prop) {
+                                moving = true
+                                result.Add(prop)
+                            } else if moving &&
+                                prop.Initializer != nil &&
+                                !prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
+                                result.Add(prop)
+                            }
+                        }
+                        case field is FieldDeclarationSyntax {
+                            if moving &&
+                                !field.Modifiers.Any(
+                                    (m SyntaxToken) -> m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
+                                        m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ConstKeyword) ||
+                                        m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.FixedKeyword)
+                                ) {
+                                for declarator in field.Declaration.Variables {
+                                    if declarator.Initializer != nil {
+                                        result.Add(declarator)
+                                    }
+                                }
+                            }
+                        }
+                        default { }
+                    }
+                }
             }
-            let declarationOrder = symbol
-                .DeclaringSyntaxReferences
-                .Select((reference SyntaxReference) -> reference.GetSyntax())
-                .ToList()
-            let allMembers = parts
-                .OrderBy((part TypeDeclarationSyntax) -> declarationOrder.IndexOf(part))
-                .SelectMany((part TypeDeclarationSyntax) -> part.Members)
-                .ToList()
-            let carries = if HasDesignatedInstanceConstructor(allMembers) {
-                HasDesignatedInstanceConstructor(mergedMembers)
-            } else {
-                parts[0].SyntaxTree == node.SyntaxTree && parts[0].Span == node.Span
-            }
-            return if carries { allMembers } else { List[MemberDeclarationSyntax]() }
+            return result
         }
 
-        /// Collects the inline initializers of get-only/get+init auto-properties
-        /// (`public List<T> Items { get; } = new();`,
-        /// `public string Text { get; init; } = "empty";`). G# has no property
-        /// member initializer, so the initialization is moved into the type's
-        /// `init(...)` constructor body (OD-T1). Only meaningful for a plain
-        /// class/struct that keeps an explicit constructor (not a lifted primary
-        /// constructor, not a record).
-        private func CollectGetOnlyAutoPropertyInitializers(members IReadOnlyList[MemberDeclarationSyntax]) List[
+        /// Issue #6839: the C# declaration parts of [`node`](paramref)'s type in
+        /// declaration order; just [`node`](paramref) when it is not partial.
+        private func DeclarationParts(node TypeDeclarationSyntax) List[TypeDeclarationSyntax] {
+            using let modelScope = this.context.UseSemanticModelFor(node.SyntaxTree)
+            if this.context.GetDeclaredSymbol(node) is INamedTypeSymbol symbol {
+                let parts = symbol
+                    .DeclaringSyntaxReferences
+                    .Select((reference SyntaxReference) -> reference.GetSyntax())
+                    .OfType[TypeDeclarationSyntax]()
+                    .ToList()
+                if parts.Any((part TypeDeclarationSyntax) -> this.IsSamePart(part, node)) {
+                    return parts
+                }
+            }
+            return List[TypeDeclarationSyntax]{node}
+        }
+
+        private func IsSamePart(a TypeDeclarationSyntax?, b TypeDeclarationSyntax?) bool -> a != nil &&
+            b != nil &&
+            a.SyntaxTree == b.SyntaxTree &&
+            a.Span == b.Span
+
+        private func DeclaringPart(member SyntaxNode) TypeDeclarationSyntax? -> member
+            .Ancestors()
+            .OfType[TypeDeclarationSyntax]()
+            .FirstOrDefault()
+
+        /// Issue #6839: the parts whose constructors run the prologue of
+        /// [`node`](paramref)'s type. Every part that declares a designated
+        /// instance constructor carries it; when no part does, the first part
+        /// holding a prologue initializer (see
+        /// (cref:FirstConstructorProloguePart)) synthesizes the one `init()`.
+        /// Every unit decides the same way, so exactly one part synthesizes
+        /// `init()`.
+        private func ConstructorPrologueCarrierParts(node TypeDeclarationSyntax) List[TypeDeclarationSyntax] {
+            let parts = this.DeclarationParts(node)
+            let constructorParts = parts
+                .Where((part TypeDeclarationSyntax) -> HasDesignatedInstanceConstructor(part.Members.ToList()))
+                .ToList()
+            if constructorParts.Count > 0 {
+                return constructorParts
+            }
+            let first = this.FirstConstructorProloguePart(node)
+            return if first == nil { List[TypeDeclarationSyntax]() } else { List[TypeDeclarationSyntax]{first} }
+        }
+
+        /// Issue #6839: the first part, in declaration order, that declares a
+        /// constructor prologue initializer; it synthesizes `init()` when no
+        /// part declares a constructor, and owns the implicit base-constructor
+        /// call (issue #6641).
+        internal func FirstConstructorProloguePart(node TypeDeclarationSyntax) TypeDeclarationSyntax? {
+            let first = this.TypeConstructorPrologueInitializers(node).FirstOrDefault()
+            return if first == nil { default(TypeDeclarationSyntax?) } else { this.DeclaringPart(first) }
+        }
+
+        /// The C# initializer of a (cref:ConstructorPrologueInitializers) entry.
+        internal func ConstructorPrologueInitializerValue(member SyntaxNode) ExpressionSyntax -> switch member {
+            case prop is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax: prop.Initializer!!.Value
+            default: cast[VariableDeclaratorSyntax](member).Initializer!!.Value
+        }
+
+        /// Issue #6855: the members of the aggregate being translated whose
+        /// initializers run in the constructor prologue, and the assignment each
+        /// one emits there. A field or backing-field property records its
+        /// assignment while it is translated, so it keeps exactly the value
+        /// (and `!!` bridge) its declaration would have carried.
+        private let constructorPrologueMembers HashSet[SyntaxNode] = HashSet[SyntaxNode]()
+        private let constructorPrologueStatements Dictionary[SyntaxNode, GStatement] = Dictionary[
+            SyntaxNode,
             GStatement
-        ] {
-            let result = List[GStatement]()
-            for prop in members.OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
-                if !this.IsConstructorMovedPropertyInitializer(prop) {
+        ]()
+
+        /// Records the prologue assignment of a moved field or backing field,
+        /// with the suppressions of its C# initializer (issue #6665).
+        private func RecordConstructorPrologueAssignment(
+            member SyntaxNode,
+            fieldName string,
+            value GExpression,
+            owner ISymbol?
+        ) {
+            let source = this.ConstructorPrologueInitializerValue(member)
+            this.constructorPrologueStatements[member] = this.MovedInitializerStatement(
+                AssignmentStatement(MemberAccessExpression(ThisExpression(), fieldName), value),
+                source,
+                owner
+            )
+        }
+
+        /// Issue #6839: this unit's prologue initializers that another partial
+        /// part's constructors carry; their declarations drop the initializer
+        /// without translating it.
+        private let constructorPrologueCarriedElsewhere HashSet[SyntaxNode] = HashSet[SyntaxNode]()
+
+        private func MovedInitializerStatement(
+            assignment GStatement,
+            source ExpressionSyntax,
+            owner ISymbol?
+        ) GStatement {
+            let suppressions = this.MoveIntoConstructors(source, owner, out var activeDirectives)
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, suppressions)
+            return if suppressions.Count == 0 {
+                assignment
+            } else {
+                BlockStatement(List[GStatement]{assignment}){SuppressedDiagnostics = suppressions}
+            }
+        }
+
+        /// Plans the constructor prologue of an aggregate (issue #6855): its
+        /// members, in C# order (see (cref:TypeConstructorPrologueInitializers)).
+        /// Each get-only auto-property assignment is built here (G# has no
+        /// property member initializer, so it moves into the type's `init(...)`
+        /// body, OD-T1); fields and backing-field properties record theirs when
+        /// they are translated.
+        ///
+        /// Whether the prologue can be emitted at all is decided first, before
+        /// any member moves: when it cannot, nothing moves, every field keeps
+        /// its initializer, and the dropped get-only auto-property initializers
+        /// are reported by name.
+        /// @remarks Issue #6839: with partial parts kept, only the parts that
+        /// (cref:ConstructorPrologueCarrierParts) selects emit the prologue. They
+        /// build the assignments of the other parts' initializers here, and
+        /// every other part drops its own prologue initializers.
+        private func PlanConstructorPrologue(
+            node TypeDeclarationSyntax,
+            members IReadOnlyList[MemberDeclarationSyntax],
+            kind TypeDeclarationKind?
+        ) List[SyntaxNode] {
+            if !this.CanEmitConstructorPrologue(node, members, kind) {
+                // Every part decides the same way; the first part that declares
+                // a moved initializer reports for the type.
+                let reporter = this.FirstConstructorProloguePart(node)
+                let dropped = this
+                    .DeclarationParts(node)
+                    .SelectMany((part TypeDeclarationSyntax) -> part.Members)
+                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
+                    .Where(
+                        (
+                            p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                        ) -> this.IsConstructorMovedPropertyInitializer(p)
+                    )
+                    .Select(
+                        (
+                            p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                        ) -> "'${p.Identifier.ValueText}'"
+                    )
+                    .ToList()
+                if dropped.Count > 0 && (!this.preservePartialParts || this.IsSamePart(reporter, node)) {
+                    let reason = if kind == TypeDeclarationKind.Class {
+                        "has a C# 12 primary constructor whose parameter is also captured elsewhere in the type, " +
+                            "so get-only auto-property initializers cannot be moved into a designated 'init(...)'"
+                    } else {
+                        "declares no designated instance constructor to carry get-only auto-property initializers"
+                    }
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            "PropertyDeclaration",
+                            "'${node.Identifier.Text}' ${reason}. The initializer(s) of ${string.Join(", ", dropped)} " +
+                                "are dropped.",
+                            node.Identifier.GetLocation(),
+                            TranslationSeverity.Unsupported
+                        )
+                    )
+                }
+                return List[SyntaxNode]()
+            }
+            let slots = this.TypeConstructorPrologueInitializers(node)
+            // The legacy merge path translates every part in this unit.
+            let carries = !this.preservePartialParts ||
+                this.ConstructorPrologueCarrierParts(node).Any((part TypeDeclarationSyntax) -> this.IsSamePart(part, node))
+            let own = HashSet[SyntaxNode](members)
+            if !carries {
+                for slot in slots.Where((slot SyntaxNode) -> this.IsSlotDeclaredIn(slot, own)) {
+                    this.constructorPrologueMembers.Add(slot)
+                    this.constructorPrologueCarriedElsewhere.Add(slot)
+                    // Issue #6665: the suppressions go with the initializer into
+                    // the carrying part's constructors.
+                    let source = this.ConstructorPrologueInitializerValue(slot)
+                    using let slotModelScope = this.context.UseSemanticModelFor(slot.SyntaxTree)
+                    let owner = this.context.GetDeclaredSymbol(slot)?.ContainingType
+                    let suppressions = this.MoveIntoConstructors(source, owner, out var activeDirectives)
+                    this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, suppressions)
+                }
+                return List[SyntaxNode]()
+            }
+            for slot in slots.Where((slot SyntaxNode) -> !this.IsSlotDeclaredIn(slot, own)) {
+                this.RecordForeignPrologueAssignment(slot)
+            }
+            for slot in slots {
+                this.constructorPrologueMembers.Add(slot)
+                if slot is not Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax prop ||
+                    !this.IsConstructorMovedPropertyInitializer(prop) {
                     continue
                 }
                 // Issue #1910: a merged-in property from another partial part
@@ -850,27 +1055,84 @@ partial class CSharpToGSharpTranslator {
                 )
                 // Issue #6665: the initializer's suppressions go with it into the
                 // constructors, not onto the property it no longer belongs to.
-                let suppressions = this.MoveIntoConstructors(
+                this.constructorPrologueStatements[prop] = this.MovedInitializerStatement(
+                    assignment,
                     prop.Initializer!!.Value,
-                    symbol?.ContainingType,
-                    out var activeDirectives
-                )
-                result.Add(
-                    if suppressions.Count == 0 {
-                        cast[GStatement](assignment)
-                    } else {
-                        BlockStatement(List[GStatement]{assignment}){SuppressedDiagnostics = suppressions}
-                    }
-                )
-                this.RecordConsumedGsaPragmas(
-                    prop.Initializer!!.Value.SyntaxTree,
-                    activeDirectives,
-                    prop.Initializer!!.Value.Span,
-                    suppressions
+                    symbol?.ContainingType
                 )
             }
-            return result
+            return slots
         }
+
+        /// Whether a constructor prologue can run: a designated instance
+        /// constructor carries it, or a class gets a synthesized `init(...)`,
+        /// which can take a C# 12 primary constructor's parameters only when
+        /// (cref:CanMovePrimaryParametersToSynthesizedInit) allows it.
+        /// Whether a prologue slot's member is one of [`members`](paramref).
+        private func IsSlotDeclaredIn(slot SyntaxNode, members HashSet[SyntaxNode]) bool -> members.Contains(
+            if slot is VariableDeclaratorSyntax { slot.Parent!!.Parent!! } else { slot }
+        )
+
+        /// Issue #6839: the decision covers every part of the type.
+        private func CanEmitConstructorPrologue(
+            node TypeDeclarationSyntax,
+            members IReadOnlyList[MemberDeclarationSyntax],
+            kind TypeDeclarationKind?
+        ) bool {
+            let parts = this.DeclarationParts(node)
+            if HasDesignatedInstanceConstructor(members) ||
+                parts.Any((part TypeDeclarationSyntax) -> HasDesignatedInstanceConstructor(part.Members.ToList())) {
+                return true
+            }
+            return kind == TypeDeclarationKind.Class &&
+                parts.All(
+                    (part TypeDeclarationSyntax) -> part.ParameterList == nil ||
+                        part.ParameterList!!.Parameters.Count == 0 ||
+                        this.CanMovePrimaryParametersToSynthesizedInit(part)
+                )
+        }
+
+        /// Issue #6839: builds, in the carrying part, the prologue assignment of
+        /// a field or backing-field property initializer that another partial
+        /// part declares, exactly as that part's declaration would (see
+        /// (cref:FieldInitializerValue) and
+        /// (cref:ForeignPropertyPrologueAssignment)). A moved get-only
+        /// auto-property is built by (cref:PlanConstructorPrologue) itself.
+        private func RecordForeignPrologueAssignment(slot SyntaxNode) {
+            using let modelScope = this.context.UseSemanticModelFor(slot.SyntaxTree)
+            switch slot {
+                case declarator is VariableDeclaratorSyntax {
+                    let symbol IFieldSymbol? = this.context.GetDeclaredSymbol(declarator) as IFieldSymbol
+                    if this.FieldInitializerValue(declarator, symbol) is {} value {
+                        this.RecordConstructorPrologueAssignment(
+                            declarator,
+                            this.EmittedName(symbol, declarator.Identifier.ValueText) ??
+                                declarator.Identifier.ValueText,
+                            value,
+                            symbol?.ContainingType
+                        )
+                    }
+                }
+                case prop is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax {
+                    if this.IsConstructorMovedPropertyInitializer(prop) {
+                        return
+                    }
+                    let (name, value, owner) = this.ForeignPropertyPrologueAssignment(prop)
+                    if name != nil && value != nil {
+                        this.RecordConstructorPrologueAssignment(prop, name, value, owner)
+                    }
+                }
+                default { }
+            }
+        }
+
+        /// The planned prologue statements, in source order; a slot whose
+        /// member emitted no assignment (an initializer that only restates the
+        /// default) contributes nothing.
+        private func ConstructorPrologueStatements(slots IReadOnlyList[SyntaxNode]) List[GStatement] -> slots
+            .Where((slot SyntaxNode) -> this.constructorPrologueStatements.ContainsKey(slot))
+            .Select((slot SyntaxNode) -> this.constructorPrologueStatements[slot])
+            .ToList()
 
         /// Determines whether a type declares a designated instance constructor —
         /// one that is non-static and does not delegate to another constructor of
@@ -904,6 +1166,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 parameters.Add(symbol)
             }
+            // Issue #6855: so are the field initializers that move with them.
+            let prologue = HashSet[SyntaxNode](this.ConstructorPrologueInitializers(node))
             for member in node.Members {
                 // The get-only auto-property initializers are exactly what moves
                 // into the `init(...)` body, so reads there are fine.
@@ -911,6 +1175,16 @@ partial class CSharpToGSharpTranslator {
                     property.Initializer != nil &&
                     !property.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
                     IsGetOnlyAutoProperty(property) {
+                    continue
+                }
+                if prologue.Contains(member) ||
+                    (
+                        member is FieldDeclarationSyntax movedField &&
+                            movedField
+                                .Declaration
+                                .Variables
+                                .All((v VariableDeclaratorSyntax) -> v.Initializer == nil || prologue.Contains(v))
+                    ) {
                     continue
                 }
                 for identifier in member.DescendantNodesAndSelf().OfType[IdentifierNameSyntax]() {
@@ -1345,14 +1619,17 @@ partial class CSharpToGSharpTranslator {
             // constructor) and the type is a plain class/struct, get-only
             // auto-property inline initializers (`{ get; } = new();`) must move into
             // the constructor body — G# has no property member initializer.
-            let propertyCtorInits = if !lift.DropConstructor &&
+            // Issue #6855: later instance field and backing-field property
+            // initializers join them, so all of them still run in source order.
+            let prologueSlots = if !lift.DropConstructor &&
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
-                this.CollectGetOnlyAutoPropertyInitializers(
-                    this.ConstructorMovedInitializerMembers(node, symbol, mergedMembers)
-                )
+                this.PlanConstructorPrologue(node, mergedMembers, kind)
             } else {
-                List[GStatement]()
+                List[SyntaxNode]()
             }
+            // The body statement lists of the constructors that run the
+            // prologue; it is inserted once every member has been translated.
+            let prologueBodies = List[List[GStatement]]()
             // Issue #1729 (mode 4): staticFieldInitializers is one shared dictionary
             // reused across the whole recursive VisitAggregate walk. Snapshot the
             // keys already present (belonging to an enclosing type still being
@@ -1429,7 +1706,7 @@ partial class CSharpToGSharpTranslator {
                     member,
                     kind!!,
                     lift,
-                    propertyCtorInits,
+                    if prologueSlots.Count > 0 { prologueBodies } else { nil },
                     primaryCtorParamNames,
                     callSiteLoweredStructConstructors,
                     ownedExtensionTarget
@@ -1559,10 +1836,13 @@ partial class CSharpToGSharpTranslator {
             // synthesize a parameterless `init()` to carry them (G# has no property
             // member initializer). Reference types only — a class is the case that
             // arises in practice.
+            let propertyCtorInits = this.ConstructorPrologueStatements(prologueSlots)
+            for prologueBody in prologueBodies {
+                prologueBody.InsertRange(0, propertyCtorInits)
+            }
             if propertyCtorInits.Count > 0 &&
                 kind == TypeDeclarationKind.Class &&
                 !HasDesignatedInstanceConstructor(mergedMembers) {
-                var initStatements List[GStatement]? = List[GStatement](propertyCtorInits)
                 // Issue #3770: when the type ALSO carries a C# 12 primary
                 // constructor, a *parameterless* `init()` is unreachable — every
                 // construction goes through the primary constructor, so the
@@ -1578,32 +1858,15 @@ partial class CSharpToGSharpTranslator {
                 // are only read by member initializers has exactly that meaning.
                 // When a parameter is captured anywhere else (a method body, a
                 // field initializer, a `: Base(...)` forward), it must stay a
-                // primary-constructor parameter field, so the move is skipped and
-                // the conflict is reported instead of being emitted silently.
+                // primary-constructor parameter field; PlanConstructorPrologue
+                // then plans no prologue at all and reports the conflict, so
+                // reaching here means the parameters can move.
                 let initParameters = List[Parameter]()
                 if primaryCtor != nil && primaryCtor.Count > 0 {
-                    if this.CanMovePrimaryParametersToSynthesizedInit(node) {
-                        initParameters.AddRange(primaryCtor)
-                        primaryCtor = nil
-                    } else {
-                        let conflictMessage = "'${node.Identifier.Text}' has a C# 12 primary constructor and get-only auto-property " +
-                            "initializer(s), but a primary-constructor parameter is also captured elsewhere in " +
-                            "the type, so the initializers cannot be moved into a designated 'init(...)'. The " +
-                            "property initializer(s) are dropped."
-                        this.context.Report(
-                            TranslationDiagnostic(
-                                "PropertyDeclaration",
-                                conflictMessage,
-                                node.Identifier.GetLocation(),
-                                TranslationSeverity.Unsupported
-                            )
-                        )
-                        initStatements = nil
-                    }
+                    initParameters.AddRange(primaryCtor)
+                    primaryCtor = nil
                 }
-                if initStatements != nil {
-                    instanceMembers.Insert(0, ConstructorDeclaration(initParameters, BlockStatement(initStatements)))
-                }
+                instanceMembers.Insert(0, ConstructorDeclaration(initParameters, BlockStatement(propertyCtorInits)))
             }
             let members = List[GMember](instanceMembers)
             if sharedMembers.Count > 0 {
@@ -2162,7 +2425,7 @@ partial class CSharpToGSharpTranslator {
         private func AnalyzeAutoPropertyLift(
             record RecordDeclarationSyntax,
             symbol INamedTypeSymbol?,
-            kind TypeDeclarationKind
+            kind TypeDeclarationKind?
         ) ConstructorLift {
             if symbol == nil {
                 return ConstructorLift.None
@@ -2346,7 +2609,7 @@ partial class CSharpToGSharpTranslator {
             node TypeDeclarationSyntax,
             members IReadOnlyList[MemberDeclarationSyntax],
             symbol INamedTypeSymbol?,
-            kind TypeDeclarationKind
+            kind TypeDeclarationKind?
         ) ConstructorLift {
             // Issues #2746/#2766: replacing any explicit class or plain-struct constructor with a G#
             // primary constructor changes its CLR contract. Assignment-target

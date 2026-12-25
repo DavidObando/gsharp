@@ -10,7 +10,14 @@ description: "Check which upstream .NET and xUnit analyzer rules apply to G# pro
 
 Roslyn analyzer packages such as the .NET code-analysis rules (`CA*`) and `xunit.analyzers` do not run on G# source. This page lists their rules at a pinned upstream version and classifies how each rule is built, so you can see which rules are candidates for a G# equivalent and which cannot apply.
 
-**No upstream rule is supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules, and none of the rules below has a G# equivalent yet. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.
+**Only the rules in the next table are supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules. The SDK includes G#-native implementations of these rules; no other rule below has a G# equivalent. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.
+
+## Supported rules
+
+| ID | Title | G# implementation |
+| --- | --- | --- |
+| CA1018 | Mark attributes with AttributeUsageAttribute | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableNetAnalyzers=true`. Upstream ID, message and default severity (info). No code fix. |
+| xUnit1001 | Fact methods cannot have parameters | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix. |
 
 ## Upstream versions
 

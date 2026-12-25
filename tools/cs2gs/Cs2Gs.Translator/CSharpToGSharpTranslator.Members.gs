@@ -31,7 +31,7 @@ partial class CSharpToGSharpTranslator {
             member MemberDeclarationSyntax,
             ownerKind TypeDeclarationKind,
             lift ConstructorLift,
-            propertyCtorInits IReadOnlyList[GStatement],
+            prologueBodies List[List[GStatement]]?,
             primaryCtorParamNames IReadOnlyCollection[string]? = nil,
             callSiteLoweredStructConstructors IReadOnlyCollection[ConstructorDeclarationSyntax]? = nil,
             ownedExtensionTarget INamedTypeSymbol? = nil
@@ -290,7 +290,7 @@ partial class CSharpToGSharpTranslator {
                         }
                         break
                     }
-                    let built GMember? = this.TranslateConstructor(ctor, propertyCtorInits)
+                    let built GMember? = this.TranslateConstructor(ctor, prologueBodies)
                     if built != nil {
                         yield (built, ctor.Modifiers.Any(SyntaxKind.StaticKeyword))
                     }
@@ -936,6 +936,7 @@ partial class CSharpToGSharpTranslator {
                 // constructor assignment independent of the constructor parameters
                 // (lifted out of the dropped `init`) or from a C# field initializer.
                 var initializer GExpression? = nil
+                var movedToPrologue = false
                 if lift.FieldInitializers.TryGetValue(declarator.Identifier.ValueText, out var lifted) {
                     initializer = lifted
                 } else if symbol != nil &&
@@ -962,20 +963,33 @@ partial class CSharpToGSharpTranslator {
                     }
                     initializer = staticLifted
                 } else if declarator.Initializer != nil {
-                    initializer = this.CoerceConstantToUnsigned(
-                        declarator.Initializer!!.Value,
-                        this.TranslateNullSeamExpression(declarator.Initializer!!.Value)
-                    )
-                    initializer = this.ForgiveNullableReferenceValue(
-                        declarator.Initializer!!.Value,
-                        initializer,
-                        TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
-                        symbol
-                    )
+                    // Issue #6839: a prologue initializer that another partial
+                    // part's constructors carry is translated there.
+                    initializer = if this.constructorPrologueCarriedElsewhere.Contains(declarator) {
+                        default(GExpression?)
+                    } else {
+                        this.FieldInitializerValue(declarator, symbol)
+                    }
                     // Issue #1072: a non-nullable reference field whose initializer
                     // is nullable (e.g. `?.`-access) is rendered `T?`.
                     if symbol != nil {
                         type = this.PromoteIfInitializerNullable(type, symbol, declarator.Initializer!!.Value)
+                    }
+                    // Issue #6855: an initializer after a moved get-only
+                    // auto-property initializer runs in the constructor prologue,
+                    // in source order, instead of before the `init` body.
+                    if this.constructorPrologueCarriedElsewhere.Contains(declarator) {
+                        movedToPrologue = true
+                    } else if this.constructorPrologueMembers.Contains(declarator) {
+                        this.RecordConstructorPrologueAssignment(
+                            declarator,
+                            this.EmittedName(symbol, declarator.Identifier.ValueText) ??
+                                declarator.Identifier.ValueText,
+                            initializer!!,
+                            symbol?.ContainingType
+                        )
+                        initializer = nil
+                        movedToPrologue = true
                     }
                 }
                 // Issue #4684: gsc gives a bare, non-nullable `[]T` instance field of a
@@ -988,6 +1002,7 @@ partial class CSharpToGSharpTranslator {
                 // only when every constructor overwrites it
                 // before observation; otherwise its fresh identity must be retained.
                 if initializer == nil &&
+                    !movedToPrologue &&
                     binding != BindingKind.Const &&
                     symbol != nil &&
                     symbol.IsStatic == false &&
@@ -2620,40 +2635,12 @@ partial class CSharpToGSharpTranslator {
                 default(GTypeReference?)
             }
             let isStatic = symbol != nil && symbol.IsStatic
-            var type GTypeReference? = if symbol != nil {
-                this.typeMapper.Map(
-                    TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
-                    this.context,
-                    node.GetLocation()
-                )
-            } else {
-                cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
-            }
-            // Issue #1354 / #1072: a non-nullable reference property that is
-            // null-checked or null-assigned anywhere in the declaring type is
-            // really nullable; render it `T?` so the `== nil`/`is null` guard
-            // reads honestly (the guard itself is legal on any reference type).
-            if symbol != nil {
-                type = this.PromoteIfUsedAsNullable(type, symbol)
-                if node.Initializer != nil {
-                    type = this.PromoteIfInitializerNullable(type, symbol, node.Initializer!!.Value)
-                }
-                // Issue #3848 (family B): a generated `T[]` property written a
-                // maybe-null ELEMENT renders `[]T?` — `Command.Arguments`,
-                // written `[uri, range.Start]` with `uri` a `string?`.
-                type = this.PromoteArrayElementIfGeneratedNullElement(type, symbol)
-                this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(symbol, node, type)
-            }
-            if usesExplicitInterfacePropertyClause &&
-                type != nil &&
-                type.IsNullable &&
-                this.TryGetErasedExplicitInterfacePropertySlotType(
-                    symbol!!,
-                    node.GetLocation(),
-                    out var explicitSlotType
-                ) {
-                type = explicitSlotType
-            }
+            var type GTypeReference? = this.MapPropertyStorageType(
+                node,
+                symbol,
+                usesExplicitInterfacePropertyClause,
+                reportEnvelope: true
+            )
             // Issue #1907: register a synthesized backing field BEFORE mapping the
             // accessor bodies below, so a `field` reference inside them (bound via
             // TranslateExpression's FieldExpressionSyntax case) resolves to it.
@@ -2667,45 +2654,33 @@ partial class CSharpToGSharpTranslator {
             if fieldKeywordBackingName == nil && this.LowersAutoPropertyToBackingField(node, symbol) {
                 fieldKeywordBackingName = this.RegisterSynthesizedPropertyBackingField(symbol, primaryCtorParamNames)
             }
-            // Issue #1907 / #1072: the backing field can be used as nullable
-            // independently of the property's own declared nullability (e.g.
-            // `get => field ??= "default";` lazy-inits a non-null-looking `string`
-            // property from a field that starts out null) — promote off the
-            // FIELD symbol's own usage, not the property's.
-            let backingType GTypeReference? = if fieldKeywordBackingSymbol != nil {
-                this.PromoteIfUsedAsNullable(type, fieldKeywordBackingSymbol)
-            } else {
-                type
-            }
+            let backingType GTypeReference? = this.BackingFieldStorageType(type, fieldKeywordBackingSymbol)
             // Issue #1907: a property initializer (`{ get; set => ...; } = 5;`)
             // seeds the compiler-synthesized backing field, not the property
             // itself — carry it over or the field silently starts at default(T).
             // Issue #6839: an initializer that moves into the constructors seeds
             // the field there instead, in source order with the other moved ones.
+            // Issue #6839: a prologue initializer that another partial part's
+            // constructors carry is translated there, so it is dropped here.
             var backingInitializer GExpression? = if fieldKeywordBackingName != nil &&
                 node.Initializer != nil &&
-                !(lowersToBackingField && this.IsConstructorMovedPropertyInitializer(node)) {
-                this.CoerceConstantToUnsigned(
-                    node.Initializer!!.Value,
-                    this.TranslateNullSeamExpression(node.Initializer!!.Value)
-                )
+                !(lowersToBackingField && this.IsConstructorMovedPropertyInitializer(node)) &&
+                !this.constructorPrologueCarriedElsewhere.Contains(node) {
+                this.BackingFieldInitializerValue(node, symbol, backingType)
             } else {
                 default(GExpression?)
             }
-            // Issue #3635: an initializer reading a member of a nullability-
-            // OBLIVIOUS assembly (e.g. netstandard2.0's `bool.TrueString` or
-            // `Array.Empty<T>()`) is imported by gsc as `T?` (#1354), while the
-            // backing field itself stays the declared non-null `T`. Bridge with
-            // `!!` exactly as the static auto-property and plain-field
-            // initializer paths already do (GS0155/GS0156 otherwise). A backing
-            // type already rendered nullable needs no bridge.
-            if backingInitializer != nil && (backingType != nil && backingType.IsNullable == false) {
-                backingInitializer = this.ForgiveNullableReferenceValue(
-                    node.Initializer!!.Value,
+            // Issue #6855: an initializer after a moved get-only auto-property
+            // initializer seeds the backing field in the constructor prologue,
+            // in source order.
+            if backingInitializer != nil && this.constructorPrologueMembers.Contains(node) {
+                this.RecordConstructorPrologueAssignment(
+                    node,
+                    fieldKeywordBackingName!!,
                     backingInitializer,
-                    TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
-                    symbol
+                    symbol?.ContainingType
                 )
+                backingInitializer = nil
             }
             let backingField GMember? = if fieldKeywordBackingName != nil {
                 FieldDeclaration(
@@ -2797,6 +2772,128 @@ partial class CSharpToGSharpTranslator {
         // at all. Also returns the synthesized field's own Roslyn IFieldSymbol
         // (needed for its independent nullable-usage promotion) via
         // <paramref name="fieldSymbol"/>.
+        /// The G# type of a property declaration, as its own declaration renders
+        /// it. Issue #6839: also read by a partial part whose constructors carry
+        /// this property's prologue initializer, so both units agree.
+        private func MapPropertyStorageType(
+            node PropertyDeclarationSyntax,
+            symbol IPropertySymbol?,
+            usesExplicitInterfacePropertyClause bool,
+            reportEnvelope bool
+        ) GTypeReference? {
+            var type GTypeReference? = if symbol != nil {
+                this.typeMapper.Map(
+                    TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    node.GetLocation()
+                )
+            } else {
+                cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
+            }
+            // Issue #1354 / #1072: a non-nullable reference property that is
+            // null-checked or null-assigned anywhere in the declaring type is
+            // really nullable; render it `T?` so the `== nil`/`is null` guard
+            // reads honestly (the guard itself is legal on any reference type).
+            if symbol != nil {
+                type = this.PromoteIfUsedAsNullable(type, symbol)
+                if node.Initializer != nil {
+                    type = this.PromoteIfInitializerNullable(type, symbol, node.Initializer!!.Value)
+                }
+                // Issue #3848 (family B): a generated `T[]` property written a
+                // maybe-null ELEMENT renders `[]T?` — `Command.Arguments`,
+                // written `[uri, range.Start]` with `uri` a `string?`.
+                type = this.PromoteArrayElementIfGeneratedNullElement(type, symbol)
+                if reportEnvelope {
+                    this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(symbol, node, type)
+                }
+            }
+            if usesExplicitInterfacePropertyClause &&
+                type != nil &&
+                type.IsNullable &&
+                this.TryGetErasedExplicitInterfacePropertySlotType(
+                    symbol!!,
+                    node.GetLocation(),
+                    out var explicitSlotType
+                ) {
+                type = explicitSlotType
+            }
+            return type
+        }
+
+        /// Issue #1907 / #1072: the backing field can be used as nullable
+        /// independently of the property's own declared nullability (e.g.
+        /// `get => field ??= "default";` lazy-inits a non-null-looking `string`
+        /// property from a field that starts out null) — promote off the
+        /// FIELD symbol's own usage, not the property's.
+        private func BackingFieldStorageType(
+            propertyType GTypeReference?,
+            fieldKeywordBackingSymbol IFieldSymbol?
+        ) GTypeReference? -> if fieldKeywordBackingSymbol != nil {
+            this.PromoteIfUsedAsNullable(propertyType, fieldKeywordBackingSymbol)
+        } else {
+            propertyType
+        }
+
+        /// Issue #1907: the value a property initializer seeds its synthesized
+        /// backing field with. Issue #3635: an initializer reading a member of a
+        /// nullability-OBLIVIOUS assembly (e.g. netstandard2.0's
+        /// `bool.TrueString` or `Array.Empty<T>()`) is imported by gsc as `T?`
+        /// (#1354), while the backing field itself stays the declared non-null
+        /// `T`. Bridge with `!!` exactly as the static auto-property and
+        /// plain-field initializer paths already do (GS0155/GS0156 otherwise).
+        /// A backing type already rendered nullable needs no bridge.
+        private func BackingFieldInitializerValue(
+            node PropertyDeclarationSyntax,
+            symbol IPropertySymbol?,
+            backingType GTypeReference?
+        ) GExpression? {
+            let source = node.Initializer!!.Value
+            let value = this.CoerceConstantToUnsigned(source, this.TranslateNullSeamExpression(source))
+            return if backingType != nil && backingType.IsNullable == false {
+                this.ForgiveNullableReferenceValue(
+                    source,
+                    value,
+                    TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    symbol
+                )
+            } else {
+                value
+            }
+        }
+
+        /// The value a field initializer stores, before any constructor
+        /// prologue move (issue #6855). Issue #6839: one function for the
+        /// field's own declaration and a partial part that carries it.
+        private func FieldInitializerValue(declarator VariableDeclaratorSyntax, symbol IFieldSymbol?) GExpression? {
+            let source = declarator.Initializer!!.Value
+            return this.ForgiveNullableReferenceValue(
+                source,
+                this.CoerceConstantToUnsigned(source, this.TranslateNullSeamExpression(source)),
+                TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                symbol
+            )
+        }
+
+        /// Issue #6839: the backing-field name and the seed value of a
+        /// non-moved property prologue initializer from another partial part,
+        /// built exactly as (cref:TranslateProperty) builds them in that part.
+        internal func ForeignPropertyPrologueAssignment(
+            node PropertyDeclarationSyntax
+        )(Name string?, Value GExpression?, Owner ISymbol?) {
+            let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(node) as IPropertySymbol
+            var name string? = this.TryRegisterFieldKeywordBackingField(node, symbol, nil, out var fieldSymbol)
+            if name == nil && this.LowersAutoPropertyToBackingField(node, symbol) {
+                name = this.RegisterSynthesizedPropertyBackingField(symbol, nil)
+            }
+            if name == nil {
+                return (nil, nil, nil)
+            }
+            let usesClause = symbol != nil && symbol.ExplicitInterfaceImplementations.Length == 1
+            let type = this.MapPropertyStorageType(node, symbol, usesClause, reportEnvelope: false)
+            let backingType = this.BackingFieldStorageType(type, fieldSymbol)
+            return (name, this.BackingFieldInitializerValue(node, symbol, backingType), symbol?.ContainingType)
+        }
+
         private func TryRegisterFieldKeywordBackingField(
             node PropertyDeclarationSyntax,
             symbol IPropertySymbol?,

@@ -4,7 +4,14 @@
 
 This page is the support matrix required by [ADR-0239](adr/0239-roslyn-analyzer-compatibility.md) slice 1 ([#6712](https://github.com/DavidObando/gsharp/issues/6712)). It lists upstream Roslyn analyzer rules at a pinned version and classifies how each rule is built.
 
-**No upstream rule is supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules, and none of the rules below has a G# equivalent yet. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.
+**Only the rules in the next table are supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules. The SDK includes G#-native implementations of these rules; no other rule below has a G# equivalent. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.
+
+## Supported rules
+
+| ID | Title | G# implementation |
+| --- | --- | --- |
+| CA1018 | Mark attributes with AttributeUsageAttribute | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableNetAnalyzers=true`. Upstream ID, message and default severity (info). No code fix. |
+| xUnit1001 | Fact methods cannot have parameters | Built into `Gsharp.NET.Sdk`. Opt in with `GsharpEnableXunitAnalyzers=true`. Upstream ID, message and default severity (error). No code fix. |
 
 ## Upstream versions
 

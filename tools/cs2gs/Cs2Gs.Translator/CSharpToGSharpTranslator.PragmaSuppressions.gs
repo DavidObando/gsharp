@@ -277,18 +277,14 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             // The emitted constructor also carries the moved property
-            // initializers; a use there that C# reports keeps it unannotated.
+            // initializers and the field initializers after them (#6855); a use there that C# reports keeps it unannotated.
             // They come from the syntax of every part, not from what this
             // unit has translated so far.
             let moved = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]()
             for reference in symbol.DeclaringSyntaxReferences {
                 if reference.GetSyntax() is TypeDeclarationSyntax part {
-                    for property in part
-                        .Members
-                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
-                        if this.IsConstructorMovedPropertyInitializer(property) {
-                            moved.Add((reference.SyntaxTree, property.Initializer!!.Value.Span))
-                        }
+                    for member in this.ConstructorPrologueInitializers(part) {
+                        moved.Add((reference.SyntaxTree, this.ConstructorPrologueInitializerValue(member).Span))
                     }
                 }
             }
@@ -344,27 +340,14 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #6641: the part that emits the parameterless constructor: the
-        // first part whose property initializers synthesize `init()`, or else
-        // the first part. Every unit decides the same way.
+        // part that synthesizes `init()` for the constructor prologue (issue
+        // #6839, (cref:FirstConstructorProloguePart)), or else the first part.
+        // Every unit decides the same way.
         private func ImplicitBaseOwnerPart(symbol INamedTypeSymbol?) TypeDeclarationSyntax? {
-            if symbol == nil {
+            if symbol?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not TypeDeclarationSyntax first {
                 return nil
             }
-            let parts = symbol.DeclaringSyntaxReferences
-            var owner = parts.FirstOrDefault(
-                (reference SyntaxReference) -> this.preservePartialParts &&
-                    reference.GetSyntax() is TypeDeclarationSyntax part &&
-                    part
-                        .Members
-                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                        .Any(
-                            (
-                                property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
-                            ) -> this.IsConstructorMovedPropertyInitializer(property)
-                        )
-            )
-            owner ??= parts.FirstOrDefault()
-            return owner?.GetSyntax() as TypeDeclarationSyntax
+            return if this.preservePartialParts { this.FirstConstructorProloguePart(first) ?? first } else { first }
         }
 
         private func IsWholeSpanPragmaDisabled(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {

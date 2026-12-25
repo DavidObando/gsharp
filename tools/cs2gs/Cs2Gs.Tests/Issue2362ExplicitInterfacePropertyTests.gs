@@ -722,9 +722,12 @@ public static class Demo
         Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
     }
 
-    /// Issue #6839: with partial parts kept, ONE part carries every part's moved get-only
-    /// initializers in C# order: the part with the constructor, or the first part, which
-    /// synthesizes `init()`. No two parts synthesize clashing `init()` constructors (GS0264).
+    /// Issue #6839: with partial parts kept, the constructor prologue runs every part's
+    /// moved initializers in C# order (parts in declaration order, members in source order):
+    /// in the parts with a constructor, or else in the first part holding a moved
+    /// initializer, which synthesizes the one `init()`. Fields and backing-field properties
+    /// after a moved initializer move with it, also from another part. No two parts
+    /// synthesize clashing `init()` constructors (GS0264).
     @Theory
     @InlineData(
         "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A => 1; public P() { Log.Add(\"ctor\", 0); } }",
@@ -741,6 +744,18 @@ public static class Demo
     @InlineData(
         "public partial class P : IR { public int B { get; } = Log.Add(\"B\", 3); public int V => 2; int IR.V => V; } public partial class P { public int A { get; } = Log.Add(\"A\", 1); }",
         "BA:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); public int f = Log.Add(\"f\", 0); public int S { get; set; } = Log.Add(\"S\", 0); } public partial class P { public int A => 1; public P() { Log.Add(\"ctor\", 0); } }",
+        "VfSctor:21"
+    )
+    @InlineData(
+        "public partial class P { public int A => 1; } public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); public int f = Log.Add(\"f\", 0); }",
+        "Vf:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int g = Log.Add(\"g\", 0); public int A { get; } = Log.Add(\"A\", 1); }",
+        "VgA:21"
     )
     func Issue6839_PartialParts_CarryMovedInitializersInOnePart(parts string, expected string) {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

@@ -197,6 +197,7 @@ open class DiagnosticIdUniquenessTests {
             ["GS0217"] = "Retired",
             ["GS0103"] = "Retired",
             ["GS0242"] = "Retired",
+            ["GS0266"] = "Retired",
             ["GS0294"] = "Retired",
             ["GS0314"] = "Retired",
             ["GS0356"] = "Retired",
