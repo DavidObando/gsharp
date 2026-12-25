@@ -818,7 +818,9 @@ partial class CSharpToGSharpTranslator {
                         case field is FieldDeclarationSyntax {
                             if moving &&
                                 !field.Modifiers.Any(
-                                    (m SyntaxToken) -> m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
+                                    (m SyntaxToken) -> m.IsKind(
+                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword
+                                    ) ||
                                         m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ConstKeyword) ||
                                         m.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.FixedKeyword)
                                 ) {
@@ -1004,7 +1006,9 @@ partial class CSharpToGSharpTranslator {
             let slots = this.TypeConstructorPrologueInitializers(node)
             // The legacy merge path translates every part in this unit.
             let carries = !this.preservePartialParts ||
-                this.ConstructorPrologueCarrierParts(node).Any((part TypeDeclarationSyntax) -> this.IsSamePart(part, node))
+                this
+                    .ConstructorPrologueCarrierParts(node)
+                    .Any((part TypeDeclarationSyntax) -> this.IsSamePart(part, node))
             let own = HashSet[SyntaxNode](members)
             if !carries {
                 for slot in slots.Where((slot SyntaxNode) -> this.IsSlotDeclaredIn(slot, own)) {

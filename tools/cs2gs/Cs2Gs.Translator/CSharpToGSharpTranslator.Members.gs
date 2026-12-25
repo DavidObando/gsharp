@@ -2877,9 +2877,11 @@ partial class CSharpToGSharpTranslator {
         /// Issue #6839: the backing-field name and the seed value of a
         /// non-moved property prologue initializer from another partial part,
         /// built exactly as (cref:TranslateProperty) builds them in that part.
-        internal func ForeignPropertyPrologueAssignment(
-            node PropertyDeclarationSyntax
-        )(Name string?, Value GExpression?, Owner ISymbol?) {
+        internal func ForeignPropertyPrologueAssignment(node PropertyDeclarationSyntax)(
+            Name string?,
+            Value GExpression?,
+            Owner ISymbol?
+        ) {
             let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(node) as IPropertySymbol
             var name string? = this.TryRegisterFieldKeywordBackingField(node, symbol, nil, out var fieldSymbol)
             if name == nil && this.LowersAutoPropertyToBackingField(node, symbol) {
