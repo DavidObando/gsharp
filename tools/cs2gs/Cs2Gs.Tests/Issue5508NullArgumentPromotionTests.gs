@@ -1914,6 +1914,128 @@ public static class Usage {
         Assert.Contains("prop Author string -> Meta?.Author", imported)
     }
 
+    /// Oahu `BookLibrary.cs:631`: null written from a sibling project into an
+    /// emitted-reference property that implements a get-only interface property.
+    @Fact
+    func NullWrittenThroughEmittedReference_WidensSourceOwnedPropertyHierarchy() {
+        let data = Compile("Data", NullableContextOptions.Disable, nil, ("Entities.cs", `
+namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+public interface IConversion { string DownloadFileName { get; } }
+public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
+`))
+        using let image = System.IO.MemoryStream()
+        Assert.True(data.Emit(image).Success)
+        image.Position = 0
+        let core = Compile(
+            "Core",
+            NullableContextOptions.Disable,
+            MetadataReference.CreateFromStream(image),
+            ("Library.cs", `
+public static class Library {
+    public static void Reset(Conversion conv) { conv.DownloadFileName = null; }
+    public static int Length(Conversion conv) => conv.DownloadFileName.Length;
+}
+`)
+        )
+        let siblings = []CSharpCompilation{data, core}
+        let Translate = func(compilation CSharpCompilation) string {
+            let tree = compilation.SyntaxTrees.Single()
+            let model = compilation.GetSemanticModel(tree)
+            return GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, model),
+                    TranslationContext(compilation, model, tree.FilePath, siblings)
+                )
+            )
+        }
+        let dataPrinted = Translate(data)
+        let corePrinted = Translate(core)
+        Assert.True(
+            System.Text.RegularExpressions.Regex.Matches(dataPrinted, "DownloadFileName string\\?").Count == 2,
+            dataPrinted + "\n----\n" + corePrinted
+        )
+        Assert.Contains("conv.DownloadFileName = nil", corePrinted)
+    }
+
+    /// Core.Tests `OverloadResolutionPropertyTests`: a maybe-null value from a
+    /// nullable-enabled sibling reaches a source parameter that implements an
+    /// imported interface member; the C# has no `!`, so none is emitted. A
+    /// value-type construction of the same imported interface must not pin it.
+    @Fact
+    func MaybeNullIntoImportedInterfaceImplementation_DoesNotAssert() {
+        let producer = Compile("Producer", NullableContextOptions.Enable, nil, ("Producer.cs", `
+using System.Reflection;
+using System.Collections.Immutable;
+public readonly struct Result<T> where T : MethodBase {
+    private Result(T? best, ImmutableArray<T> ambiguous) { Best = best; Ambiguous = ambiguous; }
+    public T? Best { get; }
+    public ImmutableArray<T> Ambiguous { get; }
+    internal static Result<T> None() => new(default, ImmutableArray<T>.Empty);
+    internal static Result<T> Single(T best) => new(best, ImmutableArray<T>.Empty);
+}
+public static class Resolver {
+    public static Result<T> Resolve<T>(System.Collections.Generic.IEnumerable<T> candidates) where T : MethodBase
+        => System.Linq.Enumerable.FirstOrDefault(candidates) is { } best ? Result<T>.Single(best) : Result<T>.None();
+}
+`))
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Disable,
+            producer.ToMetadataReference(),
+            ("Comparer.cs", `
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+internal sealed class Comparer : IEqualityComparer<MethodInfo> {
+    public static readonly Comparer Instance = new();
+    private Comparer() { }
+    public bool Equals(MethodInfo x, MethodInfo y) => x is null ? y is null : y is not null && x.MetadataToken == y.MetadataToken;
+    public int GetHashCode(MethodInfo obj) => obj.MetadataToken;
+}
+public struct Key { public int Value; }
+internal sealed class KeyComparer : IEqualityComparer<Key> {
+    public bool Equals(Key x, Key y) => x.Value == y.Value;
+    public int GetHashCode(Key obj) => obj.Value;
+}
+`),
+            ("Use.cs", `
+using System.Linq;
+using System.Reflection;
+public static class Use {
+    public static bool Same() {
+        var first = Resolver.Resolve(new MethodInfo[0]);
+        var second = Resolver.Resolve(new MethodInfo[0]);
+        return Comparer.Instance.Equals(first.Best, second.Best)
+            && first.Ambiguous.SequenceEqual(second.Ambiguous, Comparer.Instance);
+    }
+    public static bool Exact(MethodInfo exact, MethodInfo[] distractors) {
+        var candidates = new[] { exact }
+            .Concat(distractors.Where(m => !Comparer.Instance.Equals(m, exact)))
+            .Distinct(Comparer.Instance)
+            .ToArray();
+        var result = Resolver.Resolve(candidates);
+        return Contains(candidates, result.Best) && Comparer.Instance.Equals(exact, result.Best);
+    }
+    private static bool Contains(MethodInfo[] candidates, MethodInfo method)
+        => candidates.Any(candidate => Comparer.Instance.Equals(candidate, method));
+    public static void Seed() => Sink(null);
+    private static void Sink(string text) { }
+}
+`)
+        )
+        let siblings = []CSharpCompilation{producer, consumer}
+        let tree = consumer.SyntaxTrees.Single((t SyntaxTree) -> t.FilePath == "Use.cs")
+        let model = consumer.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, model),
+                TranslationContext(consumer, model, tree.FilePath, siblings)
+            )
+        )
+        Assert.False(printed.Contains("!!"), printed)
+    }
+
     private func Compile(
         name string,
         nullable NullableContextOptions,
