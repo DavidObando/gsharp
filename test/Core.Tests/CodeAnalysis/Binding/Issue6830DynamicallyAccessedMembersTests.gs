@@ -376,7 +376,7 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
-    func ImportedGenericsAndNestedInterfaces_KeepTheirArguments(mode MetadataModelMode) {
+    func NestedInterfaceOwners_KeepTheReceiverArguments(mode MetadataModelMode) {
         let diagnostics = Compile(GenericOwnerSource, mode, trim: true)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let suffix = " does not have matching annotations. The source value must declare at least the same " +
@@ -388,6 +388,16 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
                 suffix,
             diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'q'")).Message
         )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedGenericParameterTypes_KeepTheirArguments(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericOwnerSource, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
         Assert.Equal(
             "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
                 "'DamFixture.Sink.Need(Type)'. The parameter 'b' of method " +
@@ -395,6 +405,16 @@ func Silenced(t Type) object? -> Activator.CreateInstance(t)
                 suffix,
             diagnostics.Single((d Diagnostic) -> d.Message.Contains("parameter 'b'")).Message
         )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ReflectedGenericParameterTypes_KeepTheirArguments(mode MetadataModelMode) {
+        let diagnostics = Compile(GenericOwnerSource, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
         Assert.Equal(
             "'t' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicMethods' in call to " +
                 "'DamFixture.Sink.NeedWith(List<String>, Type)'. The parameter 'r' of method " +
