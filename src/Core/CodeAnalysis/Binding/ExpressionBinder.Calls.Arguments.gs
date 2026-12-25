@@ -2846,6 +2846,16 @@ internal partial class ExpressionBinder {
             TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface, $scope.References) {
             receiverClrType = receiverIface
         }
+        // Issue #6743: a value-typed nullable receiver is `Nullable<T>`, as in C#.
+        // `NullableTypeSymbol.ClrType` is the underlying type, which would make an
+        // extension over `T` applicable through an unwrap that throws on nil
+        // (C# reports CS1929). `Nullable<T>` still reaches `this T?` (#3673),
+        // `object` and interfaces by boxing, and an unconstrained `this T`.
+        if receiver.Type.IsStatedNullable &&
+            NullableLifting.GetEffectiveClrType(receiver.Type) is {} liftedReceiverClrType &&
+            !ClrTypeUtilities.AreSame(liftedReceiverClrType, receiverClrType) {
+            receiverClrType = liftedReceiverClrType
+        }
         // Build the argument-type vector as the extension method sees it: the
         // receiver becomes the first ("this") parameter, followed by the user
         // arguments. Every argument must carry a concrete CLR type so overload
@@ -3143,32 +3153,7 @@ internal partial class ExpressionBinder {
                 anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
             )
         }
-        var resolution = ResolveExtensionCandidates()
-        // Issue #3673: `NullableTypeSymbol.ClrType` is the *underlying* CLR type
-        // (`Int32` for `int32?`), so slot 0 above presents a value-typed nullable
-        // receiver unlifted. A candidate whose `this` parameter is
-        // `Nullable<T>` — for example
-        // `Gsharp.Extensions.Optional.OrThrow[T struct](self T?, message string)` —
-        // then has no evidence to infer `T` from, because none of the user
-        // arguments mention it, and the whole call dead-ends at GS0159. (Sibling
-        // helpers such as `OrElse`/`OrCompute` are unaffected only because their
-        // user argument independently pins `T`.) Retry once with the lifted
-        // `Nullable<T>` receiver shape so `Nullable<T>` self-parameters unify.
-        // The retry runs only after the unlifted shape has already failed, so
-        // extensions that legitimately match the underlying type keep binding
-        // exactly as before.
-        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiver.Type.IsStatedNullable &&
-            NullableLifting.GetEffectiveClrType(receiver.Type) is {} liftedReceiverClrType &&
-            !ClrTypeUtilities.AreSame(liftedReceiverClrType, receiverClrType) {
-            argTypes[0] = liftedReceiverClrType
-            let liftedResolution = ResolveExtensionCandidates()
-            if liftedResolution.Outcome != ClrOverloadResolution.ResolutionOutcome.NoneApplicable {
-                resolution = liftedResolution
-            } else {
-                argTypes[0] = receiverClrType
-            }
-        }
+        let resolution = ResolveExtensionCandidates()
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved { }
             case ClrOverloadResolution.ResolutionOutcome.Ambiguous {

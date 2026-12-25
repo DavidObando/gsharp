@@ -48,7 +48,7 @@ internal partial class MethodBodyEmitter {
                 this.il.OpCode(ILOpCode.Ldtoken)
                 this.il.Token(this.outer.utf8Data.GetField(utf8))
                 this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(utf8.CreateSpan))
-                let slot = this.receiverSpillSlots[utf8]
+                let slot = this.receiverSpillSlots.Get(SpillSlotPurpose.Receiver, utf8)
                 this.il.StoreLocal(slot)
                 this.il.LoadLocalAddress(slot)
                 this.il.LoadConstantI4(0)
@@ -75,7 +75,7 @@ internal partial class MethodBodyEmitter {
                     // by AssignmentValueSpillCollector and stored in
                     // receiverSpillSlots keyed by the assignment node.
                     let assignArgIndex = this.parameters[assignParam]
-                    let assignTmp = this.receiverSpillSlots[a]
+                    let assignTmp = this.receiverSpillSlots.Get(SpillSlotPurpose.AssignmentValue, a)
                     this.il.LoadArgument(assignArgIndex)
                     this.EmitExpression(a.Expression)
                     this.il.OpCode(ILOpCode.Dup)
@@ -88,7 +88,7 @@ internal partial class MethodBodyEmitter {
                     // Issue #491 (ADR-0060 follow-up): assign-through-ref-alias-local lowers to
                     // `ldloc slot; value; dup; stloc tmp; stind.*; ldloc tmp`.
                     // The temp slot is pre-allocated by AssignmentValueSpillCollector.
-                    let assignTmp = this.receiverSpillSlots[a]
+                    let assignTmp = this.receiverSpillSlots.Get(SpillSlotPurpose.AssignmentValue, a)
                     this.il.LoadLocal(refLocalSlot)
                     this.EmitExpression(a.Expression)
                     this.il.OpCode(ILOpCode.Dup)
@@ -106,7 +106,7 @@ internal partial class MethodBodyEmitter {
                     // ADR-0060 §5/§13: `*p = v` lowers to
                     // `<pointer>; <value>; dup; stloc tmp; stind.*; ldloc tmp`
                     // so the expression yields the assigned value once.
-                    let iaTmp = this.receiverSpillSlots[ia]
+                    let iaTmp = this.receiverSpillSlots.Get(SpillSlotPurpose.AssignmentValue, ia)
                     this.EmitExpression(ia.Pointer)
                     this.EmitExpression(ia.Value)
                     this.il.OpCode(ILOpCode.Dup)
@@ -1740,7 +1740,7 @@ internal partial class MethodBodyEmitter {
 
     private func EmitNullConditionalReceiverProbe(nc BoundNullConditionalAccessExpression, nonNullTarget LabelHandle) {
         if nc.Receiver.Type.TryGetValueNullableUnderlying(out _) {
-            let wrapperSlot = this.receiverSpillSlots[nc.Receiver]
+            let wrapperSlot = this.receiverSpillSlots.Get(SpillSlotPurpose.NullConditionalWrapper, nc.Receiver)
             this.EmitExpression(nc.Receiver)
             this.il.StoreLocal(wrapperSlot)
             this.il.LoadLocal(wrapperSlot)

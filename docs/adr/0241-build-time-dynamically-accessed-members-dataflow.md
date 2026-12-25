@@ -84,6 +84,8 @@ Classify only **direct operands**: the argument or receiver is a parameter refer
 1. **Correctness:** a checked-in parity corpus (the program above plus generic, local and suppression cases) runs both `gsc` and ILLink. A test asserts:
    - the build-time {ID, line} set is a subset of ILLink's set for each file;
    - the four direct cases are equal to ILLink's set.
+
+   The corpus is `e2etests/illink-parity/`, and `e2etests/illink-parity-e2e.sh` runs it in the CI `e2e` job. Each line records its expected warnings with `// illink: ID` and `// build: ID` markers. A slice that enables a case adds the `build:` marker next to the `illink:` marker. A build-time warning that ILLink doesn't report needs a `// build-only: ID #issue` marker. The harness fails once ILLink reports it, so the marker is removed with the fix.
 2. **Cost:** with the gate off, the compiler event counters (ADR-0238) show zero additional work. With it on, the work is one visit per bound call whose target or `this` has a DAM annotation, counted by an event, not timed. The language server does the same work per document.
 3. **Deduplication:** the e2e shows the same ID and line from build and from publish, and shows that `UnconditionalSuppressMessage` silences both.
 
