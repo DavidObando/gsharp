@@ -301,7 +301,9 @@ internal shared class VariadicCarriers {
     }
 
     private func GetParameterlessConstructor(carrier Type) ConstructorInfo? {
-        for constructor in carrier.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) {
+        for constructor in carrier.GetConstructors(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+        ) {
             if constructor.GetParameters().Length == 0 {
                 return constructor
             }
