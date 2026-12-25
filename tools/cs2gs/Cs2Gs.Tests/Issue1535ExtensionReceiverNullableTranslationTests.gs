@@ -349,6 +349,12 @@ public static class Demo {
     @InlineData("Ext.TouchCA(new[] { new Row<string>() }, $\"x{1}\")")
     @InlineData("Ext.TouchCT((new Row<string>(), \"a\"), $\"x{1}\")")
     @InlineData("Ext.TouchCL(new List<Row<string>> { new Row<string>() }, $\"x{1}\")")
+    // Issue #6860: an argument already annotated at an unconstrained `T?` slot binds `T` to
+    // `string?` in G#, at every depth, so the temp and the handler keep that annotation.
+    @InlineData("Ext.TouchA(new[] { new Row<string?>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchT((new Row<string?>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchL(new List<Row<string?>> { new Row<string?>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchR(F1, $\"x{1}\")")
     func NestedAnnotatedTypeParameterSlot_FollowsTheProjectionAtEveryDepth(call string) {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
@@ -361,6 +367,7 @@ public ref struct HN<T> {
     public HN(int literalLength, int formattedCount, Row<T?>[] rows) { Missing = rows[0].Value == null; }
     public HN(int literalLength, int formattedCount, (Row<T?>, T?) pair) { Missing = pair.Item1.Value == null; }
     public HN(int literalLength, int formattedCount, List<Row<T?>> rows) { Missing = rows[0].Value == null; }
+    public HN(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
     public void AppendLiteral(string s) { }
     public void AppendFormatted<V>(V value) { }
 }
@@ -377,11 +384,13 @@ public static class Ext {
     public static string TouchA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
     public static string TouchT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HN<T> h) => h.Missing.ToString();
     public static string TouchL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
+    public static string TouchR<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] HN<T> h) => h.Missing.ToString();
     public static string TouchCA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
     public static string TouchCT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HC<T> h) where T : class => h.Missing.ToString();
     public static string TouchCL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
 }
 public static class Demo {
+    static Row<string?> F1;
     public static string Run() => ` + call + `;
 }
 `, strictIl: true, expectedOutput: "True")

@@ -14357,11 +14357,12 @@ partial class CSharpToGSharpTranslator {
             }
             let location = call.Syntax.GetLocation()
             let declaredMapped = this.typeMapper.Map(declared, this.context, location)
+            let target = this.EffectiveCallTarget(call)
             let siteMapped = this.typeMapper.Map(
                 this.ProjectCallSiteType(
                     declared,
                     site,
-                    call.TargetMethod,
+                    target,
                     call.SemanticModel?.Compilation ?? this.context.Compilation
                 ),
                 this.context,
@@ -14380,7 +14381,7 @@ partial class CSharpToGSharpTranslator {
                 site,
                 declaredMapped,
                 siteMapped,
-                call.TargetMethod,
+                target,
                 if emitted?.Count == call.TargetMethod.TypeParameters.Length { emitted } else { nil }
             )
             return if declared is not ITypeParameterSymbol && mapped.IsNullable && !projected.IsNullable {
@@ -14513,6 +14514,132 @@ partial class CSharpToGSharpTranslator {
             return siteMapped
         }
 
+        // Issue #6860: the call's target with the type arguments the translation's G# inference
+        // binds. A method type parameter that G# declares without its `?` (an unconstrained
+        // `T?` slot, see (cref:CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp)) infers
+        // the argument's own annotation there: `Row<string?>[]` for `Row<T?>[]` binds `T` to
+        // `string?` in G#, where Roslyn binds `string`. The type argument then keeps that
+        // annotation, so every projection of the call (the hoisted temps, the handler type and
+        // the argument's sinks) reads the argument's annotation at that slot, at every depth.
+        // An explicit type-argument list is the call's own decision and is kept.
+        private func EffectiveCallTarget(call IInvocationOperation) IMethodSymbol {
+            let target = call.TargetMethod
+            if !target.IsGenericMethod || HasExplicitTypeArgumentList(call.Syntax) {
+                return target
+            }
+            let annotated = HashSet[int]()
+            for argument in call.Arguments {
+                if argument.Parameter is not {} parameter || argument.Value == nil {
+                    continue
+                }
+                var value IOperation = argument.Value
+                while value is IConversionOperation conversion && conversion.IsImplicit {
+                    value = conversion.Operand
+                }
+                this.CollectAnnotatedTypeParameterBindings(
+                    TranslationContext.GetRawCSharpParameterType(
+                        parameter.OriginalDefinition,
+                        RawRoslynTypeReason.OverloadResolution
+                    ),
+                    TranslationContext.GetRawCSharpOpType(value, RawRoslynTypeReason.OverloadResolution),
+                    annotated
+                )
+            }
+            if annotated.Count == 0 {
+                return target
+            }
+            let arguments = ImmutableArray.CreateBuilder[ITypeSymbol](target.TypeArguments.Length)
+            for var i = 0; i < target.TypeArguments.Length; i++ {
+                let typeArgument = target.TypeArguments[i]
+                arguments.Add(
+                    if annotated.Contains(i) &&
+                        !typeArgument.IsValueType &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(typeArgument) {
+                        NullabilityImportAdapter.WithDeclaredNullable(typeArgument)
+                    } else {
+                        typeArgument
+                    }
+                )
+            }
+            return NullabilityImportAdapter.ConstructMethodWithArgumentNullability(
+                target.ConstructedFrom,
+                arguments.MoveToImmutable()
+            )
+        }
+
+        private func HasExplicitTypeArgumentList(syntax Microsoft.CodeAnalysis.SyntaxNode) bool {
+            if syntax is not InvocationExpressionSyntax invocation {
+                return false
+            }
+            let name = switch invocation.Expression {
+                case access is MemberAccessExpressionSyntax: access.Name
+                case conditional is MemberBindingExpressionSyntax: conditional.Name
+                default: invocation.Expression
+            }
+            return name is GenericNameSyntax
+        }
+
+        // Issue #6860: walks a declared parameter type beside the argument's own type and
+        // records each method type parameter that G# declares without its `?` and that the
+        // argument fills with an annotated reference type.
+        private func CollectAnnotatedTypeParameterBindings(
+            declared ITypeSymbol?,
+            actual ITypeSymbol?,
+            annotated HashSet[int]
+        ) {
+            if declared == nil || actual == nil {
+                return
+            }
+            switch declared {
+                case typeParameter is ITypeParameterSymbol {
+                    if typeParameter.TypeParameterKind == TypeParameterKind.Method &&
+                        NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                        !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter) &&
+                        !actual.IsValueType &&
+                        NullabilityImportAdapter.IsDeclaredNullable(actual) {
+                        annotated.Add(typeParameter.Ordinal)
+                    }
+                }
+                case array is IArrayTypeSymbol {
+                    if actual is IArrayTypeSymbol actualArray {
+                        this.CollectAnnotatedTypeParameterBindings(array.ElementType, actualArray.ElementType, annotated)
+                    }
+                }
+                case named is INamedTypeSymbol {
+                    if actual is not INamedTypeSymbol actualNamed {
+                        return
+                    }
+                    if named.IsTupleType {
+                        if actualNamed.IsTupleType && actualNamed.TupleElements.Length == named.TupleElements.Length {
+                            for var i = 0; i < named.TupleElements.Length; i++ {
+                                this.CollectAnnotatedTypeParameterBindings(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    NullabilityImportAdapter.GetEffectiveTupleElementType(actualNamed, i),
+                                    annotated
+                                )
+                            }
+                        }
+                    } else if SymbolEqualityComparer.Default.Equals(
+                        named.OriginalDefinition,
+                        actualNamed.OriginalDefinition
+                    ) &&
+                        named.TypeArguments.Length == actualNamed.TypeArguments.Length {
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            this.CollectAnnotatedTypeParameterBindings(
+                                NullabilityImportAdapter.GetEffectiveTypeArgument(named, i),
+                                NullabilityImportAdapter.GetEffectiveTypeArgument(actualNamed, i),
+                                annotated
+                            )
+                        }
+                    }
+                }
+                default { }
+            }
+        }
+
         // The type argument that the call's target supplies for a declared type parameter of
         // the method or of one of its containing types.
         private func CallTypeArgument(typeParameter ITypeParameterSymbol, target IMethodSymbol) ITypeSymbol? {
@@ -14557,7 +14684,7 @@ partial class CSharpToGSharpTranslator {
             }
             let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
             let target IMethodSymbol? = switch argument?.Parent {
-                case invocation is IInvocationOperation: invocation.TargetMethod
+                case invocation is IInvocationOperation: this.EffectiveCallTarget(invocation)
                 case creation is IObjectCreationOperation: creation.Constructor
                 default: nil
             }
