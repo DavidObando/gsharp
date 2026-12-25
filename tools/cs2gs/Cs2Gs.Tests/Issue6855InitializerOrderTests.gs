@@ -120,14 +120,10 @@ class Issue6855InitializerOrderTests {
     /// synthesizes `init()` and keeps its initializer.
     @Fact
     func PartialParts_ExcludedConstructorPart_RetainedPartSynthesizesInit() {
-        let (text, diagnostics) = TranslateParts(
-            List[string]{"Probe.cs"},
-            ("Probe.cs", LogSource + `public partial class Probe {
+        let (text, diagnostics) = TranslateParts(List[string]{"Probe.cs"}, ("Probe.cs", LogSource + `public partial class Probe {
     public int A { get; } = Log.Add("a", 1);
     public static string Run() { var p = new Probe(); return Log.Text + p.A; }
-}`),
-            ("Probe.g.cs", `public partial class Probe { public Probe() { } }`)
-        )
+}`), ("Probe.g.cs", `public partial class Probe { public Probe() { } }`))
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         let result = EmittedOracle.Evaluate(text + "\nProbe.Run()")
         Assert.True(result.Diagnostics.IsEmpty, string.Join(Environment.NewLine, result.Diagnostics) + "\n" + text)
@@ -173,10 +169,10 @@ class Issue6855InitializerOrderTests {
 
     // Translates the retained files (all when [`retained`](paramref) is null)
     // with one translator, as a project migration does, and joins the units.
-    private func TranslateParts(
-        retained IReadOnlyCollection[string]?,
-        files ...(FileName string, Source string)
-    )(string, IReadOnlyList[TranslationDiagnostic]) {
+    private func TranslateParts(retained IReadOnlyCollection[string]?, files ...(FileName string, Source string))(
+        string,
+        IReadOnlyList[TranslationDiagnostic]
+    ) {
         let project = CSharpProjectLoader.LoadInMemory(files)
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         let translator = CSharpToGSharpTranslator(retainedFilePaths: retained)

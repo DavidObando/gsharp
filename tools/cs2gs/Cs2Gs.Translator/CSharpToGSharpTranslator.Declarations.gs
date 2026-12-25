@@ -919,7 +919,8 @@ partial class CSharpToGSharpTranslator {
             return this
                 .DeclarationParts(node)
                 .FirstOrDefault(
-                    (part TypeDeclarationSyntax) -> part.ParameterList != nil && part.ParameterList!!.Parameters.Count > 0
+                    (part TypeDeclarationSyntax) -> part.ParameterList != nil &&
+                        part.ParameterList!!.Parameters.Count > 0
                 ) ??
                 this.DeclaringPart(first)
         }
@@ -999,7 +1000,10 @@ partial class CSharpToGSharpTranslator {
             if !this.CanEmitConstructorPrologue(node, members, kind) {
                 // Every part decides the same way; the first part that declares
                 // a moved initializer reports for the type.
-                let reporter = this.TypeConstructorPrologueInitializers(node).Select((m SyntaxNode) -> this.DeclaringPart(m)).FirstOrDefault()
+                let reporter = this
+                    .TypeConstructorPrologueInitializers(node)
+                    .Select((m SyntaxNode) -> this.DeclaringPart(m))
+                    .FirstOrDefault()
                 let dropped = this
                     .DeclarationParts(node)
                     .SelectMany((part TypeDeclarationSyntax) -> part.Members)
