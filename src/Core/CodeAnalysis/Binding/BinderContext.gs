@@ -32,7 +32,7 @@ import System.Reflection
 /// hashsets (they are constants).
 internal class BinderContext {
     internal var RecordAttributeApplication((BoundAttribute) -> void)?
-    internal var RecordUseSiteSelection((TextLocation, object?, string?) -> void)?
+    internal var RecordUseSiteSelection((TextLocation, object?, string?, bool) -> void)?
     internal var CompleteUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
     internal var RecordImplicitUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
 
@@ -1795,7 +1795,7 @@ internal class BinderContext {
 
 internal data struct UseSiteSelectionRecorder(
     Location TextLocation,
-    Record((TextLocation, object?, string?) -> void)?,
+    Record((TextLocation, object?, string?, bool) -> void)?,
     References ReferenceResolver?
 ) {
     internal func At(location TextLocation) UseSiteSelectionRecorder -> UseSiteSelectionRecorder(
@@ -1804,9 +1804,9 @@ internal data struct UseSiteSelectionRecorder(
         References
     )
 
-    internal func Member(member object?, displayName string? = nil) {
+    internal func Member(member object?, displayName string? = nil, directCall bool = false) {
         if member != nil {
-            Record?(Location, member, displayName)
+            Record?(Location, member, displayName, directCall)
         }
     }
 
