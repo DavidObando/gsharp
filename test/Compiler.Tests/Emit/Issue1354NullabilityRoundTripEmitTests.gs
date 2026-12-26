@@ -153,7 +153,6 @@ stderr:
                 }
             } catch {
                 // Best-effort cleanup; ignore failures.
-
             }
         }
     }

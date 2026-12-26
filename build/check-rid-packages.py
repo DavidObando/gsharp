@@ -2,8 +2,8 @@
 """Checks that the ReadyToRun compiler packages exist on a NuGet feed (ADR-0207, issue #5155).
 
 Gsharp.NET.Sdk restores `Gsharp.NET.Sdk.Compiler.<rid>` at its own exact version with
-PackageDownload. On the six supported RIDs a restore fails when that package is missing, so a release
-must publish the six packages first and must prove that they exist before and after the SDK package.
+PackageDownload. On the five supported RIDs a restore fails when that package is missing, so a release
+must publish the five packages first and must prove that they exist before and after the SDK package.
 
 The version comes from the `Gsharp.NET.Sdk.<version>.nupkg` file in --packages. The script asks the
 NuGet flat container (`<base>/<id>/<version>/<id>.nuspec`) for each package and repeats the question
@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-x64", "osx-arm64")
+RIDS = ("linux-x64", "linux-arm64", "win-x64", "win-arm64", "osx-arm64")
 SDK_PATTERN = re.compile(r"^Gsharp\.NET\.Sdk\.(\d+\.\d+\.\d+.*)\.nupkg$")
 DEFAULT_BASE = "https://api.nuget.org/v3-flatcontainer"
 

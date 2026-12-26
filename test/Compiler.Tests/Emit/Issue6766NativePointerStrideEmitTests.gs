@@ -248,7 +248,6 @@ run()`
                 Directory.Delete(dir, recursive: true)
             } catch {
                 // ignored
-
             }
         }
     }

@@ -242,14 +242,14 @@ func Chained(h Holder?) bool { return h!!.Value.IsNullOrEmpty() }`)
         // ClrType-based fallback matched at all, so this shape never even
         // got far enough to be ambiguous). Reaching the receiver through a
         // null-asserted member chain must still surface a genuine ambiguity
-        // (GS0266) rather than silently picking one of the two tied
+        // (GS0160) rather than silently picking one of the two tied
         // candidates.
         let diagnostics = BindAndReturnAllDiagnostics(`package Foundation
 import System.Collections.Generic
 func (e ICollection[T]?) IsNullOrEmpty[T]() bool { return e == nil || e!!.Count == 0 }
 func (e IReadOnlyCollection[T]?) IsNullOrEmpty[T]() bool { return e == nil || e!!.Count == 0 }`, ChapterModelSource +
             "\nfunc Chained(source ChapterInfo?) bool { return source!!.Chapters.IsNullOrEmpty() }")
-        Assert.Contains(diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0160")
     }
 
     shared {

@@ -324,7 +324,6 @@ func Mixed(root Root?) Leaf?
         let mixedDiagnostics = RunGsAnalyzer(analyzerDll, MixedGsSource)
         Assert.Equal(roslynChainIds.Count, chainDiagnostics.Length) // Row 3: G# also fires exactly once, not twice.
         Assert.Equal(roslynMixedIds.Count, mixedDiagnostics.Length) // Row 5: G# also fires zero times, not once.
-
     }
 
     /// A three-level chain `a?.b?.c?.d` has two operators whose
@@ -679,7 +678,6 @@ func Get(box Box) string
 }`
         let gsDiagnostics = RunGsAnalyzer(analyzerDll, GsSource)
         Assert.Empty(gsDiagnostics) // G#: zero, matching Roslyn.
-
     }
 
     /// Positive counterpart of
@@ -738,7 +736,6 @@ func Get(box Box) string
 }`)
         Assert.NotEmpty(conditionalDiagnostics) // Fires on the null-conditional access (like Roslyn).
         Assert.Empty(plainDiagnostics) // Stays silent on plain access (like Roslyn) — the over-match this round fixes.
-
     }
 
     /// A bare (undesignated) `or` combinator over two shared-node types
@@ -908,7 +905,6 @@ func Conditional(box Box?) string?
             roslynIds.Count,
             gsDiagnostics.Length
         ) // G# also fires exactly once, not twice (the pre-fix over-match).
-
     }
 
     /// Regression for the "preserved ordering" concern: none of the tier-1
@@ -1025,7 +1021,6 @@ func Get(box Box?) string?
 }`)
         Assert.NotEmpty(plainDiagnostics) // G#: fires on plain access, matching Roslyn.
         Assert.Empty(conditionalDiagnostics) // G#: MUST stay silent on null-conditional access, matching Roslyn.
-
     }
 
     @Fact
@@ -1070,7 +1065,6 @@ func Get(box Box?) string?
 }`)
         Assert.NotEmpty(plainDiagnostics)
         Assert.Empty(conditionalDiagnostics) // Must NOT fire on the null-conditional tail.
-
     }
 
     @Fact
@@ -1128,7 +1122,6 @@ func noFireArg1Conditional(a Box?, b Box?)
         Assert.Empty(
             noFireArg1ConditionalDiagnostics
         ) // G#: must NOT fire when arg1 is null-conditional (not plain access).
-
     }
 
     @Fact
@@ -1184,7 +1177,6 @@ func viaNeither(a Box?)
         Assert.NotEmpty(viaConditional) // G#: must fire, matching Roslyn.
         Assert.NotEmpty(viaPlain) // G#: must fire, matching Roslyn.
         Assert.Empty(viaNeither) // G#: must NOT fire, matching Roslyn.
-
     }
 
     @Fact
@@ -1232,7 +1224,6 @@ func Get(box Box?) string?
         Assert.NotEmpty(
             conditionalDiagnostics
         ) // Must fire on null-conditional access, AND the designator binding used by GetLocation() must not crash/misbehave.
-
     }
 
     @Fact

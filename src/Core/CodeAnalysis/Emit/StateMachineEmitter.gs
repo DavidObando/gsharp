@@ -2725,7 +2725,6 @@ internal class StateMachineEmitter {
                 expression: "iteratorCtx.BuilderInfo"
             )
             smIsValueType = false // async iterator SM is a class
-
         } else if currentPlan != nil {
             builderField = currentPlan.FieldMap.BuilderField
             smStruct = currentPlan.StateMachine.MaterializeAsStructSymbol()

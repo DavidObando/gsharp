@@ -55,7 +55,6 @@ class GscInvoker {
             }
         } catch (FileNotFoundException) {
             // Fall through to the unknown sentinel.
-
         }
         return "unknown"
     }

@@ -319,7 +319,6 @@ open class Issue3668ShardedValidationTests {
                 Directory.Delete(this.Path, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup.
-
             }
         }
     }

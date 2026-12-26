@@ -22,7 +22,6 @@ open class AssemblyDocumentationProviderTests {
         let resolver ReferenceResolver? = ReferenceResolverForBcl()
         if resolver == nil {
             return // Reference pack not present in this environment; skip silently.
-
         }
         Assert.True(resolver.TryResolveType("System.String", out var stringType))
         let documentation DocumentationComment? = AssemblyDocumentationProvider.Resolve(stringType)
@@ -67,7 +66,6 @@ open class AssemblyDocumentationProviderTests {
             Assert.NotEmpty(doc.Summary)
         }
         // If no ref pack is installed, the provider degrades gracefully (returns false).
-
     }
 
     @Fact

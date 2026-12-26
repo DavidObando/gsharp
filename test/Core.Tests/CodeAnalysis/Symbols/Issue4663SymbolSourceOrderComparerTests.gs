@@ -279,7 +279,6 @@ class Holder {
                 outer = type
             }
             return outer!! // depth is positive, so the loop assigned it.
-
         }
 
         private func FunctionIn(container TypeSymbol) FunctionSymbol {

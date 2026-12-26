@@ -68,7 +68,9 @@ class Raiser {
         )
         Assert.Equal(
             []Type{typeof(object), typeof(EventArgs)},
-            raiser.GetEvent("ExplicitChanged")!!.GetRaiseMethod()!!
+            raiser
+                .GetEvent("ExplicitChanged")!!
+                .GetRaiseMethod()!!
                 .GetParameters()
                 .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 .ToArray()
@@ -220,21 +222,27 @@ class GenericRaiser[T EventArgs] {
         let localArgs = assembly.GetType("Issue2726.Refout.LocalArgs")!!
         Assert.Equal(
             []Type{typeof(object), typeof(EventArgs)},
-            raiser.GetEvent("ExplicitChanged")!!.GetRaiseMethod()!!
+            raiser
+                .GetEvent("ExplicitChanged")!!
+                .GetRaiseMethod()!!
                 .GetParameters()
                 .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 .ToArray()
         )
         Assert.Equal(
             []Type{typeof(object), localArgs},
-            raiser.GetEvent("ExplicitLocal")!!.GetRaiseMethod()!!
+            raiser
+                .GetEvent("ExplicitLocal")!!
+                .GetRaiseMethod()!!
                 .GetParameters()
                 .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 .ToArray()
         )
         Assert.Equal(
             []Type{typeof(object), localArgs},
-            raiser.GetEvent("NominalChanged")!!.GetRaiseMethod()!!
+            raiser
+                .GetEvent("NominalChanged")!!
+                .GetRaiseMethod()!!
                 .GetParameters()
                 .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 .ToArray()

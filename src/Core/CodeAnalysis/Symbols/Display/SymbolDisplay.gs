@@ -2234,7 +2234,6 @@ shared class SymbolDisplay {
             }
         } catch (Exception) {
             // Some loaders/assemblies can throw when enumerating metadata; degrade gracefully.
-
         }
         return false
     }

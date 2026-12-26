@@ -42,7 +42,6 @@ c != 0
         let result = Evaluate(source)
         Assert.Empty(result.Diagnostics)
         Assert.Equal(false, result.Value) // Red == 0
-
     }
 
     @Fact
@@ -55,7 +54,6 @@ c == 0
         let result = Evaluate(source)
         Assert.Empty(result.Diagnostics)
         Assert.Equal(false, result.Value) // Green == 1
-
     }
 
     @Fact

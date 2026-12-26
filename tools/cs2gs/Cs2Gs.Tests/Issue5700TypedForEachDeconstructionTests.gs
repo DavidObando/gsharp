@@ -552,10 +552,11 @@ namespace TypedForEach {
             using let image = MemoryStream()
             let emitted = project.Compilation.WithAssemblyName("Baseline" + Guid.NewGuid().ToString("N")).Emit(image)
             Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
-            let value = Assembly.Load(image.ToArray()).GetType("TypedForEach.Probe")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            let value = Assembly
+                .Load(image.ToArray())
+                .GetType("TypedForEach.Probe")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
             let oracle = if isAsync {
                 cast[System.Threading.Tasks.Task[string]](value).GetAwaiter().GetResult()
             } else {

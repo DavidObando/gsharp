@@ -339,10 +339,11 @@ public static class Caller
                 )
             }
             return cast[string](
-                images.Last().GetType("Issue4792.Consumer.Caller", throwOnError: true)!!.GetMethod("Run")!!.Invoke(
-                    nil,
-                    nil
-                )
+                images
+                    .Last()
+                    .GetType("Issue4792.Consumer.Caller", throwOnError: true)!!
+                    .GetMethod("Run")!!
+                    .Invoke(nil, nil)
             )
         }
 
@@ -360,9 +361,9 @@ public static class Caller
             let targets = []string{"Explicit", "Qualified", "Generic", "Async", "Envelope", "Instance"}
                 .Select((name string) -> (Caller: name, Target: Assert.Single(Calls(callerType!!.GetMethod(name)))))
                 .ToList()
-            let constructor ConstructorInfo? = images[0].GetType("Issue4792.Contracts.DerivedNode")!!.GetConstructor(
-                Type.EmptyTypes
-            )
+            let constructor ConstructorInfo? = images[0]
+                .GetType("Issue4792.Contracts.DerivedNode")!!
+                .GetConstructor(Type.EmptyTypes)
             targets.Add(("DerivedNode..ctor", Assert.Single(Calls(constructor))))
             File.WriteAllText(
                 Path.Combine(workspace, label + "-targets.json"),

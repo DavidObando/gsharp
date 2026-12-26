@@ -570,7 +570,6 @@ internal class FunctionEmitter {
                 capturedCodeSize = il.Offset
                 capturedLocalsSignature = localsSignature
             } // end else (non-async path)
-
         }
         return FunctionBodyEmissionResult(
             bodyOffset,
@@ -1729,7 +1728,6 @@ internal class FunctionEmitter {
                     // same interface. Visibility was set above via AccessibilityMap.
                     //
                     // Fall through — no further attribute stamping needed.
-
                 } else if if isDataPrintMembers {
                     isVirtualDataPrintMembers
                 } else {

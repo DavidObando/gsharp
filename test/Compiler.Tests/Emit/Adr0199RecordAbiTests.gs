@@ -475,13 +475,15 @@ data class Item {
     prop P ref int32 { get { return ref f } }
     prop S ref string { get { return ref s } }
 }`
-        let expected string? = Activator.CreateInstance(
-            Adr0199RecordAbiWitness.CompileCSharp(csharp).GetType("Item")!!
-        )!!.ToString()
+        let expected string? = Activator
+            .CreateInstance(Adr0199RecordAbiWitness.CompileCSharp(csharp).GetType("Item")!!)!!
+            .ToString()
         Assert.Equal("Item { P = 3, S = x }", expected)
-        let actual string? = Activator.CreateInstance(
-            Adr0199RecordAbiWitness.CompileGSharp(gsharp).GetTypes().Single((t Type) -> t.Name == "Item")
-        )!!.ToString()
+        let actual string? = Activator
+            .CreateInstance(
+                Adr0199RecordAbiWitness.CompileGSharp(gsharp).GetTypes().Single((t Type) -> t.Name == "Item")
+            )!!
+            .ToString()
         Assert.Equal(expected, actual)
     }
 

@@ -17,7 +17,6 @@ import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import Microsoft.CodeAnalysis.Operations
 import Microsoft.CodeAnalysis.Text
-import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Text.RegularExpressions
 import System.Threading
@@ -27,8 +26,6 @@ partial class CSharpToGSharpTranslator {
         private let activeInvocations HashSet[InvocationExpressionSyntax] = HashSet[InvocationExpressionSyntax]()
         private let deferredReceiverAssertions Dictionary[(SemanticModel, InvocationExpressionSyntax), bool] =
         Dictionary[(SemanticModel, InvocationExpressionSyntax), bool]()
-        private let awaitPresence Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] =
-        Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
         private let byRefSuppressionFailures Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?] =
         Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?]()
 
@@ -633,6 +630,22 @@ partial class CSharpToGSharpTranslator {
                 this.ErasureCollisionTypeArguments(invocation)
         }
 
+        // Issue #6750: the type arguments a call emits, authored or inferred. A coordinated
+        // interpolated-string handler spells its method type parameters through this same
+        // decision, so the handler and the call agree.
+        private func EmittedCallTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[GTypeReference]? {
+            var name = invocation.Expression
+            if name is MemberAccessExpressionSyntax member {
+                name = member.Name
+            } else if name is MemberBindingExpressionSyntax binding {
+                name = binding.Name
+            }
+            return this.ResolveCallTypeArguments(
+                invocation,
+                if name is GenericNameSyntax generic { this.MapTypeArguments(generic) } else { nil }
+            )
+        }
+
         // Issue #3501 (GS0155): C# inferred a generic overload whose type
         // arguments include a same-compilation user type (e.g.
         // `builder.AddRange(fields)` selecting `AddRange<TDerived>` with
@@ -971,17 +984,17 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(IReadOnlyList[GTypeReference]?)
             }
-            let TranslateCall = func() GExpression {
+            let receiverSyntax = chainedReceiver ?? conditionalAccess.Expression
+            let rawReceiverType = this.context.GetRawCSharpExpressionType(
+                receiverSyntax,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
+            let sourceType = if chainedReceiver == nil { UnwrapNullable(rawReceiverType) } else { rawReceiverType }
+            let TranslateCallWith = func(callReceiver GExpression?) GExpression {
                 let prologue = List[GStatement]()
-                let receiverSyntax = chainedReceiver ?? conditionalAccess.Expression
-                let rawReceiverType = this.context.GetRawCSharpExpressionType(
-                    receiverSyntax,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                let sourceType = if chainedReceiver == nil { UnwrapNullable(rawReceiverType) } else { rawReceiverType }
                 let bridged = this.BridgeInExtensionReceiver(
                     receiverSyntax,
-                    helperReceiver,
+                    callReceiver,
                     method!!,
                     prologue,
                     sourceType,
@@ -1000,22 +1013,70 @@ partial class CSharpToGSharpTranslator {
                     cast[GExpression](BlockExpression(prologue, translatedCall))
                 }
             }
+            let TranslateCall = () -> TranslateCallWith(helperReceiver)
             if this.context.SemanticModel.GetOperation(invocation!!) is IInvocationOperation invocationOp &&
                 this.CallRequiresHandlerBlock(invocation!!, invocationOp.Arguments) {
                 this.PredeclareBlockCallOutVariables(invocation!!.ArgumentList)
-                let coordinated = () -> this.TranslateWithCoordinatedHandlers(
-                    invocation!!,
-                    nil,
-                    invocationOp.Arguments,
-                    isExtensionReceiverInArgs: true,
-                    nullableThisExtension: false,
-                    TranslateCall,
-                    overrideExtReceiver: helperReceiver,
-                    overrideExtReceiverType: TranslationContext.GetRawCSharpOpType(
-                        invocationOp.Arguments[0].Value,
-                        RawRoslynTypeReason.OverloadResolution
+                let coordinated = func() GExpression {
+                    // Handlers read the receiver, so bridge it inside the guard before they are
+                    // constructed and give the handlers and the call the same readonly alias.
+                    let bridgePrologue = List[GStatement]()
+                    let bridged = this.BridgeInExtensionReceiver(
+                        receiverSyntax,
+                        helperReceiver,
+                        method!!,
+                        bridgePrologue,
+                        sourceType,
+                        forceTemporary: chainedReceiver == nil && rawReceiverType?.IsValueType == true
                     )
-                )
+                    let bridgedStorage = if bridged is UnaryExpression{Operator: "in ", Operand: {} operand} &&
+                        !object.ReferenceEquals(bridged, helperReceiver) {
+                        operand
+                    } else {
+                        default(GExpression?)
+                    }
+                    if bridgedStorage == nil {
+                        return this.TranslateWithCoordinatedHandlers(
+                            invocation!!,
+                            nil,
+                            invocationOp.Arguments,
+                            isExtensionReceiverInArgs: true,
+                            nullableThisExtension: false,
+                            TranslateCall,
+                            overrideExtReceiver: helperReceiver,
+                            overrideExtReceiverType: TranslationContext.GetRawCSharpOpType(
+                                invocationOp.Arguments[0].Value,
+                                RawRoslynTypeReason.OverloadResolution
+                            )
+                        )
+                    }
+                    let alias = this.NewHandlerTempName()
+                    bridgePrologue.Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            alias,
+                            type: nil,
+                            bridgedStorage,
+                            isRefAlias: true,
+                            isReadOnlyRefAlias: true
+                        )
+                    )
+                    return this.TranslateWithCoordinatedHandlers(
+                        invocation!!,
+                        nil,
+                        invocationOp.Arguments,
+                        isExtensionReceiverInArgs: true,
+                        nullableThisExtension: false,
+                        () -> TranslateCallWith(UnaryExpression("in ", IdentifierExpression(alias))),
+                        overrideExtReceiver: IdentifierExpression(alias),
+                        overrideExtReceiverType: TranslationContext.GetRawCSharpParameterType(
+                            invocationOp.Arguments[0].Parameter!!,
+                            RawRoslynTypeReason.OverloadResolution
+                        ),
+                        overrideExtReceiverIsReadOnlyAlias: true,
+                        receiverPrologue: bridgePrologue
+                    )
+                }
                 call = if hostLocalAssignmentSeam && this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) {
                     this.TranslateWithLocalAssignmentSeam(conditionalAccess.WhenNotNull, coordinated)
                 } else {
@@ -1253,9 +1314,10 @@ partial class CSharpToGSharpTranslator {
             }
             if this.state.PendingSpillPrologue != nil {
                 let temp = this.AllocateCapturedReceiverName(receiverSyntax)
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(BindingKind.Let, temp, initializer: receiver)
-                )
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(LocalDeclarationStatement(BindingKind.Let, temp, initializer: receiver))
                 return IdentifierExpression(temp)
             }
             this.context.ReportUnsupported(receiverSyntax, unsupportedMessage)
@@ -1768,23 +1830,26 @@ partial class CSharpToGSharpTranslator {
                     !this.IsReadOnlyAddressableStorageOperation(argument.Value)
                 let isReadOnlyAlias = address.Operator == "in " && isReadOnlyParam && !needsValueTemporary
                 let temp = this.NewSpillName()
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(
-                        if isReadOnlyAlias { BindingKind.Let } else { BindingKind.Var },
-                        temp,
-                        this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpParameterType(
-                                argument.Parameter!!,
-                                RawRoslynTypeReason.OverloadResolution
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(
+                        LocalDeclarationStatement(
+                            if isReadOnlyAlias { BindingKind.Let } else { BindingKind.Var },
+                            temp,
+                            this.typeMapper.Map(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    argument.Parameter!!,
+                                    RawRoslynTypeReason.OverloadResolution
+                                ),
+                                this.context,
+                                argument.Syntax.GetLocation()
                             ),
-                            this.context,
-                            argument.Syntax.GetLocation()
-                        ),
-                        address.Operand,
-                        isRefAlias: !needsValueTemporary,
-                        isReadOnlyRefAlias: isReadOnlyAlias
+                            address.Operand,
+                            isRefAlias: !needsValueTemporary,
+                            isReadOnlyRefAlias: isReadOnlyAlias
+                        )
                     )
-                )
                 return if isReadOnlyAlias {
                     cast[GExpression](OutArgumentExpression("in", temp))
                 } else {
@@ -1806,23 +1871,26 @@ partial class CSharpToGSharpTranslator {
                     return value
                 }
                 let temp = this.NewSpillName()
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(
-                        BindingKind.Let,
-                        temp,
-                        this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpParameterType(
-                                argument.Parameter!!,
-                                RawRoslynTypeReason.OverloadResolution
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            temp,
+                            this.typeMapper.Map(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    argument.Parameter!!,
+                                    RawRoslynTypeReason.OverloadResolution
+                                ),
+                                this.context,
+                                argument.Syntax.GetLocation()
                             ),
-                            this.context,
-                            argument.Syntax.GetLocation()
-                        ),
-                        value,
-                        isRefAlias: true,
-                        isReadOnlyRefAlias: true
+                            value,
+                            isRefAlias: true,
+                            isReadOnlyRefAlias: true
+                        )
                     )
-                )
                 return OutArgumentExpression("in", temp)
             }
             return this.SnapshotPermutedArgumentOperand(value, argument)
@@ -2293,29 +2361,59 @@ partial class CSharpToGSharpTranslator {
             convertedTemporary bool = false,
             hasSourceSuppression bool = false
         ) bool {
+            // A conditional ref aliases one of its branches, so each branch must match (#6682).
+            if !convertedTemporary &&
+                Unparenthesize(expression) is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConditionalExpressionSyntax conditional &&
+                Unparenthesize(conditional.WhenTrue) is RefExpressionSyntax whenTrue &&
+                Unparenthesize(conditional.WhenFalse) is RefExpressionSyntax whenFalse {
+                return this.ByRefOperandMatchesParameter(
+                    whenTrue.Expression,
+                    parameter,
+                    hasSourceSuppression: hasSourceSuppression
+                ) &&
+                    this.ByRefOperandMatchesParameter(
+                        whenFalse.Expression,
+                        parameter,
+                        hasSourceSuppression: hasSourceSuppression
+                    )
+            }
             let storage = this.EffectiveByRefOperandType(expression, convertedTemporary)
             let target = this.effectiveTypes.GetDeclarationType(parameter).EmittedGSharpType
             if storage == nil || target == nil || parameter == nil {
                 return false
             }
-            if EffectiveType.GTypeReferenceEquals(storage, target) {
-                return true
-            }
-            if !EffectiveType.GTypeReferenceEquals(
-                CSharpTypeMapper.WithNullable(storage, false),
-                CSharpTypeMapper.WithNullable(target, false)
-            ) ||
-                TranslationContext
-                    .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
-                    .IsValueType {
+            let rawTarget = TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if storage.IsNullable != target.IsNullable && rawTarget.IsValueType {
                 return false
             }
-            // GS0612 is directional; nested differences above always affect the shared object.
-            let readable = !storage.IsNullable ||
-                target.IsNullable ||
-                hasSourceSuppression ||
-                this.GSharpExpressionIsStaticallyNonNull(expression)
-            let writable = !target.IsNullable || storage.IsNullable
+            var storageNullable = false
+            var targetNullable = false
+            if !ClassifyByRefStorage(
+                CSharpTypeMapper.WithNullable(storage, false)!!,
+                CSharpTypeMapper.WithNullable(target, false)!!,
+                rawTarget,
+                ref storageNullable,
+                ref targetNullable
+            ) {
+                return false
+            }
+            // GS0612 is directional for the top level and for value-tuple leaves, which live in the
+            // passed storage; other nested positions are shared objects and must match exactly.
+            let readable = (!storageNullable || hasSourceSuppression) &&
+                (
+                    !storage.IsNullable ||
+                        target.IsNullable ||
+                        hasSourceSuppression ||
+                        this.GSharpExpressionIsStaticallyNonNull(expression)
+                )
+            let writable = !targetNullable && (!target.IsNullable || storage.IsNullable)
             return switch parameter.RefKind {
                 case RefKind.Out: writable
                 case RefKind.In or RefKind.RefReadOnlyParameter: readable
@@ -3391,7 +3489,9 @@ partial class CSharpToGSharpTranslator {
                     IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
                 ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
                 case parenthesized is ParenthesizedLambdaExpressionSyntax: parenthesized.ParameterList.Parameters
-                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous.ParameterList!!.Parameters
+                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous
+                    .ParameterList!!
+                    .Parameters
                 default: cast[IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                     Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
                 )
@@ -3554,7 +3654,13 @@ partial class CSharpToGSharpTranslator {
                     )
             }
             let callExpr GExpression = if assertNonNullResult {
-                this.ReportStoreBridge(expression, call, NonNullAssertionExpression(call), invoke)!!
+                this.ReportStoreBridge(
+                    expression,
+                    call,
+                    NonNullAssertionExpression(call),
+                    invoke,
+                    justification: InsertedNullAssertionJustification.TranslatorWidened
+                )!!
             } else {
                 call
             }
@@ -4990,9 +5096,10 @@ partial class CSharpToGSharpTranslator {
                         ctorModel!!.Compilation,
                         ctorSyntax.SyntaxTree
                     )
-                    if !ctorSyntax.Initializer!!.ThisOrBaseKeyword.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisKeyword
-                    ) {
+                    if !ctorSyntax
+                        .Initializer!!
+                        .ThisOrBaseKeyword
+                        .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisKeyword) {
                         unsupportedReason = "struct constructor has a base-constructor initializer; " +
                             "a G# struct literal cannot express it (issue #2435)."
                         return false
@@ -5216,7 +5323,8 @@ partial class CSharpToGSharpTranslator {
                 fieldInitializers!!.Add(
                     FieldInitializer(
                         this.EmittedName(
-                            plan!!.Constructor!!
+                            plan!!
+                                .Constructor!!
                                 .ContainingType
                                 .GetMembers(initialization.MemberName!!)
                                 .FirstOrDefault(),
@@ -5251,7 +5359,8 @@ partial class CSharpToGSharpTranslator {
                 fieldInitializers!!.Add(
                     FieldInitializer(
                         this.EmittedName(
-                            plan!!.Constructor!!
+                            plan!!
+                                .Constructor!!
                                 .ContainingType
                                 .GetMembers(initialization.MemberName!!)
                                 .FirstOrDefault(),
@@ -6131,7 +6240,9 @@ partial class CSharpToGSharpTranslator {
                                 elementReceiver.Expression == directCreationParent
                         )
                 ) &&
-                    directCreationParent!!.Parent!!.Parent is Microsoft
+                    directCreationParent!!
+                        .Parent!!
+                        .Parent is Microsoft
                         .CodeAnalysis
                         .CSharp
                         .Syntax
@@ -12871,58 +12982,306 @@ partial class CSharpToGSharpTranslator {
                 (argument IArgumentOperation) ->
                 argument.ArgumentKind != ArgumentKind.DefaultValue &&
                     argument.Value.Syntax is not AnonymousFunctionExpressionSyntax &&
-                    !this.ArgumentIsInert(argument.Value)
+                    !this.OperandEffectIsAtMostNullDereference(argument.Value)
             ) {
                 return false
             }
-            let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
-            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
-            if receiver == nil || this.ContainsAwait(invocation) {
+            return this.AdmitsDeferredReceiverCheck(
+                invocation,
+                this.GetInvocationReceiverSyntax(invocation, op.TargetMethod),
+                seamKeepsConditionalGuard: true
+            )
+        }
+
+        /// Issue #6016: the one eligibility rule for evaluating operands before an asserted
+        /// receiver's check. The receiver must be asserted and definitely a reference type:
+        /// capturing a struct (or an unconstrained `T`) copies it, so a mutating call would
+        /// update the copy. A receiver that is or contains a `?.` member or element binding,
+        /// or an access inside a conditional access's `WhenNotNull`, cannot be hoisted out of
+        /// its guard by the store and element seam, so it keeps the inline form. The call seam
+        /// (`TranslateWithLocalAssignmentSeam`) translates inside the guard, so it passes
+        /// [`seamKeepsConditionalGuard`](paramref) and keeps `a?.B!.M(Mark())` in C# order.
+        private func AdmitsDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            seamKeepsConditionalGuard bool = false
+        ) bool {
+            if receiver == nil ||
+                receiver is ThisExpressionSyntax or
+                BaseExpressionSyntax ||
+                this.IsWithinExpressionTreeLambda(access) ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true {
                 return false
+            }
+            if !seamKeepsConditionalGuard &&
+                receiver
+                    .DescendantNodesAndSelf(
+                        descendIntoChildren: (
+                            node Microsoft.CodeAnalysis.SyntaxNode
+                        ) -> node is not AnonymousFunctionExpressionSyntax
+                    )
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberBindingExpressionSyntax or
+                            ElementBindingExpressionSyntax
+                    ) {
+                return false
+            }
+            var child Microsoft.CodeAnalysis.SyntaxNode = access
+            var parent = access.Parent
+            while !seamKeepsConditionalGuard &&
+                parent != nil &&
+                parent is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax &&
+                parent is not AnonymousFunctionExpressionSyntax {
+                if parent is ConditionalAccessExpressionSyntax conditional &&
+                    object.ReferenceEquals(conditional.WhenNotNull, child) {
+                    return false
+                }
+                child = parent
+                parent = parent.Parent
             }
             let unwrappedReceiver = Unparenthesize(receiver)
             let suppressedReceiver = unwrappedReceiver is PostfixUnaryExpressionSyntax postfix &&
                 postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)
-            if !suppressedReceiver && !this.ReceiverRequiresNonNullAssertion(receiver) {
+            // A run-time null test that G# also narrows on, such as an early `return` when a parameter is
+            // null, proves the receiver non-null whatever flows into it, so its check never fails.
+            if !suppressedReceiver &&
+                (
+                    !this.ReceiverRequiresNonNullAssertion(receiver) ||
+                        this.IsGSharpFlowNarrowedLocal(
+                            unwrappedReceiver,
+                            requireRoslynFlowNotNull: false,
+                            requireRuntimeNonNullProof: true
+                        )
+                ) {
                 return false
             }
-            return true
+            // Only the run-time value matters here, not its G# type: a receiver that C# proves non-null,
+            // and whose emitted value is not nilable beyond its C# type, never fails its check, so the
+            // order of the check is not observable. Roslyn reports a suppressed operand as non-null, so a
+            // suppression gives no such proof. Without flow state (oblivious code), only a local that is
+            // only ever assigned new objects is proven non-null.
+            if suppressedReceiver {
+                return true
+            }
+            let hasFlowState = this.context.HasFlowState(unwrappedReceiver)
+            return hasFlowState &&
+                !this.context.IsFlowNonNull(unwrappedReceiver) ||
+                this.MayHoldNullDespiteCSharpFlow(
+                    unwrappedReceiver!!,
+                    HashSet[ISymbol](SymbolEqualityComparer.Default),
+                    requireCreation: !hasFlowState
+                )
         }
 
-        // Whether an await occurs in the node outside nested anonymous functions. Each node is
-        // visited once per document, so nested call chains stay linear (#6684).
-        private func ContainsAwait(root Microsoft.CodeAnalysis.SyntaxNode) bool {
-            let pending = Stack[(Node Microsoft.CodeAnalysis.SyntaxNode, Expanded bool)]()
-            pending.Push((root, false))
-            while pending.Count != 0 {
-                let (node, expanded) = pending.Pop()
-                if this.awaitPresence.ContainsKey(node) {
-                    continue
-                }
-                if expanded {
-                    this.awaitPresence[node] = node
-                        .ChildNodes()
-                        .Any(
-                            (
-                                child Microsoft.CodeAnalysis.SyntaxNode
-                            ) -> child is not AnonymousFunctionExpressionSyntax &&
-                                this.awaitPresence[child]
+        // Whether `value` can be null at run time although C# flow proves it non-null: it is, or a local
+        // that it reads was assigned, a value that is nilable beyond its C# type. A local's own G# type does
+        // not matter here, only the values stored into it. With [`requireCreation`](paramref) there is no C#
+        // flow proof, so every value must be an object, array or delegate creation.
+        private func MayHoldNullDespiteCSharpFlow(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            visited HashSet[ISymbol],
+            requireCreation bool = false
+        ) bool {
+            let unwrapped = Unparenthesize(value)!!
+            if this.context.GetSymbolInfo(unwrapped).Symbol is not ILocalSymbol local ||
+                local.RefKind != RefKind.None ||
+                local.DeclaringSyntaxReferences.Length != 1 ||
+                local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax declarator ||
+                declarator.Initializer == nil ||
+                declarator.Parent?.Parent is not LocalDeclarationStatementSyntax {
+                if requireCreation {
+                    return this
+                        .context
+                        .SemanticModel
+                        .GetOperation(unwrapped) is not(
+                            IObjectCreationOperation or
+                                IArrayCreationOperation or
+                                IAnonymousObjectCreationOperation or
+                                IDelegateCreationOperation
                         )
-                    continue
                 }
-                CompilationMeasurements.Count("translation.await_probe_node_visits")
-                if node.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AwaitExpression) {
-                    this.awaitPresence[node] = true
-                    continue
+                return this.YieldsValueNilableBeyondItsCSharpType(unwrapped)
+            }
+            if !visited.Add(local) {
+                return false
+            }
+            if this.MayHoldNullDespiteCSharpFlow(declarator.Initializer!!.Value, visited, requireCreation) {
+                return true
+            }
+            let enclosing Microsoft
+                .CodeAnalysis
+                .SyntaxNode = declarator
+                .Ancestors()
+                .FirstOrDefault(
+                    (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberDeclarationSyntax or
+                        Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
+                ) ??
+                declarator.AncestorsAndSelf().Last()
+            for node in enclosing.DescendantNodes() {
+                if node is ArgumentSyntax argument &&
+                    argument.RefKindKeyword.RawKind != 0 &&
+                    SymbolEqualityComparer.Default.Equals(
+                        this.context.GetSymbolInfo(argument.Expression).Symbol,
+                        local
+                    ) {
+                    return true
                 }
-                pending.Push((node, true))
-                for child in node.ChildNodes() {
-                    if child is not AnonymousFunctionExpressionSyntax && !this.awaitPresence.ContainsKey(child) {
-                        pending.Push((child, false))
-                    }
+                if node is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(assignment.Left).Symbol, local) &&
+                    (
+                        !assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) &&
+                            !assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) ||
+                            this.MayHoldNullDespiteCSharpFlow(assignment.Right, visited, requireCreation)
+                    ) {
+                    return true
                 }
             }
-            return this.awaitPresence[root]
+            return false
+        }
+
+        /// Issue #6016: C# evaluates an asserted instance receiver, then the
+        /// index operands and stored value, and only then throws when the
+        /// store, accessor or element access dereferences a null receiver.
+        /// Returns the operands to evaluate before the receiver check, or
+        /// `nil` when the access keeps its inline form.
+        private func DeferredReceiverCheckOperands(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            assignment Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax?
+        ) List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]? {
+            let receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch access {
+                case member is MemberAccessExpressionSyntax when assignment != nil: member.Expression
+                case element is ElementAccessExpressionSyntax: element.Expression
+                default: nil
+            }
+            if !this.AdmitsDeferredReceiverCheck(access, receiver) {
+                return nil
+            }
+            let instanceAccess = switch this.context.SemanticModel.GetOperation(access) {
+                case field is IFieldReferenceOperation: !field.Field.IsStatic
+                case property is IPropertyReferenceOperation: !property.Property.IsStatic &&
+                    !property.Property.ReturnsByRef &&
+                    !property.Property.ReturnsByRefReadonly
+                case _ is IArrayElementReferenceOperation: true
+                default: false
+            }
+            if !instanceAccess {
+                return nil
+            }
+            let operands = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            if access is ElementAccessExpressionSyntax elementAccess {
+                for argument in elementAccess.ArgumentList.Arguments {
+                    if argument.RefKindKeyword.RawKind != 0 ||
+                        argument.NameColon != nil ||
+                        argument.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.RangeExpressionSyntax ||
+                        argument.Expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IndexExpression) {
+                        return nil
+                    }
+                    operands.Add(argument.Expression)
+                }
+            }
+            if assignment != nil {
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
+                    return nil
+                }
+                // A compound assignment reads through the receiver first, so
+                // its value is evaluated after the check, as in C#.
+                if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                    if assignment.Right is RefExpressionSyntax {
+                        return nil
+                    }
+                    operands.Add(assignment.Right)
+                }
+            }
+            if operands.All(
+                (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                this.SeamOperandOperation(operand) is IOperation op && this.OperandEffectIsAtMostNullDereference(op)
+            ) {
+                return nil
+            }
+            let effectful = operands
+                .Where(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.SeamOperandOperation(operand) is not IOperation op || !this.ArgumentIsInert(op)
+                )
+                .ToList()
+            if effectful.Count == 0 ||
+                effectful.Any(
+                    (operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    this.context.GetRawCSharpExpressionType(operand, RawRoslynTypeReason.SyntaxDispatch) == nil
+                ) {
+                return nil
+            }
+            return effectful
+        }
+
+        // Roslyn gives a suppression (`x!`) no operation of its own, so look through suppressions and
+        // parentheses to the value they wrap.
+        private func SeamOperandOperation(operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) IOperation? {
+            var current = operand
+            while true {
+                if current is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    current = parenthesized.Expression
+                } else if current is PostfixUnaryExpressionSyntax postfix &&
+                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                    current = postfix.Operand
+                } else {
+                    return this.context.SemanticModel.GetOperation(current)
+                }
+            }
+        }
+
+        /// Issue #6016: captures the receiver without its assertion, then the
+        /// effectful operands in evaluation order, so the access built by
+        /// [`translate`](paramref) checks the receiver after them, as C# does.
+        private func TranslateWithDeferredReceiverCheck(
+            access Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            operands List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax],
+            statements List[GStatement],
+            translate() -> GExpression?
+        ) GExpression? {
+            let receiver = if access is MemberAccessExpressionSyntax member {
+                member.Expression
+            } else {
+                cast[ElementAccessExpressionSyntax](access).Expression
+            }
+            let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
+            this.state.PendingSpillPrologue = statements
+            let replacements = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            var receiverRegistered = false
+            try {
+                let rawReceiver = this.TranslateExpression(receiver)
+                let capturedReceiver = WithoutNonNullAssertion(rawReceiver)
+                let receiverName = this.NewSpillName()
+                statements.Add(
+                    LocalDeclarationStatement(BindingKind.Let, receiverName, type: nil, initializer: capturedReceiver)
+                )
+                this
+                    .state
+                    .HoistedHandlerReceivers[receiver] = (
+                        IdentifierExpression(receiverName),
+                        !object.ReferenceEquals(rawReceiver, capturedReceiver)
+                    )
+                receiverRegistered = true
+                for operand in operands {
+                    let value = this.TranslateExpression(operand)
+                    let temp = this.NewSpillName()
+                    statements.Add(LocalDeclarationStatement(BindingKind.Let, temp, type: nil, initializer: value))
+                    this.state.HoistedExpressionValues[operand] = IdentifierExpression(temp)
+                    replacements.Add(operand)
+                }
+                return translate()
+            } finally {
+                if receiverRegistered {
+                    this.state.HoistedHandlerReceivers.Remove(receiver)
+                }
+                for replacement in replacements {
+                    this.state.HoistedExpressionValues.Remove(replacement)
+                }
+                this.state.PendingSpillPrologue = outerSpillPrologue
+            }
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
@@ -12986,6 +13345,112 @@ partial class CSharpToGSharpTranslator {
                         conversion.Conversion.IsNullable
                 ): this.ArgumentIsInert(conversion.Operand)
             default: false
+        }
+
+        /// Issue #6016: whether evaluating [`value`](paramref) can have no observable effect other than a
+        /// `NullReferenceException`. When every operand of a call, store or element access is such a value,
+        /// checking the receiver before them is indistinguishable from C#'s order, so the access keeps its
+        /// inline form. One rule for the call seam and the store and element seam.
+        private func OperandEffectIsAtMostNullDereference(value IOperation) bool -> switch value {
+            case _ is IInstanceReferenceOperation: true
+            case field is IFieldReferenceOperation when !field.Field.IsStatic && field.Instance != nil:
+            this.OperandEffectIsAtMostNullDereference(field.Instance!!)
+            case property is IPropertyReferenceOperation when property.Arguments.IsEmpty &&
+                property.Instance != nil &&
+                this.PropertyGetterIsAutoImplemented(property.Property):
+            this.OperandEffectIsAtMostNullDereference(property.Instance!!)
+            case conversion is IConversionOperation when !conversion.IsChecked &&
+                !conversion.Conversion.IsUserDefined &&
+                (
+                    conversion.IsTryCast ||
+                        conversion.IsImplicit &&
+                        (conversion.Conversion.IsIdentity || conversion.Conversion.IsReference)
+                ): this.OperandEffectIsAtMostNullDereference(conversion.Operand)
+            case creation is IArrayCreationOperation when creation.DimensionSizes.All(
+                (size IOperation) -> size.ConstantValue.HasValue &&
+                    size.ConstantValue.Value is int dimension &&
+                    dimension >= 0
+            ): creation.Initializer == nil ||
+                creation
+                    .Initializer!!
+                    .ElementValues
+                    .All((element IOperation) -> this.OperandEffectIsAtMostNullDereference(element))
+            default: this.ArgumentIsInert(value)
+        }
+
+        // A source property whose getter is compiler-generated: an auto-property or a record's
+        // positional property. Its read only loads the backing field.
+        private func PropertyGetterIsAutoImplemented(property IPropertySymbol) bool {
+            if property.IsVirtual ||
+                property.IsOverride ||
+                property.IsAbstract ||
+                property.IsStatic ||
+                property.GetMethod == nil ||
+                property.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                return false
+            }
+            for reference in property.DeclaringSyntaxReferences {
+                let syntax = reference.GetSyntax()
+                if syntax is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax {
+                    continue
+                }
+                if syntax is not Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax declaration {
+                    return false
+                }
+                if declaration.ExpressionBody != nil {
+                    if !this.GetterOnlyReadsAField(declaration.ExpressionBody!!.Expression, property.ContainingType) {
+                        return false
+                    }
+                    continue
+                }
+                if declaration.AccessorList == nil {
+                    return false
+                }
+                for accessor in declaration.AccessorList!!.Accessors {
+                    if accessor.Body == nil && accessor.ExpressionBody == nil {
+                        continue
+                    }
+                    let isGetter = accessor.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration)
+                    let read Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ExpressionSyntax? = if accessor.ExpressionBody != nil {
+                            accessor.ExpressionBody!!.Expression
+                        } else if accessor.Body!!.Statements.Count == 1 &&
+                            accessor
+                                .Body!!
+                                .Statements[0] is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ReturnStatementSyntax returnStatement {
+                            returnStatement.Expression
+                        } else {
+                            default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                        }
+                    if !isGetter || !this.GetterOnlyReadsAField(read, property.ContainingType) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        // A getter body such as `=> field` or `{ return this.field; }` reads a field of its own type and has no
+        // other effect.
+        private func GetterOnlyReadsAField(
+            read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            containingType INamedTypeSymbol
+        ) bool {
+            let unwrapped = Unparenthesize(read)
+            let name string? = switch unwrapped {
+                case identifier is IdentifierNameSyntax: identifier.Identifier.ValueText
+                case member is MemberAccessExpressionSyntax when member.Expression is ThisExpressionSyntax &&
+                    member.Name is IdentifierNameSyntax: member.Name.Identifier.ValueText
+                default: default(string?)
+            }
+            return name != nil && containingType.GetMembers(name).Any((member ISymbol) -> member is IFieldSymbol)
         }
 
         private func GetInvocationReceiverSyntax(invocation InvocationExpressionSyntax, method IMethodSymbol) Microsoft
@@ -13154,6 +13619,10 @@ partial class CSharpToGSharpTranslator {
             var mapped GTypeReference? = this
                 .MapParameter(parameter, site, spellingLocation: site.GetLocation(), includeDefault: false)
                 .Type
+            if site.FirstAncestorOrSelf[InvocationExpressionSyntax]() is {} invocation &&
+                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation call {
+                mapped = this.ProjectThroughCallTypeArguments(mapped, parameter, call)
+            }
             let exprSyntax = (site as ArgumentSyntax)?.Expression ??
                 (site as Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax)
             if mapped != nil &&
@@ -13180,7 +13649,9 @@ partial class CSharpToGSharpTranslator {
             translateCall() -> GExpression,
             overrideExtReceiver GExpression? = nil,
             overrideExtReceiverType ITypeSymbol? = nil,
-            deferReceiverAssertion bool = false
+            deferReceiverAssertion bool = false,
+            overrideExtReceiverIsReadOnlyAlias bool = false,
+            receiverPrologue IReadOnlyList[GStatement]? = nil
         ) GExpression {
             let prologue = List[GStatement]()
             let callExpr = this.BuildCoordinatedHandlerCall(
@@ -13193,8 +13664,13 @@ partial class CSharpToGSharpTranslator {
                 translateCall,
                 overrideExtReceiver,
                 overrideExtReceiverType,
-                deferReceiverAssertion
+                deferReceiverAssertion,
+                overrideExtReceiverIsReadOnlyAlias
             )
+            // The receiver bridge precedes the handlers, inside any top-level wrapper lambda.
+            if receiverPrologue != nil {
+                prologue.InsertRange(0, receiverPrologue)
+            }
             if prologue.Count == 0 {
                 return callExpr
             }
@@ -13279,7 +13755,8 @@ partial class CSharpToGSharpTranslator {
             translateCall() -> GExpression,
             overrideExtReceiver GExpression? = nil,
             overrideExtReceiverType ITypeSymbol? = nil,
-            deferReceiverAssertion bool = false
+            deferReceiverAssertion bool = false,
+            overrideExtReceiverIsReadOnlyAlias bool = false
         ) GExpression {
             let isSourceCallee = switch this.context.SemanticModel.GetOperation(callSyntax) {
                 case invOp is IInvocationOperation: !invOp.TargetMethod.DeclaringSyntaxReferences.IsDefaultOrEmpty
@@ -13519,8 +13996,8 @@ partial class CSharpToGSharpTranslator {
                                     RawRoslynTypeReason.OverloadResolution
                                 ),
                             nil,
-                            isRefAlias: false,
-                            isReadOnlyAlias: false
+                            isRefAlias: overrideExtReceiverIsReadOnlyAlias,
+                            isReadOnlyAlias: overrideExtReceiverIsReadOnlyAlias
                         )
                         continue
                     }
@@ -14217,6 +14694,504 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        // Issue #6750: a handler type argument that is the call's method type parameter
+        // (`Handler2<T>` for `Touch2<T>`) takes the type argument the call emits.
+        private func ProjectHandlerTypeThroughCall(
+            handlerOp IInterpolatedStringHandlerCreationOperation,
+            mapped GTypeReference?
+        ) GTypeReference? {
+            var owner IOperation? = handlerOp.Parent
+            while owner is IConversionOperation or IParenthesizedOperation {
+                owner = owner?.Parent
+            }
+            return if owner is IArgumentOperation{Parameter: {} parameter} argument &&
+                argument.Parent is IInvocationOperation call {
+                this.ProjectThroughCallTypeArguments(mapped, parameter, call)
+            } else {
+                mapped
+            }
+        }
+
+        // Issue #6750: the one projection of a call parameter's type through the call, shared by
+        // the coordinated handler construction and the temps that hoist the handler's arguments.
+        // The type structure comes from the call-site parameter type, which Roslyn has already
+        // substituted for both the containing type's and the method's type arguments; only the
+        // nullable annotation of a type-parameter slot comes from the callee's declaration.
+        private func ProjectThroughCallTypeArguments(
+            mapped GTypeReference?,
+            parameter IParameterSymbol,
+            call IInvocationOperation
+        ) GTypeReference? {
+            if mapped == nil ||
+                !SymbolEqualityComparer.Default.Equals(
+                    parameter.ContainingSymbol?.OriginalDefinition,
+                    call.TargetMethod.OriginalDefinition
+                ) {
+                return mapped
+            }
+            let declared = TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) {
+                return mapped
+            }
+            let location = call.Syntax.GetLocation()
+            let declaredMapped = this.typeMapper.Map(declared, this.context, location)
+            let target = this.EffectiveCallTarget(call)
+            let siteMapped = this.typeMapper.Map(
+                this.ProjectCallSiteType(
+                    declared,
+                    site,
+                    target,
+                    call.SemanticModel?.Compilation ?? this.context.Compilation
+                ),
+                this.context,
+                location
+            )
+            if declaredMapped == nil || siteMapped == nil {
+                return mapped
+            }
+            let emitted = if call.TargetMethod.IsGenericMethod && call.Syntax is InvocationExpressionSyntax invocation {
+                this.EmittedCallTypeArguments(invocation)
+            } else {
+                nil
+            }
+            let projected = this.ProjectDeclarationAnnotations(
+                declared,
+                site,
+                declaredMapped,
+                siteMapped,
+                target,
+                if emitted?.Count == call.TargetMethod.TypeParameters.Length { emitted } else { nil }
+            )
+            return if declared is not ITypeParameterSymbol && mapped.IsNullable && !projected.IsNullable {
+                CSharpTypeMapper.WithNullable(projected, true)
+            } else {
+                projected
+            }
+        }
+
+        // Issue #6750: walks the declared parameter type beside its call-site substitution. A
+        // type-parameter slot takes the call's type argument (for a method type parameter, the
+        // one the call emits) and is annotated when that argument already is, or when the
+        // declaration annotated the slot and the declaration mapping could annotate the
+        // argument. Every other node keeps the call-site structure with the declaration's `?`.
+        private func ProjectDeclarationAnnotations(
+            declared ITypeSymbol?,
+            site ITypeSymbol?,
+            declaredMapped GTypeReference,
+            siteMapped GTypeReference,
+            target IMethodSymbol,
+            emitted IReadOnlyList[GTypeReference]?
+        ) GTypeReference {
+            switch declared {
+                case typeParameter is ITypeParameterSymbol {
+                    let typeArgument = this.CallTypeArgument(typeParameter, target)
+                    let argument = if typeParameter.TypeParameterKind == TypeParameterKind.Method &&
+                        emitted != nil &&
+                        typeParameter.Ordinal < emitted.Count {
+                        emitted[typeParameter.Ordinal]
+                    } else if typeArgument != nil {
+                        this.typeMapper.Map(typeArgument, this.context, nil) ?? siteMapped
+                    } else {
+                        siteMapped
+                    }
+                    return if !argument.IsNullable &&
+                        this.SubstitutedSlotKeepsAnnotation(declaredMapped.IsNullable, typeArgument) {
+                        CSharpTypeMapper.WithNullable(argument, true)!!
+                    } else {
+                        argument
+                    }
+                }
+                case array is IArrayTypeSymbol {
+                    if site is IArrayTypeSymbol siteArray &&
+                        declaredMapped is ArrayTypeReference declaredArray &&
+                        siteMapped is ArrayTypeReference siteMappedArray {
+                        return ArrayTypeReference(
+                            this.ProjectDeclarationAnnotations(
+                                array.ElementType,
+                                siteArray.ElementType,
+                                declaredArray.ElementType,
+                                siteMappedArray.ElementType,
+                                target,
+                                emitted
+                            ),
+                            siteMappedArray.Rank
+                        ){IsNullable = declaredArray.IsNullable}
+                    }
+                }
+                case named is INamedTypeSymbol {
+                    if site is not INamedTypeSymbol siteNamed {
+                        return siteMapped
+                    }
+                    if named.IsTupleType &&
+                        siteNamed.IsTupleType &&
+                        declaredMapped is TupleTypeReference declaredTuple &&
+                        siteMapped is TupleTypeReference siteTuple &&
+                        siteTuple.ElementTypes.Count == named.TupleElements.Length &&
+                        declaredTuple.ElementTypes.Count == siteTuple.ElementTypes.Count &&
+                        siteNamed.TupleElements.Length == named.TupleElements.Length {
+                        let elements = List[GTypeReference]()
+                        for var i = 0; i < siteTuple.ElementTypes.Count; i++ {
+                            elements.Add(
+                                this.ProjectDeclarationAnnotations(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        siteNamed.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    declaredTuple.ElementTypes[i],
+                                    siteTuple.ElementTypes[i],
+                                    target,
+                                    emitted
+                                )
+                            )
+                        }
+                        return TupleTypeReference(elements, siteTuple.ElementNames){
+                            IsNullable = declaredTuple.IsNullable
+                        }
+                    }
+                    if declaredMapped is NamedTypeReference declaredNamed &&
+                        siteMapped is NamedTypeReference siteMappedNamed &&
+                        siteMappedNamed.TypeArguments.Count == named.TypeArguments.Length &&
+                        declaredNamed.TypeArguments.Count == named.TypeArguments.Length &&
+                        siteNamed.TypeArguments.Length == named.TypeArguments.Length {
+                        let arguments = List[GTypeReference]()
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            arguments.Add(
+                                this.ProjectDeclarationAnnotations(
+                                    named.TypeArguments[i],
+                                    siteNamed.TypeArguments[i],
+                                    declaredNamed.TypeArguments[i],
+                                    siteMappedNamed.TypeArguments[i],
+                                    target,
+                                    emitted
+                                )
+                            )
+                        }
+                        let containing = if declaredNamed.ContainingType is {} declaredContaining &&
+                            siteMappedNamed.ContainingType is {} siteContaining {
+                            this.ProjectDeclarationAnnotations(
+                                named.ContainingType,
+                                siteNamed.ContainingType,
+                                declaredContaining,
+                                siteContaining,
+                                target,
+                                emitted
+                            )
+                        } else {
+                            siteMappedNamed.ContainingType
+                        }
+                        return NamedTypeReference(siteMappedNamed.Name, arguments, containing){
+                            IsNullable = declaredNamed.IsNullable
+                        }
+                    }
+                }
+            }
+            return siteMapped
+        }
+
+        // Issue #6860: the call's target with the type arguments the translation's G# inference
+        // binds. A method type parameter that G# declares without its `?` (an unconstrained
+        // `T?` slot, see (cref:CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp)) infers
+        // the argument's own annotation there: `Row<string?>[]` for `Row<T?>[]` binds `T` to
+        // `string?` in G#, where Roslyn binds `string`. The type argument then keeps that
+        // annotation, so every projection of the call (the hoisted temps, the handler type and
+        // the argument's sinks) reads the argument's annotation at that slot, at every depth.
+        // An explicit type-argument list is the call's own decision and is kept.
+        private func EffectiveCallTarget(call IInvocationOperation) IMethodSymbol {
+            let target = call.TargetMethod
+            if !target.IsGenericMethod || HasExplicitTypeArgumentList(call.Syntax) {
+                return target
+            }
+            let annotated = HashSet[int]()
+            for argument in call.Arguments {
+                if argument.Parameter is not{} parameter || argument.Value == nil {
+                    continue
+                }
+                var value IOperation = argument.Value
+                while value is IConversionOperation conversion && conversion.IsImplicit {
+                    value = conversion.Operand
+                }
+                this.CollectAnnotatedTypeParameterBindings(
+                    TranslationContext.GetRawCSharpParameterType(
+                        parameter.OriginalDefinition,
+                        RawRoslynTypeReason.OverloadResolution
+                    ),
+                    TranslationContext.GetRawCSharpOpType(value, RawRoslynTypeReason.OverloadResolution),
+                    annotated
+                )
+            }
+            if annotated.Count == 0 {
+                return target
+            }
+            let arguments = ImmutableArray.CreateBuilder[ITypeSymbol](target.TypeArguments.Length)
+            for var i = 0; i < target.TypeArguments.Length; i++ {
+                let typeArgument = target.TypeArguments[i]
+                arguments.Add(
+                    if annotated.Contains(i) &&
+                        !typeArgument.IsValueType &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(typeArgument) {
+                        NullabilityImportAdapter.WithDeclaredNullable(typeArgument)
+                    } else {
+                        typeArgument
+                    }
+                )
+            }
+            return NullabilityImportAdapter.ConstructMethodWithArgumentNullability(
+                target.ConstructedFrom,
+                arguments.MoveToImmutable()
+            )
+        }
+
+        private func HasExplicitTypeArgumentList(syntax Microsoft.CodeAnalysis.SyntaxNode) bool {
+            if syntax is not InvocationExpressionSyntax invocation {
+                return false
+            }
+            let name = switch invocation.Expression {
+                case access is MemberAccessExpressionSyntax: access.Name
+                case conditional is MemberBindingExpressionSyntax: conditional.Name
+                default: invocation.Expression
+            }
+            return name is GenericNameSyntax
+        }
+
+        // Issue #6860: walks a declared parameter type beside the argument's own type and
+        // records each method type parameter that G# declares without its `?` and that the
+        // argument fills with an annotated reference type.
+        private func CollectAnnotatedTypeParameterBindings(
+            declared ITypeSymbol?,
+            actual ITypeSymbol?,
+            annotated HashSet[int]
+        ) {
+            if declared == nil || actual == nil {
+                return
+            }
+            switch declared {
+                case typeParameter is ITypeParameterSymbol {
+                    if typeParameter.TypeParameterKind == TypeParameterKind.Method &&
+                        NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                        !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter) &&
+                        !actual.IsValueType &&
+                        NullabilityImportAdapter.IsDeclaredNullable(actual) {
+                        annotated.Add(typeParameter.Ordinal)
+                    }
+                }
+                case array is IArrayTypeSymbol {
+                    if actual is IArrayTypeSymbol actualArray {
+                        this.CollectAnnotatedTypeParameterBindings(
+                            array.ElementType,
+                            actualArray.ElementType,
+                            annotated
+                        )
+                    }
+                }
+                case named is INamedTypeSymbol {
+                    if actual is not INamedTypeSymbol actualNamed {
+                        return
+                    }
+                    if named.IsTupleType {
+                        if actualNamed.IsTupleType && actualNamed.TupleElements.Length == named.TupleElements.Length {
+                            for var i = 0; i < named.TupleElements.Length; i++ {
+                                this.CollectAnnotatedTypeParameterBindings(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    NullabilityImportAdapter.GetEffectiveTupleElementType(actualNamed, i),
+                                    annotated
+                                )
+                            }
+                        }
+                    } else if SymbolEqualityComparer.Default.Equals(
+                        named.OriginalDefinition,
+                        actualNamed.OriginalDefinition
+                    ) &&
+                        named.TypeArguments.Length == actualNamed.TypeArguments.Length {
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            this.CollectAnnotatedTypeParameterBindings(
+                                NullabilityImportAdapter.GetEffectiveTypeArgument(named, i),
+                                NullabilityImportAdapter.GetEffectiveTypeArgument(actualNamed, i),
+                                annotated
+                            )
+                        }
+                    }
+                }
+                default { }
+            }
+        }
+
+        // The type argument that the call's target supplies for a declared type parameter of
+        // the method or of one of its containing types.
+        private func CallTypeArgument(typeParameter ITypeParameterSymbol, target IMethodSymbol) ITypeSymbol? {
+            if typeParameter.TypeParameterKind == TypeParameterKind.Method {
+                return if typeParameter.Ordinal < target.TypeArguments.Length {
+                    target.TypeArguments[typeParameter.Ordinal]
+                } else {
+                    nil
+                }
+            }
+            var owner INamedTypeSymbol? = target.ContainingType
+            while owner != nil {
+                if SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, typeParameter.ContainingSymbol) &&
+                    typeParameter.Ordinal < owner.TypeArguments.Length {
+                    return owner.TypeArguments[typeParameter.Ordinal]
+                }
+                owner = owner.ContainingType
+            }
+            return nil
+        }
+
+        // Issue #6750: the one rule for a substituted type-parameter slot. The declaration's
+        // `?` reaches the type argument only when the declaration mapping kept it and the
+        // argument can carry it in G#.
+        private func SubstitutedSlotKeepsAnnotation(
+            declarationAnnotatesSlot bool,
+            typeArgument ITypeSymbol?
+        ) bool -> declarationAnnotatesSlot &&
+            typeArgument != nil &&
+            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeArgument)
+
+        // Issue #6750: a call parameter's type as the translation spells it at the call. The
+        // structure is Roslyn's substituted call-site type; at every depth, a type-parameter
+        // slot keeps the declaration's `?` only by (cref:SubstitutedSlotKeepsAnnotation), so a
+        // `Row<T?>[]` of an unconstrained `T` is `Row<string>[]`, as G# declares `[]Row[T]`.
+        // The hoisted handler temps, the argument's sink positions and an argument array
+        // literal all read this one projection.
+        private func ProjectedArgumentParameterType(argument IArgumentOperation?) ITypeSymbol? {
+            let parameter = argument?.Parameter
+            if parameter == nil {
+                return nil
+            }
+            let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            let target IMethodSymbol? = switch argument?.Parent {
+                case invocation is IInvocationOperation: this.EffectiveCallTarget(invocation)
+                case creation is IObjectCreationOperation: creation.Constructor
+                default: nil
+            }
+            if target == nil ||
+                site == nil ||
+                !SymbolEqualityComparer.Default.Equals(
+                    parameter.ContainingSymbol?.OriginalDefinition,
+                    target.OriginalDefinition
+                ) {
+                return site
+            }
+            let declared = TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) {
+                return site
+            }
+            let compilation = argument?.SemanticModel?.Compilation ?? this.context.Compilation
+            return this.ProjectCallSiteType(declared, site, target, compilation)
+        }
+
+        private func ProjectCallSiteType(
+            declared ITypeSymbol?,
+            site ITypeSymbol,
+            target IMethodSymbol,
+            compilation Compilation
+        ) ITypeSymbol {
+            switch declared {
+                case typeParameter is ITypeParameterSymbol {
+                    let typeArgument = this.CallTypeArgument(typeParameter, target) ?? site
+                    return if !NullabilityImportAdapter.IsDeclaredNullable(typeArgument) &&
+                        !typeArgument.IsValueType &&
+                        this.SubstitutedSlotKeepsAnnotation(
+                            NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
+                                CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter),
+                            typeArgument
+                        ) {
+                        NullabilityImportAdapter.WithDeclaredNullable(typeArgument)
+                    } else {
+                        typeArgument
+                    }
+                }
+                case array is IArrayTypeSymbol {
+                    if site is IArrayTypeSymbol siteArray {
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.CreateArrayTypeSymbol(
+                                compilation,
+                                this.ProjectCallSiteType(array.ElementType, siteArray.ElementType, target, compilation),
+                                siteArray.Rank
+                            ),
+                            site
+                        )
+                    }
+                }
+                case named is INamedTypeSymbol {
+                    if site is not INamedTypeSymbol siteNamed {
+                        return site
+                    }
+                    if named.IsTupleType &&
+                        siteNamed.IsTupleType &&
+                        named.TupleElements.Length == siteNamed.TupleElements.Length {
+                        let elements = ImmutableArray.CreateBuilder[ITypeSymbol](siteNamed.TupleElements.Length)
+                        let names = ImmutableArray.CreateBuilder[string?](siteNamed.TupleElements.Length)
+                        for var i = 0; i < siteNamed.TupleElements.Length; i++ {
+                            elements.Add(
+                                this.ProjectCallSiteType(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    NullabilityImportAdapter.GetEffectiveTupleElementType(siteNamed, i),
+                                    target,
+                                    compilation
+                                )
+                            )
+                            names.Add(
+                                if siteNamed.TupleElements[i].IsExplicitlyNamedTupleElement {
+                                    siteNamed.TupleElements[i].Name
+                                } else {
+                                    nil
+                                }
+                            )
+                        }
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.CreateTupleTypeSymbol(
+                                compilation,
+                                elements.MoveToImmutable(),
+                                names.MoveToImmutable()
+                            ),
+                            site
+                        )
+                    }
+                    if !named.IsTupleType &&
+                        named.TypeArguments.Length > 0 &&
+                        named.TypeArguments.Length == siteNamed.TypeArguments.Length &&
+                        siteNamed.ContainingType?.IsGenericType != true {
+                        let arguments = ImmutableArray.CreateBuilder[ITypeSymbol](named.TypeArguments.Length)
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            arguments.Add(
+                                this.ProjectCallSiteType(
+                                    NullabilityImportAdapter.GetEffectiveTypeArgument(named, i),
+                                    NullabilityImportAdapter.GetEffectiveTypeArgument(siteNamed, i),
+                                    target,
+                                    compilation
+                                )
+                            )
+                        }
+                        return NullabilityImportAdapter.WithAnnotationFrom(
+                            NullabilityImportAdapter.ConstructWithArgumentNullability(
+                                siteNamed.OriginalDefinition,
+                                arguments.MoveToImmutable()
+                            ),
+                            site
+                        )
+                    }
+                }
+            }
+            return site
+        }
+
         private func EmitInterpolatedStringHandlerStatements(
             handlerOp IInterpolatedStringHandlerCreationOperation,
             captures CallSiteHandlerCaptureState?,
@@ -14234,7 +15209,10 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.OverloadResolution
             ) ??
                 TranslationContext.GetRawCSharpOpType(ctorOp, RawRoslynTypeReason.OverloadResolution)
-            let handlerType = this.typeMapper.Map(handlerTypeSymbol, this.context, location)
+            let handlerType = this.ProjectHandlerTypeThroughCall(
+                handlerOp,
+                this.typeMapper.Map(handlerTypeSymbol, this.context, location)
+            )
             let hasSuccessParam = handlerOp.HandlerCreationHasSuccessParameter
             var validName string? = nil
             if hasSuccessParam {
@@ -14491,6 +15469,24 @@ partial class CSharpToGSharpTranslator {
                     if captured is ThisExpression {
                         return ReadOnlyAddressOf(ThisExpression())
                     }
+                }
+                // A captured readonly alias whose annotations differ from the constructor's
+                // parameter keeps `in` through a constructor-specific view of the same storage.
+                let parameterType = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.OverloadResolution
+                )
+                if captured is IdentifierExpression aliasStorage &&
+                    sourceType != nil &&
+                    parameterType != nil &&
+                    sourceType.IsValueType &&
+                    SymbolEqualityComparer.Default.Equals(sourceType, parameterType) &&
+                    !SymbolEqualityComparer.IncludeNullability.Equals(sourceType, parameterType) &&
+                    this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") != nil {
+                    return UnaryExpression(
+                        "in ",
+                        this.NullabilityByRefView(aliasStorage, sourceType, parameterType, location)
+                    )
                 }
             }
             var result = captured
@@ -15160,16 +16156,13 @@ partial class CSharpToGSharpTranslator {
                 SymbolEqualityComparer.IncludeNullability.Equals(source, target) {
                 return receiver
             }
-            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
-            if unsafeType == nil {
+            if this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") == nil {
                 this.context.ReportUnsupported(
                     syntax,
                     "an in-extension receiver with different nested nullability requires System.Runtime.CompilerServices.Unsafe."
                 )
                 return receiver
             }
-            // Nested annotations do not change CLR types. Preserve the managed receiver reference.
-            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, syntax.GetLocation())
             var storage = receiver
             if forceTemporary ||
                 !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(syntax)) {
@@ -15177,22 +16170,94 @@ partial class CSharpToGSharpTranslator {
                 prologue.Add(LocalDeclarationStatement(BindingKind.Let, name, initializer: receiver))
                 storage = IdentifierExpression(name)
             }
+            return UnaryExpression("in ", this.NullabilityByRefView(storage!!, source, target, syntax.GetLocation()))
+        }
+
+        // A readonly by-reference view of `storage` typed `target`, which differs from `source` only in
+        // nested nullability annotations; they do not change CLR types, so the managed reference is
+        // preserved. Callers check that System.Runtime.CompilerServices.Unsafe resolves.
+        private func NullabilityByRefView(
+            storage GExpression,
+            source ITypeSymbol,
+            target ITypeSymbol,
+            location Location
+        ) GExpression {
+            let unsafeReceiver = this.StaticQualifierReceiver(
+                this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")!!,
+                location
+            )
             let asRef = InvocationExpression(
                 MemberAccessExpression(unsafeReceiver, "AsRef"),
                 []GExpression{UnaryExpression("in ", storage)}
             )
-            let bridge = InvocationExpression(
+            return InvocationExpression(
                 MemberAccessExpression(unsafeReceiver, "As"),
                 []GExpression{AddressOf(asRef)},
                 []GTypeReference{
-                    this.typeMapper.Map(source, this.context, syntax.GetLocation())!!,
-                    this.typeMapper.Map(target, this.context, syntax.GetLocation())!!
+                    this.typeMapper.Map(source, this.context, location)!!,
+                    this.typeMapper.Map(target, this.context, location)!!
                 }
             )
-            return UnaryExpression("in ", bridge)
         }
 
         shared {
+            /// Compares by-reference storage with its parameter type as gsc does: tuple labels are
+            /// ignored, a reference leaf of a value tuple records which side is nullable, and every
+            /// other position must be identical.
+            private func ClassifyByRefStorage(
+                storage GTypeReference,
+                target GTypeReference,
+                rawTarget ITypeSymbol?,
+                ref storageNullable bool,
+                ref targetNullable bool
+            ) bool {
+                if storage is TupleTypeReference storageTuple && target is TupleTypeReference targetTuple {
+                    // A `(T1, T2)?` maps to a nullable tuple reference; its elements are on `Nullable<T>`'s argument.
+                    let rawTuple ITypeSymbol? = if rawTarget is INamedTypeSymbol nullableTarget &&
+                        nullableTarget.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
+                        nullableTarget.TypeArguments[0]
+                    } else {
+                        rawTarget
+                    }
+                    let rawElements = (rawTuple as INamedTypeSymbol)?.TupleElements ??
+                        ImmutableArray[IFieldSymbol].Empty
+                    if storageTuple.IsNullable != targetTuple.IsNullable ||
+                        storageTuple.ElementTypes.Count != targetTuple.ElementTypes.Count ||
+                        rawElements.Length != targetTuple.ElementTypes.Count {
+                        return false
+                    }
+                    for var i = 0; i < targetTuple.ElementTypes.Count; i++ {
+                        let storageElement = storageTuple.ElementTypes[i]
+                        let targetElement = targetTuple.ElementTypes[i]
+                        let rawElement = TranslationContext.GetRawCSharpFieldType(
+                            rawElements[i],
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                        if storageElement.IsNullable != targetElement.IsNullable {
+                            if !rawElement.IsReferenceType {
+                                return false
+                            }
+                            if storageElement.IsNullable {
+                                storageNullable = true
+                            } else {
+                                targetNullable = true
+                            }
+                        }
+                        if !ClassifyByRefStorage(
+                            CSharpTypeMapper.WithNullable(storageElement, false)!!,
+                            CSharpTypeMapper.WithNullable(targetElement, false)!!,
+                            rawElement,
+                            ref storageNullable,
+                            ref targetNullable
+                        ) {
+                            return false
+                        }
+                    }
+                    return true
+                }
+                return EffectiveType.GTypeReferenceEquals(storage, target, identityConvertible: true)
+            }
+
             private func UnwrapNamedOrConstrainedClassType(
                 type ITypeSymbol?,
                 visited HashSet[ITypeSymbol]? = nil

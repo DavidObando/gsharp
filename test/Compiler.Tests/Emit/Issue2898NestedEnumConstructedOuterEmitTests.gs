@@ -96,10 +96,9 @@ struct Holder {
         )
         Assert.Equal(
             stringEnum,
-            holder.GetField(
-                "StringRed",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-            )!!.FieldType
+            holder
+                .GetField("StringRed", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!!
+                .FieldType
         )
         let outerDefinition = allTypes.Single((t Type) -> t.Name == "Outer`1")
         let intOuter = outerDefinition.MakeGenericType(typeof(int32))
@@ -231,14 +230,12 @@ func ES(value Outer[string].Color) Outer[string].Color { return value }`
                 let consumer = loaded2898[1]
                 let consumerTypes = consumer.GetTypes()
                 let program = consumerTypes.Single((t Type) -> t.Name == "<Program>")
-                let intEnum = program.GetField(
-                    "c",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-                )!!.FieldType
-                let stringEnum = program.GetField(
-                    "d",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-                )!!.FieldType
+                let intEnum = program
+                    .GetField("c", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+                    .FieldType
+                let stringEnum = program
+                    .GetField("d", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+                    .FieldType
                 Assert.NotEqual(intEnum, stringEnum)
                 Assert.Equal(typeof(int32), Assert.Single(intEnum.GenericTypeArguments))
                 Assert.Equal(typeof(string), Assert.Single(stringEnum.GenericTypeArguments))

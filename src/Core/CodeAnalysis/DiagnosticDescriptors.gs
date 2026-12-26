@@ -953,11 +953,6 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Optional parameter '{0}' is invalid: {1}"
     )
-    internal let AmbiguousOverloadResolution DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0266",
-        DiagnosticSeverity.Error,
-        "Call to '{0}' is ambiguous between multiple overloads. Disambiguate with explicit types or named arguments."
-    )
     internal let NoApplicableOverload DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0267",
         DiagnosticSeverity.Error,
@@ -2738,10 +2733,17 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Required member '{0}' must be set in the object initializer or by a constructor marked 'SetsRequiredMembers'."
     )
+    // ECMA-335 III.3.47: `localloc` is not valid in a filter, catch, finally
+    // or fault block (C# spells the same rule CS0255).
+    internal let StackAllocInExceptionHandler DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0701",
+        DiagnosticSeverity.Error,
+        "'stackalloc' cannot be used in a 'catch' filter, a 'catch' body or a 'finally' body. Move the allocation out of the handler."
+    )
     internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0699",
         DiagnosticSeverity.Error,
-        "Interface event '{0}' must not have an explicit interface qualifier and must have both add and remove bodies, or no accessor list."
+        "Interface event '{0}' must not have an explicit interface qualifier, and an accessor list must contain exactly one 'add' and one 'remove', each with a body."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

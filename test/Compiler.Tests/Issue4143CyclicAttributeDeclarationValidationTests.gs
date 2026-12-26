@@ -213,7 +213,6 @@ class BoxedAttribute(Value Holder) : Attribute {
                 proc.Kill(entireProcessTree: true)
             } catch (InvalidOperationException) {
                 // Already exited.
-
             }
             proc.WaitForExit(5_000)
         }

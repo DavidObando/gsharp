@@ -271,7 +271,6 @@ stderr:
                 }
             } catch {
                 // Best-effort cleanup.
-
             }
         }
     }

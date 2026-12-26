@@ -922,7 +922,6 @@ Console.WriteLine(ExplicitSync().Run(second))`
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 process.WaitForExit()
                 Assert.Fail("timed out after 30s")

@@ -597,7 +597,6 @@ public static class Obj {
 }`, fixture)
         Assert.Contains("func Row(missing bool) (Value object?, Code int32)", printed)
         // #4741 tracks the independent Core null-short-circuit runtime divergence.
-
     }
 
     @Theory
@@ -4203,10 +4202,8 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
             }
         } catch (IOException) {
             // A collectible oracle assembly can still hold the fixture on Windows.
-
         } catch (UnauthorizedAccessException) {
             // Best-effort cleanup, as above.
-
         }
     }
 

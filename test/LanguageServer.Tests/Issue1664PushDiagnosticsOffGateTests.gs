@@ -154,7 +154,6 @@ open class Issue1664PushDiagnosticsOffGateTests {
                 await firstBindGate.Task.ConfigureAwait(false)
             }
             // The second bind (for secondText) proceeds immediately, no stall.
-
         }
         server.TestOnPublish = (u DocumentUri, diagnostics IReadOnlyList[Diagnostic]) -> {
             lock publishes {

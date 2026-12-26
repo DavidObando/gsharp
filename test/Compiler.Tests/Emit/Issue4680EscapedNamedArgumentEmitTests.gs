@@ -89,10 +89,9 @@ func Run() string {
                 let program = assemblies[1].GetTypes().Single((type Type) -> type.Name == "<Program>")
                 Assert.Equal(
                     "ok,2,28,53,5,10,37,5,7",
-                    program.GetMethod(
-                        "Run",
-                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                    )!!.Invoke(nil, nil)
+                    program
+                        .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+                        .Invoke(nil, nil)
                 )
             }
         )
@@ -132,10 +131,9 @@ func Run() string {
                 )
                 Assert.Equal(
                     "VS:1:2:scope|SV:3:4:scope",
-                    program.GetMethod(
-                        "Run",
-                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                    )!!.Invoke(nil, nil)
+                    program
+                        .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+                        .Invoke(nil, nil)
                 )
             }
         )
@@ -225,10 +223,9 @@ func Run() string {
                 let program = assemblies[1].GetTypes().Single((type Type) -> type.Name == "<Program>")
                 Assert.Equal(
                     "hi:3|ev:5|box:7|delegate`1",
-                    program.GetMethod(
-                        "Run",
-                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                    )!!.Invoke(nil, nil)
+                    program
+                        .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+                        .Invoke(nil, nil)
                 )
 
                 const missingSource = `package Repro4754Missing

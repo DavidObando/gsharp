@@ -4,6 +4,7 @@
 
 package Cs2Gs.Pipeline
 
+import GSharp.IO
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.CodeModel.RoundTrip
 import Cs2Gs.Translator
@@ -26,13 +27,13 @@ internal shared class RepositoryOrphanSourceTranslator {
     /// nothing.
     /// @param sourceRoot The migrated repository's source root.
     /// @param destinationRoot The mirror destination root.
-    /// @param sourceFiles The repository-relative inventory ('/'-separated).
+    /// @param sourceFiles The repository-relative inventory.
     /// @param excludedScope The out-of-scope source set, or `null` for none.
     /// @returns The failure messages, one per file that could not be mirrored; empty on success.
     internal func TranslateMissing(
         sourceRoot string?,
         destinationRoot string?,
-        sourceFiles IReadOnlyList[string]?,
+        sourceFiles IReadOnlyList[RelativePath]?,
         excludedScope RepositoryExcludedScope? = nil
     ) IReadOnlyList[string] {
         var excludedScope = excludedScope
@@ -43,18 +44,16 @@ internal shared class RepositoryOrphanSourceTranslator {
         // not an orphan; a conditional data include is both copied and translated.
         let verbatim = RepositoryVerbatimSources.Compute(sourceRoot, sourceFiles)
         let copyAndTranslate = RepositoryVerbatimSources.ComputeCopyAndTranslate(sourceRoot, sourceFiles)
-        for relativePath in sourceFiles!!.Where(
-            (path string) -> Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for relativePath in sourceFiles!!.Where((path RelativePath) -> path.HasExtension(".cs")) {
             if excludedScope.IsExcluded(relativePath) ||
                 (verbatim.Contains(relativePath) && !copyAndTranslate.Contains(relativePath)) {
                 continue
             }
-            let destinationPath = Path.Combine(destinationRoot!!, Path.ChangeExtension(relativePath, ".gs"))
+            let destinationPath = relativePath.WithExtension(".gs").LocationIn(destinationRoot!!)
             if File.Exists(destinationPath) {
                 continue
             }
-            let sourcePath = Path.Combine(sourceRoot!!, relativePath)
+            let sourcePath = relativePath.LocationIn(sourceRoot!!)
             let loaded = CSharpProjectLoader.LoadInMemory(
                 [](sourcePath string, string){(sourcePath, File.ReadAllText(sourcePath))},
                 assemblyName: "Cs2Gs.Orphan." + Guid.NewGuid().ToString("N")

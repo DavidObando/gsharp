@@ -269,12 +269,10 @@ internal shared class PInvokeBinder {
                 // ownership of the native handle. This guard precedes the
                 // class-return / unsupported-type rejections so an imported
                 // BCL handle type (e.g. SafeFileHandle) is never misclassified.
-
             } else if function.Type is DelegateTypeSymbol returnDelegate {
                 diagnostics.ReportPInvokeDelegateReturnNotSupported(returnLocation, returnDelegate.Name)
             } else if function.Type is FunctionPointerTypeSymbol {
                 // FNPTR return is accepted directly.
-
             } else if IsStructMarshallingType(function.Type) {
                 if !function.Type.IsValueType {
                     // ADR-0093 §4 — classes are not supported as P/Invoke
@@ -948,7 +946,6 @@ internal shared class PInvokeBinder {
     private func IsCompatibleMarshalAs(unmanagedType UnmanagedType, paramType TypeSymbol?) bool {
         if paramType == nil || paramType == TypeSymbol.Error {
             return true // already reported as a separate diagnostic
-
         }
         if paramType == TypeSymbol.String {
             return unmanagedType == UnmanagedType.CustomMarshaler || IsStringOnlyMarshalAs(unmanagedType)

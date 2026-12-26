@@ -161,7 +161,10 @@ public static class Scenario
     }
 }`)
         Assert.Contains("receiver?.ReceiveAsync(value: await InnerAsync())", printed, StringComparison.Ordinal)
-        Assert.Contains("receiver?.Next!!.ReceiveAsync(value: await InnerAsync())", printed, StringComparison.Ordinal)
+        // #6016: C# evaluates `Next`, then awaits the argument, then throws for a null `Next`.
+        Assert.Contains("let __handler0 = receiver!!.Next", printed, StringComparison.Ordinal)
+        Assert.Contains("let __handler1 int32 = await InnerAsync()", printed, StringComparison.Ordinal)
+        Assert.Contains("__handler0!!.ReceiveAsync(value: __handler1)", printed, StringComparison.Ordinal)
         Assert.Contains("SetRefAsync(&a, value: await InnerAsync())", printed, StringComparison.Ordinal)
         Assert.Contains("SetOutAsync(out b, value: await InnerAsync())", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__spill", printed, StringComparison.Ordinal)

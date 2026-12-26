@@ -263,10 +263,8 @@ stderr:
                 Directory.Delete(this.root, recursive: true)
             } catch (IOException) {
                 // A best-effort cleanup; a locked file must not fail the test.
-
             } catch (UnauthorizedAccessException) {
                 // Same.
-
             }
         }
 

@@ -110,7 +110,6 @@ func Main() {
                 Directory.Delete(DirectoryPath, recursive: true)
             } catch {
                 // Best effort cleanup on Windows where loaded assemblies may remain locked.
-
             }
         }
     }
@@ -122,9 +121,10 @@ func Main() {
             propertyName string,
             elementTypeName string
         ) {
-            let setter = assembly.GetType(containingTypeName, throwOnError: true)!!.GetProperty(
-                propertyName
-            )!!.SetMethod!!
+            let setter = assembly
+                .GetType(containingTypeName, throwOnError: true)!!
+                .GetProperty(propertyName)!!
+                .SetMethod!!
             Assert.Equal("set_" + propertyName, setter.Name)
             let collectionType = Assert.Single(setter.GetParameters()).ParameterType
             Assert.Equal(

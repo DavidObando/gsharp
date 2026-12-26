@@ -28,7 +28,6 @@ open class Issue758LibraryImportEmitTests {
     func LibraryImport_LibcStrLen_Utf8_RoundTrip_ReturnsExpectedLength() {
         if !IsLibcCallable() {
             return // skip-not-fail on platforms without libc
-
         }
         const source = `package P
 import System

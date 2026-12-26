@@ -87,35 +87,42 @@ class Issue4167SelfHostedEnumPatternRegressionTests {
         let compact = string.Concat(analyzerGs.Where((c char) -> !char.IsWhiteSpace(c)))
         Assert.DoesNotContain("parameter.RefKindisRefKind", compact, StringComparison.Ordinal)
         Assert.Matches("parameter\\.RefKind==(?:[A-Za-z_][A-Za-z0-9_]*\\.)*RefKind\\.Out", compact)
-        for source in translated.Values {
-            let code = StripComments(source)
-            Assert.DoesNotMatch(RoslynEnumPropertyPattern, code)
-            Assert.DoesNotMatch(RoslynEnumDirectPattern, code)
-        }
-        let cs2gsRoot string? = TestFixtureSource.Resolve("tools", "cs2gs")
-        var scannedSources = 0
-        for projectDirectory in Directory.EnumerateDirectories(cs2gsRoot!!, "Cs2Gs.*") {
-            if projectDirectory.EndsWith(".Tests", StringComparison.Ordinal) {
-                continue
-            }
-            for sourcePath in Directory.EnumerateFiles(
-                projectDirectory,
-                if SelfMigratedCompilerSource.IsGSharp { "*.gs" } else { "*.cs" },
-                SearchOption.AllDirectories
-            ) {
-                // Build output (obj/**/GeneratedAssemblyInfo.cs, ...) is not a
-                // committed source and must not satisfy the non-empty check.
-                if CommittedCompilerSource.IsBuildOutput(projectDirectory, sourcePath) {
-                    continue
-                }
-                let code = StripComments(File.ReadAllText(sourcePath))
+        // Issue #6670: the shape bans below exist because gsc mis-evaluated these
+        // patterns while cs2gs's own sources were C# that it had to translate
+        // (#4153), so they are a CUT-OVER guard over C# sources. The committed G#
+        // spells the same shapes directly, and the contract that governs them is
+        // behavioural -- see
+        // (cref:SelfHostedNestedEnumPattern_IsEvaluatedCorrectlyByTheCurrentCompiler),
+        // which compiles and runs the nested shape with the real gsc. Scanning the
+        // G# sources for the shape here would not add coverage, only forbid a
+        // spelling the compiler now evaluates correctly.
+        if !SelfMigratedCompilerSource.IsGSharp {
+            for source in translated.Values {
+                let code = StripComments(source)
                 Assert.DoesNotMatch(RoslynEnumPropertyPattern, code)
                 Assert.DoesNotMatch(RoslynEnumDirectPattern, code)
-                scannedSources++
             }
+            let cs2gsRoot string? = TestFixtureSource.Resolve("tools", "cs2gs")
+            var scannedSources = 0
+            for projectDirectory in Directory.EnumerateDirectories(cs2gsRoot!!, "Cs2Gs.*") {
+                if projectDirectory.EndsWith(".Tests", StringComparison.Ordinal) {
+                    continue
+                }
+                for sourcePath in Directory.EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories) {
+                    // Build output (obj/**/GeneratedAssemblyInfo.cs, ...) is not a
+                    // committed source and must not satisfy the non-empty check.
+                    if CommittedCompilerSource.IsBuildOutput(projectDirectory, sourcePath) {
+                        continue
+                    }
+                    let code = StripComments(File.ReadAllText(sourcePath))
+                    Assert.DoesNotMatch(RoslynEnumPropertyPattern, code)
+                    Assert.DoesNotMatch(RoslynEnumDirectPattern, code)
+                    scannedSources++
+                }
+            }
+            // Issue #4656: a `*.cs` glob over a tree with no C# would check nothing.
+            Assert.True(scannedSources > 0, "no committed cs2gs sources were scanned under " + cs2gsRoot)
         }
-        // Issue #4656: a `*.cs` glob over a tree with no C# would check nothing.
-        Assert.True(scannedSources > 0, "no committed cs2gs sources were scanned under " + cs2gsRoot)
         let invocationsGs = translated["CSharpToGSharpTranslator.Invocations.cs"]
         let compactInvocations = string.Concat(invocationsGs.Where((c char) -> !char.IsWhiteSpace(c)))
         Assert.Matches("local\\.RefKind!=(?:[A-Za-z_][A-Za-z0-9_]*\\.)*RefKind\\.None", compactInvocations)
@@ -159,52 +166,33 @@ class Issue4167SelfHostedEnumPatternRegressionTests {
     /// its own.
     @Fact
     func SelfHostedEnumTypeKindCheck_DistinguishesEnumFromNonEnumTypes() {
-        let compiler string? = FindCompiler()
-        Assert.True(compiler != nil, "gsc.dll must be built (build the repository solution) before running this test.")
-        let workDir = Path.Combine(
-            AppContext.BaseDirectory,
-            "Issue4167SelfHostedEnumPatternRegressionTests",
-            Guid.NewGuid().ToString("N")
-        )
-        Directory.CreateDirectory(workDir)
-        try {
-            let gsPath = Path.Combine(workDir, "Detect.gs")
-            let dllPath = Path.Combine(workDir, "Detect.dll")
-            File.WriteAllText(gsPath, DetectorSource)
-            let references = TrustedPlatformAssemblies().ToList()
-            let arguments = StringBuilder()
-                .Append('"')
-                .Append(compiler)
-                .Append('"')
-                .Append(" /target:exe /targetframework:net10.0 /nowarn:GS9100")
-                .Append(" /out:\"")
-                .Append(dllPath)
-                .Append('"')
-            for reference in references {
-                arguments.Append(" /reference:\"").Append(reference).Append('"')
+        // Issue #4153/#4167: decomposed -- not a nested `{ TypeKind: TypeKind.Enum }`
+        // pattern -- the shape `CSharpToGSharpTranslator.Types` uses at this call site.
+        let output = RunDetector(`if type is not INamedTypeSymbol enumType || enumType.TypeKind != TypeKind.Enum {
+                return false
             }
-            arguments.Append(" \"").Append(gsPath).Append('"')
-            let (compileExit, compileOutput) = RunDotnet(arguments.ToString())
-            Assert.True(compileExit == 0, "gsc must compile the self-hosted detector. Output:\n" + compileOutput)
-            // `dotnet <dll>` probes the entry assembly's own directory, not
-            // the TPA closure `gsc` compiled against, so the compiled program
-            // cannot resolve Microsoft.CodeAnalysis(.CSharp) at run time
-            // unless a copy sits next to it.
-            for reference in references {
-                let simpleName = Path.GetFileNameWithoutExtension(reference)
-                if simpleName.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal) {
-                    File.Copy(reference, Path.Combine(workDir, Path.GetFileName(reference)), overwrite: true)
-                }
-            }
-            let (runExit, output) = RunDotnet("\"$dllPath\"")
-            Assert.True(runExit == 0, "the self-hosted detector must run cleanly. Output:\n" + output)
-            // The enum-typed symbol must be recognized as an enum, and the
-            // non-enum (class) symbol must not be.
-            Assert.Contains("SampleStatus=True", output, StringComparison.Ordinal)
-            Assert.Contains("SampleNonEnum=False", output, StringComparison.Ordinal)
-        } finally {
-            TryDelete(workDir)
-        }
+            return true`)
+        // The enum-typed symbol must be recognized as an enum, and the
+        // non-enum (class) symbol must not be.
+        Assert.Contains("SampleStatus=True", output, StringComparison.Ordinal)
+        Assert.Contains("SampleNonEnum=False", output, StringComparison.Ordinal)
+    }
+
+    /// Issue #6670: the syntactic bans above are C#-cut-over guards, written
+    /// while cs2gs's own sources were C# that gsc had to translate and then
+    /// mis-evaluated (#4153). The committed G# sources now spell this shape
+    /// directly in ~130 places, so the contract that actually matters for them
+    /// is behavioural, not syntactic: the REAL `gsc.dll` must evaluate the
+    /// NESTED enum sub-pattern against an imported-interface-typed scrutinee
+    /// correctly. This test is what lets
+    /// (cref:TranslatedOwnSource_UsesEqualityForRoslynEnumConstants) scan
+    /// committed sources in C# mode only -- if #4153 ever came back, this
+    /// turns red instead of the ban silently going missing.
+    @Fact
+    func SelfHostedNestedEnumPattern_IsEvaluatedCorrectlyByTheCurrentCompiler() {
+        let output = RunDetector("return type is INamedTypeSymbol{TypeKind: TypeKind.Enum}")
+        Assert.Contains("SampleStatus=True", output, StringComparison.Ordinal)
+        Assert.Contains("SampleNonEnum=False", output, StringComparison.Ordinal)
     }
 
     shared {
@@ -267,15 +255,8 @@ import Microsoft.CodeAnalysis.CSharp
 
 class Detector {
     shared {
-        // Issue #4153/#4167: decomposed -- not a nested
-        // ` + "`" + `{ TypeKind: TypeKind.Enum }` + "`" + ` pattern -- because gsc's
-        // pattern matcher does not reliably evaluate an enum
-        // sub-pattern against an imported-interface-typed scrutinee.
         func IsEnumScrutinee(type ITypeSymbol) bool {
-            if type is not INamedTypeSymbol enumType || enumType.TypeKind != TypeKind.Enum {
-                return false
-            }
-            return true
+            // DETECTION
         }
 
         func Main() {
@@ -322,6 +303,59 @@ class Detector {
         }
     }
 }`)
+
+        /// Compiles (cref:DetectorSource) with `detection` as the body of its
+        /// `IsEnumScrutinee` function using the REAL `gsc.dll`, runs it against a
+        /// real Roslyn compilation holding an enum and a non-enum type, and returns
+        /// its stdout+stderr.
+        private func RunDetector(detection string) string {
+            let compiler string? = FindCompiler()
+            Assert.True(
+                compiler != nil,
+                "gsc.dll must be built (build the repository solution) before running this test."
+            )
+            let workDir = Path.Combine(
+                AppContext.BaseDirectory,
+                "Issue4167SelfHostedEnumPatternRegressionTests",
+                Guid.NewGuid().ToString("N")
+            )
+            Directory.CreateDirectory(workDir)
+            try {
+                let gsPath = Path.Combine(workDir, "Detect.gs")
+                let dllPath = Path.Combine(workDir, "Detect.dll")
+                File.WriteAllText(gsPath, DetectorSource.Replace("// DETECTION", detection, StringComparison.Ordinal))
+                let references = TrustedPlatformAssemblies().ToList()
+                let arguments = StringBuilder()
+                    .Append('"')
+                    .Append(compiler)
+                    .Append('"')
+                    .Append(" /target:exe /targetframework:net10.0 /nowarn:GS9100")
+                    .Append(" /out:\"")
+                    .Append(dllPath)
+                    .Append('"')
+                for reference in references {
+                    arguments.Append(" /reference:\"").Append(reference).Append('"')
+                }
+                arguments.Append(" \"").Append(gsPath).Append('"')
+                let (compileExit, compileOutput) = RunDotnet(arguments.ToString())
+                Assert.True(compileExit == 0, "gsc must compile the self-hosted detector. Output:\n" + compileOutput)
+                // `dotnet <dll>` probes the entry assembly's own directory, not
+                // the TPA closure `gsc` compiled against, so the compiled program
+                // cannot resolve Microsoft.CodeAnalysis(.CSharp) at run time
+                // unless a copy sits next to it.
+                for reference in references {
+                    let simpleName = Path.GetFileNameWithoutExtension(reference)
+                    if simpleName.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal) {
+                        File.Copy(reference, Path.Combine(workDir, Path.GetFileName(reference)), overwrite: true)
+                    }
+                }
+                let (runExit, output) = RunDotnet("\"$dllPath\"")
+                Assert.True(runExit == 0, "the self-hosted detector must run cleanly. Output:\n" + output)
+                return output
+            } finally {
+                TryDelete(workDir)
+            }
+        }
 
         private func RunDotnet(arguments string)(Exit int32, Output string) {
             let startInfo = ProcessStartInfo("dotnet", arguments){

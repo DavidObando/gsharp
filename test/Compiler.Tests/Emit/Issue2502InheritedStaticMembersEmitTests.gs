@@ -66,31 +66,27 @@ class Probe2502 {
             Assert.Equal(closedBase, derived.BaseType!!.BaseType)
             Assert.Equal(
                 closedBase,
-                derived.GetMethod(
-                    "Echo",
-                    BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
-                )!!.DeclaringType
+                derived
+                    .GetMethod("Echo", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!!
+                    .DeclaringType
             )
             Assert.Equal(
                 closedBase,
-                derived.GetField(
-                    "Field",
-                    BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
-                )!!.DeclaringType
+                derived
+                    .GetField("Field", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!!
+                    .DeclaringType
             )
             Assert.Equal(
                 closedBase,
-                derived.GetProperty(
-                    "Prop",
-                    BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
-                )!!.DeclaringType
+                derived
+                    .GetProperty("Prop", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!!
+                    .DeclaringType
             )
             Assert.Equal(
                 closedBase,
-                derived.GetEvent(
-                    "Changed",
-                    BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
-                )!!.DeclaringType
+                derived
+                    .GetEvent("Changed", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!!
+                    .DeclaringType
             )
             let consumer = Path.Combine(directory, "Issue2502Consumer.dll")
             const ConsumerSource = `using System;

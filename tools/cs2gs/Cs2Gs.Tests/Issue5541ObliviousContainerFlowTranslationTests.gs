@@ -43,10 +43,8 @@ class Issue5541ObliviousContainerFlowTranslationTests : IDisposable {
             Directory.Delete(this.directory, recursive: true)
         } catch (IOException) {
             // Best effort: a loaded assembly can keep the file open on some hosts.
-
         } catch (UnauthorizedAccessException) {
             // Best effort, as above.
-
         }
     }
 
@@ -641,17 +639,19 @@ public static class Use
             ("NullFirst", true, 42),
             ("NullFirst", false, 7)
         } {
-            let native = oracle.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
-                nil,
-                []object? {flag}
-            )
+            let native = oracle
+                .GetTypes()
+                .Single((type Type) -> type.Name == "Use")
+                .GetMethod(method)!!
+                .Invoke(nil, []object? {flag})
             Assert.Equal(expected, native)
             Assert.Equal(
                 native,
-                translated.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
-                    nil,
-                    []object? {flag}
-                )
+                translated
+                    .GetTypes()
+                    .Single((type Type) -> type.Name == "Use")
+                    .GetMethod(method)!!
+                    .Invoke(nil, []object? {flag})
             )
         }
     }
@@ -3894,7 +3894,6 @@ public static class Use
         Assert.DoesNotContain("Api.View[string?, W]", printed, StringComparison.Ordinal)
         Assert.Equal("2", Invoke(EmittedFixture.Load(oraclePath), "Run"))
         // G# execution remains blocked by #6296, reproduced with the published compiler and this PR.
-
     }
 
     /// Issue #5567: a coalesce whose right operand is a platform-typed element

@@ -308,13 +308,15 @@ public static class P {
             document.SemanticModel.GetDeclaredSymbol(Assert.Single(root.DescendantNodes().OfType[ParameterSyntax]()))
         )
         let compilation = document.SemanticModel.Compilation
-        let projected = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!!.Construct(
-            compilation.CreateArrayTypeSymbol(
-                compilation.GetSpecialType(SpecialType.System_Object),
-                1,
-                NullableAnnotation.Annotated
+        let projected = compilation
+            .GetTypeByMetadataName("System.Collections.Generic.List`1")!!
+            .Construct(
+                compilation.CreateArrayTypeSymbol(
+                    compilation.GetSpecialType(SpecialType.System_Object),
+                    1,
+                    NullableAnnotation.Annotated
+                )
             )
-        )
         let unrelated = Assert.IsAssignableFrom[ILocalSymbol](
             document.SemanticModel.GetDeclaredSymbol(root.DescendantNodes().OfType[VariableDeclaratorSyntax]().First())
         )

@@ -510,7 +510,7 @@ internal shared class ImportedAssemblySemantics {
             if interfaceType.IsGenericType &&
                 interfaceType.GetGenericTypeDefinition().FullName == "System.IEquatable`1" &&
                 arguments.Length == 1 &&
-                arguments[0].FullName == type.FullName {
+                ClrTypeUtilities.AreSame(arguments[0], type) {
                 implementsSelfEquatable = true
                 break
             }
@@ -533,19 +533,19 @@ internal shared class ImportedAssemblySemantics {
                 !method.IsStatic &&
                 method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 1 &&
-                parameters[0].ParameterType.FullName == type.FullName
+                ClrTypeUtilities.AreSame(parameters[0].ParameterType, type)
             hasEquality |= method.Name == "op_Equality" &&
                 method.IsStatic &&
                 method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 2 &&
-                parameters[0].ParameterType.FullName == type.FullName &&
-                parameters[1].ParameterType.FullName == type.FullName
+                ClrTypeUtilities.AreSame(parameters[0].ParameterType, type) &&
+                ClrTypeUtilities.AreSame(parameters[1].ParameterType, type)
             hasInequality |= method.Name == "op_Inequality" &&
                 method.IsStatic &&
                 method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 2 &&
-                parameters[0].ParameterType.FullName == type.FullName &&
-                parameters[1].ParameterType.FullName == type.FullName
+                ClrTypeUtilities.AreSame(parameters[0].ParameterType, type) &&
+                ClrTypeUtilities.AreSame(parameters[1].ParameterType, type)
             hasToString |= method.Name == "ToString" &&
                 !method.IsStatic &&
                 method.ReturnType.FullName == "System.String" &&

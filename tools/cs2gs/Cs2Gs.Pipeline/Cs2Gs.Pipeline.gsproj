@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../../src/Shared/RelativePath.gs" Link="RelativePath.gs" />
     <Compile Include="..\..\..\test\Shared\GoldenFile.gs" Link="GoldenFile.cs" />
     <Compile Include="..\..\..\test\Shared\IlVerifyFilterInFinallyRule.gs" Link="IlVerifyFilterInFinallyRule.cs" />
     <Compile Include="..\..\..\test\Shared\IlVerifyUnmanagedConstraintRule.gs" Link="IlVerifyUnmanagedConstraintRule.cs" />

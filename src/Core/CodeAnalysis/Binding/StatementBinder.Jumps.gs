@@ -1893,28 +1893,7 @@ internal partial class StatementBinder {
         deferredReturns LambdaBinder.DeferredReturnState,
         bindTarget(() -> BoundExpression)? = nil
     ) BoundExpression {
-        let createdRetriedCaches = binderCtx.RetriedFunctionLiterals == nil
-        if createdRetriedCaches {
-            this
-                .binderCtx
-                .RetriedValueVariables = Dictionary[SyntaxNode, VariableSymbol](ReferenceEqualityComparer.Instance)
-            this
-                .binderCtx
-                .RetriedTypeParameters = Dictionary[TypeParameterListSyntax, ImmutableArray[TypeParameterSymbol]](
-                    ReferenceEqualityComparer.Instance
-                )
-            this
-                .binderCtx
-                .RetriedLocalFunctions = Dictionary[VariableDeclarationSyntax, FunctionSymbol](
-                    ReferenceEqualityComparer.Instance
-                )
-            this
-                .binderCtx
-                .RetriedFunctionLiterals = Dictionary[
-                    LambdaBinder.RetriedFunctionLiteralKey,
-                    LambdaBinder.RetriedFunctionLiteralEntry
-                ]()
-        }
+        let createdRetriedCaches = binderCtx.BeginRetriedBindingCaches()
         let savedFrameWatermark = currentSpeculativeFrameWatermark
         let savedLabelWatermark = currentSpeculativeLabelWatermark
         let savedFrameLogMark = speculativeFrameUndoLog.Count
@@ -1985,12 +1964,7 @@ internal partial class StatementBinder {
                     savedSpanEntryLogMark
                 )
             }
-            if createdRetriedCaches {
-                this.binderCtx.RetriedValueVariables = nil
-                this.binderCtx.RetriedTypeParameters = nil
-                this.binderCtx.RetriedLocalFunctions = nil
-                this.binderCtx.RetriedFunctionLiterals = nil
-            }
+            binderCtx.EndRetriedBindingCaches(createdRetriedCaches)
         }
     }
 
@@ -2323,7 +2297,6 @@ internal partial class StatementBinder {
             // ADR-0058 / issue #376 / #6393: by-value ref struct return and store
             // escape checks run after the full body finishes binding in
             // ValidateByRefLikeEscapes (invoked by ValidateRefReturnEscapes).
-
         }
         // Issue #490: convert a `return ref <lvalue>` into a BoundAddressOfExpression so the
         // emitter knows to take the address (ldloca / ldarga / ldflda / ldelema) and the

@@ -380,7 +380,9 @@ return Recorder.Trace
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             let assemblies = EmittedFixture.LoadTogether(fixture.Directory, frozenBytes, image.ToArray())
             Assert.Equal(expected, Run(assemblies[1]))
-            let attributes = assemblies[0].GetType("ConditionalFixture6100.Probe")!!.GetMethod("Keep")!!
+            let attributes = assemblies[0]
+                .GetType("ConditionalFixture6100.Probe")!!
+                .GetMethod("Keep")!!
                 .GetCustomAttributesData()
                 .Where((a CustomAttributeData) -> a.AttributeType == typeof(ConditionalAttribute))
                 .ToArray()

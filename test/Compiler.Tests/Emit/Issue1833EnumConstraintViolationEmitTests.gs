@@ -91,7 +91,6 @@ func Check1833B[T struct](v T) bool {
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // ignored
-
                 }
             }
         }

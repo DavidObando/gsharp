@@ -115,17 +115,22 @@ shared class DocumentSyncHandler {
         // ADR-0212 §7: the compilation answers which diagnostics this file has. A tree that the
         // compilation does not hold (a stale snapshot) has no semantic answer, only its parse diagnostics.
         let queryable = !skipBinding && compilation.SyntaxTrees.Contains(syntaxTree)
+        // #6802: the build's /gsdiag (lowered editorconfig), /nowarn and /warnaserror, as gsc applies them.
+        var analyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
+        var analyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+        var severityOptions = DiagnosticSeverityOptions.Default
+        if useProject && project != nil {
+            analyzers = project.GetGsAnalyzers(out analyzerLoadDiagnostics, out severityOptions)
+        }
         if !queryable {
             // ADR-0175 amendment (#4422): parser warnings honour @SuppressDiagnostic
             // exactly as gsc's EmitResult does.
             for d in compilation.ApplySourceSuppressions(syntaxTree.Diagnostics) {
-                diagnostics.Add(
-                    BuildDiagnostic("Syntax", d.Message, d.Location.Span.Start, d.Location.Span.End, syntaxTree.Text)
-                )
+                AddCompilerDiagnostic(diagnostics, "Syntax", d, syntaxTree.Text, severityOptions)
             }
         }
         if queryable {
-            AppendCompilationDiagnostics(syntaxTree, compilation, useProject, diagnostics)
+            AppendCompilationDiagnostics(syntaxTree, compilation, useProject, diagnostics, severityOptions)
         }
         if !skipBinding {
             // ADR-0169: run the project's G# analyzers in this (debounced,
@@ -134,14 +139,19 @@ shared class DocumentSyncHandler {
             // diagnostics. Location-less host diagnostics (e.g. GS9301 load
             // failures) surface on every open document of the project.
             if useProject && project != nil {
-                let analyzers = project.GetGsAnalyzers(out var analyzerLoadDiagnostics)
                 if analyzers.Length > 0 || analyzerLoadDiagnostics.Length > 0 {
-                    let produced = GSharpAnalyzerDriver.Run(
+                    // ADR-0239: the build's severity policy and deterministic order.
+                    let produced = CompilationWithAnalyzers(
                         compilation,
                         analyzers,
-                        AnalyzerOptions{TimeBudgetMilliseconds: AnalyzerTimeBudgetMilliseconds}
-                    )
-                    for d in analyzerLoadDiagnostics.Concat(produced) {
+                        CompilationWithAnalyzersOptions(
+                            AnalyzerOptions{TimeBudgetMilliseconds: AnalyzerTimeBudgetMilliseconds},
+                            severityOptions
+                        )
+                    ).GetAnalyzerDiagnostics()
+                    // gsc's ApplySuppressPromote: the same severity function over every analyzer
+                    // diagnostic, load diagnostics (GS9301/GS9303) included.
+                    for d in severityOptions.Apply(analyzerLoadDiagnostics.Concat(produced)) {
                         if d.Severity == GSharp.Core.CodeAnalysis.DiagnosticSeverity.Hidden {
                             continue
                         }
@@ -165,13 +175,15 @@ shared class DocumentSyncHandler {
         return DiagnosticComputationResult(DocumentContent(syntaxTree, newLines, project, workspace), diagnostics)
     }
 
-    // The wire code of a compiler diagnostic names its phase ("Syntax", "Semantic", "Binding"), and only a
-    // documentation diagnostic carries its own id. The phase is the query whose result holds the instance.
+    // ADR-0212 amendment (#6816): the wire code of a compiler diagnostic is its GS ID, and `data.phase` names
+    // its phase ("Syntax", "Semantic", "Binding"): the query whose result holds the instance. A documentation
+    // diagnostic has no phase.
     private func AppendCompilationDiagnostics(
         syntaxTree SyntaxTree,
         compilation Compilation,
         useProject bool,
-        diagnostics List[GSharp.LanguageServer.Protocol.Diagnostic]
+        diagnostics List[GSharp.LanguageServer.Protocol.Diagnostic],
+        severityOptions DiagnosticSeverityOptions
     ) {
         // A standalone buffer reports everything its one-tree compilation reports; a project file reports
         // what is located in its own tree.
@@ -193,44 +205,41 @@ shared class DocumentSyncHandler {
             body.Add(d)
         }
         for d in own {
-            if parse.Contains(d) {
-                diagnostics.Add(
-                    BuildDiagnostic("Syntax", d.Message, d.Location.Span.Start, d.Location.Span.End, syntaxTree.Text)
-                )
+            let phase string? = if parse.Contains(d) {
+                "Syntax"
             } else if declaration.Contains(d) {
-                diagnostics.Add(
-                    BuildDiagnostic("Semantic", d.Message, d.Location.Span.Start, d.Location.Span.End, syntaxTree.Text)
-                )
+                "Semantic"
             } else if body.Contains(d) {
-                diagnostics.Add(
-                    BuildDiagnostic("Binding", d.Message, d.Location.Span.Start, d.Location.Span.End, syntaxTree.Text)
-                )
+                "Binding"
             } else {
-                diagnostics.Add(
-                    BuildDiagnostic(
-                        d.Id,
-                        d.Message,
-                        d.Location.Span.Start,
-                        d.Location.Span.End,
-                        syntaxTree.Text,
-                        ToLspSeverity(d.Severity)
-                    )
-                )
+                nil
             }
+            AddCompilerDiagnostic(diagnostics, phase, d, syntaxTree.Text, severityOptions)
         }
     }
 
-    private func BuildDiagnostic(code string, message string, start int32, end int32, sourceText SourceText) GSharp
-        .LanguageServer
-        .Protocol
-        .Diagnostic {
-        return BuildDiagnostic(
-            code,
-            message,
-            start,
-            end,
-            sourceText,
-            GSharp.LanguageServer.Protocol.DiagnosticSeverity.Error
+    // #6802: the severity policy keys on the diagnostic's own id, which is also its wire code (#6816).
+    private func AddCompilerDiagnostic(
+        diagnostics List[GSharp.LanguageServer.Protocol.Diagnostic],
+        phase string?,
+        diagnostic GSharp.Core.CodeAnalysis.Diagnostic,
+        sourceText SourceText,
+        severityOptions DiagnosticSeverityOptions
+    ) {
+        let d = severityOptions.Apply(diagnostic)
+        if d == nil {
+            return
+        }
+        diagnostics.Add(
+            BuildDiagnostic(
+                d.Id,
+                d.Message,
+                d.Location.Span.Start,
+                d.Location.Span.End,
+                sourceText,
+                ToLspSeverity(d.Severity),
+                phase
+            )
         )
     }
 
@@ -240,7 +249,8 @@ shared class DocumentSyncHandler {
         start int32,
         end int32,
         sourceText SourceText,
-        severity GSharp.LanguageServer.Protocol.DiagnosticSeverity
+        severity GSharp.LanguageServer.Protocol.DiagnosticSeverity,
+        phase string? = nil
     ) GSharp
         .LanguageServer
         .Protocol
@@ -253,7 +263,8 @@ shared class DocumentSyncHandler {
                 Message: message,
                 Range: Range(ToPosition(start, sourceText), ToPosition(end, sourceText)),
                 Severity: severity,
-                Source: Constants.LanguageIdentifier
+                Source: Constants.LanguageIdentifier,
+                Data: if phase != nil { DiagnosticData{Phase: phase} } else { nil }
             }
     }
 

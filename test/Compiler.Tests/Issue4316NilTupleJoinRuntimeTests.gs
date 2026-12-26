@@ -304,7 +304,6 @@ func Main() {
                         proc.Kill(entireProcessTree: true)
                     } catch (InvalidOperationException) {
                         // The process exited between the timeout and the kill.
-
                     }
                     Assert.Fail("dotnet exec timed out")
                 }

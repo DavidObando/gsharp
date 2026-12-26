@@ -1000,7 +1000,9 @@ partial class CSharpToGSharpTranslator {
                     arrType.ElementType.IsReferenceType {
                     let elements IEnumerable[ExpressionSyntax]? = switch expr {
                         case implicitArr is ImplicitArrayCreationExpressionSyntax: implicitArr.Initializer.Expressions
-                        case explicitArr is ArrayCreationExpressionSyntax when explicitArr.Initializer != nil: explicitArr.Initializer!!.Expressions
+                        case explicitArr is ArrayCreationExpressionSyntax when explicitArr.Initializer != nil: explicitArr
+                            .Initializer!!
+                            .Expressions
                         case collection is CollectionExpressionSyntax: collection
                             .Elements
                             .OfType[ExpressionElementSyntax]()
@@ -1165,7 +1167,8 @@ partial class CSharpToGSharpTranslator {
                 itemId,
                 NonNullAssertionExpression(itemId),
                 targetSymbol,
-                knownSlotType
+                knownSlotType,
+                justification: InsertedNullAssertionJustification.TranslatorWidened
             )!!
             let lambda = LambdaExpression(
                 []Parameter{Parameter("item", nullableElementType)},

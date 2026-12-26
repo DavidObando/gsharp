@@ -129,7 +129,7 @@ Precedence, accessibility, and diagnostics match normal CLR members:
 
 - Instance members and instance indexers on the receiver type always take precedence over imported extension properties and indexers.
 - Writing a read-only extension property reports `GS0127`; reading a write-only extension property reports `GS0158`; reading or writing an extension indexer without the required accessor reports `GS0116`.
-- Ambiguous imported extension properties report `GS0160`; ambiguous imported extension indexers report `GS0266`.
+- Ambiguous imported extension properties and indexers report `GS0160`.
 - Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
 - Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
 

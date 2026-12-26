@@ -49,7 +49,6 @@ internal shared class WorkerServer {
                     ex is DecoderFallbackException ||
                     ex is InvalidOperationException {
                     // An incomplete request or closed pipe cannot own a live worker.
-
                 }
                 TerminateProcessLifetime()
             }

@@ -308,7 +308,8 @@ class CSharpTestOracle {
                             "."
                     )
                 }
-                let flattenedFrameworkTests = oracle.TestsByFramework!!
+                let flattenedFrameworkTests = oracle
+                    .TestsByFramework!!
                     .Values
                     .SelectMany((list List[string]) -> list)
                     .OrderBy((name string) -> name, StringComparer.Ordinal)

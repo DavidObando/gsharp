@@ -167,10 +167,8 @@ stderr:
                         File.Delete(path)
                     } catch (IOException) {
                         // Best-effort cleanup; a locked artifact must not fail the test.
-
                     } catch (UnauthorizedAccessException) {
                         // Best-effort cleanup.
-
                     }
                 }
             }

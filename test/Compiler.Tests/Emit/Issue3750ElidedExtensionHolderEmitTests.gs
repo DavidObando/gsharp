@@ -108,10 +108,8 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch (IOException) {
                     // Best-effort cleanup of the temp compile directory.
-
                 } catch (UnauthorizedAccessException) {
                     // Best-effort cleanup of the temp compile directory.
-
                 }
             }
         }

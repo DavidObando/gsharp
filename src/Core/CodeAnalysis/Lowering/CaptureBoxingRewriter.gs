@@ -191,7 +191,6 @@ internal shared class CaptureBoxingRewriter {
             // Stop: a nested block introduces its own scope. Its out-var boxes
             // are allocated when the rewriter recurses into that block, keeping
             // loop-body captures fresh per iteration.
-
         }
 
         /// ```xmldoc

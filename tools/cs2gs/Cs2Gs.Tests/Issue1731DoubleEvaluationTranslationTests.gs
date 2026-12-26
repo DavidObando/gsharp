@@ -106,7 +106,6 @@ namespace Demo
     }
 }`)
         Assert.Equal(2, CountOccurrences(printed, "GetA()")) // 1 declaration + 1 call
-
     }
 
     @Fact
@@ -137,7 +136,6 @@ namespace Demo
     }
 }`)
         Assert.Equal(2, CountOccurrences(printed, "GetB()")) // 1 declaration + 1 call
-
     }
 
     @Fact
@@ -159,7 +157,6 @@ namespace Demo
     }
 }`)
         Assert.Equal(2, CountOccurrences(printed, "Next()")) // 1 declaration + 1 call
-
     }
 
     @Fact
@@ -256,7 +253,6 @@ namespace Demo
     }
 }`)
         Assert.Equal(2, CountOccurrences(printed, "GetB()")) // 1 declaration + 1 call
-
     }
 
     @Fact

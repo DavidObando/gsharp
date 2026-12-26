@@ -564,7 +564,6 @@ internal class ImportedArrayConsumer {
                 }
             } catch (Exception) {
                 // Best-effort cleanup of test fixture directory.
-
             }
         }
     }

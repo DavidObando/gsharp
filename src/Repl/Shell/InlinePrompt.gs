@@ -64,7 +64,6 @@ shared class InlinePrompt {
             Terminal.Flush()
         } catch {
             // Best effort: the frame re-render after evaluation restores the screen anyway.
-
         }
     }
 

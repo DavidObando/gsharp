@@ -20,7 +20,7 @@ import Xunit
 /// `Cs2Gs.Tests` pair
 /// `AssertBindsAgainstGsCore(printedSources ...string)` /
 /// `AssertBindsAgainstGsCore(refs IReadOnlyList[string]?, printedSources ...string)`
-/// called with one `[]string` tied and reported a spurious GS0266 where
+/// called with one `[]string` tied and reported a spurious GS0160 where
 /// C# picks the first. Pinned end to end, not merely bound, so the selected
 /// overload is witnessed at runtime.
 open class Issue3880VariadicPassThroughOverloadEmitTests {
@@ -196,7 +196,7 @@ run()`)
         // The reference half of the same slot. Both tails classify as
         // Reference, so CompareUserConversions reaches CompareReferenceTargets
         // — which is guarded on both parameter types being non-null and so
-        // silently tied for expanded slots. main reports a spurious GS0266;
+        // silently tied for expanded slots. main reports a spurious GS0160;
         // csc picks the more derived element type.
         let output = CompileAndRun(`package P
 import System

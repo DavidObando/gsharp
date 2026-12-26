@@ -174,7 +174,6 @@ internal partial class MethodBodyEmitter {
             node.Syntax
         )
         this.il.StoreLocal(pointerSlot) // p = (T*)ref
-
     }
 
     // Fixed-size buffer pin form (ADR-0125 amendment / issue #4378): the binder
@@ -212,7 +211,6 @@ internal partial class MethodBodyEmitter {
             node.Syntax
         )
         this.il.StoreLocal(pointerSlot) // p = (T*)ref
-
     }
 
     private func EmitManagedPointerAsUnmanagedPointer(pointeeType TypeSymbol, anchor SyntaxNode?) {

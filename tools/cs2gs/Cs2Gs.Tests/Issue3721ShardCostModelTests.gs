@@ -148,7 +148,6 @@ open class Issue3721ShardCostModelTests {
                 Directory.Delete(this.Path, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup.
-
             }
         }
     }

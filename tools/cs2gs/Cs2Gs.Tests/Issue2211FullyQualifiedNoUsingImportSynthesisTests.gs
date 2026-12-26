@@ -96,7 +96,6 @@ namespace Demo
         // subprocess for every generality case here multiplies process load
         // for no extra coverage (AssertBinds inside TranslateUnit already proves
         // the printed text parses and binds).
-
     }
 
     @Fact

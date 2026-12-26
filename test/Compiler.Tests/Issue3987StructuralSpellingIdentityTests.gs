@@ -466,7 +466,6 @@ Console.WriteLine(makeTuple[int32, string](map[int32, string]{}).Tag)`, "GS0267"
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

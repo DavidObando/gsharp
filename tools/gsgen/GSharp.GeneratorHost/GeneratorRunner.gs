@@ -42,7 +42,6 @@ shared class GeneratorRunner {
         func AddDependencyLocation(fullPath string) {
             // Dependencies are resolved beside this analyzer, not another
             // analyzer with a different version of the same dependency.
-
         }
 
         func LoadFromPath(fullPath string) Assembly -> LoadFromAssemblyPath(Path.GetFullPath(fullPath))

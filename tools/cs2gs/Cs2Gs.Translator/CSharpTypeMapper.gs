@@ -4095,7 +4095,9 @@ class CSharpTypeMapper {
             case parenthesized is ParenthesizedLambdaExpressionSyntax: cast[
                 IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
             ](parenthesized.ParameterList.Parameters)
-            case anonymousMethod is AnonymousMethodExpressionSyntax when anonymousMethod.ParameterList != nil: anonymousMethod.ParameterList!!.Parameters
+            case anonymousMethod is AnonymousMethodExpressionSyntax when anonymousMethod.ParameterList != nil: anonymousMethod
+                .ParameterList!!
+                .Parameters
             default: cast[IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                 Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
             )

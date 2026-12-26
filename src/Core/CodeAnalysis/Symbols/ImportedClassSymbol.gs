@@ -596,7 +596,7 @@ class ImportedClassSymbol : Symbol {
                     argumentNames,
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
-                return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiverForResolution(
                     ConstructedReceiver ??
                         SymbolicReceiver ??
                         TypeSymbol.FromClrTypeWithoutNullability(ClassType, NullabilityFreeReason.TypeStructure),
@@ -636,7 +636,8 @@ class ImportedClassSymbol : Symbol {
                 nativeConversions: nativeConversions,
                 receiverType: ConstructedReceiver ?? SymbolicReceiver,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(arguments)
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {

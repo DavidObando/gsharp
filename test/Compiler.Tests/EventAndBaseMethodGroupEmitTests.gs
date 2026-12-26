@@ -294,9 +294,10 @@ func Main() {
                                 instruction.OpCode == OpCodes.Callvirt
                         )
                         .Where(
-                            (instruction IlInstruction) -> method.Module.ResolveMethod(
-                                instruction.MetadataToken!!
-                            )!!.Name is "add_Changed" or
+                            (instruction IlInstruction) -> method
+                                .Module
+                                .ResolveMethod(instruction.MetadataToken!!)!!
+                                .Name is "add_Changed" or
                                 "remove_Changed"
                         )
                 )
@@ -367,9 +368,10 @@ class Child : Parent[string] {
                         instruction.OpCode == OpCodes.Callvirt
                 )
                 .Where(
-                    (instruction IlInstruction) -> method.Module.ResolveMethod(
-                        instruction.MetadataToken!!
-                    )!!.Name == name
+                    (instruction IlInstruction) -> method
+                        .Module
+                        .ResolveMethod(instruction.MetadataToken!!)!!
+                        .Name == name
                 )
                 .ToArray()
             let call = Assert.Single(calls)
@@ -1365,7 +1367,6 @@ stderr:
                 Directory.Delete(directory, recursive: true)
             } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
                 // A handle the child `dotnet` process releases late must not fail the test.
-
             }
         }
 

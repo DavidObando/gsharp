@@ -94,7 +94,6 @@ Console.WriteLine(head ?? "<none>")
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // best-effort cleanup
-
                 }
             }
         }

@@ -847,7 +847,6 @@ internal class IlVerifyFilterInFinallyRule {
                 (op >= uint8(0x0A) && op <= uint8(0x0D)) ||
                 op == uint8(0x13) ||
                 op == uint8(0x10) // starg.s
-
         }
 
         /// Returns whether [`offset`](paramref) is the `FilterOffset` of a

@@ -56,6 +56,13 @@ jobs:
         run: python3 build/test-artifact-manifest.py
       - name: Test .NET major isolation helper
         run: python3 build/test-isolate-dotnet-major.py
+      - name: Test the Roslyn analyzer rule inventory
+        run: python3 build/test-roslyn-rule-inventory.py
+      - name: Check the Roslyn analyzer rule pages are current
+        # Issue #6712: docs/roslyn-analyzer-rules.md and its website page are generated
+        # from build/roslyn-rule-inventory.json. The select job always runs, so edits
+        # that touch only these files are checked too.
+        run: python3 build/roslyn-rule-inventory.py --check
       - name: Select affected components
         id: select
         run: python3 build/ci-selection.py
@@ -168,7 +175,7 @@ jobs:
         # A component-scoped PR packs only the SDK and templates, so the full
         # inventory is required only when the whole solution was built.
         if: github.event_name != 'pull_request' || fromJSON(needs.select.outputs.plan).full
-        # ADR-0218: the package inventory (six RID compiler packages, seven other
+        # ADR-0218: the package inventory (five RID compiler packages, seven other
         # packages, five symbol packages), the license, project URL, readme and icon
         # of each package (issue #5621), one version across them, and the SDK's
         # PackageDownload version. ADR-0223 D2: one copy of each G# runtime assembly in
@@ -793,6 +800,23 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # Issue #6640: the corpus is a C# corpus, and the self-migration moved this
+      # repository's copy to G#, leaving a single CompileGap fixture behind. The
+      # authoritative fixtures live in the pinned C# tree, so the job migrates
+      # that tree's corpus and --expect-apps keeps a silent shrink from passing
+      # (22 .csproj there: 20 apps plus 2 sibling .Tests oracles, which
+      # discovery attaches to their app rather than migrating on their own).
+      - name: Read the pinned C# commit for the corpus
+        id: csharp-pin
+        run: echo "commit=$(jq -r '.commit' tools/cs2gs/external/gsharp-csharp.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned C# tree for the corpus
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.csharp-pin.outputs.commit }}
+          path: csharp-source
+          fetch-depth: 0
+
       - name: Restore
         if: github.event_name != 'pull_request'
         run: dotnet restore GSharp.slnx --locked-mode
@@ -813,7 +837,8 @@ jobs:
           set +e
           dotnet out/bin/Release/Cs2Gs.Cli/cs2gs.dll migrate \
             --diagnostic-run \
-            --corpus tools/cs2gs/corpus \
+            --corpus csharp-source/tools/cs2gs/corpus \
+            --expect-apps 20 \
             --baseline tools/cs2gs/triage/gaps.json \
             --out cs2gs-ci-runs \
             --config Release | tee cs2gs-migrate.log
@@ -1247,7 +1272,6 @@ jobs:
           - { rid: win-x64, os: windows-latest }
           - { rid: win-arm64, os: windows-11-arm }
           - { rid: osx-arm64, os: macos-latest }
-          - { rid: osx-x64, os: macos-15-intel }
 
     steps:
       - uses: actions/checkout@v5
@@ -1569,13 +1593,13 @@ jobs:
           user: david-obando
 
       # ADR-0207: Gsharp.NET.Sdk restores Gsharp.NET.Sdk.Compiler.<rid> of its exact version with
-      # PackageDownload, so the six RID packages go first. --skip-duplicate makes a re-run push only what is missing.
-      - name: Push the six RID compiler packages to NuGet
+      # PackageDownload, so the five RID packages go first. --skip-duplicate makes a re-run push only what is missing.
+      - name: Push the five RID compiler packages to NuGet
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: python3 build/release-publish.py nuget-push --group compiler --nupkgs ./nupkgs
 
-      - name: Wait until the six RID compiler packages are on NuGet
+      - name: Wait until the five RID compiler packages are on NuGet
         run: python3 build/check-rid-packages.py --packages ./nupkgs --wait-minutes 30
 
   publish-nuget-sdk:
@@ -1606,7 +1630,7 @@ jobs:
           global-json-file: global.json
 
       # The needs edge orders the jobs; this check orders them again on the feed itself (ADR-0207 result 6).
-      - name: Check that the six RID compiler packages are on NuGet
+      - name: Check that the five RID compiler packages are on NuGet
         run: python3 build/check-rid-packages.py --packages ./nupkgs
 
       # nuget.org trusted publishing (#5535). The key is valid for one hour, so this step runs right before the push.
@@ -1622,7 +1646,7 @@ jobs:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: python3 build/release-publish.py nuget-push --group sdk --nupkgs ./nupkgs
 
-      - name: Check that the SDK and all six RID compiler packages exist on NuGet
+      - name: Check that the SDK and all five RID compiler packages exist on NuGet
         run: python3 build/check-rid-packages.py --packages ./nupkgs --wait-minutes 30 --require-sdk
 
   publish-vscode-marketplace:

@@ -857,7 +857,7 @@ func Main() {
     }
 `
         // A later local of the same name hides the function in the literal, whatever the match: the call
-        // becomes ambiguous (GS0266), and the conversion report goes away.
+        // becomes ambiguous (GS0160), and the conversion report goes away.
         const witness = `    let F = func (i int32) string {
         return ""
     }

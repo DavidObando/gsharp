@@ -79,7 +79,8 @@ class Issue6107ReceiverAssignmentNarrowingTests {
                     .Load(program)
                     .GetTypes()
                     .Single((t Type) -> t.Name == "Consumer")
-                    .GetMethod("Run")!!.Invoke(nil, nil)
+                    .GetMethod("Run")!!
+                    .Invoke(nil, nil)
             )
             Assert.Equal(expected, Encoding.UTF8.GetBytes(actual + Environment.NewLine))
         } else {

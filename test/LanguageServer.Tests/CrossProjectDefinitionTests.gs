@@ -462,7 +462,6 @@ let result = add(1, 2)
                 Directory.Delete(tempDir, recursive: true)
             } catch {
                 // Best-effort cleanup; the test runner's temp area is fine if we leak on Windows file-lock.
-
             }
         }
     }
@@ -544,7 +543,6 @@ let result = add(1, 2)
                 Directory.Delete(tempDir, recursive: true)
             } catch {
                 // Best-effort cleanup.
-
             }
         }
     }

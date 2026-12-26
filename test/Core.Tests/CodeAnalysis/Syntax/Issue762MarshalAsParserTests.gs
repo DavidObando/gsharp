@@ -133,7 +133,6 @@ func MessageBoxW(
         Assert.Single(fn.Parameters[1].Annotations) // lpText
         Assert.Single(fn.Parameters[2].Annotations) // lpCaption
         Assert.Empty(fn.Parameters[3].Annotations) // uType
-
     }
 
     @Fact

@@ -750,7 +750,6 @@ class Probe {
             probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object?]())
         } catch {
             // ignored — the registration alone exercises the verifier
-
         }
     }
 

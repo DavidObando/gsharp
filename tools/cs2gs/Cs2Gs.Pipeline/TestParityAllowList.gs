@@ -62,7 +62,8 @@ class TestParityAllowList {
         let allowed = List[string]()
         let unallowed = List[string]()
         let fired = HashSet[string](StringComparer.Ordinal)
-        let scoped_ = this.entries!!
+        let scoped_ = this
+            .entries!!
             .Where(
                 (entry TestParityAllowListEntry) -> string.Equals(
                     (entry.App ?? string.Empty).Trim(),
@@ -90,7 +91,8 @@ class TestParityAllowList {
     /// Gets the entries scoped to one app id.
     /// @param appId The corpus app id.
     /// @returns The entries for that app.
-    func EntriesFor(appId string) IReadOnlyList[TestParityAllowListEntry] -> this.entries!!
+    func EntriesFor(appId string) IReadOnlyList[TestParityAllowListEntry] -> this
+        .entries!!
         .Where(
             (entry TestParityAllowListEntry) -> string.Equals(
                 (entry.App ?? string.Empty).Trim(),

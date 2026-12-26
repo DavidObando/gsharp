@@ -318,6 +318,19 @@ open class GsgenTask : Task, ICancelableTask {
         }
         Directory.CreateDirectory(Path.GetDirectoryName(responseFilePath) ?? ".")
         File.WriteAllLines(responseFilePath, args, Encoding.UTF8)
+        let responseFile = Path.GetFullPath(responseFilePath)
+        let state = ProjectState()
+        let directory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, this.BasePath ?? ""))
+        let toolPath = Path.GetFullPath(gsgenToolFullPath)
+        let psi = ProcessStartInfo(state.Host, "\"$gsgenToolFullPath\" @\"$responseFilePath\""){
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = directory
+        }
+        psi.EnvironmentVariables["GSHARP_WORKER_GRANT"] = resourceGrant.Grant.ToString()
+        // From here on, MSBuild can build another project here, with another current directory and environment.
+        using let yielded = NodeYield(this.BuildEngine, resourceGrant)
         if this.UseSharedCompilation && this.BuildEngine is IBuildEngine4 engine {
             if this.WorkerGrant < 1 {
                 this.Log.LogError("GsgenTask requires a positive WorkerGrant.")
@@ -328,10 +341,10 @@ open class GsgenTask : Task, ICancelableTask {
             try {
                 let client = WorkerProcessClient.Get(engine, "GSharp.GeneratorWorker")
                 if client.TryRun(
-                    Path.GetFullPath(gsgenToolFullPath),
+                    toolPath,
                     "--generator-worker",
-                    Path.GetFullPath(this.BasePath ?? Environment.CurrentDirectory),
-                    []string{"@" + Path.GetFullPath(responseFilePath)},
+                    directory,
+                    []string{"@" + responseFile},
                     this.WorkerGrant,
                     this.cts.Token,
                     (line string) -> {
@@ -343,7 +356,8 @@ open class GsgenTask : Task, ICancelableTask {
                         this.Log.LogError(line)
                     },
                     (message string) -> this.Log.LogMessage(MessageImportance.Low, message),
-                    out var exitCode
+                    out var exitCode,
+                    state
                 ) {
                     return this.Complete(exitCode, lastWorkerOutput, lastWorkerError, gsgenToolFullPath)
                 }
@@ -359,13 +373,6 @@ open class GsgenTask : Task, ICancelableTask {
                 "G# generator worker unavailable without IBuildEngine4; using standalone gsgen."
             )
         }
-        let psi = ProcessStartInfo(DotnetHost.Path(), "\"$gsgenToolFullPath\" @\"$responseFilePath\""){
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = this.BasePath ?? Environment.CurrentDirectory
-        }
-        psi.EnvironmentVariables["GSHARP_WORKER_GRANT"] = resourceGrant.Grant.ToString()
         var proc Process
         try {
             proc = Process.Start(psi)

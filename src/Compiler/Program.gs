@@ -900,7 +900,6 @@ open class Program {
             } catch (IOException) {
                 // Best effort: the program is still correct; only a direct-driver
                 // run from that folder would need the assembly placed manually.
-
             } catch (UnauthorizedAccessException) { }
         }
 
@@ -1229,7 +1228,6 @@ open class Program {
                 File.Delete(path)
             } catch (IOException) {
                 // Best-effort cleanup; ignore.
-
             } catch (UnauthorizedAccessException) { }
         }
 
@@ -1328,7 +1326,6 @@ open class Program {
                         proc.Kill(entireProcessTree: true)
                     } catch (InvalidOperationException) {
                         // Process already exited between the timeout check and Kill.
-
                     }
                     return ReportGsgenFailure(
                         "gsgen timed out after ${gsgenTimeoutMs / 1000}s while running source generators."

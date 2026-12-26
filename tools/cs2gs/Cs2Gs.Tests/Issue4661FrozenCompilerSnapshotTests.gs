@@ -132,7 +132,6 @@ W
                 Directory.Delete(root, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup must not mask the test's own result.
-
             }
         }
     }
@@ -207,7 +206,6 @@ W
                 Directory.Delete(root, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup must not mask the test's own result.
-
             }
         }
     }

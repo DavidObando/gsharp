@@ -670,7 +670,6 @@ main2()`, []string{"3"}}
             // projection moves. What retention buys is the ONE thing that was
             // missing: a source-spelled `[]T` argument distinguishable from a
             // reflected `T[]`.
-
         }
 
         /// The rows this file pinned as ACCEPTED behaviour and #3998 turned into
@@ -832,7 +831,6 @@ main2()`, "Cannot convert type 'System.Collections.Generic.List[[]int32]' to 'Sy
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

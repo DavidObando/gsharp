@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -633,7 +634,7 @@ class BoundGlobalScope {
 
     // Default denotes a fork that must rediscover interceptor symbols from its updated declarations.
     internal var InterceptorFunctions ImmutableArray[FunctionSymbol]
-    internal var InterceptorLocationKeys HashSet[string]?
+    internal var InterceptorIndex Dictionary[string, InterceptorMapping]?
 
     internal var TopLevelCallEffects CallEffectDependencySnapshot?
 
@@ -648,12 +649,17 @@ class BoundGlobalScope {
 
     /// Creates a shallow fork copy that shares immutable declaration tables with this scope
     /// while isolating mutable caches and replacing functions, delegates, and diagnostics (#6269, #6270).
+    /// @param interceptorFunctions The fork's interceptor set, recomputed by a fork that changes
+    /// declarations. The default carries this scope's set over, which is what a fork that leaves every
+    /// declaration alone needs: (cref:InterceptorFunctions) then stays a bound fact rather than becoming
+    /// unknown (#6765).
     internal func CreateForkCopy(
         diagnostics ImmutableArray[Diagnostic],
         functions ImmutableArray[FunctionSymbol],
         failedCalls ImmutableArray[BoundErrorExpression],
         delegates ImmutableArray[DelegateTypeSymbol] = default(ImmutableArray[DelegateTypeSymbol]),
-        refDelegateCache SynthesizedRefDelegateCache? = nil
+        refDelegateCache SynthesizedRefDelegateCache? = nil,
+        interceptorFunctions ImmutableArray[FunctionSymbol] = default(ImmutableArray[FunctionSymbol])
     ) BoundGlobalScope {
         let copy = BoundGlobalScope(
             previous: nil,
@@ -686,6 +692,18 @@ class BoundGlobalScope {
         copy.SubmissionImports = SubmissionImports
         copy.AnonymousTypes = AnonymousTypes
         copy.TopLevelCallEffects = TopLevelCallEffects
+        copy.InterceptorFunctions = if interceptorFunctions.IsDefault {
+            InterceptorFunctions
+        } else {
+            interceptorFunctions
+        }
+        copy.InterceptorIndex = if interceptorFunctions.IsDefault {
+            InterceptorIndex
+        } else if interceptorFunctions.IsEmpty {
+            nil
+        } else {
+            InvocationInterceptorLowerer.TargetIndex(interceptorFunctions)
+        }
         copy.GlobalStatementTrees = GlobalStatementTrees
         if RichAnonymousClassMap.Count > 0 {
             for kv in RichAnonymousClassMap {

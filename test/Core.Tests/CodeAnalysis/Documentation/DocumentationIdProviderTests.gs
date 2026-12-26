@@ -180,7 +180,6 @@ open class DocumentationIdProviderTests {
         let members = LoadReferenceMemberNames("System.Runtime.xml")
         if members.Count == 0 {
             return // Reference pack not present in this environment; skip silently.
-
         }
         var probed = 0
         var missed = 0

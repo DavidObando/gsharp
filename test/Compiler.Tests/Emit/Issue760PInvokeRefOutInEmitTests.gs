@@ -26,7 +26,6 @@ open class Issue760PInvokeRefOutInEmitTests {
     func DllImport_RefInt64_LibcTime_WritesBack_Through_RefSlot() {
         if !IsLibcCallable() {
             return // skip-not-fail on platforms without libc
-
         }
         // libc `time(time_t *t)` returns the current Unix time and writes
         // the same value through the pointer. After the call:

@@ -41,7 +41,7 @@ The constraint envelope:
 
 - **No general ternary.** Introducing `cond ? a : b` as a general expression form would be a much larger language decision (precedence, interaction with nullable `?`, lvalue-ness of every two-arm conditional, etc.) and properly belongs in its own ADR. We want the ergonomic win at ref-argument positions *without* committing G# to a general ternary.
 - **Lvalue category must match.** Both branches must produce true lvalues of the same type (no implicit conversion across branches). The result must itself be addressable as `T&`.
-- **Ref-safe-to-escape (ADR-0058) compatibility.** Each branch produces a managed pointer with its own ref-safe-to-escape scope. The combined expression's scope is the *narrower* of the two; the receiving parameter's required scope must be ≥ that combined scope.
+- **Ref-safe-to-escape (ADR-0058) compatibility.** Each branch produces a managed pointer with its own ref-safe-to-escape scope. The combined expression's scope is the *narrower* of the two; the reference must not leave the function beyond that combined scope.
 - **All four ref-kinds.** `ref`, `out`, `in`, and the bare `&` operand must all accept the new form. (`out` with the conditional has the additional definite-assignment subtlety addressed in §4 below.)
 
 ## Decision
@@ -81,7 +81,7 @@ let p = &(useA ? counterA : counterB)        // p : *int32
 *p = *p + 1
 ```
 
-The inline-declaration `out` shapes (`out var n`, `out let n`, `out _`) are **not** combinable with the conditional form in v1: declaring a fresh local on only one branch of a conditional is semantically incoherent. A diagnostic is emitted (GS0246) and the workaround is to declare the local explicitly before the call.
+The inline-declaration `out` shapes (`out var n`, `out let n`, `out _`) are **not** combinable with the conditional form in v1: declaring a fresh local on only one branch of a conditional is semantically incoherent. The form is rejected (see §6) and the workaround is to declare the local explicitly before the call.
 
 Named-argument tails (ADR-0060 §4, issue #343) compose: `f(target: ref useA ? a : b)` parses and binds identically to the positional form.
 
@@ -89,13 +89,14 @@ Named-argument tails (ADR-0060 §4, issue #343) compose: `f(target: ref useA ? a
 
 `BindConditionalRefArgument` performs the following checks in order, emitting a diagnostic at the first failure:
 
-1. **Condition is `bool`.** Standard expression type check. Otherwise GS0029 (existing diagnostic for non-bool conditions in if/while/for).
-2. **Both branches are lvalues.** Each branch must satisfy `IsLvalue` (the same predicate used by `&x`, `BindRefArgumentExpression`, and `BindAddressOfExpression`). Otherwise GS0244 (existing "cannot take address of non-lvalue") is reported, with the branch's location.
-3. **Both branches have the same type.** No implicit numeric widening, no nullable adjustment, no reference-conversion across the branches — the pointee must match exactly. Otherwise GS0247 (new) is reported, naming both types. Rationale: a `T&` selected at runtime cannot point at a slot of a *different* type without an unobservable bit-cast.
-4. **Readonly compatibility.** For `ref` (and bare `&`) both branches must be writable (no `let`-local on either side). For `in` both branches may be read-only. For `out`, both branches must be writable — and per §4 below, definite-assignment is enforced *for both branches* on the post-call program point.
-5. **Ref-safe-to-escape compatibility.** Each branch's ref-safe-to-escape scope is computed via the existing ADR-0058 tracker (`ComputeRefSafeToEscape`). The combined scope is `min(scopeTrue, scopeFalse)`. If the receiving parameter's required scope is wider than the combined scope, GS0248 (new) is reported, naming the narrower branch.
+1. **Condition is `bool`.** Standard expression type check. Otherwise the existing conversion diagnostic of a non-bool `if` condition is reported (GS0155 or GS0156).
+2. **Both branches are lvalues.** Each branch must satisfy `IsLvalue` (the same predicate used by `&x`, `BindRefArgumentExpression`, and `BindAddressOfExpression`). Otherwise GS9001 (existing "cannot take address of non-lvalue") is reported, with the branch's location.
+3. **Both branches have the same type.** No implicit numeric widening and no reference-conversion across the branches — the pointee must match. For `&`, the nullability must match too; for `ref`, `out` and `in`, the branches may differ in the nullability of references (`string?` and `string`), also inside a tuple or a type argument. Otherwise GS0260 (new) is reported, naming both types. Rationale: a `T&` selected at runtime cannot point at a slot of a *different* type without an unobservable bit-cast.
+4. **Readonly compatibility.** For `ref` (and bare `&`) both branches must be writable (no `let`-local on either side). For `in` both branches may be read-only. For `out`, both branches must be writable; §4 below covers definite assignment. A read-only branch under `ref`, `out` or `&` reports GS9005 (existing).
 
-On success, the bound node is `BoundConditionalAddressExpression(condition, whenTrueOperand, whenFalseOperand, pointeeType)` with `Type = ByRefTypeSymbol.Get(pointeeType)`. It is *not* a `BoundAddressOfExpression`; sites that previously pattern-matched on `BoundAddressOfExpression` to recognise a ref-argument address are extended to accept both via a small interface (`IBoundAddressExpression` — pointee type + emit hook).
+The argument itself has no ref-safe-to-escape check (ADR-0058). The check is made where a value that holds the reference is returned, or is stored in a target with a wider scope. The combined scope is the narrower one of the two branches. So `return ref Same(ref c ? a : b)`, where `Same` returns its `ref` parameter, reports GS0254 (existing) when either branch is a function-local variable or a `scoped` parameter.
+
+On success, the bound node is `BoundConditionalAddressExpression(condition, whenTrueOperand, whenFalseOperand, pointeeType)` with `Type = ByRefTypeSymbol.Get(pointeeType)`. It is *not* a `BoundAddressOfExpression`; the binder, the flow analyses and the emitter handle the new node beside it.
 
 ### 3. Emit
 
@@ -121,7 +122,7 @@ For the bare `&(cond ? x : y)` form the same emit applies; the result type is `*
 
 ### 4. Definite-assignment for `out`
 
-A `BoundConditionalAddressExpression` under an `out` parameter must, after the call returns, leave **both** branch lvalues definitely assigned — because we cannot statically prove which branch was taken. The existing `RefKindDefiniteAssignmentAnalyzer` is extended to walk the conditional node and mark *both* branches as assigned by the call (using the same mechanism it uses today for a plain `out` argument). This is conservative-correct: at run time only one branch is actually assigned, but the analyzer's "after the call, this variable is assigned" guarantee is sound because the call's behaviour is identical to two parallel `if` arms each containing a single `out` call.
+Only one branch is written at run time, and the compiler cannot prove which one. `DefiniteAssignmentAnalyzer` therefore counts the call as an assignment of a variable only when both branches name it. For two different `out` parameters of the enclosing function, `Fill(out c ? a : b)` does not count as an assignment of either one, and GS0238 (existing) is reported for each parameter that is not assigned on every path in another way.
 
 ### 5. Composition with named arguments
 
@@ -129,17 +130,17 @@ A conditional ref-argument may appear as the value of a named argument: `f(targe
 
 ### 6. Foreclosed (v1)
 
-- **Three-way or n-way conditionals.** Only the two-arm `?:` form is recognised. A switch-expression-shaped lvalue selector (`switch x { case 1: ref a; default: ref b }`) is a separate, larger feature.
-- **Inline-declaration `out` branches** (`ref cond ? out var n : out var m`). One branch declaring a local that only conditionally exists is incoherent. Emit GS0246.
+- **Three-way or n-way conditionals.** There is no form of its own for more than two arms; a nested conditional (`ref c ? a : d ? b : e`) binds. A switch-expression-shaped lvalue selector (`switch x { case 1: ref a; default: ref b }`) is a separate, larger feature.
+- **Inline-declaration `out` branches** (`ref cond ? out var n : out var m`). One branch declaring a local that only conditionally exists is incoherent. The binder has GS0261 (new) for it, but the parser never builds such a declaration in a branch: `out var n` and `out let n` report GS0005 and GS0125, and `out _` reads `_` as a variable name, which reports GS0125.
 - **General ternary expression.** This ADR does *not* introduce `cond ? a : b` as a value expression in arbitrary positions. That remains a separate decision.
-- **Mixed-modifier branches** (`ref cond ? ref x : in y`). The inner modifiers on each branch, if present, must match the outer modifier. Otherwise GS0249 (new).
+- **Mixed-modifier branches** (`ref cond ? ref x : in y`). The inner modifiers on each branch, if present, must match the outer modifier. Otherwise GS0262 (new).
 
 ## Consequences
 
 - **Ergonomics.** Eliminates a verbose two-statement spill for the most common conditional ref-pass cases against `Interlocked.*`, `Volatile.*`, and `Try*`/`Get*` family methods. The intent (conditional *target slot*) is now visible at the call site.
 - **No new runtime cost.** Lowering is a CIL branch around two address-of forms; identical to the IL a programmer would write today by hand-duplicating the call.
-- **Bound-tree surface.** One new bound node (`BoundConditionalAddressExpression`), one new internal interface (`IBoundAddressExpression`) that `BoundAddressOfExpression` and the new node both implement, walker/rewriter additions, and a side-effect-analyzer case (always considered side-effecting because the condition is observable).
-- **Diagnostics added.** GS0246 (inline-decl in conditional branch), GS0247 (branch type mismatch), GS0248 (escape-scope mismatch), GS0249 (mixed inner modifiers).
+- **Bound-tree surface.** One new bound node (`BoundConditionalAddressExpression`), walker/rewriter additions, and a side-effect-analyzer case (free of observable side effects only when the condition and both operands are).
+- **Diagnostics added.** GS0259 (conditional outside a ref position; since ADR-0062 only for branches with inner modifiers), GS0260 (branch type mismatch), GS0261 (inline-decl in conditional branch), GS0262 (mixed inner modifiers).
 - **Forward-compatibility.** When a general ternary expression is introduced later, the parser path for conditional ref-arguments can be subsumed by it (binder recognises any value-producing expression whose branches are lvalues and lifts it into the same bound node). The intermediate position-specific syntax remains valid.
 
 ## Follow-ups

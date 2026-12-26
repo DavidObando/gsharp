@@ -198,10 +198,8 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch (IOException) {
                     // Best-effort temp cleanup; a locked file must not fail the test.
-
                 } catch (UnauthorizedAccessException) {
                     // Best-effort temp cleanup.
-
                 }
             }
         }

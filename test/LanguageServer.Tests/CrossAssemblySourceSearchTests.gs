@@ -43,7 +43,6 @@ open class CrossAssemblySourceSearchTests {
             Assert.NotNull(location)
             Assert.Equal(srcFile, location.Uri!!.GetFileSystemPath())
             Assert.Equal(2, location.Range.Start.Line) // `public interface IAuthCallbackBroker` is line 2 (0-based)
-
         } finally {
             try {
                 Directory.Delete(Path.GetDirectoryName(projectDir)!!, recursive: true)

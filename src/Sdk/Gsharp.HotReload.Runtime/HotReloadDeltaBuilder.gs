@@ -346,7 +346,6 @@ internal class HotReloadDeltaBuilder {
             if typeName.StartsWith("<", StringComparison.Ordinal) &&
                 typeName.Contains(">d__", StringComparison.Ordinal) {
                 return false // a synthesized state machine
-
             }
             // The count excludes a trailing `Context` (ADR-0174 D7): gaining or
             // losing suspension gains or loses that parameter, and the key has to
@@ -407,9 +406,7 @@ internal class HotReloadDeltaBuilder {
                         typeName = reader.GetString(typeDef.Name)
                         typeNamespace = reader.GetString(typeDef.Namespace)
                     }
-                    default {
-                        let _ = 0
-                    }
+                    default { }
                 }
                 if typeName == "SuspendingAttribute" && typeNamespace == "Gsharp.Concurrency" {
                     return true
@@ -930,9 +927,7 @@ internal class HotReloadDeltaBuilder {
                             )
                             result.Add("g:" + ToKey(reader.GetBlobBytes(signature.Signature)))
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
             )
@@ -999,9 +994,7 @@ internal class HotReloadDeltaBuilder {
                                 mappedSignature
                             )
                         }
-                        default {
-                            let _ = 0
-                        }
+                        default { }
                     }
                 }
             )

@@ -75,26 +75,23 @@ async func pairs() IAsyncEnumerable[KeyValuePair[string, Shape]] {
             .Single((type Type) -> type.IsNested && type.Name.StartsWith("<pairs>d__", StringComparison.Ordinal))
         Assert.Equal(
             asyncEnumerableType,
-            programType.GetMethod(
-                "pairs",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-            )!!.ReturnType
+            programType
+                .GetMethod("pairs", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+                .ReturnType
         )
         Assert.Contains(asyncEnumerableType, stateMachineType.GetInterfaces())
         Assert.Contains(asyncEnumeratorType, stateMachineType.GetInterfaces())
         Assert.Equal(
             asyncEnumeratorType,
-            stateMachineType.GetMethod(
-                "GetAsyncEnumerator",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-            )!!.ReturnType
+            stateMachineType
+                .GetMethod("GetAsyncEnumerator", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!!
+                .ReturnType
         )
         Assert.Equal(
             elementType,
-            stateMachineType.GetMethod(
-                "get_Current",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-            )!!.ReturnType
+            stateMachineType
+                .GetMethod("get_Current", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!!
+                .ReturnType
         )
     }
 

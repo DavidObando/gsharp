@@ -372,13 +372,16 @@ open class ClrTypeUtilitiesTests {
         Assert.True(ClrTypeInspector.IsSameAs(hostMethodParams[0].MakeByRefType(), mlcMethodParams[0].MakeByRefType()))
         Assert.False(ClrTypeInspector.IsSameAs(hostMethodParams[0].MakeByRefType(), mlcMethodParams[1].MakeByRefType()))
         // Function-pointer types have FullName == nil and IsPointer == false; verify structural identity across contexts.
-        let hostIntToIntPtr = typeof(OpenGenericIdentityFixture).GetMethod("AcceptFnPtrInt")!!
+        let hostIntToIntPtr = typeof(OpenGenericIdentityFixture)
+            .GetMethod("AcceptFnPtrInt")!!
             .GetParameters()[0]
             .ParameterType
-        let hostManagedIntToIntPtr = typeof(OpenGenericIdentityFixture).GetMethod("AcceptManagedFnPtrInt")!!
+        let hostManagedIntToIntPtr = typeof(OpenGenericIdentityFixture)
+            .GetMethod("AcceptManagedFnPtrInt")!!
             .GetParameters()[0]
             .ParameterType
-        let hostIntToLongPtr = typeof(OpenGenericIdentityFixture).GetMethod("AcceptFnPtrLong")!!
+        let hostIntToLongPtr = typeof(OpenGenericIdentityFixture)
+            .GetMethod("AcceptFnPtrLong")!!
             .GetParameters()[0]
             .ParameterType
         let mlcIntToIntPtr = mlcFixture.GetMethod("AcceptFnPtrInt")!!.GetParameters()[0].ParameterType
@@ -422,10 +425,9 @@ open class ClrTypeUtilitiesTests {
             .ToArray()
         let singleConstructedEcho = Assert.Single(constructedInterfaceMethods)
         Assert.Equal(constructedDerivedInterface, singleConstructedEcho.DeclaringType)
-        let mlcConstructedDerivedInterface = mlcAssembly.GetType(
-            typeof(IDerivedConstructedGenericMethodFixture[_]).FullName!!,
-            throwOnError: true
-        )!!.MakeGenericType(mlcCoreAssembly.GetType("System.Int32", throwOnError: true)!!)
+        let mlcConstructedDerivedInterface = mlcAssembly
+            .GetType(typeof(IDerivedConstructedGenericMethodFixture[_]).FullName!!, throwOnError: true)!!
+            .MakeGenericType(mlcCoreAssembly.GetType("System.Int32", throwOnError: true)!!)
         let mlcConstructedMethods = ClrTypeUtilities
             .SafeGetMethodsIncludingInterfaces(mlcConstructedDerivedInterface, InstanceFlags)
             .Where((m MethodInfo) -> m.Name == "Echo")

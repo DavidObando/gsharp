@@ -150,7 +150,6 @@ stderr:
                 Directory.Delete(dir, recursive: true)
             } catch {
                 // Best-effort cleanup; the OS reclaims scratch directories later.
-
             }
         }
     }

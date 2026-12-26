@@ -416,8 +416,8 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         let app = apps.Single((app CorpusApp) -> app.Id == "Own.csproj")
         Assert.Equal(fixture.Source, Path.GetDirectoryName(app.ProjectPath))
         let excluded = RepositoryExcludedScope.Compute(fixture.Source, []string{app.ProjectPath})
-        Assert.False(excluded.IsExcluded("Program.cs"))
-        Assert.False(excluded.IsExcluded("src/Lib/Tests.cs"))
+        Assert.False(excluded.IsExcluded(RepositoryPaths.PathOf("Program.cs")))
+        Assert.False(excluded.IsExcluded(RepositoryPaths.PathOf("src/Lib/Tests.cs")))
         let manifest = ValidationManifest.Read(Path.GetDirectoryName(fixture.ManifestPath))!!
         Assert.NotNull(manifest)
         Assert.Equal("Own.csproj", manifest.SourceProjectPath)

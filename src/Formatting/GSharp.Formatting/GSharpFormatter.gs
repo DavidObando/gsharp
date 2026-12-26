@@ -388,7 +388,8 @@ shared class GSharpFormatter {
                     if flatIfBlocks && current.Parent is BlockExpressionSyntax{Parent: IfExpressionSyntax} {
                         segment.Add(Doc.Text(current.Text + " "))
                         segment.Add(BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true))
-                        segment.Add(Doc.Text(" " + tokens[close].Text))
+                        segment.Add(ClosingBreak(close, Doc.Text(" ")))
+                        segment.Add(Doc.Text(tokens[close].Text))
                     } else if current.Token.Kind == SyntaxKind.OpenBraceToken && IsStructuralBrace(current.Parent) {
                         segment.Add(Doc.Text(current.Text))
                         if close == index + 1 {
@@ -424,7 +425,7 @@ shared class GSharpFormatter {
                         // A with-expression's update list is padded inside its braces:
                         // `with { X = 10 }`, and `with { }` when empty (ADR-0115 §B.15).
                         let padded = current.Parent is WithExpressionSyntax
-                        let edge = if padded { Doc.Line } else { Doc.SoftLine }
+                        let edge = ClosingBreak(close, if padded { Doc.Line } else { Doc.SoftLine })
                         // The content nests only when the break after the opening delimiter is used: a list
                         // that stays on its line can still hold a multi-line string, and the lines after
                         // it keep the statement's indentation (#6731).
@@ -492,7 +493,18 @@ shared class GSharpFormatter {
                 }
                 if current.IsLineComment {
                     FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
-                    output.Add(Doc.HardLine)
+                    // The code that closes the range supplies the newline after a final comment.
+                    if index + 1 < end {
+                        // The next link of a broken chain keeps the chain's indentation.
+                        output.Add(
+                            if memberChains.TryGetValue(tokens[index + 1].Token.Position, out var chain) &&
+                                Breaks(chain) {
+                                Doc.Nest(4, Doc.HardLine)
+                            } else {
+                                Doc.HardLine
+                            }
+                        )
+                    }
                     previous = nil
                 } else {
                     previous = current
@@ -511,6 +523,15 @@ shared class GSharpFormatter {
             )
             CloseClauses(completed, clauses, clauseSeparators)
             return Doc.Concat(completed)
+        }
+
+        // ClosingBreak returns the break before the closing token at close: a newline after a line
+        // comment, which would otherwise include the token, and usual after any other token.
+        // O(1) time and space.
+        private func ClosingBreak(close int32, usual Doc) Doc -> if tokens[close - 1].IsLineComment {
+            Doc.HardLine
+        } else {
+            usual
         }
 
         private func GetBreakCount(previous LayoutToken?, current LayoutToken, suppressLeadingBreak bool) int32 {
@@ -641,6 +662,9 @@ shared class GSharpFormatter {
                         called = called || tokens[index].Token.Kind == SyntaxKind.OpenParenthesisToken
                         index = close + 1
                     }
+                    if IsLinkDot(index) {
+                        index = NextLink(index)
+                    }
                     // A call whose result is the receiver of the next link (`a.Select(…).Count()`,
                     // `a.Select[T, U](…).Count()`): generic arguments may come before the call's `(`.
                     callContinues = callContinues || called && IsLinkDot(index)
@@ -666,9 +690,19 @@ shared class GSharpFormatter {
         // call, which forces a break, keeps the receiver either way
         // (`Console.WriteLine(func … { … })`). O(k) in the argument tokens.
         private func IsLinkDot(index int32) bool {
-            return index < tokens.Count &&
-                tokens[index].Token.Kind is SyntaxKind.DotToken or
-                SyntaxKind.QuestionDotToken
+            let link = NextLink(index)
+            return link < tokens.Count && tokens[link].Token.Kind is SyntaxKind.DotToken or SyntaxKind.QuestionDotToken
+        }
+
+        // A null assertion or a comment between two links does not end the chain:
+        // `a.F()!!.G()`, and `a.F() // c` followed by `.G()` on the next line.
+        private func NextLink(index int32) int32 {
+            var next = index
+            while next < tokens.Count &&
+                (tokens[next].Token.Kind is SyntaxKind.BangBangToken or SyntaxKind.CommentToken) {
+                next++
+            }
+            return next
         }
 
         private func ShouldGroupMemberCallPrefix($open int32, close int32) bool {

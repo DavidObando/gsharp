@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-18
-- **Issues**: [#6605](https://github.com/DavidObando/gsharp/issues/6605), [#6607](https://github.com/DavidObando/gsharp/issues/6607)
+- **Issues**: [#6605](https://github.com/DavidObando/gsharp/issues/6605), [#6607](https://github.com/DavidObando/gsharp/issues/6607), [#6631](https://github.com/DavidObando/gsharp/issues/6631)
 - **Related**: [ADR-0145](0145-source-generator-host-native-gsharp.md)
 
 ## Context
@@ -30,11 +30,19 @@ The current implementation supports only the call and signature shapes that it v
 It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes, defaults, scoped or variadic parameters, or unsupported by-reference signatures.
 Supported by-reference witnesses use the handler's parameter names and the target delegate's types and modifiers; ordinary variant delegate conversions preserve their declared target type.
 It also omits pointer witnesses and types that cannot be safely spelled, accessed by the global helper, or parsed in the projected C#.
-The original call remains unchanged in those cases. Calls in field, static, and base-constructor initializers are not projected or intercepted.
+The original call remains unchanged in those cases.
+
+Initializer trees hold user calls too, so projection, validation, and substitution reach every bound root through one enumeration, `BoundProgramOrder.VisitUserCode`, instead of a separate walk per caller.
+That enumeration covers function bodies, the top-level statement, the program's initialization plans, and the initializer trees the symbols hold: instance and static field initializers, static initializer blocks, primary-constructor and explicit base-constructor initializer arguments, and interface static field initializers.
+It visits the symbols in `BoundProgramOrder` order and the fields in `BoundProgramOrder.FieldInitializers` order, so the mapping order stays deterministic.
+The emitter reads initializer trees from the symbols, not from the bound program, so substituting an interceptor in an initializer rewrites the symbol-held tree.
+That rewrite runs only on the emit path, in `InvocationInterceptorLowerer.LowerSymbolInitializers`, and stores a tree back only when the interceptor pass produced a different node; `ConstantConversionFolder.RewriteTypeTrees` already rewrites the same trees at the same point.
+`Compilation.Intercept`, which `GetDiagnostics` shares, stays non-mutating: it validates the same roots and records the initializer call sites it used, so a location in an initializer is no longer reported stale.
 
 ## Consequences
 
-Invocation-driven generators can observe supported calls and replace them at execution.
+Invocation-driven generators can observe supported calls and replace them at execution, including calls in initializers.
+Adding a new kind of bound root requires extending the shared enumeration once, which keeps projection, validation, and substitution in agreement.
 Editing a source file invalidates its mapped locations and requires generator execution again.
 Narrowing treats intercepted calls as opaque source calls: globals, reachable member and alias storage, and escaped captures can be changed.
 Syntax-only loop and transitive summaries conservatively treat matching mapped locations as unknown.

@@ -183,7 +183,9 @@ namespace Demo
     /// The hoist is narrow on purpose: an accessor attribute whose meaning is
     /// accessor-specific must NOT be moved to the property, where it would say
     /// something different. Only `[UnscopedRef]` — which C# itself treats
-    /// as equivalent in both placements — is lifted.
+    /// as equivalent in both placements — is lifted. An attribute that every
+    /// accessor carries becomes a member-level `@method:` annotation instead
+    /// (issue #6763), so these cases attribute only one of two accessors.
     @Fact
     func PropertyAccessorAttribute_IsDroppedWithWarningInsteadOfHoisted() {
         let (printed, diagnostics) = TranslateUnitWithDiagnostics(`
@@ -197,6 +199,7 @@ namespace Demo
         {
             [MethodImpl(MethodImplOptions.NoInlining)]
             get { return 1; }
+            set { }
         }
     }
 }`)
@@ -228,6 +231,7 @@ namespace Demo
         {
             [MethodImpl(MethodImplOptions.NoInlining)]
             get { return index; }
+            set { }
         }
     }
 }`)
@@ -259,6 +263,7 @@ namespace Demo
         {
             [MethodImpl(MethodImplOptions.NoInlining)]
             get;
+            set;
         } = 1;
     }
 }`)
@@ -272,7 +277,7 @@ namespace Demo
     }
 
     @Fact
-    func ExtensionPropertyAccessorAttribute_IsDroppedWithWarning() {
+    func ExtensionPropertyAccessorAttribute_IsKeptOnTheLoweredFunction() {
         let (printed, diagnostics) = TranslateUnitWithDiagnostics(`
 using System.Runtime.CompilerServices;
 
@@ -290,13 +295,11 @@ namespace Demo
         }
     }
 }`)
-        Assert.DoesNotContain("@MethodImpl", printed)
-        let diagnostic = Assert.Single(
+        Assert.Contains("@method:MethodImpl(MethodImplOptions.NoInlining)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(
             diagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
         )
-        Assert.Equal("GetAccessorDeclaration", diagnostic.ConstructKind)
-        Assert.Contains("property 'Size'", diagnostic.Message, StringComparison.Ordinal)
     }
 
     @Fact
@@ -448,6 +451,7 @@ public sealed class Warned
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         get { return 1; }
+        set { }
     }
 }`)
             let options = PipelineOptions{GscPath: compiler, OutputRoot: outRoot}
@@ -575,6 +579,7 @@ public sealed class Warned
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         get { return 1; }
+        set { }
     }
 }`, sourcePath)
         let diagnostic = Assert.Single(
@@ -636,10 +641,8 @@ Printed:
                 Directory.Delete(path, recursive: true)
             } catch (IOException) {
                 // Best effort: test-host file handles can remain open briefly on Windows.
-
             } catch (UnauthorizedAccessException) {
                 // Best effort, as above.
-
             }
         }
 

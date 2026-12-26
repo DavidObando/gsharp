@@ -18,7 +18,7 @@ import Xunit
 
 /// Issue #1552. When a nullable REFERENCE argument `S?` is passed to an
 /// overload SET, overload resolution must do the null-safe thing rather than
-/// report a spurious GS0266 ambiguity (which ignored the `?` wrapper):
+/// report a spurious GS0160 ambiguity (which ignored the `?` wrapper):
 /// - If a null-tolerant overload exists (a parameter typed `object`/ `object?` or itself nullable), it
 /// is selected — a nullable reference is a valid value there.
 /// - If EVERY surviving overload wants a non-nullable, non-`object` reference parameter, the call
@@ -36,7 +36,7 @@ open class Issue1552NullableArgOverloadTests {
     func AOverload_NullableImportedType_SelectsNullableObjectOverload_NoDiagnostics() {
         // Repro (a): imported base/derived (object? / System.Type). A nullable
         // `Type?` argument must cleanly select F(object?) — object? is null-
-        // tolerant — with NO GS0266 and no error.
+        // tolerant — with NO GS0160 and no error.
         const source = `
 package p
 import System
@@ -46,7 +46,7 @@ func Issue1552AUseNull(t Type?) int32 -> Issue1552AF(t)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552AF")
         Assert.NotNull(selected)
@@ -66,7 +66,7 @@ func Issue1552AUseNullNonNull(t Type?) int32 -> Issue1552AFNonNull(t)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
         Assert.Contains("object", gs0154.Message)
         Assert.Contains("System.Type?", gs0154.Message)
@@ -93,10 +93,10 @@ func Issue1552NnUse(t Type) int32 -> Issue1552NnF(t)
     }
 
     @Fact
-    func CUser_NullableUserDerived_ReportsGS0154_NotGS0266() {
+    func CUser_NullableUserDerived_ReportsGS0154_NotGS0160() {
         // Repro (c): only non-nullable-reference overloads (no object overload).
         // A nullable `Issue1552CDog?` argument must report GS0154 (the same
-        // null-safety diagnostic the single-candidate path emits) — NOT GS0266,
+        // null-safety diagnostic the single-candidate path emits) — NOT GS0160,
         // NOT a generic no-applicable-overload.
         const source = `
 package p
@@ -108,7 +108,7 @@ func Issue1552CUse(d Issue1552CDog?) int32 -> Issue1552CG(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
         Assert.Contains("Issue1552CAnimal", gs0154.Message)
         Assert.Contains("Issue1552CDog?", gs0154.Message)
@@ -127,7 +127,7 @@ func Issue1552SUse(d Issue1552SDog?) int32 -> Issue1552SSink(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
     }
 
@@ -173,7 +173,7 @@ func Issue1552NUse() int32 -> Issue1552NG(Issue1552NDog{})
     @Fact
     func NullableParameterOverload_StillApplies_ForNullableRefArg() {
         // A null-tolerant nullable-parameter overload accepts the nullable-ref
-        // argument (S? -> S? / base-S?). No GS0154, no GS0266.
+        // argument (S? -> S? / base-S?). No GS0154, no GS0160.
         const source = `
 package p
 open class Issue1552PAnimal {}
@@ -184,7 +184,7 @@ func Issue1552PUse(d Issue1552PDog?) int32 -> Issue1552PG(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552PG")
         Assert.NotNull(selected)
@@ -204,7 +204,7 @@ func Issue1552VUse(n int32?) int32 -> Issue1552VG(n)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552VG")
@@ -213,12 +213,12 @@ func Issue1552VUse(n int32?) int32 -> Issue1552VG(n)
     }
 
     @Fact
-    func GenuineAmbiguity_StillReportsGS0266() {
+    func GenuineAmbiguity_StillReportsGS0160() {
         // Two unrelated interfaces both satisfied by the argument genuinely tie.
         // The nullable-reference gate does not fire (both params are null-
         // tolerant only via nullable form? no — they are non-nullable
         // interfaces, but the argument is non-nullable `Both`), so this remains
-        // a real ambiguity => GS0266.
+        // a real ambiguity => GS0160.
         const source = `
 package p
 interface Issue1552IA {}
@@ -230,7 +230,7 @@ func Issue1552AmbUse(b Issue1552Both) int32 -> Issue1552AmbTake(b)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact
@@ -248,7 +248,7 @@ func Issue1552DUse(d Issue1552DDerived?) int32 -> Issue1552DG(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
         Assert.Contains("Issue1552DDerived?", gs0154.Message)
     }
@@ -268,7 +268,7 @@ func Issue1552OUse(d ArgumentException?) int32 -> Issue1552OG(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552OG")
         Assert.NotNull(selected)
@@ -288,7 +288,7 @@ func Issue1552OUseNonNull(d ArgumentException?) int32 -> Issue1552OGNonNull(d)
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
         let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
         Assert.Contains("object", gs0154.Message)
         Assert.Contains("System.ArgumentException?", gs0154.Message)

@@ -769,7 +769,6 @@ internal class ImportedRoslynConsumer {
                 }
             } catch (Exception) {
                 // Best-effort cleanup of test fixture directory.
-
             }
         }
     }

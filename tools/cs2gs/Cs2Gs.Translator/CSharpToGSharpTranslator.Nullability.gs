@@ -176,6 +176,26 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // Whether the declaring project pins [`symbol`](paramref) to its non-null
+        // contract (a fixed sink reached by its value), so it emits `T`.
+        private func DeclaringRepositoryMemberIsPinned(symbol ISymbol?) bool -> this.TryGetDeclaringRepositoryMember(
+            symbol,
+            out var owner,
+            out var source
+        ) &&
+            this.DeclaringMemberIsPinned(owner, source)
+
+        private func DeclaringMemberIsPinned(
+            owner CSharpCompilation?,
+            source ISymbol?
+        ) bool -> source is IPropertySymbol &&
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                owner,
+                source,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                contractOnly: true
+            )
+
         /// Issue #4356 follow-up: whether a field, property, or method that another
         /// project of this run declares is emitted `T?` there, per
         /// (cref:TryGetDeclaringRepositoryMember) and
@@ -225,6 +245,11 @@ partial class CSharpToGSharpTranslator {
             }
             if ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(source) {
                 return true
+            }
+            // The producer's evidence-driven promotions yield to a fixed contract pin, in the
+            // same order as its own declaration (ShouldPromoteToNullableReferenceCandidate).
+            if this.DeclaringMemberIsPinned(owner, source) {
+                return false
             }
             if owner!!.Options.NullableContextOptions == NullableContextOptions.Disable &&
                 source is IPropertySymbol sourceProperty &&
@@ -1635,7 +1660,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return type
             }
@@ -2718,7 +2744,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return false
             }
@@ -3187,7 +3214,8 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    let decisions = source.frozenRefStorageContracts!!
+                    let decisions = source
+                        .frozenRefStorageContracts!!
                         .Select(
                             (contract KeyValuePair[ISymbol, HashSet[int32]]) -> (
                                 Symbol: contract.Key,
@@ -3406,7 +3434,8 @@ partial class CSharpToGSharpTranslator {
 
         private func FreezeRefStorageContracts() {
             // A fixed argument can freeze the generic declaration before any document emits it.
-            let roots = this.refStorageSlots!!
+            let roots = this
+                .refStorageSlots!!
                 .Values
                 .SelectMany((positions Dictionary[int32, RefStorageSlot]) -> positions.Values)
                 .Select((slot RefStorageSlot) -> slot.Root())
@@ -8843,7 +8872,6 @@ partial class CSharpToGSharpTranslator {
                                     case assign is AssignmentExpressionSyntax when
                                     Unparenthesize(assign.Right) is RefExpressionSyntax {
                                         // Ref reassignment rebinds an alias without writing its prior target.
-
                                     }
                                     case inv is InvocationExpressionSyntax{
                                         Expression: MemberAccessExpressionSyntax member
@@ -11150,11 +11178,16 @@ partial class CSharpToGSharpTranslator {
                                 if !part.IsPartialDefinition &&
                                     propDecl.ExpressionBody == nil &&
                                     propDecl.AccessorList != nil &&
-                                    propDecl.AccessorList!!.Accessors.Any(
-                                        (a AccessorDeclarationSyntax) -> a.IsKind(SyntaxKind.GetAccessorDeclaration) &&
-                                            a.Body == nil &&
-                                            a.ExpressionBody == nil
-                                    ) {
+                                    propDecl
+                                        .AccessorList!!
+                                        .Accessors
+                                        .Any(
+                                            (a AccessorDeclarationSyntax) -> a.IsKind(
+                                                SyntaxKind.GetAccessorDeclaration
+                                            ) &&
+                                                a.Body == nil &&
+                                                a.ExpressionBody == nil
+                                        ) {
                                     isAutoProperty = true
                                 }
                             }

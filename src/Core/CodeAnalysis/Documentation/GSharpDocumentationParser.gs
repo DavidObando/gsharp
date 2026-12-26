@@ -184,7 +184,6 @@ internal shared class GSharpDocumentationParser {
                     }
                     if i < lines.Length {
                         i++ // skip closing ```
-
                     }
                     let rawXml = xmlBuilder.ToString().Trim()
                     if !string.IsNullOrEmpty(rawXml) {
@@ -203,7 +202,6 @@ internal shared class GSharpDocumentationParser {
                     }
                     if i < lines.Length {
                         i++ // skip closing ```
-
                     }
                     result.Add(DocInline.CodeBlock(lang, codeBuilder.ToString()))
                 }
@@ -275,7 +273,6 @@ internal shared class GSharpDocumentationParser {
                 itemText = if dotIdx >= 0 { trimmed.Substring(dotIdx + 2) } else { trimmed }
             } else {
                 itemText = trimmed.Substring(2) // skip "- " or "* "
-
             }
             let inlines = ParseInlineRuns(itemText)
             items.Add(DocListItem(ImmutableArray[DocInline].Empty, inlines))

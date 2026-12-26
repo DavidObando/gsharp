@@ -56,7 +56,6 @@ Console.WriteLine(DiffersFromOther[Animal](a, a))
         Assert.Equal("True", lines[1].Trim()) // nil stored in object? equals nil
         Assert.Equal("True", lines[2].Trim()) // distinct instance differs
         Assert.Equal("False", lines[3].Trim()) // same instance does not differ
-
     }
 
     @Fact

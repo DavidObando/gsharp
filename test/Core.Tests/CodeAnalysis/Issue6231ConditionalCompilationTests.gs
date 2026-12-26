@@ -658,10 +658,9 @@ class Child : Parent {
         let activity = compilation.ConditionalCompilation
         activity.IsActive(tree.Root)
         let flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public
-        let treeMap = typeof(ConditionalCompilationMap).GetMethod("GetTree", flags)!!.Invoke(
-            activity,
-            []object? {tree}
-        )!!
+        let treeMap = typeof(ConditionalCompilationMap)
+            .GetMethod("GetTree", flags)!!
+            .Invoke(activity, []object? {tree})!!
         let regions = cast[System.Collections.IEnumerable](
             treeMap.GetType().GetField("Regions", flags)!!.GetValue(treeMap)!!
         )
@@ -814,10 +813,9 @@ class Child : Parent {
         let compilation = Compilation(tree){IsLibrary = true}
         Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
         let activity = compilation.ConditionalCompilation
-        let treeMap = typeof(ConditionalCompilationMap).GetMethod(
-            "GetTree",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!!.Invoke(activity, []object? {tree})!!
+        let treeMap = typeof(ConditionalCompilationMap)
+            .GetMethod("GetTree", BindingFlags.Instance | BindingFlags.NonPublic)!!
+            .Invoke(activity, []object? {tree})!!
         let regions = cast[System.Collections.ICollection](
             treeMap.GetType().GetField("Regions", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(treeMap)!!
         )

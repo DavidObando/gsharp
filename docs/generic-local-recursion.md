@@ -29,7 +29,7 @@ Console.WriteLine(first(42, 3))
   self-recursion still observes rebinding.
 - Existing function overload lookup remains unchanged: outer overloads
   participate, distinct signatures are allowed, and identical applicable
-  outer/inner signatures remain ambiguous (GS0266), not implicitly shadowed.
+  outer/inner signatures remain ambiguous (GS0160), not implicitly shadowed.
   Same-scope duplicate signatures and function/variable name collisions are
   GS0102. Regions in nested blocks use those blocks' lexical scopes; a region
   itself does not introduce another scope.

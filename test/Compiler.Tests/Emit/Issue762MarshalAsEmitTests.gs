@@ -248,7 +248,6 @@ func native_sum(
 `
         let blob = ReadMarshalAsBlob(source, functionName: "native_sum", parameterName: "buf")
         Assert.Equal(0x2a, int32(blob[0])) // NATIVE_TYPE_ARRAY
-
     }
 
     @Fact
@@ -300,7 +299,6 @@ func native_x(@MarshalAs(UnmanagedType.LPWStr) s string) void;
     func MarshalAs_LPArray_SizeParamIndex_MemcpyEndToEnd() {
         if !IsLibcCallable() {
             return // skip-not-fail on Windows.
-
         }
         // ADR-0096 / issue #762 end-to-end: pass a managed `[]int32`
         // through libc memcpy using `@MarshalAs(UnmanagedType.LPArray,

@@ -139,7 +139,6 @@ stderr:
                     Directory.Delete(workDir, recursive: true)
                 } catch {
                     // Best-effort cleanup; ignore.
-
                 }
             }
         }

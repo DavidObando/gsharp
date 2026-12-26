@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import GSharp.IO
 import Cs2Gs.Pipeline
 import System
 import System.Collections.Generic
@@ -35,7 +36,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
         Assert.Equal(
             []string{"Tests/Fixtures/Data.cs", "Tests/Fixtures/Nested/Deep.cs", "foreign/ThisAssembly.cs"},
-            verbatim.OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((path string) -> path, StringComparer.Ordinal).ToArray()
         )
     }
 
@@ -71,16 +72,14 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         try {
             let files = RepositoryMirror.Prepare(this.root, destination)
             RepositoryOrphanSourceTranslator.TranslateMissing(this.root, destination, files)
-            let additional = []string{
+            let additional = RepositoryPathTexts.Of(
                 "Tests/Tests.gsproj",
                 "foreign/foreign.gsproj",
                 DirectoryInfo(this.root).Name + ".slnx"
-            }
-                .Select((path string) -> path.Replace('/', Path.DirectorySeparatorChar))
-                .ToArray()
+            )
             for path in additional {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(destination, path))!!)
-                File.WriteAllText(Path.Combine(destination, path), "<Project />")
+                Directory.CreateDirectory(Path.GetDirectoryName(path.LocationIn(destination))!!)
+                File.WriteAllText(path.LocationIn(destination), "<Project />")
             }
             RepositoryMirror.ValidateCompleted(this.root, destination, files, additional)
             File.Delete(Path.Combine(destination, "foreign", "ThisAssembly.cs"))
@@ -103,7 +102,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         )
         this.Write("a/Shared.cs", "namespace N { public static class S { public static int V = 1; } }")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"a/Shared.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"a/Shared.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -129,10 +128,10 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("out/obj/App/Debug/AssemblyAttributes.cs", "class R {}")
         let inventory = RepositoryFileInventory.Enumerate(this.root)
         let apps = RepositoryDiscovery.Discover(this.root)
-        Assert.DoesNotContain(inventory, (path string) -> path.StartsWith("out/", StringComparison.Ordinal))
+        Assert.DoesNotContain(inventory, (path RelativePath) -> path.IsUnder(RepositoryPaths.PathOf("out")))
         Assert.Equal(
             []string{"src/App/App.csproj"},
-            apps.Select((app CorpusApp) -> app.RelativeProjectPath!!.Replace('\\', '/')).ToArray()
+            apps.Select((app CorpusApp) -> app.RelativeProjectPath!!.Value).ToArray()
         )
     }
 
@@ -140,7 +139,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
     func NestedDirectoryNamedOut_IsStillSource() {
         this.Write("src/out/Keep.cs", "class K {}")
         this.Write("src/App/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />")
-        Assert.Contains("src/out/Keep.cs", RepositoryFileInventory.Enumerate(this.root))
+        Assert.Contains(RepositoryPaths.PathOf("src/out/Keep.cs"), RepositoryFileInventory.Enumerate(this.root))
     }
 
     @Fact
@@ -155,7 +154,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("a/Readded.cs", "class A {}")
         this.Write("a/Removed.cs", "class B {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"a/Readded.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"a/Readded.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -173,20 +172,21 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory(), warnings)
         Assert.Equal(
             []string{"a/Data.cs", "a/Other.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
         Assert.Empty(warnings)
     }
 
     @Fact
-    func BackslashSpelledInventory_StillMatches() {
+    func PlatformSpelledInventory_StillMatches() {
         this.Write(
             "a/a.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><None Include=\"Fixtures\\**\\*\" /></ItemGroup></Project>"
         )
         this.Write("a/Fixtures/Data.cs", "class A {}")
-        let verbatim = RepositoryVerbatimSources.Compute(this.root, []string{"a\\a.csproj", "a\\Fixtures\\Data.cs"})
-        Assert.Equal([]string{"a\\Fixtures\\Data.cs"}, verbatim.ToArray())
+        let inventory = RepositoryPathTexts.Of(Path.Combine("a", "a.csproj"), Path.Combine("a", "Fixtures", "Data.cs"))
+        let verbatim = RepositoryVerbatimSources.Compute(this.root, inventory)
+        Assert.Equal([]string{"a/Fixtures/Data.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -202,7 +202,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
         Assert.Equal(
             []string{"a/Data.cs", "a/Other.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
     }
 
@@ -223,7 +223,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
         Assert.Equal(
             []string{"a/A.cs", "a/B.cs", "a/C.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
     }
 
@@ -243,12 +243,10 @@ class Issue4850VerbatimSourcesTests : IDisposable {
             Assert.Empty(failures)
             Assert.True(File.Exists(Path.Combine(destination, "a", "Cond.cs")))
             Assert.True(File.Exists(Path.Combine(destination, "a", "Cond.gs")))
-            let additional = []string{"a/a.gsproj", DirectoryInfo(this.root).Name + ".slnx"}
-                .Select((path string) -> path.Replace('/', Path.DirectorySeparatorChar))
-                .ToArray()
+            let additional = RepositoryPathTexts.Of("a/a.gsproj", DirectoryInfo(this.root).Name + ".slnx")
             for path in additional {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(destination, path))!!)
-                File.WriteAllText(Path.Combine(destination, path), "<Project />")
+                Directory.CreateDirectory(Path.GetDirectoryName(path.LocationIn(destination))!!)
+                File.WriteAllText(path.LocationIn(destination), "<Project />")
             }
             RepositoryMirror.ValidateCompleted(this.root, destination, files, additional)
         } finally {
@@ -282,7 +280,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("a/RemovedByProject.cs", "class X {}")
         this.Write("a/WrongSameName.cs", "class W {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"a/Kept.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"a/Kept.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -319,9 +317,9 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let copyAndTranslate = RepositoryVerbatimSources.ComputeCopyAndTranslate(this.root, inv)
         Assert.Equal(
             []string{"a/CondData.cs", "a/Data.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
-        Assert.Equal([]string{"a/CondData.cs"}, copyAndTranslate.ToArray())
+        Assert.Equal([]string{"a/CondData.cs"}, RepositoryPathTexts.Values(copyAndTranslate))
     }
 
     @Fact
@@ -334,7 +332,39 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("shared/common.props", "<Project><ItemGroup><None Include=\"Data.cs\" /></ItemGroup></Project>")
         this.Write("a/Data.cs", "class D {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"a/Data.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"a/Data.cs"}, RepositoryPathTexts.Values(verbatim))
+    }
+
+    @Fact
+    func RootedImportSeparatedByBackslash_ResolvesToSharedProps() {
+        this.Write(
+            "a/a.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"" + this.root + "/shared\\common.props\" /></Project>"
+        )
+        this.Write("shared/common.props", "<Project><ItemGroup><None Include=\"Data.cs\" /></ItemGroup></Project>")
+        this.Write("a/Data.cs", "class D {}")
+        let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
+        Assert.Equal([]string{"a/Data.cs"}, RepositoryPathTexts.Values(verbatim))
+    }
+
+    @Fact
+    func UnresolvableIncludeInSharedFile_IsReportedOnceWithTheInventorySpelling() {
+        this.Write(
+            "a/a.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"../shared/common.props\" /></Project>"
+        )
+        this.Write(
+            "b/b.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"../shared/COMMON.props\" /></Project>"
+        )
+        this.Write(
+            "shared/common.props",
+            "<Project><ItemGroup><None Include=\"$$(SomeDir)/Data.cs\" /></ItemGroup></Project>"
+        )
+        this.Write("a/X.cs", "class X {}")
+        let warnings = List[string]()
+        RepositoryVerbatimSources.Compute(this.root, this.Inventory(), warnings)
+        Assert.Contains("'shared/common.props'", Assert.Single(warnings), StringComparison.Ordinal)
     }
 
     @Fact
@@ -347,7 +377,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("build/selfhost/PeBodyMutations.cs", "class M {}")
         this.Write("orphan/Program.cs", "class P {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"build/selfhost/PeBodyMutations.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"build/selfhost/PeBodyMutations.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -368,7 +398,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
         Assert.Equal(
             []string{"g/Foreign.cs", "shared/Anchored.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
     }
 
@@ -379,7 +409,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("shared/b.props", "<Project><ItemGroup><Compile Include=\"Foreign.cs\" /></ItemGroup></Project>")
         this.Write("g/Foreign.cs", "class F {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"g/Foreign.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"g/Foreign.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -403,7 +433,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("g/Foreign.cs", "class F {}")
         this.Write("g/g.gsproj", "<Project Sdk=\"Gsharp.NET.Sdk\" />")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"g/Foreign.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"g/Foreign.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -421,7 +451,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("shared/unused.props", "<Project><ItemGroup><None Include=\"Unused.cs\" /></ItemGroup></Project>")
         this.Write("shared/Unused.cs", "class U {}")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"a/Fixture.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"a/Fixture.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -431,7 +461,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         this.Write("g/Foreign.cs", "class F {}")
         this.Write("g/g.gsproj", "<Project Sdk=\"Gsharp.NET.Sdk\" />")
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
-        Assert.Equal([]string{"g/Foreign.cs"}, verbatim.ToArray())
+        Assert.Equal([]string{"g/Foreign.cs"}, RepositoryPathTexts.Values(verbatim))
     }
 
     @Fact
@@ -459,7 +489,7 @@ class Issue4850VerbatimSourcesTests : IDisposable {
         let verbatim = RepositoryVerbatimSources.Compute(this.root, this.Inventory())
         Assert.Equal(
             []string{"c/Data.cs", "g/Data.cs", "g/Foreign.cs", "shared/Anchored.cs"},
-            verbatim.OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
+            RepositoryPathTexts.Values(verbatim).OrderBy((p string) -> p, StringComparer.Ordinal).ToArray()
         )
     }
 
@@ -664,7 +694,7 @@ func checkedIn() {}
         Assert.Contains("$$(SomeDir)/Data.cs", warning, StringComparison.Ordinal)
     }
 
-    private func Inventory() IReadOnlyList[string] -> RepositoryFileInventory.Enumerate(this.root)
+    private func Inventory() IReadOnlyList[RelativePath] -> RepositoryFileInventory.Enumerate(this.root)
 
     private func WriteRepository() {
         this.Write(

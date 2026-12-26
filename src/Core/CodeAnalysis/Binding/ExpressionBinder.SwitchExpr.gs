@@ -762,7 +762,6 @@ internal partial class ExpressionBinder {
             }
             if source.ReturnType == TypeSymbol.Never {
                 // `never` widens to any return type, including `void`.
-
             } else if source.ReturnType == TypeSymbol.Void {
                 if target.ReturnType != TypeSymbol.Void {
                     return false

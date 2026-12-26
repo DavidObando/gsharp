@@ -1271,6 +1271,135 @@ public sealed class NullableTargetsAnalyzer : DiagnosticAnalyzer
         AssertBindsAgainstGsCore(printed)
     }
 
+    /// Issue #6702: an analyzer-only bridge (C# proves `op.Syntax` non-null; only G#'s analyzer API
+    /// makes it nullable) keeps its generic-store report but is not an inserted null assertion. A
+    /// genuinely nullable C# value in the same document still is.
+    @Fact
+    func AnalyzerOnlyBridge_IsNotReportedAsInsertedNullAssertion() {
+        let (printed, diagnostics) = TranslateAnalyzer(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Sample;
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class BridgesAnalyzer : DiagnosticAnalyzer
+{
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray<DiagnosticDescriptor>.Empty;
+
+    public override void Initialize(AnalysisContext context)
+    {
+    }
+
+    public static Func<IOperation, SyntaxNode> Syntax() => op => op.Syntax;
+
+    public static int Added(List<string> list)
+    {
+        list.Add(Branch("x"));
+        return list.Count;
+    }
+
+    private static string? Branch(string value) => value.Length > 1 ? value : null;
+}
+`)
+        let flat = Regex.Replace(printed, "\\s+", " ")
+        Assert.Contains("op.Syntax!!", flat, StringComparison.Ordinal)
+        Assert.Contains("Branch(\"x\")!!", flat, StringComparison.Ordinal)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                (d.Message ?? "").Contains("op.Syntax", StringComparison.Ordinal)
+        )
+        let inserted = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
+        )
+        Assert.Contains("Branch(\"x\")", inserted.Message, StringComparison.Ordinal)
+    }
+
+    /// Issue #6702: the asserted value is the CONVERTED `Box?`, which the source operator returns
+    /// as null; the non-null `op.Syntax` operand does not make that assertion analyzer-only.
+    @Fact
+    func NullableConversionResult_IsReportedAsInsertedNullAssertion() {
+        let (printed, diagnostics) = TranslateAnalyzer(`
+#nullable enable
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Sample;
+
+public sealed class Box
+{
+    public static implicit operator Box?(SyntaxNode node) => null;
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ConversionAnalyzer : DiagnosticAnalyzer
+{
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray<DiagnosticDescriptor>.Empty;
+
+    public override void Initialize(AnalysisContext context)
+    {
+    }
+
+    public static int Added(List<Box> list, IOperation op)
+    {
+        list.Add(op.Syntax);
+        return list.Count;
+    }
+}
+`)
+        Assert.Contains("!!", printed, StringComparison.Ordinal)
+        let inserted = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
+        )
+        Assert.Contains("op.Syntax", inserted.Message, StringComparison.Ordinal)
+    }
+
+    /// Issue #6702: with nullable warnings disabled C# has no flow state, so the explicit `null`
+    /// branch, not the analyzer-only `op.Syntax` branch, decides that the assertion is reported.
+    @Fact
+    func ObliviousNullBranch_IsReportedAsInsertedNullAssertion() {
+        let (printed, diagnostics) = TranslateAnalyzer(`
+#nullable disable
+using System;
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Sample;
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class BranchAnalyzer : DiagnosticAnalyzer
+{
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray<DiagnosticDescriptor>.Empty;
+
+    public override void Initialize(AnalysisContext context)
+    {
+    }
+
+    public static int Syntax(bool flag, IOperation operation)
+    {
+        var nodes = System.Linq.Enumerable.Select<IOperation, SyntaxNode>(new[] { operation }, op => flag ? op.Syntax : null);
+        return System.Linq.Enumerable.Count(nodes);
+    }
+}
+`)
+        Assert.Contains("!!", printed, StringComparison.Ordinal)
+        let inserted = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
+        )
+        Assert.Contains("null", inserted.Message, StringComparison.Ordinal)
+    }
+
     @Fact
     func RetargetedNullableMember_IntoPromotedOrNullableParamsTarget_IsNotAsserted() {
         // Issue #4356: an argument target is judged by its EMITTED type. A

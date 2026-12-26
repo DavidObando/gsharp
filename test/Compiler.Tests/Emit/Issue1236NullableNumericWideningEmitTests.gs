@@ -110,6 +110,35 @@ Console.WriteLine(Lt(a, nil))`
         Assert.Equal("True${Environment.NewLine}False${Environment.NewLine}", CompileAndRun(source))
     }
 
+    /// Issue #6847: a lifted conversion that is also a call receiver or a `!!` operand
+    /// used to reuse that `Nullable<T2>` slot as its `Nullable<T1>` source, which threw
+    /// InvalidProgramException. An empty `nilOutput` skips the nil call (`!!` throws there).
+    @Theory
+    @InlineData("bool", "cast[int64?](a).HasValue", "True", "False")
+    @InlineData("int64", "cast[int64?](a).GetValueOrDefault()", "7", "0")
+    @InlineData("int64", "cast[int64?](a)!!", "7", "")
+    @InlineData("bool", "cast[double?](a).HasValue", "True", "False")
+    @InlineData("double", "cast[double?](a).GetValueOrDefault()", "7", "0")
+    @InlineData("double", "cast[double?](a)!!", "7", "")
+    @InlineData("bool", "cast[decimal?](a).HasValue", "True", "False")
+    @InlineData("decimal", "cast[decimal?](a).GetValueOrDefault()", "7", "0")
+    @InlineData("decimal", "cast[decimal?](a)!!", "7", "")
+    @InlineData("string", "cast[int64?](a)?.ToString() ?? \"nil\"", "7", "nil")
+    func LiftedConversion_AsReceiverOrNullAssertionOperand_VerifiesAndRuns(
+        resultType string,
+        body string,
+        presentOutput string,
+        nilOutput string
+    ) {
+        var source = "package P\n\nimport System\n\nfunc F(a int32?) ${resultType} -> ${body}\n\nConsole.WriteLine(F(7))\n"
+        var expected = presentOutput + Environment.NewLine
+        if nilOutput != "" {
+            source += "Console.WriteLine(F(nil))\n"
+            expected += nilOutput + Environment.NewLine
+        }
+        Assert.Equal(expected, CompileAndRun(source))
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let (exitCode, stdout, stderr) = CompileAndRunRaw(source)

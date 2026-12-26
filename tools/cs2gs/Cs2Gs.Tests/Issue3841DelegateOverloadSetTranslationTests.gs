@@ -88,7 +88,7 @@ open class Issue3841DelegateOverloadSetTranslationTests {
     /// Only the CLOSED shapes are exercised at run time. gsc cannot yet
     /// DISPATCH the generic shape — `Add(Predicate[T])` vs
     /// `Add(Func[T, bool])` on a substituted receiver reports
-    /// `GS0266` — which is a separate, already-filed gsc defect (#3874)
+    /// `GS0160` — which is a separate, already-filed gsc defect (#3874)
     /// in applicability after generic substitution, not in the declaration
     /// model. The generic shapes are still COMPILED here (the classes are
     /// declared in the same program), which is what #3841 asked for.
@@ -280,10 +280,8 @@ Translated G#:
                 Directory.Delete(directory, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup; a locked file must not fail the test.
-
             } catch (UnauthorizedAccessException) {
                 // Same.
-
             }
         }
     }

@@ -731,7 +731,6 @@ Console.WriteLine(Seq[int32](map[string, int32]{"a": 1}).Tag)`, "GS0267"}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

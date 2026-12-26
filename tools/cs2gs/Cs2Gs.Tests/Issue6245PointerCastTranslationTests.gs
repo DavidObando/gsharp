@@ -157,9 +157,11 @@ namespace Demo
             try {
                 peStream.Position = 0
                 expected = cast[string](
-                    loadContext.LoadFromStream(peStream).GetType("Demo.P", throwOnError: true)!!.GetMethod(
-                        "Run"
-                    )!!.Invoke(nil, nil)
+                    loadContext
+                        .LoadFromStream(peStream)
+                        .GetType("Demo.P", throwOnError: true)!!
+                        .GetMethod("Run")!!
+                        .Invoke(nil, nil)
                 )
             } finally {
                 loadContext.Unload()

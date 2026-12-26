@@ -15,7 +15,7 @@ import Xunit
 /// a value-returning `(...)->TResult` (type-parameter-return) overload
 /// applicable (generic inference bound `TResult := void`), so it competed
 /// with the intended `(...)->void` overload and gsc reported a spurious
-/// `GS0266` ambiguity. C# resolves this to the void overload unambiguously
+/// `GS0160` ambiguity. C# resolves this to the void overload unambiguously
 /// because a void-returning delegate cannot bind `Func<…,TResult>`.
 ///
 /// The fix refuses to infer any method type parameter from a `void` source,

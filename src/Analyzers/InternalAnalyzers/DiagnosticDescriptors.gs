@@ -97,4 +97,16 @@ shared class DiagnosticDescriptors {
         isEnabledByDefault: true,
         description: "Cs2Gs.Translator projects C# types onto distinct G# storage and expression types across seven projection families. Outside [EffectiveTypeFunnel] members, read effective G# types through EffectiveTypeResolver (GetExpressionType, GetConvertedType, GetDeclarationType, GetArgumentType, GetProjectedCallable) or explicitly request pre-translation C# semantics via TranslationContext.GetRawCSharp*Type with a RawRoslynTypeReason (ADR-0233, issue #4570)."
     )
+
+    /// Issue #6769: reports raw program output compared with an expected
+    /// string that holds `\n`.
+    let ProgramOutputNotNormalized DiagnosticDescriptor = DiagnosticDescriptor(
+        "GSA0011",
+        "Normalize program output before comparing it with a newline literal",
+        "Program output holds Environment.NewLine; normalize it with ProgramOutput.Text(...) or ReplaceLineEndings(\"\\n\") before comparing it with a string that holds '\\n'",
+        "GSharp.InternalAnalyzers",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Console.WriteLine writes Environment.NewLine, which is \\r\\n on Windows, so a test that compares a program's raw console output with an expected string holding \\n passes on Linux and macOS and fails on Windows (issues #1011, #6659, #6755, #6758). Normalize the output with ProgramOutput.Text(...) (or ReplaceLineEndings(\"\\n\") where that helper is not linked) first."
+    )
 }

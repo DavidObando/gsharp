@@ -133,7 +133,6 @@ class AsyncLetCell : IGoroutineSink {
             await completion.Task.ConfigureAwait(false)
         } catch (OperationCanceledException) {
             // The cancellation this method asked for is not a failure.
-
         } catch (exception Exception) {
             frame.RecordChildFailure(exception)
         } finally {

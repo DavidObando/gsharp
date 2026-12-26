@@ -310,6 +310,44 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "a1|bFF@4|5>5:c7|5>5:x1|0>0:")
     }
 
+    /// Issue #6785: a generic handler whose constructor takes `in Row<T>`
+    /// translates to an `in` ctor on a generic ref struct; its `newobj`
+    /// MemberRef must keep the `in` modreq or the run throws
+    /// MissingMethodException.
+    @Fact
+    func GenericHandler_InRowOfTConstructor_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+public struct Row<T> { public T Value; }
+
+[InterpolatedStringHandler]
+public ref struct RowHandler<T> {
+    private readonly StringBuilder sb;
+    public RowHandler(int literalLength, int formattedCount, in Row<T> row) {
+        sb = new StringBuilder();
+        sb.Append(row.Value).Append(':');
+    }
+    public void AppendLiteral(string text) { sb.Append(text); }
+    public void AppendFormatted<U>(U value) { sb.Append(value); }
+    public override string ToString() => sb.ToString();
+}
+
+public static class Demo {
+    private static string Write<T>(in Row<T> row, [InterpolatedStringHandlerArgument("row")] RowHandler<T> handler) {
+        return handler.ToString();
+    }
+
+    public static string Run() {
+        var r = new Row<string> { Value = "x" };
+        return Write(in r, $"a{1}b");
+    }
+}
+`, strictIl: true, expectedOutput: "x:a1b")
+    }
+
     @Fact
     func GatedHandlers_AndEvaluationOrder_PreserveShortCircuitAndSingleEvaluation() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

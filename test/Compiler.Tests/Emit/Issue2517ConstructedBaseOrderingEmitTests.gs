@@ -39,10 +39,9 @@ class Issue2517ConstructedBaseOrderingEmitTests {
                 Assert.Equal(middle, derived.BaseType!!.GetGenericTypeDefinition())
                 Assert.Equal(baseType, derived.BaseType!!.BaseType!!.GetGenericTypeDefinition())
                 Assert.Equal("P.Entry2517", Assert.Single(derived.BaseType!!.BaseType!!.GenericTypeArguments).FullName)
-                let sizeGetter = derived.GetProperty(
-                    "Size",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly
-                )!!.GetMethod!!
+                let sizeGetter = derived
+                    .GetProperty("Size", BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)!!
+                    .GetMethod!!
                 Assert.Equal(baseType, sizeGetter.GetBaseDefinition().DeclaringType!!.GetGenericTypeDefinition())
                 let instance object? = Activator.CreateInstance(derived)
                 let read = derived.GetMethod("Read", BindingFlags.Instance | BindingFlags.Public)!!

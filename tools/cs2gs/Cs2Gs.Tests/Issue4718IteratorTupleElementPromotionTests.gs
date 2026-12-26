@@ -499,7 +499,6 @@ public static class Obj {
 }`))
         Assert.Contains("func Rows(choose bool) sequence[(Text string?, Code int32)]", printed)
         // #4726 tracks the independent ref-alias storage/smart-cast bind failure.
-
     }
 
     @Theory

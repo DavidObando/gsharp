@@ -491,6 +491,10 @@ internal partial class ExpressionBinder {
     private var activePreCallArgumentsNarrowing StatementBinder.NarrowingBindSnapshot?
     private var lastSelectedCallablePropertyLoad BoundExpression?
     private var lastSelectedIndexedCalleeLoad BoundExpression?
+    private let pendingDefaultConstructorFailures Dictionary[
+        CallExpressionSyntax,
+        ClrOverloadResolution.DefaultConstructorConstraintFailure
+    ] = Dictionary[CallExpressionSyntax, ClrOverloadResolution.DefaultConstructorConstraintFailure]()
 
     private func ApplyCallableMemberNarrowing(load BoundExpression) BoundExpression {
         if activePreCallArgumentsNarrowing is not{} saved {
@@ -770,7 +774,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: delegateType
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
     }
@@ -2026,6 +2031,64 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// The instance methods named [`methodName`](paramref) that a G# class
+    /// inherits from [`importedBaseClr`](paramref): the public ones and the
+    /// `protected` ones (#2210).
+    private func CollectInheritedClrMethodCandidates(importedBaseClr Type, methodName string) List[MethodInfo] {
+        let candidates = List[MethodInfo](
+            MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBaseClr, methodName)
+        )
+        for protectedCandidate in CollectBaseClrMethodCandidates(importedBaseClr, methodName) {
+            if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {
+                candidates.Add(protectedCandidate)
+            }
+        }
+        return candidates
+    }
+
+    /// Issue #6794: binds the call syntax with [`receiver`](paramref) as its
+    /// receiver through the member-call path when the receiver's G# class
+    /// inherits an instance method of that name from an imported base, so its
+    /// lambda arguments are target-typed and an inapplicable call reports what
+    /// `receiver.Name(...)` reports. Calls [`beforeRebind`](paramref) first.
+    /// Returns `null`, and calls nothing, when no such method exists.
+    internal func TryBindInheritedClrInstanceCallSyntax(
+        receiver BoundExpression,
+        ce CallExpressionSyntax,
+        beforeRebind() -> void
+    ) BoundExpression? {
+        if receiver.Type is not StructSymbol derived ||
+            GetInheritedClrBaseType(derived, $scope.References) is not Type importedBase ||
+            CollectInheritedClrMethodCandidates(importedBase, ce.Identifier.ValueText).Count == 0 {
+            return nil
+        }
+        beforeRebind()
+        return BindAccessorCall(receiver, nil, ce)
+    }
+
+    /// Issue #6795: when a call on a G# class names a method that the class
+    /// inherits from an imported base, but no candidate takes the arguments,
+    /// reports the rejected argument (GS0154) or the expected count (GS0144),
+    /// as for the same call on the imported type.
+    private func TryReportInheritedClrCallMismatch(
+        receiver BoundExpression?,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string]
+    ) bool {
+        if receiver?.Type is not StructSymbol derived ||
+            GetInheritedClrBaseType(derived, $scope.References) is not Type importedBase {
+            return false
+        }
+        let candidates = if IsCurrentThisReceiver(receiver) {
+            CollectInheritedClrMethodCandidates(importedBase, methodName)
+        } else {
+            List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBase, methodName))
+        }
+        return TryReportSoleClrCandidateMismatch(candidates, arguments, ce, methodName, argumentNames, derived)
+    }
+
     /// Issue #296: resolves an instance method call against an imported CLR
     /// base class for a GSharp class receiver that inherits it. Uses the same
     /// overload resolution as direct imported-instance calls; `GetMethods`
@@ -2078,14 +2141,7 @@ internal partial class ExpressionBinder {
         // implicit/explicit `this`). Otherwise `TryResolveAndBindClrInstanceCall`
         // below rejects the resolved protected candidate with a GS0379
         // accessibility diagnostic instead of silently binding it.
-        let candidates = List[MethodInfo](
-            MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedBaseClr, methodName)
-        )
-        for protectedCandidate in CollectBaseClrMethodCandidates(importedBaseClr, methodName) {
-            if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {
-                candidates.Add(protectedCandidate)
-            }
-        }
+        let candidates = CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
@@ -2360,6 +2416,26 @@ internal partial class ExpressionBinder {
                 cast[IReadOnlyList[string]](argumentNames)
             },
             recoverTypeArgSymbols: recoverInheritedTypeArgs,
+            // #6676: read inherited parameters through the receiver's imported
+            // base so source type arguments (`Dual[A, B]`) are not erased.
+            symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
+                .GetClrMethodParameterTypeSymbol(
+                    if nonVirtualBaseTargetType == nil &&
+                        method.DeclaringType?.IsInterface != true &&
+                        receiver.Type.StripTopLevelReferenceNullability() is StructSymbol userReceiver &&
+                        DeclarationBinderHandleQueries.GetNearestImportedBase(userReceiver) is {} importedBase {
+                        importedBase
+                    } else {
+                        symbolicReceiverType
+                    },
+                    method,
+                    index,
+                    if method is MethodInfo info {
+                        recoverInheritedTypeArgs(info, isExpanded)
+                    } else {
+                        default(ImmutableArray[TypeSymbol?])
+                    }
+                ),
             supplementaryInterfaceCheck: supplementaryInterfaceCheck,
             constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
             structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
@@ -2380,7 +2456,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: symbolicReceiverType,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -2840,6 +2917,16 @@ internal partial class ExpressionBinder {
             TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface, $scope.References) {
             receiverClrType = receiverIface
         }
+        // Issue #6743: a value-typed nullable receiver is `Nullable<T>`, as in C#.
+        // `NullableTypeSymbol.ClrType` is the underlying type, which would make an
+        // extension over `T` applicable through an unwrap that throws on nil
+        // (C# reports CS1929). `Nullable<T>` still reaches `this T?` (#3673),
+        // `object` and interfaces by boxing, and an unconstrained `this T`.
+        if receiver.Type.IsStatedNullable &&
+            NullableLifting.GetEffectiveClrType(receiver.Type) is {} liftedReceiverClrType &&
+            !ClrTypeUtilities.AreSame(liftedReceiverClrType, receiverClrType) {
+            receiverClrType = liftedReceiverClrType
+        }
         // Build the argument-type vector as the extension method sees it: the
         // receiver becomes the first ("this") parameter, followed by the user
         // arguments. Every argument must carry a concrete CLR type so overload
@@ -3133,35 +3220,11 @@ internal partial class ExpressionBinder {
                     arguments,
                     argumentOffset: 1,
                     explicitMethodTypeArguments: typeArgSymbols
-                )
+                ),
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
             )
         }
-        var resolution = ResolveExtensionCandidates()
-        // Issue #3673: `NullableTypeSymbol.ClrType` is the *underlying* CLR type
-        // (`Int32` for `int32?`), so slot 0 above presents a value-typed nullable
-        // receiver unlifted. A candidate whose `this` parameter is
-        // `Nullable<T>` — for example
-        // `Gsharp.Extensions.Optional.OrThrow[T struct](self T?, message string)` —
-        // then has no evidence to infer `T` from, because none of the user
-        // arguments mention it, and the whole call dead-ends at GS0159. (Sibling
-        // helpers such as `OrElse`/`OrCompute` are unaffected only because their
-        // user argument independently pins `T`.) Retry once with the lifted
-        // `Nullable<T>` receiver shape so `Nullable<T>` self-parameters unify.
-        // The retry runs only after the unlifted shape has already failed, so
-        // extensions that legitimately match the underlying type keep binding
-        // exactly as before.
-        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiver.Type.IsStatedNullable &&
-            NullableLifting.GetEffectiveClrType(receiver.Type) is {} liftedReceiverClrType &&
-            !ClrTypeUtilities.AreSame(liftedReceiverClrType, receiverClrType) {
-            argTypes[0] = liftedReceiverClrType
-            let liftedResolution = ResolveExtensionCandidates()
-            if liftedResolution.Outcome != ClrOverloadResolution.ResolutionOutcome.NoneApplicable {
-                resolution = liftedResolution
-            } else {
-                argTypes[0] = receiverClrType
-            }
-        }
+        let resolution = ResolveExtensionCandidates()
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved { }
             case ClrOverloadResolution.ResolutionOutcome.Ambiguous {
@@ -3211,6 +3274,9 @@ internal partial class ExpressionBinder {
                     )
                     result = BoundErrorExpression(ce)
                     return true
+                }
+                if resolution.DefaultConstructorConstraintFailure != nil {
+                    pendingDefaultConstructorFailures.TryAdd(ce, resolution.DefaultConstructorConstraintFailure)
                 }
                 return false
             }
@@ -3768,7 +3834,24 @@ internal partial class ExpressionBinder {
                     // (already symbolic) function type instead of erasing it.
                     targetFunctionType = literal.FunctionType
                 }
-                if literal.FunctionType != targetFunctionType {
+                // Issue #6747: the target's builder supplies an async literal's task, so an adapter over
+                // the natural `Task[T]` cannot produce another task type or awaited type. Bind the body
+                // against the target whenever the full task return types differ.
+                if literal.Function.IsAsync &&
+                    literal.Syntax is LambdaExpressionSyntax asyncLambda &&
+                    literal.FunctionType is FunctionTypeSymbol asyncSource &&
+                    !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncSource.ReturnType, out _) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(targetFunctionType.ReturnType, out _) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        asyncSource.ReturnType,
+                        targetFunctionType.ReturnType
+                    ) {
+                    rebound = Diagnostics.SuppressDuplicateDiagnosticsIn(
+                        asyncLambda.Location,
+                        () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
+                    )
+                } else if literal.FunctionType != targetFunctionType {
                     rebound = lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType)
                 }
             }
@@ -5585,7 +5668,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: constraintType,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -6461,7 +6545,6 @@ internal partial class ExpressionBinder {
                 }
             } catch (Exception) {
                 // Cross-context (MLC) types may throw on GetInterfaces(); ignore.
-
             }
             return false
         }

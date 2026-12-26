@@ -427,7 +427,14 @@ public class Probe {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Empty(context.Diagnostics)
+        Assert.NotEmpty(context.Diagnostics)
+        Assert.All(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> Assert.Equal(
+                CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId,
+                d.DiagnosticId
+            )
+        )
         Assert.Contains("Read(item!!)", text, StringComparison.Ordinal)
         Assert.Contains("assigned = item!!", text, StringComparison.Ordinal)
         Assert.Contains("return item!!", text, StringComparison.Ordinal)
@@ -598,7 +605,8 @@ public class Probe {
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
         )
         Assert.Contains("for word object? in words", text, StringComparison.Ordinal)
         Assert.Contains("[]object{reference!!}", text, StringComparison.Ordinal)

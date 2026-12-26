@@ -2123,10 +2123,11 @@ namespace RecordDeconstruction {
             let baseline = project.Compilation.WithAssemblyName("Baseline" + Guid.NewGuid().ToString("N")).Emit(image)
             Assert.True(baseline.Success, string.Join("\n", baseline.Diagnostics))
             let expected = cast[string](
-                Assembly.Load(image.ToArray()).GetType("RecordDeconstruction.Probe")!!.GetMethod("Run")!!.Invoke(
-                    nil,
-                    nil
-                )
+                Assembly
+                    .Load(image.ToArray())
+                    .GetType("RecordDeconstruction.Probe")!!
+                    .GetMethod("Run")!!
+                    .Invoke(nil, nil)
             )
             let printedSources = project
                 .Documents

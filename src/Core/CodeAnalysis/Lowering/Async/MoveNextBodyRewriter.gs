@@ -872,7 +872,6 @@ shared class MoveNextBodyRewriter {
                 let awaiterToStore BoundExpression = BoundVariableExpression(nil, awaiterLocal)
                 if !awaiterClrType.IsValueType {
                     // Reference awaiters stored as-is (field is object, implicit upcast).
-
                 }
                 stmts.Add(RewriteContext.Stmt(ctx.WriteField(awaiterField, awaiterToStore)))
                 // builder.AwaitUnsafe/OnCompleted<TAwaiter, TSM>(ref awaiter, ref this);

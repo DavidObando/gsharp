@@ -146,9 +146,7 @@ class ReplScreen : ITabScreen, IDisposable {
                     completions = List[CompletionItem]()
                     return true
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
         }
         if hover != nil && key.Key == ConsoleKey.Escape {
@@ -175,9 +173,7 @@ class ReplScreen : ITabScreen, IDisposable {
                 scroll.ScrollDown(1)
                 return true
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
         if key.Key == ConsoleKey.Spacebar && (key.Modifiers & ConsoleModifiers.Control) != 0 {
             ShowCompletions()

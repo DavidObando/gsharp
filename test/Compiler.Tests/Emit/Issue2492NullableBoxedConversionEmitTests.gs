@@ -36,7 +36,6 @@ func Convert(value object?) uint32? -> uint32?(value)`
         Assert.IsType[InvalidCastException](exception.InnerException)
         let il = method.GetMethodBody()!!.GetILAsByteArray()!!
         Assert.Contains(uint8(0xA5), il) // unbox.any
-
     }
 
     @Fact

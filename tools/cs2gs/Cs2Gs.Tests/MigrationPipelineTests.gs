@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import GSharp.IO
 import System
 import System.Collections.Generic
 import System.IO
@@ -33,7 +34,7 @@ open class MigrationPipelineTests {
             "src/App/App.csproj",
             appProject,
             TargetKind.Library,
-            relativeProjectPath: "src/App/App.csproj"
+            relativeProjectPath: RepositoryPaths.PathOf("src/App/App.csproj")
         )
         let paths = MigrationPipeline.BuildGeneratedProjectPaths(
             []CorpusApp{app},
@@ -372,7 +373,7 @@ public delegate void GlobalCallback();`)
             SourceRoot: sourceRoot,
             OutputRoot: destinationRoot,
             OutputLayout: MigrationOutputLayout.Repository,
-            RepositoryAdditionalFiles: HashSet[string](StringComparer.OrdinalIgnoreCase)
+            RepositoryAdditionalFiles: HashSet[RelativePath]()
         }
         let context = StageExecutionContext(
             app,
@@ -512,7 +513,6 @@ public delegate void GlobalCallback();`)
         for decoy in decoys {
             File.WriteAllText(decoy, String('x', 1024)) // not even valid JSON
             File.SetUnixFileMode(decoy, UnixFileMode.None) // canary: reading this throws
-
         }
         try {
             let method MethodInfo? = typeof(MigrationPipeline).GetMethod(
@@ -526,7 +526,6 @@ public delegate void GlobalCallback();`)
             let entry = Assert.Single(Assert.Single(result!!).Value)
             Assert.Equal("2026-01-01T00-00-00Z_aaaaaa", entry.RunId)
             Assert.Single(result!!) // exactly the one real fingerprint, nothing from the decoys
-
         } finally {
             // Restore permissions so test cleanup (temp-dir deletion) can proceed.
             for decoy in decoys {
@@ -706,7 +705,7 @@ public sealed class Marker
                 original.Id,
                 projectPath,
                 original.TargetKind,
-                relativeProjectPath: Path.Combine("L2-Library", Path.GetFileName(projectPath))
+                relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("L2-Library", Path.GetFileName(projectPath)))
             )
         }
 

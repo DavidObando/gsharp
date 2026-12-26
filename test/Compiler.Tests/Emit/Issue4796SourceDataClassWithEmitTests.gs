@@ -205,9 +205,9 @@ public static class Driver
             this.output.WriteLine("Actual cs2gs/gsc/CLR: " + result)
             Assert.Equal(expected, nativeResult)
             Assert.Equal(expected, result)
-            let copy MethodInfo? = assemblies[1].GetType("SourceClone4796.Driver", throwOnError: true)!!.GetMethod(
-                "Copy"
-            )
+            let copy MethodInfo? = assemblies[1]
+                .GetType("SourceClone4796.Driver", throwOnError: true)!!
+                .GetMethod("Copy")
             let clone MethodInfo? = copy!!.ReturnType.GetMethod(
                 "<Clone>$$",
                 BindingFlags.Instance | BindingFlags.Public
@@ -219,9 +219,9 @@ public static class Driver
             Assert.True(fields.Single((field FieldInfo) -> field.Name == "initialized").IsInitOnly)
             if shape == "derived" {
                 let row = copy!!.ReturnType
-                let original = row.GetConstructor([]Type{typeof(string), typeof(int32), typeof(object)})!!.Invoke(
-                    []object? {"field", 7, SystemObject()}
-                )
+                let original = row
+                    .GetConstructor([]Type{typeof(string), typeof(int32), typeof(object)})!!
+                    .Invoke([]object? {"field", 7, SystemObject()})
                 let baseClone object? = row.BaseType!!.GetMethod("<Clone>$$")!!.Invoke(original, nil)
                 Assert.Equal(row, baseClone!!.GetType())
                 Assert.NotSame(original, baseClone)

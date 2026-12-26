@@ -787,7 +787,6 @@ internal shared class PartialTypeMerger {
                             result.Add(mergedStruct)
                         }
                         // Later parts of the same group are dropped (already merged).
-
                     } else {
                         result.Add(NormalizeNestedTypes(s, diagnostics, activeCode))
                     }

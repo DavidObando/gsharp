@@ -1547,7 +1547,6 @@ class ReferenceResolver : IDisposable {
                 )
             } catch (Exception) {
                 // Skip references that cannot be read (locked, corrupt, etc.).
-
             }
         }
         return builder.ToImmutable()
@@ -2486,16 +2485,12 @@ class ReferenceResolver : IDisposable {
             }
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
             // Keep any arities found on accessible base levels.
-
         } catch (FileNotFoundException) {
             // Keep any arities found on accessible base levels.
-
         } catch (BadImageFormatException) {
             // Keep any arities found on accessible base levels.
-
         } catch (NotSupportedException) {
             // Keep any arities found on accessible base levels.
-
         }
         if arities == nil || arities.Count == 0 {
             return ImmutableArray[int32].Empty
@@ -2805,7 +2800,6 @@ class ReferenceResolver : IDisposable {
                 ex is UnauthorizedAccessException ||
                 ex is BadImageFormatException {
                 // Skip files that can't be read.
-
             }
         }
 
@@ -2911,7 +2905,6 @@ class ReferenceResolver : IDisposable {
                     ex is FileLoadException ||
                     ex is BadImageFormatException {
                     // Fall through to record-and-degrade below.
-
                 }
             }
             if !string.IsNullOrEmpty(simpleName) {
@@ -3435,7 +3428,6 @@ class ReferenceResolver : IDisposable {
                 }
             } catch (NotSupportedException) {
                 // Dynamic / in-memory assemblies throw on Location access; fall through.
-
             }
             if AssemblyOriginalPaths.TryGetValue(assembly, out var registered) && !string.IsNullOrEmpty(registered) {
                 path = registered
@@ -3691,7 +3683,6 @@ class ReferenceResolver : IDisposable {
                     let _ = AssemblyLoadContext.Default.LoadFromAssemblyPath(path)
                 } catch (ex Exception) when ex is FileLoadException || ex is BadImageFormatException {
                     // Already loaded or corrupt; leave it unavailable to the resolver.
-
                 }
             }
             let assemblies = BuildHostAssemblies()
@@ -4381,7 +4372,6 @@ class ReferenceResolver : IDisposable {
                     ex is NotSupportedException ||
                     ex is UnauthorizedAccessException {
                     // A PATH entry that cannot be read does not name a .NET root.
-
                 }
             }
             return roots
@@ -4942,7 +4932,6 @@ class ReferenceResolver : IDisposable {
                     ex is BadImageFormatException ||
                     ex is NotSupportedException {
                     // Skip unreadable host TPA files without failing host set construction.
-
                 }
             }
             return (builder.ToImmutable(), byPath)
@@ -5286,7 +5275,6 @@ class ReferenceResolver : IDisposable {
                                     // Issue #6543: never probe disk bytes through GetOrCaptureProbeBytes when the host
                                     // already loaded this assembly. Capturing corrupted or replaced disk bytes poisons
                                     // DriverReferenceLoadContext.Load for the live host assembly.
-
                                 } else {
                                     let fullPath = Path.GetFullPath(probedPath)
                                     depPath = fullPath
@@ -5308,7 +5296,6 @@ class ReferenceResolver : IDisposable {
                                 ex is BadImageFormatException ||
                                 ex is NotSupportedException {
                                 // Skip one unreadable sibling dependency without aborting remaining references.
-
                             }
                         }
                     } catch (ex Exception) when ex is IOException ||
@@ -5316,7 +5303,6 @@ class ReferenceResolver : IDisposable {
                         ex is BadImageFormatException ||
                         ex is NotSupportedException {
                         // Skip unreadable probed dependencies without failing host set construction.
-
                     }
                 }
             }
@@ -5383,7 +5369,6 @@ class ReferenceResolver : IDisposable {
                     ex is BadImageFormatException ||
                     ex is NotSupportedException {
                     // Fall through to live in-memory metadata when the TPA file cannot be read.
-
                 }
             }
             // Issue #6543: read live in-memory metadata for non-TPA loaded assemblies so corrupted,

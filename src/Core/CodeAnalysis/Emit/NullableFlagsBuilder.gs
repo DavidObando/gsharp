@@ -878,7 +878,6 @@ internal shared class NullableFlagsBuilder {
         // Every nested position repeats the outer byte. Keep the single outer
         // one; NullableAttribute(byte) applies that scalar to the whole type
         // tree.
-
     }
 
     /// Expands raw `[Nullable]` metadata flags (absent, scalar 1-byte, or full DFS array)

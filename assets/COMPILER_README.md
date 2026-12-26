@@ -1,7 +1,7 @@
 # Gsharp.NET.Sdk.Compiler
 
 The ReadyToRun `gsc` compiler for the [GSharp programming language](https://github.com/DavidObando/gsharp), for one runtime identifier (RID).
-The package ID ends with the RID: `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-x64` or `osx-arm64`.
+The package ID ends with the RID: `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64` or `osx-arm64`. macOS on Intel (`osx-x64`) is not supported.
 
 ## Do not reference this package
 

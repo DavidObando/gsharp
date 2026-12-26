@@ -192,7 +192,6 @@ stderr:
                     StringComparison.Ordinal
                 ) {
                     // Known dotnet-ilverify limitation for `calli`; ignore.
-
                 }
                 let psi = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
@@ -219,7 +218,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // ignored
-
                 }
             }
         }

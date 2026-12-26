@@ -6,6 +6,7 @@ package Cs2Gs.Pipeline
 
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
+import GSharp.IO
 import System
 import System.Collections.Generic
 
@@ -235,7 +236,7 @@ class PipelineOptions {
     internal prop RepositoryAnalyzerVerifierPackageVersion string?
 
     /// Gets or sets extra G# files required when one C# file declares multiple namespaces.
-    internal prop RepositoryAdditionalFiles ISet[string]?
+    internal prop RepositoryAdditionalFiles ISet[RelativePath]?
 
     /// Gets or sets the translated `.gs` paths this repository run already wrote, with their source and
     /// text (issue #4850).

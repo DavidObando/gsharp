@@ -18,7 +18,6 @@ open class EphemeralResource {
     deinit {
         // Deliberately empty: finalizer timing is nondeterministic, so it
         // must not write to stdout. The declaration itself is the probe.
-
     }
 }
 

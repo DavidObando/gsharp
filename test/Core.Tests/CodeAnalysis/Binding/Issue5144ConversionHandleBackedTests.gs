@@ -748,9 +748,11 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.Equal(RefKind.Out, delRefKinds[2])
         Assert.Equal(RefKind.In, delRefKinds[3])
         Assert.Equal(RefKind.RefReadOnly, delRefKinds[4])
-        let liveParams = csharpInRefFixture.Load().GetType("N5144InRef.InAttrRefDel")!!.GetMethod(
-            "Invoke"
-        )!!.GetParameters()
+        let liveParams = csharpInRefFixture
+            .Load()
+            .GetType("N5144InRef.InAttrRefDel")!!
+            .GetMethod("Invoke")!!
+            .GetParameters()
         Assert.True(liveParams[0].IsIn)
         Assert.Empty(liveParams[0].GetRequiredCustomModifiers())
         Assert.DoesNotContain(

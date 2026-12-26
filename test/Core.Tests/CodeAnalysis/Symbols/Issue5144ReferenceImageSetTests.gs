@@ -377,7 +377,8 @@ open class Issue5144ReferenceImageSetTests {
         // The comparison spells the same chain, stops at the same depth and treats it as not comparable.
         using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
         let withLoop = ReferenceImageSet(
-            resolver.ImageSet!!
+            resolver
+                .ImageSet!!
                 .Modules
                 .Select((m MetadataModule) -> ReferenceImage(m.Image, m.Path, m.IsSearched))
                 .Append(ReferenceImage(BuildSelfScoped("Loop5144Assembly"), nil, false))

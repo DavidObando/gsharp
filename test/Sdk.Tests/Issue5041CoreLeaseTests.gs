@@ -15,9 +15,21 @@ class Issue5041CoreLeaseTests {
     open class RecordingEngine : DispatchProxy {
         let Requested List[int32] = List[int32]()
         let Released List[int32] = List[int32]()
+        let Order List[string] = List[string]()
+        var Worker IDisposable?
         var AfterRequest Action?
 
-        protected override func Invoke(method MethodInfo?, args []?object?) object? {
+        protected open override func Invoke(method MethodInfo?, args []?object?) object? {
+            if method?.Name is "RequestCores" or "ReleaseCores" or "Yield" or "Reacquire" {
+                Order.Add(method.Name)
+            }
+            if method?.Name == "RegisterTaskObject" {
+                Worker = args!![1] as IDisposable
+                return nil
+            }
+            if method?.Name is "Yield" or "Reacquire" or "GetRegisteredTaskObject" {
+                return nil
+            }
             if method?.Name == "RequestCores" {
                 let requested = cast[int32](args!![0])
                 Requested.Add(requested)
@@ -115,6 +127,37 @@ class Issue5041CoreLeaseTests {
         }
     }
 
+    /// A task that keeps its node during a compile stops every project that needs a result of the same node.
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func TasksFreeTheirNodeWhileTheirToolRuns(shared bool) {
+        let directory = Path.Combine(AppContext.BaseDirectory, "task-node-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let source = Path.Combine(directory, "input.gs")
+            File.WriteAllText(source, "package Node\nfunc Value(x int32) int32 -> x + 1")
+            let compiler = CreateTask(DispatchProxy.Create[IBuildEngine9, RecordingEngine](), directory, source)
+            compiler.UseSharedCompilation = shared
+            compiler.References = []ITaskItem{TaskItem(typeof(object).Assembly.Location)}
+            AssertFreesItsNode(compiler)
+            AssertFreesItsNode(
+                GsgenTask{
+                    BuildEngine: DispatchProxy.Create[IBuildEngine9, RecordingEngine](),
+                    GsgenToolFullPath: GeneratorPath(),
+                    Compile: []ITaskItem{TaskItem(source)},
+                    BasePath: directory,
+                    OutputDir: Path.Combine(directory, "generated"),
+                    ManifestPath: Path.Combine(directory, "manifest"),
+                    ResponseFilePath: Path.Combine(directory, "generator.rsp"),
+                    UseSharedCompilation: shared
+                }
+            )
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
     @Fact
     func DesignTimeAndCancelledTasksDoNotStartTheCompilerOrLeakCores() {
         let directory = Path.Combine(AppContext.BaseDirectory, "task-cancel-" + Guid.NewGuid().ToString("N"))
@@ -136,6 +179,21 @@ class Issue5041CoreLeaseTests {
     }
 
     shared {
+        private func AssertFreesItsNode(task Task) {
+            let recording = cast[RecordingEngine](task.BuildEngine)
+            try {
+                Assert.True(task.Execute(), "The tool must run.")
+            } finally {
+                recording.Worker?.Dispose()
+            }
+            Assert.Equal([]string{"RequestCores", "Yield", "ReleaseCores", "Reacquire"}, recording.Order)
+        }
+
+        internal func GeneratorPath() string {
+            let configuration = DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release"
+            return Path.Combine(RepoRoot.Path, "out", "bin", configuration, "Gsgen.Cli", "gsgen.dll")
+        }
+
         private func CreateTask(engine IBuildEngine, directory string, source string) BuildTask -> BuildTask{
             BuildEngine: engine,
             GsharpCompilerFullPath: typeof(Program).Assembly.Location,

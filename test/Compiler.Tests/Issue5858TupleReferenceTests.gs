@@ -362,7 +362,6 @@ func Borrow[T any](ref value (Value T, Code int32)) ref (Value T, Code int32) {
         Assert.Equal([]uint8{2, 42}, control.GetMethodBody()!!.GetILAsByteArray())
         Assert.Equal(control.GetMethodBody()!!.GetILAsByteArray(), method.GetMethodBody()!!.GetILAsByteArray())
         // ILVerify 10.0.8 rejects this byte-identical Roslyn forwarder too (#5862).
-
     }
 
     @Theory
@@ -499,9 +498,8 @@ func Main() {
 }`, "Tuple5862", executable: true)
         let borrowed = EmittedFixture
             .Load(dll)
-            .GetType(if owner == "function" { "Tuple5862.<Program>" } else { "Tuple5862.Owner`1" })!!.GetMethod(
-                "Borrow"
-            )!!
+            .GetType(if owner == "function" { "Tuple5862.<Program>" } else { "Tuple5862.Owner`1" })!!
+            .GetMethod("Borrow")!!
         let argument = if owner == "function" { uint8(2) } else { uint8(3) }
         Assert.Equal(
             if alias { []uint8{argument, 0x0a, 0x06, 0x2a} } else { []uint8{argument, 0x2a} },
@@ -535,9 +533,11 @@ func Main() {
             "TupleElement5862",
             executable: true
         )
-        let method = EmittedFixture.Load(dll).GetType("TupleElement5862.<Program>")!!.GetMethod(
-            "Borrow"
-        )!!.MakeGenericMethod(typeof(string))
+        let method = EmittedFixture
+            .Load(dll)
+            .GetType("TupleElement5862.<Program>")!!
+            .GetMethod("Borrow")!!
+            .MakeGenericMethod(typeof(string))
         AssertTupleElementForwarder(method, if member == "Item15" { 2 } else if member == "Item8" { 1 } else { 0 })
         Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }

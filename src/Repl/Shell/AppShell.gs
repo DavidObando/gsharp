@@ -156,9 +156,7 @@ class AppShell : IAppShellNavigator {
             case ConsoleKey.Q when(key.Modifiers & ConsoleModifiers.Shift) != 0 {
                 return ShellAction.Exit
             }
-            default {
-                let _ = 0
-            }
+            default { }
         }
         return ShellAction.Continue
     }

@@ -86,10 +86,147 @@ open class Issue3355GeneralBlockExpressionTests {
         "Source()"
     )
     func ExplicitCast_BlockTailMatchesPlainCast(template string, target string, statements string, tail string) {
-        let plainCast = "cast[" + target + "](" + tail + ")"
+        AssertBlockTailMatchesPlainConversion(template, "cast[" + target + "]", statements, tail)
+    }
+
+    /// Issue #6698: the `T(x)` conversion spelling binds a block operand the
+    /// same way `cast[T]` does.
+    @Theory
+    @InlineData("let value object = \"hello\"\n__CAST__", "string", "let n = 1", "value")
+    @InlineData("let value object = 42\n__CAST__", "int32", "let n = 1", "value")
+    @InlineData("let value object? = \"hello\"\n__CAST__", "string?", "let n = 1", "value")
+    @InlineData("let value = true\n__CAST__", "string", "let n = 1", "value")
+    @InlineData(
+        "import System\nclass Source { }\nfunc operator explicit(value Source) string { Console.Write(\"cast;\") return \"ok\" }\nlet value string = __CAST__\nvalue",
+        "string",
+        "defer Console.Write(\"cleanup;\")",
+        "Source()"
+    )
+    @InlineData("import System.Numerics\nlet value int32 = __CAST__\nvalue", "int32", "let n = 1", "BigInteger(42)")
+    @InlineData(
+        "unsafe func run() int32 {\n var x = 1\n let p *void = __CAST__\n return 42\n}\nrun()",
+        "*void",
+        "if x == 0 { x = 2 }",
+        "(&x)"
+    )
+    @InlineData(
+        "unsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "let q = p",
+        "q"
+    )
+    @InlineData(
+        "unsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "let q = p",
+        "(({ q }))"
+    )
+    @InlineData(
+        "import System\nunsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "defer Console.Write(\"cleanup;\")",
+        "p"
+    )
+    @InlineData(
+        "import System.IO\nunsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "using let writer = StringWriter()",
+        "p"
+    )
+    func ConversionCall_BlockTailMatchesPlainConversion(
+        template string,
+        target string,
+        statements string,
+        tail string
+    ) {
+        AssertBlockTailMatchesPlainConversion(template, target, statements, tail)
+    }
+
+    /// Issue #6698: a parenthesized block operand of a primitive pointer cast
+    /// is still a pointer cast, not a dereference.
+    @Fact
+    func PrimitivePointerCast_OfParenthesizedBlock_IsAPointerCast() {
+        let result = EmittedOracle.Evaluate(`unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let b *uint8 = *uint8(({ let q = p
+        q }))
+    return int32(*b)
+}
+run()`)
+        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(1, result.Value)
+    }
+
+    /// Issue #6698: a callable named like the pointee shadows the pointer
+    /// cast, so `*uint8(p)` and `*uint8({ ... })` dereference its result.
+    @Theory
+    @InlineData("p")
+    @InlineData("{ let q = p\n q }")
+    @InlineData("({ let q = p\n q })")
+    func PointerCastSyntax_WithShadowingCallable_DereferencesTheCall(operand string) {
+        let result = EmittedOracle.Evaluate(`import System
+unsafe func uint8(p *int32) *int32 {
+    Console.Write("fn;")
+    return p
+}
+unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let b int32 = *uint8(` + operand + `)
+    return b
+}
+run()`)
+        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(513, result.Value)
+        Assert.Equal("fn;", result.Output)
+    }
+
+    /// Issue #6698 / ADR-0187: an extension function named like a source struct
+    /// does not shadow construction, so `*S(p)` stays a pointer cast.
+    @Theory
+    @InlineData("p")
+    @InlineData("{ let q = p\n q }")
+    func PointerCastSyntax_WithExtensionOnlyNamesake_IsAPointerCast(operand string) {
+        let result = EmittedOracle.Evaluate(`import System
+struct S {
+    var Low uint8
+    var High uint8
+    init(v int32) {
+        Low = uint8(v)
+        High = 0
+    }
+}
+func (x int32) S() int32 {
+    Console.Write("ext;")
+    return x
+}
+unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let ps *S = *S(` + operand + `)
+    let s S = *ps
+    return int32(s.Low) * 10 + int32(s.High) + x.S()
+}
+run()`)
+        Assert.Empty(result.Diagnostics.Where((d Diagnostic) -> d.IsError).Select((d Diagnostic) -> d.ToString()))
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(525, result.Value)
+        Assert.Equal("ext;", result.Output)
+    }
+
+    private func AssertBlockTailMatchesPlainConversion(
+        template string,
+        conversion string,
+        statements string,
+        tail string
+    ) {
+        let plainCast = conversion + "(" + tail + ")"
         let plain = EmittedOracle.Evaluate(template.Replace("__CAST__", "{ " + statements + "\n " + plainCast + " }"))
         let block = EmittedOracle.Evaluate(
-            template.Replace("__CAST__", "cast[" + target + "]({ " + statements + "\n " + tail + " })")
+            template.Replace("__CAST__", conversion + "({ " + statements + "\n " + tail + " })")
         )
         let plainErrors = plain
             .Diagnostics

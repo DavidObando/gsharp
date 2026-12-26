@@ -36,7 +36,6 @@ shared class AltScreen {
             w.Flush()
         } catch {
             // Best effort.
-
         }
     }
 }

@@ -429,7 +429,6 @@ class AssemblyDocumentationProvider {
                 ex is UnauthorizedAccessException ||
                 ex is SecurityException {
                 // File system probing failed — degrade gracefully.
-
             }
             return nil
         }

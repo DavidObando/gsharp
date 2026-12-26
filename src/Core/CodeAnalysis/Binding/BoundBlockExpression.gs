@@ -42,6 +42,14 @@ class BoundBlockExpression : BoundExpression {
         set;
     }
 
+    /// Gets or sets the packed elements of an `Add`-built params collection carrier
+    /// (issue #6625): the same nodes the block passes to `Add`, in source order, so
+    /// named-argument ordering can rewrite them while binding the call.
+    internal prop ParamsAddCarrierElements BoundArrayCreationExpression? {
+        get;
+        set;
+    }
+
     /// Gets or sets whether this block is a compiler-synthesized receiver-capture
     /// wrapper rather than a user-written block expression (#6388).
     internal prop IsSyntheticCapture bool {

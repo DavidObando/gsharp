@@ -131,7 +131,8 @@ public static class App
         let appTree = appCompilation.SyntaxTrees.Single()
         let appModel = appCompilation.GetSemanticModel(appTree)
         let appContext = TranslationContext(appCompilation, appModel, appTree.FilePath, catalog, catalog)
-        let readSync = appCompilation.GetTypeByMetadataName("App")!!
+        let readSync = appCompilation
+            .GetTypeByMetadataName("App")!!
             .GetMembers("ReadSync")
             .OfType[IMethodSymbol]()
             .Single()
@@ -239,7 +240,9 @@ public static class P
     }
 }`
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)})
-        let readSync = project.Compilation.GetTypeByMetadataName("P")!!
+        let readSync = project
+            .Compilation
+            .GetTypeByMetadataName("P")!!
             .GetMembers("ReadSync")
             .OfType[IMethodSymbol]()
             .Single()
@@ -285,7 +288,9 @@ public static class P
     public static void Main() => Console.WriteLine(ReadSync(false).Length);
 }`
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Control.cs", source)})
-        let readSync = project.Compilation.GetTypeByMetadataName("P")!!
+        let readSync = project
+            .Compilation
+            .GetTypeByMetadataName("P")!!
             .GetMembers("ReadSync")
             .OfType[IMethodSymbol]()
             .Single()
@@ -337,7 +342,9 @@ public static class P
     }
 }`
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("TupleProbe.cs", source)})
-        let readSync = project.Compilation.GetTypeByMetadataName("P")!!
+        let readSync = project
+            .Compilation
+            .GetTypeByMetadataName("P")!!
             .GetMembers("ReadSync")
             .OfType[IMethodSymbol]()
             .Single()

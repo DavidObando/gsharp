@@ -101,7 +101,6 @@ data struct Point {
         let hc = int32(getHashCode!!.Invoke(c, nil)!!)
         Assert.Equal(ha, hb)
         Assert.NotEqual(ha, hc) // not guaranteed by contract, but extremely likely for HashCode.Combine
-
     }
 
     @Fact

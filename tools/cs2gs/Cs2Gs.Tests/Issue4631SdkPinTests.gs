@@ -1163,7 +1163,7 @@ public func Three() int {
                     "src/Widget/Widget.csproj",
                     widget,
                     TargetKind.Library,
-                    relativeProjectPath: Path.Combine("src", "Widget", "Widget.csproj")
+                    relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("src", "Widget", "Widget.csproj"))
                 )
             }
         )

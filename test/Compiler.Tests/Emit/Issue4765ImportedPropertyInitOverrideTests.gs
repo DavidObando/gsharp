@@ -80,12 +80,14 @@ public ` + "${(if reabstract { "abstract " } else { "" })}" + `class Bridge : Co
                 let bridge = RequiredType(assembly, "ImportedInitKind.Bridge")
                 this.output.WriteLine("Unexpected accepted product: CLR type loaded " + bridge.ToString())
                 let original = bridge.BaseType ?? throw InvalidOperationException("Missing imported base")
-                let actualModifiers = RequiredProperty(bridge).GetSetMethod(nonPublic: true)!!
+                let actualModifiers = RequiredProperty(bridge)
+                    .GetSetMethod(nonPublic: true)!!
                     .ReturnParameter
                     .GetRequiredCustomModifiers()
                     .Select((type Type) -> type.FullName!!)
                     .ToArray()
-                let expectedModifiers = RequiredProperty(original).GetSetMethod(nonPublic: true)!!
+                let expectedModifiers = RequiredProperty(original)
+                    .GetSetMethod(nonPublic: true)!!
                     .ReturnParameter
                     .GetRequiredCustomModifiers()
                     .Select((type Type) -> type.FullName!!)

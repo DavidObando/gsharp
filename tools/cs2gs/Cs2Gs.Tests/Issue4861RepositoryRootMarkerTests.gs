@@ -152,7 +152,6 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
             let path = copy + ".cs"
             if !File.Exists(path) && !File.Exists(copy + ".gs") {
                 continue // policy-excluded from self-migration (see SharedTestCopy_NamesTheSameSolutionFiles)
-
             }
             // A migrated .gs has no #nullable directive: only the C# source is checked.
             if File.Exists(path) {

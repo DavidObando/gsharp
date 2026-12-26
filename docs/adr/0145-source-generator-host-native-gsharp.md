@@ -182,7 +182,9 @@ opts the SDK into a serial worker registered for one MSBuild node and build.
 The default stays one-shot. The compiler and generator host share a versioned
 transport, not a process or Roslyn dependency. Requests carry their working
 directory, environment, arguments, and resource grant. Cancellation kills the
-worker tree; only startup failures and pre-execution rejection permit fallback.
+worker tree; only startup failures, pre-execution rejection and a busy or
+stopping worker permit fallback. A worker can be busy because both tasks yield
+their MSBuild node while a tool runs, so the node can start another request.
 Protocol responses use a private named pipe, while ordinary stdout and stderr
 retain managed, finalizer, and inherited helper diagnostics. The SDK drains
 request-specific completion fences on both diagnostic streams before consuming

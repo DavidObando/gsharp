@@ -81,7 +81,7 @@ class Issue3862MirrorSolutionOrderingTests : IDisposable {
                     "src/Widget/Widget.csproj",
                     projectPath,
                     TargetKind.Library,
-                    relativeProjectPath: Path.Combine("src", "Widget", "Widget.csproj")
+                    relativeProjectPath: RepositoryPaths.PathOf(Path.Combine("src", "Widget", "Widget.csproj"))
                 )
             }
         )

@@ -803,15 +803,21 @@ internal class EmittedNameAllocator {
                             .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
                             property.ExpressionBody == nil &&
                             property.AccessorList != nil &&
-                            property.AccessorList!!.Accessors.All(
-                                (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
-                                    accessor.ExpressionBody == nil
-                            ) &&
-                            property.AccessorList!!.Accessors.Any(
-                                (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
-                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                            property
+                                .AccessorList!!
+                                .Accessors
+                                .All(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
+                                        accessor.ExpressionBody == nil
+                                ) &&
+                            property
+                                .AccessorList!!
+                                .Accessors
+                                .Any(
+                                    (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
+                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                    )
                                 )
-                            )
                     )
                     .Select(
                         (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> (
@@ -1053,6 +1059,34 @@ internal class EmittedNameAllocator {
                 case type is INamedTypeSymbol: cast[ISymbol](type.OriginalDefinition)
                 default: symbol
             }
+        }
+
+        // Issue #6839: the identifier stem for a name synthesized from a
+        // member. An explicit interface implementation's Roslyn name is
+        // qualified (`IS.Value`, `N.IFoo<System.Int32>.P`), so its stem is
+        // composed from the implemented interface, its type arguments and the
+        // member name, keeping only identifier characters.
+        internal func SynthesizedNameStem(symbol ISymbol) string {
+            let implemented ISymbol? = switch symbol {
+                case property is IPropertySymbol: property.ExplicitInterfaceImplementations.FirstOrDefault()
+                case event is IEventSymbol: event.ExplicitInterfaceImplementations.FirstOrDefault()
+                case method is IMethodSymbol: method.ExplicitInterfaceImplementations.FirstOrDefault()
+                default: nil
+            }
+            let stem = if implemented != nil {
+                TypeNameStem(implemented.ContainingType) + "_" + implemented.Name
+            } else {
+                symbol.Name
+            }
+            return string.Concat(stem.Where((c char) -> char.IsLetterOrDigit(c) || c == '_'))
+        }
+
+        private func TypeNameStem(type ITypeSymbol) string -> switch type {
+            case array is IArrayTypeSymbol: TypeNameStem(array.ElementType) + "Array"
+            case named is INamedTypeSymbol when named.TypeArguments.Length > 0: named.Name +
+                "_" +
+                string.Join("_", named.TypeArguments.Select((argument ITypeSymbol) -> TypeNameStem(argument)))
+            default: type.Name
         }
 
         private func SourceName(symbol ISymbol?) string {

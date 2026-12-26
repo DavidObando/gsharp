@@ -966,7 +966,6 @@ unsafe func Main() {
             IlVerifier.Verify(first.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
         } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) {
             // Known dotnet-ilverify limitation for `calli`; the no-calli test below runs strict IlVerifier.
-
         }
         let output = Run(first.Path)
         Assert.Equal("15,15,21,25,25,True,True,105,55,True,True,True,True,True,True", output)
@@ -997,10 +996,10 @@ unsafe func Main() {
     }
 
     @Theory
-    @InlineData("MissingAttributeClr", "GS0159")
-    @InlineData("WrongCallConvClr", "GS0159")
-    @InlineData("UnmanagedToManagedClr", "GS0159")
-    @InlineData("OverloadedMismatchClr", "GS0159")
+    @InlineData("MissingAttributeClr", "GS0154")
+    @InlineData("WrongCallConvClr", "GS0154")
+    @InlineData("UnmanagedToManagedClr", "GS0154")
+    @InlineData("OverloadedMismatchClr", "GS0267")
     @InlineData("MissingAttributeDllImport", "GS0154")
     @InlineData("WrongCallConvAssignment", "GS0156")
     @InlineData("ImportedWrongCallConv", "GS0156")

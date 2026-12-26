@@ -338,18 +338,18 @@ Console.WriteLine(list[0])`, []string{"2.5"}}
             // member is still removed by the #4028 filter.
             yield []object{"a-same-compilation-argument-with-no-conversion", `let list = List[int32]()
 list.Add(Celsius{ Degrees: 2.5 })
-Console.WriteLine(list.Count)`, "GS0159"}
+Console.WriteLine(list.Count)`, "GS0154"}
             // #4013's row: a genuine string at a genuine int32.
             yield []object{"a-genuine-string-at-a-genuine-int32", `let list = List[int32]()
 list.Add("x")
-Console.WriteLine(list.Count)`, "GS0159"}
+Console.WriteLine(list.Count)`, "GS0154"}
             // REVIEW FINDING (#4060), negative control. Reordering the names must
             // not become a way to smuggle a conversion that does not exist: the
             // repair reorders in order to ask the RIGHT question, not to stop
             // asking it.
             yield []object{"named-arguments-reordered-with-no-conversion-to-the-value-type", `let lookup = Dictionary[string, int32]()
 lookup.Add(value: Celsius{ Degrees: 2.5 }, key: "a")
-Console.WriteLine(lookup.Count)`, "GS0159"}
+Console.WriteLine(lookup.Count)`, "GS0154"}
         }
 
         private func RunAndExpect(name string, body string, expectedLines []string) {
@@ -483,7 +483,6 @@ Console.WriteLine(lookup.Count)`, "GS0159"}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

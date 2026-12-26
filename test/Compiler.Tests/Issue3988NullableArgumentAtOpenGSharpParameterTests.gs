@@ -191,7 +191,7 @@ Console.WriteLine("after")`
     /// the argument could never satisfy and prescribed `!!`, which cannot
     /// help.
     /// @remarks Two things are asserted. The call must NOT report GS0154, because
-    /// nullability is not why it failed; and it must NOT report GS0266 either,
+    /// nullability is not why it failed; and it must NOT report GS0160 either,
     /// because there is no ambiguity to disambiguate — the first attempt at
     /// this fix declined the gate and fell through to exactly that false
     /// ambiguity, which is why the truthful GS0267 is asserted by id.
@@ -259,7 +259,7 @@ Console.WriteLine("x")`)
             Assert.False(File.Exists(appPath), (`'` + "$name" + `' must not compile. Log:
 ` + "$appLog"))
             Assert.DoesNotContain("GS0154", appLog, StringComparison.Ordinal)
-            Assert.DoesNotContain("GS0266", appLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0160", appLog, StringComparison.Ordinal)
             Assert.Contains("GS0267", appLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
@@ -649,7 +649,6 @@ Console.WriteLine(<-ch)`, []string{"45", "13"}}
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s (deadlock).")
             }

@@ -157,7 +157,6 @@ internal open class ConsoleInputReader : IInputReader, IDisposable {
                 NativeMethods.SetConsoleMode(this.stdInHandle, this.originalMode)
             } catch {
                 // Best effort.
-
             }
         }
     }

@@ -60,10 +60,9 @@ func RunGSharp() int32 -> Defaults().Score()`
             let program = library.GetTypes().Single((type Type) -> type.Name == "<Program>")
             Assert.Equal(
                 42,
-                program.GetMethod(
-                    "RunGSharp",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-                )!!.Invoke(nil, nil)
+                program
+                    .GetMethod("RunGSharp", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+                    .Invoke(nil, nil)
             )
             let consumer = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(consumerPath)))
             Assert.Equal(
@@ -190,7 +189,9 @@ class Caller {
                 let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
                 let interop = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(csharpInteropPath)))
                 let caller = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(callerPath)))
-                let pickParam = library.GetType("Issue5871.DecimalDefaults", throwOnError: true)!!.GetMethod("Pick")!!
+                let pickParam = library
+                    .GetType("Issue5871.DecimalDefaults", throwOnError: true)!!
+                    .GetMethod("Pick")!!
                     .GetParameters()
                     .Single()
                 Assert.True(pickParam.IsOptional)

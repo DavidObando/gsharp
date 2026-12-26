@@ -12,7 +12,7 @@
          Only restore sees these two properties. It then writes the RID targets and downloads the crossgen2
          and runtime packs. A RuntimeIdentifiers value at build time would change output paths and tool
          packing. The fixed list keeps the lock file independent of the host. -->
-    <RuntimeIdentifiers Condition="'$(MSBuildRestoreSessionId)' != ''">linux-x64;linux-arm64;win-x64;win-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifiers Condition="'$(MSBuildRestoreSessionId)' != ''">linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64</RuntimeIdentifiers>
     <PublishReadyToRun Condition="'$(MSBuildRestoreSessionId)' != '' and '$(GsharpSkipReadyToRunRestore)' != 'true'">true</PublishReadyToRun>
     <!-- Disable tiered PGO instrumentation in the published payload (#5120). Tiered compilation stays on. -->
     <TieredPGO>false</TieredPGO>

@@ -169,7 +169,7 @@ import Issue2774.Contracts
 let text = "value"
 let bag = NoApplicableBag(){ text }`
         using let result = Compile(source, includeContracts: true, expectSuccess: false)
-        Assert.Contains("GS0159", result.Diagnostics)
+        Assert.Contains("GS0267", result.Diagnostics)
     }
 
     private class CompilationResult : IDisposable {
