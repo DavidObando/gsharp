@@ -15,6 +15,7 @@ func TypeWithResolversIgnoringCase(name string) Type? -> Type.GetType(name, nil,
 func KnownTypeName() Type? -> Type.GetType("System.String")
 
 func TypeMethodGroup() Func[string, Type?] -> Type.GetType // illink: IL2026 build: IL2026
+func TypeTree(n string) Expression[Func[Type?]] -> () -> Type.GetType(n) // illink: IL2026 build: IL2026
 func TypeInAssembly(assembly Assembly, name string) Type? -> assembly.GetType(name) // illink: IL2026 build: IL2026
 
 func Activate(name string) object? -> Activator.CreateInstance(name, "Widget") // illink: IL2032

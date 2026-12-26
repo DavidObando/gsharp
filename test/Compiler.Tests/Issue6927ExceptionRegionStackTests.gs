@@ -18,6 +18,16 @@ func ReadGeneric(value Compute[int32]) int32 -> value()
 func Empty() { try { } catch { } }
 suspend func Pause() { await Task.Delay(1) }
 
+class ProtectedMembers {
+    init() { try { } catch { } }
+
+    prop Value int32 {
+        get {
+            try { return 7 } finally { }
+        }
+    }
+}
+
 func Capturing(captured string) {
     Run(() -> {
         try { throw Exception() }
@@ -52,6 +62,18 @@ Console.WriteLine(ReadGeneric(func() int32 {
     } catch { return 5 }
 }))
 Capturing("capture")
+Run(() -> {
+    try {
+        try { throw Exception("filter") }
+        catch (e Exception) when e.Message == "filter" {
+            Console.WriteLine(e.Message)
+            rethrow
+        }
+    } catch (e Exception) {
+        Console.WriteLine("rethrown: " + e.Message)
+    }
+})
+Console.WriteLine(ProtectedMembers().Value)
 Run(() -> { using let stream = MemoryStream() })
 Run(() -> { defer Console.WriteLine("defer") })
 let work () -> Task = async () -> {
@@ -67,7 +89,9 @@ for value in values() {
 `, "exception-region-stack", true)
         IlVerifier.Verify(assembly)
         Assert.Equal(
-            Encoding.UTF8.GetBytes("1\n2\n4\ncapture\nfinally\ndefer\nasync\n6\niterator\n".ReplaceLineEndings()),
+            Encoding.UTF8.GetBytes(
+                "1\n2\n4\ncapture\nfinally\nfilter\nrethrown: filter\n7\ndefer\nasync\n6\niterator\n".ReplaceLineEndings()
+            ),
             fixture.RunBytes(assembly)
         )
     }

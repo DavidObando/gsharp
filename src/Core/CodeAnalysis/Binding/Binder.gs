@@ -7663,7 +7663,7 @@ partial class Binder {
                     pending.Location,
                     pending.Target,
                     pending.DisplayName,
-                    directCall: pending.DirectCall
+                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true
                 )
             }
             pendingUseSites.Clear()

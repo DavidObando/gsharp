@@ -111,6 +111,9 @@ for the pinned SDK's .NET 11 linker. The parity corpus targets .NET 10 and uses
 [`Intrinsics.cs`](https://github.com/dotnet/runtime/blob/v10.0.16/src/tools/illink/src/ILLink.Shared/TrimAnalysis/Intrinsics.cs)
 and [`HandleCallAction.cs`](https://github.com/dotnet/runtime/blob/v10.0.16/src/tools/illink/src/ILLink.Shared/TrimAnalysis/HandleCallAction.cs)
 from the .NET 10.0.16 linker selected by the .NET 11.0.101 SDK.
+On `net11.0`, `Assembly.GetType` with a statically known assembly and type name
+can still produce a build-only IL2026. ILLink 10.0.16 reports IL2026 for this
+case, but 11.0.1 can resolve the call without a warning (#6942).
 
 ## Alternatives considered
 
