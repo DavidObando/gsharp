@@ -3466,23 +3466,25 @@ internal partial class OverloadResolver {
 
         private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
             let wHasDef = w.DefaultsUsed > 0
-            let oHasDef = o.DefaultsUsed > 0
-            if wHasDef != oHasDef {
-                if w.IsExpanded != o.IsExpanded {
-                    return if !w.IsExpanded { 1 } else { -1 }
-                }
-                return if !wHasDef { 1 } else { -1 }
+            let forms = ClrOverloadResolution.CompareTiedFunctionForms(
+                w.Candidate.IsGeneric,
+                w.IsExpanded,
+                wHasDef,
+                o.Candidate.IsGeneric,
+                o.IsExpanded,
+                o.DefaultsUsed > 0,
+                w.DefaultsUsed == o.DefaultsUsed
+            )
+            if forms != 0 {
+                return forms
             }
-            if w.Candidate.IsGeneric != o.Candidate.IsGeneric {
-                return if !w.Candidate.IsGeneric { 1 } else { -1 }
-            }
-            if w.IsExpanded != o.IsExpanded {
-                return if !w.IsExpanded { 1 } else { -1 }
+            // C# applies the remaining tie-breaks only when both candidates have
+            // the same number of parameters; candidates that default different
+            // numbers of parameters stay tied.
+            if w.DefaultsUsed != o.DefaultsUsed {
+                return 0
             }
             if !w.IsExpanded {
-                if w.DefaultsUsed != o.DefaultsUsed {
-                    return if w.DefaultsUsed < o.DefaultsUsed { 1 } else { -1 }
-                }
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }

@@ -168,6 +168,81 @@ func FX[T](f func(T) T) string -> "fx-T"
     /// Issue #6854: ADR-0088's constraint tie-break still ranks candidates with the
     /// same open signature, such as same-named extensions from two classes that
     /// differ only in `where T : struct`.
+    /// Issue #6852: candidates with identical argument targets break the tie in
+    /// Roslyn's order. One that needs no default argument beats one that does,
+    /// even when it is generic (`O2`). A normal form beats an expanded form
+    /// first (`E`, `F`). The non-generic rule applies only when both default the
+    /// same number of parameters (`X`, `V`). Each expected line is the C# (Roslyn,
+    /// net10.0) output for the same calls.
+    @Fact
+    func TiedTargets_RankDefaultArgumentsInCSharpOrder() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(Defaults.O2(1))
+Console.WriteLine(Defaults.E(1))
+Console.WriteLine(Defaults.F(1))
+Console.WriteLine(Defaults.H(1))
+Console.WriteLine(Defaults.X(1))
+Console.WriteLine(Defaults.Z(1, 2, 3))
+Console.WriteLine(Defaults.V(1))
+Console.WriteLine(O2(1))
+Console.WriteLine(E(1))
+Console.WriteLine(F(1))
+Console.WriteLine(H(1))
+Console.WriteLine(X(1))
+Console.WriteLine(Z(1, 2, 3))
+Console.WriteLine(V(1))
+func O2[T](a T) string -> "O2 generic"
+func O2(a int32, b int32 = 0) string -> "O2 int"
+func E(a int32, r ...int32) string -> "E params"
+func E(a int32, b int32 = 0) string -> "E default"
+func F[T](a T, r ...int32) string -> "F generic params"
+func F(a int32, b int32 = 0) string -> "F default"
+func H(a int32) string -> "H exact"
+func H(a int32, b int32 = 0, c int32 = 0) string -> "H two defaults"
+func X[T](a T) string -> "X generic"
+func X(a int32, r ...int32) string -> "X params"
+func Z(a int32, b int32 = 0, r ...int32) string -> "Z default+params"
+func Z(a int32, r ...int32) string -> "Z params"
+func V[T](a T, b int32 = 0) string -> "V generic"
+func V(a int32, b int32 = 0) string -> "V int"
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            let expected = "O2 generic\nE default\nF default\nH exact\nX params\nZ default+params\nV int\n"
+            Assert.Equal(Encoding.UTF8.GetBytes(expected + expected), fixture.Run())
+        }
+    }
+
+    /// Issue #6852: when both candidates use default arguments but default a
+    /// different number of parameters, C# applies no further tie-break
+    /// (CS0121), so the call stays ambiguous instead of picking the non-generic
+    /// or the one with fewer defaults.
+    @Theory
+    @InlineData("import Probe", "Defaults.W(1)")
+    @InlineData("import Probe", "Defaults.M(1)")
+    @InlineData("", "W(1)")
+    @InlineData("", "M(1)")
+    func TiedTargets_DifferentDefaultedParameters_StayAmbiguous(header string, call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+` + header + `
+Console.WriteLine(` + call + `)
+func W[T](a T, b int32 = 0) string -> "W generic"
+func W(a int32, b int32 = 0, c int32 = 0) string -> "W int"
+func M(a int32, b int32 = 0) string -> "M one"
+func M(a int32, b int32 = 0, c int32 = 0) string -> "M two"
+`)
+            Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+            Assert.Contains("GS0160", log)
+        }
+    }
+
     @Fact
     func SameOpenSignature_StillRanksByConstraint() {
         using let fixture = Fixture()
@@ -357,7 +432,27 @@ namespace Probe {
  }
  public class Opts { public Opts With(System.Collections.Generic.IEnumerable<string> xs) => this; }
  public sealed class COpts : Opts { public new COpts With(System.Collections.Generic.IEnumerable<string>? xs) => this; }
- public static class Spec {
+ public static class Defaults {
+  public static string O2<T>(T a) => "O2 generic";
+  public static string O2(int a, int b = 0) => "O2 int";
+  public static string E(int a, params int[] r) => "E params";
+  public static string E(int a, int b = 0) => "E default";
+  public static string F<T>(T a, params int[] r) => "F generic params";
+  public static string F(int a, int b = 0) => "F default";
+  public static string H(int a) => "H exact";
+  public static string H(int a, int b = 0, int c = 0) => "H two defaults";
+  public static string X<T>(T a) => "X generic";
+  public static string X(int a, params int[] r) => "X params";
+  public static string Z(int a, int b = 0, params int[] r) => "Z default+params";
+  public static string Z(int a, params int[] r) => "Z params";
+  public static string V<T>(T a, int b = 0) => "V generic";
+  public static string V(int a, int b = 0) => "V int";
+  public static string W<T>(T a, int b = 0) => "W generic";
+  public static string W(int a, int b = 0, int c = 0) => "W int";
+  public static string M(int a, int b = 0) => "M one";
+  public static string M(int a, int b = 0, int c = 0) => "M two";
+}
+public static class Spec {
    public static string A<T, U>(System.Collections.Generic.List<T>? a, System.Collections.Generic.List<U> b) => "a1";
    public static string A<T, U>(System.Collections.Generic.List<System.Collections.Generic.List<T>>? a, U b) => "a2";
    public static string B<T>(T[] a, string b) => "b1";
