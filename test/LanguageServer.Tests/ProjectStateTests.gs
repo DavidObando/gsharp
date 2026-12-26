@@ -161,6 +161,41 @@ open class ProjectStateTests {
     }
 
     @Fact
+    func GetCompilation_FollowsTheTrimAnalyzerSwitchInTheResponseFile() {
+        let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
+        try {
+            Directory.CreateDirectory(tempDir)
+            let rspPath = Path.Combine(tempDir, "Sample.rsp")
+            let bclPath = typeof(object).Assembly.Location
+            File.WriteAllLines(rspPath, []string{"/r:" + bclPath, "/trim-analyzer+"})
+            let project = ProjectState(Path.Combine(tempDir, "Sample.gsproj"))
+            project.ReferenceSourcePath = rspPath
+            project.UpdateFile(
+                Path.Combine(tempDir, "Program.gs"),
+                "import System\nfunc Create(t Type) object? -> Activator.CreateInstance(t)\n" +
+                    "func Pick() Type -> typeof(Object)\nfunc Picked() object? -> Activator.CreateInstance(Pick())\n"
+            )
+            let enabled = project.GetCompilation()
+            Assert.True(enabled.EnableTrimAnalyzer)
+            Assert.Contains(enabled.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2067")
+            Assert.Contains(enabled.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2072")
+            File.WriteAllLines(rspPath, []string{"/r:" + bclPath, "/trim-analyzer+", "-trim-analyzer-"})
+            File.SetLastWriteTimeUtc(rspPath, DateTime.UtcNow.AddSeconds(1))
+            let disabled = project.GetCompilation()
+            Assert.NotSame(enabled, disabled)
+            Assert.False(disabled.EnableTrimAnalyzer)
+            Assert.DoesNotContain(
+                disabled.GetDiagnostics(),
+                (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2067" || diagnostic.Id == "IL2072"
+            )
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    @Fact
     func GetCompilation_RefreshesWhenOnlyConditionalSymbolsChange() {
         let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
         try {

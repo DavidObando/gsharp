@@ -6,7 +6,6 @@ package GSharp.Interpreter.Tests
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Tests
-import System
 import Xunit
 
 /// Issue #3004 residue after the tree-walking evaluator retired (ADR-0156
@@ -97,7 +96,7 @@ unsafe {
         private func AssertOutput(source string, expected string) {
             let result = EmittedOracle.Evaluate(source)
             Assert.DoesNotContain(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-            Assert.Equal(expected, result.Output.ReplaceLineEndings(Environment.NewLine))
+            Assert.Equal(expected, result.Output.ReplaceLineEndings("\n"))
         }
     }
 }

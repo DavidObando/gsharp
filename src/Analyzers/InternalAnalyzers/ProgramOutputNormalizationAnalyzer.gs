@@ -23,6 +23,8 @@ import System.Collections.Immutable
 /// call whose expected argument is a constant string that holds `\n`, when
 /// the actual argument is raw program output:
 /// - `Output` or `ErrorOutput` of `EmittedOracleResult`;
+/// - a property or a call to a method marked `@RawProgramOutput` (issue
+/// #6836);
 /// - `ReadToEnd()` (or an awaited `ReadToEndAsync()`) of a
 /// `Process.StandardOutput` / `Process.StandardError` stream;
 /// - `Trim`, `TrimEnd` or `TrimStart` of raw output;
@@ -30,9 +32,11 @@ import System.Collections.Immutable
 /// The expected argument is a literal, a `const`, or a local whose every
 /// assignment in the body is one.
 ///
-/// Limitations: the rule reads one body, so output returned by a helper
-/// function or captured through `Console.SetOut` is not seen. Such helpers
-/// normalize at their return (see `ProgramOutput`).
+/// Limitations: the rule reads one body, so output returned by an unmarked
+/// helper or captured through `Console.SetOut` is not seen. Such helpers
+/// normalize at their return (see `ProgramOutput`) or carry
+/// `@RawProgramOutput`. The attribute is read from same-compilation members
+/// only; imported members do not expose their CLR attributes here.
 @GSharpDiagnosticAnalyzer
 class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     /// ```xmldoc
@@ -55,6 +59,8 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     }
 
     shared {
+        private const RawOutputAttributeName string = "RawProgramOutputAttribute"
+
         private func AnalyzeBlock(context BoundBodyAnalysisContext) {
             var sources Dictionary[Symbol, List[BoundExpression]]? = nil
             for block in context.Bodies {
@@ -176,8 +182,14 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             if value is BoundPropertyReferenceOperationExpression property {
                 let referenced = property.ReferencedProperty
                 return referenced != nil &&
-                    IsType(referenced.ContainingType, "GSharp.Tests", "EmittedOracleResult") &&
-                    (referenced.Name == "Output" || referenced.Name == "ErrorOutput")
+                    (
+                        IsType(referenced.ContainingType, "GSharp.Tests", "EmittedOracleResult") &&
+                            (referenced.Name == "Output" || referenced.Name == "ErrorOutput") ||
+                            IsMarkedRaw(referenced)
+                    )
+            }
+            if value is BoundCallOperationExpression marked && IsMarkedRaw(marked.CalledFunction) {
+                return true
             }
             if value is BoundAwaitExpression awaited {
                 return Unwrap(awaited.Expression) is BoundImportedInstanceCallExpression asyncRead &&
@@ -200,12 +212,51 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                 }
             }
             if value is BoundVariableExpression variable {
-                return AllSources(
-                    variable.Variable,
-                    sources,
-                    visited,
-                    (source BoundExpression) -> IsRawOutput(source, sources, visited)
-                )
+                // `output = output.Trim()` keeps raw output raw when an assignment before this read
+                // proves it raw. Without a self-trim, every assignment must be raw, as before.
+                let local = variable.Variable
+                if !visited.Add(local) || !sources.TryGetValue(local, out var assigned) {
+                    return false
+                }
+                let readStart = variable.Syntax?.Span.Start ?? -1
+                var selfTrimmed = false
+                var groundedBeforeRead = false
+                for source in assigned {
+                    if IsTrimOf(source, local) {
+                        selfTrimmed = true
+                        continue
+                    }
+                    if !IsRawOutput(source, sources, visited) {
+                        return false
+                    }
+                    let sourceStart = source.Syntax?.Span.Start ?? -1
+                    if sourceStart >= 0 && sourceStart < readStart {
+                        groundedBeforeRead = true
+                    }
+                }
+                return assigned.Count > 0 && (!selfTrimmed || groundedBeforeRead)
+            }
+            return false
+        }
+
+        /// Whether [`source`](paramref) is `Trim`, `TrimEnd` or `TrimStart`, possibly repeated, of
+        /// [`variable`](paramref) itself.
+        private func IsTrimOf(source BoundExpression, variable Symbol) bool {
+            var current = Unwrap(source)
+            while current is BoundImportedInstanceCallExpression call &&
+                (call.Method.Name == "Trim" || call.Method.Name == "TrimEnd" || call.Method.Name == "TrimStart") &&
+                call.Method.DeclaringType?.FullName == "System.String" {
+                current = Unwrap(call.Receiver)
+            }
+            return current is BoundVariableExpression self &&
+                SymbolEqualityComparer.Default.Equals(self.Variable, variable)
+        }
+
+        private func IsMarkedRaw(member Symbol) bool {
+            for attribute in member.GetAttributes() {
+                if attribute.AttributeClass?.Name == RawOutputAttributeName {
+                    return true
+                }
             }
             return false
         }

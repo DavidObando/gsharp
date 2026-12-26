@@ -13915,10 +13915,13 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return true
             }
+            // Issue #6884: passing the local to a nullable parameter says nothing about its other
+            // reads. The local takes `T?` from the unasserted result, so a dereference read would
+            // not compile; the same guard as `IsInitializerOfInferredLocal`.
             return this.ResolveValueSink(invocation) is ILocalSymbol result &&
                 (
                     this.IsUsedAsNullable(result, this.GetNullabilityScope(result)) ||
-                        this.IsPassedToNullableParameter(result)
+                        (this.IsPassedToNullableParameter(result) && this.EveryLocalReadAcceptsNullable(result))
                 )
         }
 

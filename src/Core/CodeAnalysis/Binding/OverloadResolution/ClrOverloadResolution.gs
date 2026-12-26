@@ -1350,9 +1350,28 @@ internal shared class ClrOverloadResolution {
         if type.IsArray {
             return if type.GetArrayRank() == 1 { type.GetElementType() } else { nil }
         }
-        if !type.IsGenericType {
-            return nil
+        if type.IsGenericType {
+            if TryGetKnownParamsElementClrType(type, out var knownElement) {
+                return knownElement
+            }
         }
+        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
+            return element
+        }
+        // Issue #6625: any other collection type with a parameterless constructor
+        // and an applicable `Add` is a C#13 params collection carrier too.
+        if VariadicCarriers.TryGetAddCarrier(type, out var addElement, out _) {
+            return addElement
+        }
+        return nil
+    }
+
+    /// Issue #6625: the element type of a params collection the compiler knows by name.
+    /// @param type The generic carrier type.
+    /// @param element The element type, when the carrier is a known one.
+    /// @returns `true` when [`type`](paramref) is a known params collection.
+    private func TryGetKnownParamsElementClrType(type Type, out element Type?) bool {
+        element = nil
         let name = type.GetGenericTypeDefinition().FullName
         if name is "System.Span`1" or
             "System.ReadOnlySpan`1" or
@@ -1362,12 +1381,10 @@ internal shared class ClrOverloadResolution {
             "System.Collections.Generic.ICollection`1" or
             "System.Collections.Generic.IList`1" or
             "System.Collections.Generic.List`1" {
-            return type.GetGenericArguments()[0]
+            element = type.GetGenericArguments()[0]
+            return true
         }
-        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
-            return element
-        }
-        return nil
+        return false
     }
 
     /// Issue #506: returns the position of the trailing `params T[]`
@@ -8088,8 +8105,9 @@ internal shared class ClrOverloadResolution {
             )
         }
         var pool = if nonDominated.Count > 0 { nonDominated } else { applicable }
-        // When argument target types are identical, the non-generic rule precedes
-        // the normal-form rule; neither rule can override better conversions.
+        // When argument target types are identical, the C# tie-breaks run in
+        // Roslyn's order (CompareTiedFunctionForms); none can override better
+        // conversions.
         if pool.Count > 1 {
             let tiedPreferred = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -8109,13 +8127,26 @@ internal shared class ClrOverloadResolution {
                         ) {
                         continue
                     }
-                    let candidateGeneric = IsGenericMethod(candidate.Method)
-                    let otherGeneric = IsGenericMethod(other.Method)
-                    if candidateGeneric &&
-                        !otherGeneric ||
-                        candidateGeneric == otherGeneric &&
-                        candidate.IsExpanded &&
-                        !other.IsExpanded {
+                    let candidateDefaults = DefaultedParameterCount(
+                        candidate.Method,
+                        candidate.Mapping,
+                        candidate.IsExpanded,
+                        argTypes.Count
+                    )
+                    let otherDefaults = DefaultedParameterCount(
+                        other.Method,
+                        other.Mapping,
+                        other.IsExpanded,
+                        argTypes.Count
+                    )
+                    if CompareTiedFunctionForms(
+                        IsGenericMethod(other.Method),
+                        other.IsExpanded,
+                        otherDefaults > 0,
+                        IsGenericMethod(candidate.Method),
+                        candidate.IsExpanded,
+                        candidateDefaults > 0
+                    ) > 0 {
                         dominated = true
                         break
                     }
@@ -8124,7 +8155,28 @@ internal shared class ClrOverloadResolution {
                     tiedPreferred.Add(candidate)
                 }
             }
-            if tiedPreferred.Count > 0 && tiedPreferred.Count < pool.Count {
+            // The tied-form rules aren't transitive across different parameter
+            // counts (M<T>(T) > M<T>(T, int = 0) > M(int, ...int) > M<T>(T)).
+            // When every candidate is beaten, C# reports CS0121; never let a
+            // later phase pick one of them (#6852).
+            if tiedPreferred.Count == 0 {
+                return Result[T].AmbiguousResult(
+                    pool
+                        .Select(
+                            (
+                                item(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> item.Method
+                        )
+                        .ToImmutableArray()
+                )
+            }
+            if tiedPreferred.Count < pool.Count {
                 pool = tiedPreferred
             }
             if pool.Count == 1 {
@@ -8136,11 +8188,12 @@ internal shared class ClrOverloadResolution {
             }
         }
         // The legacy tie-break phases below assume equivalent argument targets.
-        // Mixed forms with incomparable conversions must not reach those phases:
-        // a smaller parameter count or a non-generic method cannot win them.
+        // A pair involving an expanded form with incomparable conversions must
+        // not reach those phases: a smaller parameter count or a non-generic
+        // method cannot win them (#6676).
         for candidate in pool {
             for other in pool {
-                if candidate.IsExpanded != other.IsExpanded &&
+                if (candidate.IsExpanded || other.IsExpanded) &&
                     !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
                             candidate.Method,
@@ -8687,7 +8740,7 @@ internal shared class ClrOverloadResolution {
                 let explicitByRef = argTypes[i]?.IsByRef == true ||
                     (symbolicArgTypes != nil && i < symbolicArgTypes.Count && symbolicArgTypes[i] is ByRefTypeSymbol)
                 if !explicitByRef &&
-                    RefCapabilities.GetParameterRefKind(parameters[slot]) == RefKind.In &&
+                    RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameters[slot])) &&
                     target is ByRefTypeSymbol byRef {
                     result.Add(byRef.PointeeType)
                 } else {
@@ -9151,6 +9204,63 @@ internal shared class ClrOverloadResolution {
             string.Equals(name, "ValueTask`1", StringComparison.Ordinal)
     }
 
+    /// C# §12.6.4.3 tie-breaks, in Roslyn's order, for two candidates whose
+    /// argument targets are identical. Shared by imported and source overload
+    /// resolution (#6852).
+    /// - A candidate that needs no default argument beats one that does. A
+    ///   normal form still beats an expanded form first.
+    /// - A non-generic candidate beats a generic one.
+    /// - A normal form beats an expanded form.
+    /// @returns Positive when [`aGeneric`](paramref)'s candidate is better,
+    /// negative when the other is, zero when neither rule decides.
+    internal func CompareTiedFunctionForms(
+        aGeneric bool,
+        aExpanded bool,
+        aUsesDefaults bool,
+        bGeneric bool,
+        bExpanded bool,
+        bUsesDefaults bool
+    ) int32 {
+        if aUsesDefaults != bUsesDefaults {
+            if aExpanded != bExpanded {
+                return if !aExpanded { 1 } else { -1 }
+            }
+            return if !aUsesDefaults { 1 } else { -1 }
+        }
+        if aGeneric != bGeneric {
+            return if !aGeneric { 1 } else { -1 }
+        }
+        if aExpanded != bExpanded {
+            return if !aExpanded { 1 } else { -1 }
+        }
+        return 0
+    }
+
+    /// The number of fixed parameters that no argument supplies: the
+    /// parameters a call fills with default values.
+    private func DefaultedParameterCount(
+        method MethodBase,
+        mapping []?int32,
+        isExpanded bool,
+        argumentCount int32
+    ) int32 {
+        let parameters = method.GetParameters()
+        let fixedCount = if isExpanded { parameters.Length - 1 } else { parameters.Length }
+        if fixedCount <= 0 {
+            return 0
+        }
+        let supplied = [fixedCount]bool
+        var count = fixedCount
+        for var i = 0; i < argumentCount; i++ {
+            let slot = if mapping != nil && i < mapping.Length { mapping[i] } else { i }
+            if slot >= 0 && slot < fixedCount && !supplied[slot] {
+                supplied[slot] = true
+                count--
+            }
+        }
+        return count
+    }
+
     private func IsGenericMethod(method MethodBase) bool -> method is MethodInfo mi && mi.IsGenericMethod
 
     /// Issue #530: when multiple surviving candidates have the same parameter
@@ -9248,20 +9358,32 @@ internal shared class ClrOverloadResolution {
                 isAnonymousFunction,
                 symbolicSource
             )
-            if (
-                kindA == kindB &&
-                    kindA == ImplicitConversionKind.UserDefinedImplicit ||
-                    (
-                        kindA is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    ) &&
-                    (
-                        kindB is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    )
-            ) &&
+            // C# gives the untyped `default` and `nil` literals no exact match, so
+            // they rank by better conversion target, never by conversion mechanism:
+            // `int?` beats `object`, and `int?` against `string` stays ambiguous
+            // (#6799).
+            if IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindA) &&
+                IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindB) {
+                cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
+            }
+            // C# ranks these conversions by better conversion target, not by
+            // mechanism: when neither target converts to the other, neither
+            // conversion is better (#6676). Array/string-to-span conversions
+            // keep their mechanism order; C# 13 does not apply them to an
+            // extension receiver at all. A G# structural projection has no C#
+            // counterpart and keeps its mechanism order against a user-defined
+            // conversion.
+            if IsTargetRankedConversion(kindA) &&
+                IsTargetRankedConversion(kindB) &&
+                (
+                    kindA == kindB ||
+                        !IsSpanTarget(paramsA[i]) &&
+                        !IsSpanTarget(paramsB[i]) &&
+                        kindA != ImplicitConversionKind.StructuralProjection &&
+                        kindB != ImplicitConversionKind.StructuralProjection ||
+                        kindA != ImplicitConversionKind.UserDefinedImplicit &&
+                        kindB != ImplicitConversionKind.UserDefinedImplicit
+                ) &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 // Issue #6705: a function argument is already ranked by its return type.
@@ -9273,7 +9395,10 @@ internal shared class ClrOverloadResolution {
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsB[i], symbolsA[i])
                 if aToB != bToA {
                     cmp = if aToB { -1 } else { 1 }
-                } else if kindA == kindB {
+                } else if kindA == kindB ||
+                    !aToB &&
+                    kindA != ImplicitConversionKind.StructuralProjection &&
+                    kindB != ImplicitConversionKind.StructuralProjection {
                     cmp = 0
                 }
             }
@@ -9297,6 +9422,32 @@ internal shared class ClrOverloadResolution {
             }
         }
         return hasStrictlyBetter
+    }
+
+    private func IsTargetRankedConversion(
+        kind ImplicitConversionKind
+    ) bool -> kind is ImplicitConversionKind.Reference or
+        ImplicitConversionKind.Boxing or
+        ImplicitConversionKind.StructuralProjection or
+        ImplicitConversionKind.UserDefinedImplicit
+
+    private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
+        generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
+        "System.Span`1"
+
+    /// A `default` argument (identity to every non-by-ref target) or a `nil`
+    /// argument (no CLR type; a reference or `Nullable<T>` target).
+    private func IsUntypedNullOrDefaultLiteral(
+        source Type?,
+        isAnonymousFunction bool,
+        kind ImplicitConversionKind
+    ) bool -> if object.ReferenceEquals(source, DefaultLiteralArgumentType) {
+        kind == ImplicitConversionKind.Identity
+    } else {
+        source == nil &&
+            !isAnonymousFunction &&
+            kind is ImplicitConversionKind.Reference or
+            ImplicitConversionKind.NullableWrap
     }
 
     private func IsBetterOmittedByRefPassingMode(
@@ -10337,12 +10488,8 @@ internal shared class ClrOverloadResolution {
                 return false
             }
             let special = attrs & GenericParameterAttributes.SpecialConstraintMask
-            let unwrappedArgSymbol = if argSymbol != nil &&
-                argSymbol.TryGetReferenceNullableUnderlying(out var refNullableArg) {
-                refNullableArg
-            } else {
-                argSymbol
-            }
+            // Keep nullability for annotation checks. Use the underlying symbol for CLR type bounds (#6894).
+            let unwrappedArgSymbol = argSymbol?.StripTopLevelReferenceNullability()
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
             let argIsOpenValueTuple = argSymbol != nil &&
                 CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(argSymbol) &&
@@ -10376,7 +10523,13 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
+                if argIsValueType ||
+                    argIsUserValueType ||
+                    argIsOpenValueTuple ||
+                    (
+                        unwrappedArgSymbol is TypeParameterSymbol parameter &&
+                            !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(parameter)
+                    ) {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -10540,7 +10693,7 @@ internal shared class ClrOverloadResolution {
                 if (
                     (rawConstraint.IsGenericType && !deferGenericAnnotatedCheck) ||
                         annotatedCandidate.IsStatedNullable ||
-                        annotatedCandidate is TypeParameterSymbol
+                        unwrappedArgSymbol is TypeParameterSymbol
                 ) &&
                     !SatisfiesAnnotatedClrTypeConstraint(
                         param,
@@ -11887,11 +12040,7 @@ internal shared class ClrOverloadResolution {
     /// preferring its symbol when the CLR type is an erasure or the symbol is handle-backed.
     /// @remarks A metadata-load failure cannot disprove the constraint, so the candidate stays alive.
     private func SatisfiesClrDefaultConstructorConstraint(arg Type, argSymbol TypeSymbol?) bool {
-        let unwrapped = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            argSymbol
-        }
+        let unwrapped = argSymbol?.StripTopLevelReferenceNullability()
         if unwrapped is StructSymbol{IsClass: true} userClass &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) ||
             unwrapped is TypeParameterSymbol ||

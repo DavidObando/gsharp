@@ -49,6 +49,11 @@ malformed result cannot break it.
 
 Needs `gh` and a token with `issues: write`. `--dry-run` prints the gh calls
 instead of making them (used by build/test-cs2gs-apps-gate-issues.py).
+
+`platform-nightly --job JOB --result RESULT --timeout-minutes N [--dry-run]`
+reports the macOS and Windows nightlies on upstream main. Each uses one open P0,
+even if the cause changes. A green run leaves the issue open. A cancellation
+reports only if the job timed out or its metadata is unavailable.
 """
 
 from __future__ import annotations
@@ -57,6 +62,7 @@ import argparse
 from datetime import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -125,10 +131,22 @@ def report_one(r: dict, banked: set[str], ref: str, gh: Gh) -> bool:
     """Files or updates the issue for one red result; True when it filed one."""
     fp = fingerprint(r)
     prio = priority(r, banked, ref)
-    found = json.loads(
-        gh.run("issue", "list", "--state", "open", "--label", LABEL, "--search",
-               f'"cs2gs-gate-fp:{fp}" in:body', "--json", "number,labels", read=True) or "[]"
+    return report_issue(
+        gh, fp, prio, f"cs2gs apps nightly: {r['app']} is red", LABEL,
+        lambda target: body_for(r, fp, target),
     )
+
+
+def report_issue(gh: Gh, fp: str, prio: str, title: str, label: str, body_for_priority) -> bool:
+    args = ["issue", "list", "--state", "open", "--label", label]
+    if label == LABEL:
+        args += ["--search", f'"cs2gs-gate-fp:{fp}" in:body', "--json", "number,labels"]
+    else:
+        # Avoid search-index delays between two runs of the same platform workflow.
+        args += ["--limit", "1000", "--json", "number,labels,body"]
+    found = json.loads(gh.run(*args, read=True) or "[]")
+    if label != LABEL:
+        found = [issue for issue in found if MARKER.format(fp) in (issue.get("body") or "").splitlines()]
     if found:
         n = str(found[0]["number"])
         current = {l["name"] for l in found[0].get("labels", [])} & set(PRIORITIES)
@@ -136,16 +154,75 @@ def report_one(r: dict, banked: set[str], ref: str, gh: Gh) -> bool:
         # existing labels and this run's priority (P0 is highest). The
         # comment reports that retained target, so it agrees with the label.
         target = min(current | {prio}, key=PRIORITIES.index)
-        gh.run("issue", "comment", n, "--body", f"Still failing.\n\n{body_for(r, fp, target)}")
+        gh.run("issue", "comment", n, "--body", f"Still failing.\n\n{body_for_priority(target)}")
         for old in sorted(current - {target}):
             gh.run("issue", "edit", n, "--remove-label", old)
         if target not in current:
             gh.run("issue", "edit", n, "--add-label", target)
         return False
-    gh.run("issue", "create", "--title", f"cs2gs apps nightly: {r['app']} is red",
-           "--label", LABEL, "--label", "bug", "--label", prio,
-           "--body", body_for(r, fp, prio))
+    labels = ["--label", "bug", "--label", prio]
+    if label != "bug":
+        labels = ["--label", label, *labels]
+    gh.run("issue", "create", "--title", title, *labels, "--body", body_for_priority(prio))
     return True
+
+
+def clean_nightly_text(text: str) -> str:
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", text)
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text.replace("\r\n", "\n")).replace("@", "＠")
+
+
+def platform_log_tail(log: str) -> str:
+    lines = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\S+ ", "", clean_nightly_text(log)).splitlines()
+    failed = [line for line in lines if re.search(r"\b(?:failed|failure|error)\b|❌", line, re.I)]
+    return "\n".join((failed or lines)[-40:])[-6000:]
+
+
+def report_platform_nightly(gh: Gh, *, workflow: str, job_name: str, timeout_minutes: int,
+                            result: str, ref: str, repository: str, run_id: str, attempt: str,
+                            run_url: str, commit: str) -> int:
+    if result == "success":
+        return 0
+    if not is_main(ref) or repository.lower() != "davidobando/gsharp":
+        return 0
+    jobs_url = f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+    job = None
+    try:
+        payload = json.loads(gh.run("api", "--allow-escape-sequences", jobs_url, read=True))
+        if isinstance(payload, dict):
+            job = next((j for j in payload.get("jobs", []) if j.get("name") == job_name), None)
+    except (subprocess.CalledProcessError, ValueError):
+        print(f"Could not read job metadata for {workflow}.", file=sys.stderr)
+
+    timed_out, minutes = job_timed_out(job or {}, timeout_minutes)
+    steps = [clean_nightly_text(str(s["name"])).replace("\n", " ")[:200]
+             for s in (job or {}).get("steps", [])
+             if s.get("conclusion") in ("failure", "timed_out") or
+             (timed_out and s.get("conclusion") == "cancelled")]
+    if not timed_out and not steps and job and result in ("cancelled", "skipped"):
+        print(f"{job_name}: {result}, no issue filed.")
+        return 0
+    outcome = f"timed out after {minutes}m" if timed_out else result
+    tail = ""
+    if job and "id" in job:
+        try:
+            tail = platform_log_tail(gh.run("api", "--allow-escape-sequences",
+                                            f"repos/{repository}/actions/jobs/{job['id']}/logs", read=True))
+        except (subprocess.CalledProcessError, ValueError):
+            print(f"Could not read job logs for {workflow}.", file=sys.stderr)
+    # Use a stable key per workflow so a changed failure updates the open issue.
+    fp = fingerprint({"gate": workflow, "app": job_name, "fingerprint": "platform-nightly"})
+
+    def body(prio):
+        details = "\n".join(f"    {line}" for line in tail.splitlines()) if tail else "Job log unavailable."
+        failed_steps = "\n".join(f"    {name}" for name in steps) if steps else "No failed step reported."
+        return (f"{MARKER.format(fp)}\n"
+                f"- Run: {run_url}\n- Commit: `{commit}`\n"
+                f"- Failed job: `{job_name}` ({outcome})\n- Priority: {prio}\n\n"
+                f"Failed steps:\n\n{failed_steps}\n\nJob log excerpt:\n\n{details}\n")
+
+    report_issue(gh, fp, "P0", f"{workflow} is red", "bug", body)
+    return 0
 
 
 def process(results: list[dict], banked: set[str], ref: str, gh: Gh) -> int:
@@ -219,9 +296,10 @@ def job_leg_app(name: str, explicit_map: dict[str, str]) -> str | None:
     return None
 
 
-def job_timed_out(job: dict) -> tuple[bool, int]:
+def job_timed_out(job: dict, limit_minutes: int | None = None) -> tuple[bool, int]:
     name = str(job.get("name") or "")
-    limit_minutes = timeout_minutes_for_job(name)
+    if limit_minutes is None:
+        limit_minutes = timeout_minutes_for_job(name)
     conclusion = job.get("conclusion") or job.get("status")
     if conclusion == "timed_out":
         return True, limit_minutes
@@ -337,6 +415,21 @@ def render_summary(results: list[dict]) -> str:
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["platform-nightly"]:
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--job", required=True, choices=("macos", "windows"))
+        ap.add_argument("--result", required=True, choices=("success", "failure", "cancelled", "skipped"))
+        ap.add_argument("--timeout-minutes", required=True, type=int)
+        ap.add_argument("--dry-run", action="store_true")
+        a = ap.parse_args(argv[1:])
+        env = os.environ
+        return report_platform_nightly(
+            Gh(a.dry_run), workflow=env["GITHUB_WORKFLOW"], job_name=a.job,
+            timeout_minutes=a.timeout_minutes, result=a.result, ref=env["GITHUB_REF"],
+            repository=env["GITHUB_REPOSITORY"], run_id=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+            run_url=f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}",
+            commit=env["GITHUB_SHA"],
+        )
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", type=Path, required=True)
     ap.add_argument("--banked", type=Path, required=True)

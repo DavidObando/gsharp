@@ -49,6 +49,7 @@ open class ProjectState {
     private var referenceSourcePath string?
     private var referenceSourceMtimeUtc DateTime = DateTime.MinValue
     private var conditionalSymbols HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private var trimAnalyzer bool = false
     private var nextReferenceDiscoveryUtc DateTime = DateTime.MinValue
     private var assemblyName string?
     private var cachedResolver RetirableReferenceResolver?
@@ -249,6 +250,7 @@ open class ProjectState {
             lock compilationLock {
                 if !string.Equals(referenceSourcePath, value, StringComparison.Ordinal) {
                     SetConditionalSymbols_NoLock(HashSet[string](StringComparer.Ordinal))
+                    SetTrimAnalyzer_NoLock(false)
                 }
                 referenceSourcePath = value
                 referenceSourceMtimeUtc = DateTime.MinValue
@@ -952,6 +954,7 @@ open class ProjectState {
     ) Compilation {
         let created = if resolver != nil { Compilation(resolver, trees) } else { Compilation(trees) }
         created.PreprocessorSymbols = conditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal)
+        created.EnableTrimAnalyzer = trimAnalyzer
         // Before the first GlobalScope read: imported visibility is cached per consumer name (ADR-0212 S6b).
         // Successors copy the name from their predecessor, so this is the only place the server sets it.
         if !string.IsNullOrWhiteSpace(assemblyName) {
@@ -1052,6 +1055,7 @@ open class ProjectState {
             if !File.Exists(referenceSourcePath) {
                 referenceSourceMtimeUtc = DateTime.MinValue
                 SetConditionalSymbols_NoLock(HashSet[string](StringComparer.Ordinal))
+                SetTrimAnalyzer_NoLock(false)
                 return
             }
             currentMtime = File.GetLastWriteTimeUtc(referenceSourcePath!!)
@@ -1071,6 +1075,9 @@ open class ProjectState {
         let freshSymbols = ProjectDiscovery.ParseConditionalSymbolsFromResponseFile(referenceSourcePath!!)
         referenceSourceMtimeUtc = currentMtime
         SetConditionalSymbols_NoLock(freshSymbols)
+        if referenceSourcePath is {} rsp {
+            SetTrimAnalyzer_NoLock(ProjectDiscovery.ParseTrimAnalyzerFromResponseFile(rsp))
+        }
         let refsChanged = !ReferenceListsEqual(references, freshRefs)
         let packsChanged = !ReferenceListsEqual(targetingPacks, freshTargetingPacks)
         if refsChanged || packsChanged {
@@ -1091,6 +1098,15 @@ open class ProjectState {
             targetingPackManifestStamps = currentStamps
             DetachCurrentCompilation_NoLock()
             CollectDetachedResolver_NoLock(retiredResolvers)
+            Invalidate()
+        }
+    }
+
+    // The build's /trim-analyzer switch gates IL2067/IL2070 here too (ADR-0241).
+    private func SetTrimAnalyzer_NoLock(enabled bool) {
+        if trimAnalyzer != enabled {
+            trimAnalyzer = enabled
+            DetachCurrentCompilation_NoLock()
             Invalidate()
         }
     }

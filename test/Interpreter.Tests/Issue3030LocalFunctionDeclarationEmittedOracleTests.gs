@@ -9,7 +9,6 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Repl.Engine
 import GSharp.Tests
-import System
 import System.Collections.Generic
 import System.IO
 import Xunit
@@ -39,7 +38,7 @@ open class Issue3030LocalFunctionDeclarationEmittedOracleTests {
     func GenericLocalFunctionDeclaration_EvaluatesCalls(source string, expectedOutput string) {
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal(expectedOutput, result.Output.ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expectedOutput, result.Output.ReplaceLineEndings("\n"))
     }
 
     shared {

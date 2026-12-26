@@ -3237,19 +3237,15 @@ internal partial class OverloadResolver {
                 substitution
             )
         }
-        // Retry unbound method type parameters through method-group arguments, matching
-        // BindUserInstanceCall (#3760, #6283).
-        if HasUnboundTypeParameter(candidate.TypeParameters, substitution) {
-            for var i = 0; i < fixedArguments.Length; i++ {
-                if fixedArguments[i] is {} methodGroupArg {
-                    InferFromUserMethodGroupArgument(
-                        candidate.Parameters[i + parameterOffset].Type,
-                        methodGroupArg,
-                        substitution
-                    )
-                }
-            }
-        }
+        // Retry unbound method type parameters through method-group and lambda
+        // arguments, matching BindUserInstanceCall (#3760, #6283, #6788).
+        InferFromOutputArguments(
+            candidate.TypeParameters,
+            fixedArguments.Length,
+            (i int32) -> candidate.Parameters[i + parameterOffset].Type,
+            (i int32) -> fixedArguments[i],
+            substitution
+        )
         if requireAllBound {
             for tp in candidate.TypeParameters {
                 if !substitution.ContainsKey(tp) {
@@ -3470,18 +3466,16 @@ internal partial class OverloadResolver {
 
         private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
             let wHasDef = w.DefaultsUsed > 0
-            let oHasDef = o.DefaultsUsed > 0
-            if wHasDef != oHasDef {
-                if w.IsExpanded != o.IsExpanded {
-                    return if !w.IsExpanded { 1 } else { -1 }
-                }
-                return if !wHasDef { 1 } else { -1 }
-            }
-            if w.Candidate.IsGeneric != o.Candidate.IsGeneric {
-                return if !w.Candidate.IsGeneric { 1 } else { -1 }
-            }
-            if w.IsExpanded != o.IsExpanded {
-                return if !w.IsExpanded { 1 } else { -1 }
+            let forms = ClrOverloadResolution.CompareTiedFunctionForms(
+                w.Candidate.IsGeneric,
+                w.IsExpanded,
+                wHasDef,
+                o.Candidate.IsGeneric,
+                o.IsExpanded,
+                o.DefaultsUsed > 0
+            )
+            if forms != 0 {
+                return forms
             }
             if !w.IsExpanded {
                 if w.DefaultsUsed != o.DefaultsUsed {

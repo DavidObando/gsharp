@@ -1607,6 +1607,19 @@ internal class BinderContext {
         return saved
     }
 
+    /// Enters the overflow context captured elsewhere, which a cast uses to
+    /// bind its explicit conversion at the cast site while the operand binds
+    /// in its own `checked`/`unchecked` wrapper.
+    /// @param isChecked Whether the entered context is an explicit `checked` context.
+    /// @param isUnchecked Whether the entered context is an explicit `unchecked` context.
+    /// @returns A disposable token that restores the previous context when disposed.
+    func PushCheckedContextState(isChecked bool, isUnchecked bool) CheckedContextScope {
+        let saved = CheckedContextScope(this, IsCheckedContext, IsUncheckedContext)
+        IsCheckedContext = isChecked
+        IsUncheckedContext = isUnchecked
+        return saved
+    }
+
     /// Enters the default overflow context, which is unchecked but not explicit, for the lifetime
     /// of the returned token. Initializers that are bound away from their source context use it.
     /// @returns A disposable token that restores the previous context when disposed.

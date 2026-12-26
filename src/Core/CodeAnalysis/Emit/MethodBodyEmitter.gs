@@ -546,7 +546,11 @@ internal partial class MethodBodyEmitter {
             return
         }
         let spilled = List[BoundStackAllocExpression]()
-        SpilledStackAllocCollector(this.stackAllocResultSlots, spilled).Visit(statement)
+        SpilledStackAllocCollector(
+            this.stackAllocResultSlots,
+            spilled,
+            StackAllocPlacement.CollectOwnStatementBlocks(statement)
+        ).Visit(statement)
         for sa in spilled {
             if !this.materializedStackAllocs.Add(sa) {
                 continue
@@ -1179,18 +1183,25 @@ internal partial class MethodBodyEmitter {
     private class SpilledStackAllocCollector : BoundTreeWalker {
         private let spilled IReadOnlyDictionary[BoundStackAllocExpression, int32]
         private let sink List[BoundStackAllocExpression]
+        private let ownBlocks HashSet[BoundBlockExpression]
         private var entered bool
+        private var depth int32
 
-        init(spilled IReadOnlyDictionary[BoundStackAllocExpression, int32], sink List[BoundStackAllocExpression]) {
+        init(
+            spilled IReadOnlyDictionary[BoundStackAllocExpression, int32],
+            sink List[BoundStackAllocExpression],
+            ownBlocks HashSet[BoundBlockExpression]
+        ) {
             this.spilled = spilled
             this.sink = sink
+            this.ownBlocks = ownBlocks
         }
 
         override func VisitStatement(node BoundStatement?) {
             if node == nil {
                 return
             }
-            if this.entered {
+            if this.entered && this.depth == 0 {
                 return
             }
             this.entered = true
@@ -1199,6 +1210,20 @@ internal partial class MethodBodyEmitter {
 
         override func VisitExpression(node BoundExpression?) {
             if node == nil {
+                return
+            }
+            // PR #6740 review: a block expression at a non-empty stack carries
+            // its statements into this statement, so their spilled nodes are
+            // materialised here, where the stack is empty. The statements of a
+            // block at an empty stack run their own pass.
+            if node is BoundBlockExpression block {
+                if this.ownBlocks.Contains(block) {
+                    this.VisitExpression(block.Expression)
+                    return
+                }
+                this.depth += 1
+                base.VisitExpression(node)
+                this.depth -= 1
                 return
             }
             // Post-order: a stackalloc nested inside another spilled
