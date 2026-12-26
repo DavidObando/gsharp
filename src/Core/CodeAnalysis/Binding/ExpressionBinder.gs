@@ -3702,6 +3702,13 @@ internal partial class ExpressionBinder {
         return false
     }
 
+    /// Issue #6793: whether a bare name used as the receiver of a member or
+    /// index write names nothing in scope but an instance property or field
+    /// inherited from an imported base, so the write goes through
+    /// `this.name`, as the bare read does.
+    private func NamesOnlyInheritedClrInstanceMember(name string) bool -> $scope.TryLookupSymbol(name) == nil &&
+        TryResolveInheritedClrInstanceMemberByBareName(name, out _, out _)
+
     /// Issue #1582: tries to bind a bare (unqualified) identifier inside an
     /// instance method to an inherited CLR instance property/field of the
     /// enclosing G# class's metadata base. The bound node reads through the

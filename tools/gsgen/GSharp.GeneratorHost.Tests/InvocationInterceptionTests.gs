@@ -587,8 +587,27 @@ class InterceptsLocationAttribute : Attribute {
             GsSyntaxTree.Parse(SourceText.From(declaration, "Attribute.gs")),
             GsSyntaxTree.Parse(SourceText.From(interceptor, "Interceptor.gs"))
         ){IsLibrary = true}
+        // #6696: the diagnostics query reports GS0650 without emitting, and Emit reports the same ones once.
+        let queriedDiagnostics = compilation
+            .GetDiagnostics()
+            .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
+            .ToArray()
+        let queried = queriedDiagnostics
+            .Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+            .ToArray()
+        // The query returns them stamped as the lowering phase, and Emit does not change that result.
+        AssertEmitPhase(queriedDiagnostics)
         using let image = MemoryStream()
         let result = compilation.Emit(image)
+        AssertEmitPhase(queriedDiagnostics)
+        Assert.Equal(
+            queried,
+            result
+                .Diagnostics
+                .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
+                .Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                .ToArray()
+        )
         if kind == "scope-same" || kind == "nullable-safe" {
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             VerifyIl(image.ToArray())
@@ -610,6 +629,12 @@ class InterceptsLocationAttribute : Attribute {
             Assert.Single(
                 result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
             )
+        }
+    }
+
+    private func AssertEmitPhase(diagnostics []GSharp.Core.CodeAnalysis.Diagnostic) {
+        for diagnostic in diagnostics {
+            Assert.Equal(GSharp.Core.CodeAnalysis.DiagnosticPhase.Emit, diagnostic.Phase)
         }
     }
 

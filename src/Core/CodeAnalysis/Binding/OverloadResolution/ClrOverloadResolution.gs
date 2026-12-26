@@ -8790,6 +8790,18 @@ internal shared class ClrOverloadResolution {
         return true
     }
 
+    private func IsReferenceElementArray(carrier Type) bool {
+        if !carrier.IsSZArray {
+            return false
+        }
+        let element = carrier.GetElementType()
+        return element != nil &&
+            !element.IsValueType &&
+            !element.IsGenericParameter &&
+            !element.IsPointer &&
+            !element.IsByRef
+    }
+
     internal func PreferExpandedCarrier(
         betterCarrier Type,
         worseCarrier Type,
@@ -8821,6 +8833,20 @@ internal shared class ClrOverloadResolution {
         let betterIsSpan = betterName is "System.ReadOnlySpan`1" or "System.Span`1"
         let worseIsSpan = worseName is "System.ReadOnlySpan`1" or "System.Span`1"
         if !betterIsSpan && !worseIsSpan {
+            // C# ranks reference-element array carriers by CLR array covariance
+            // (`List<T>[]` over `IEnumerable<T>[]`, `string[][]` over `object[][]`).
+            // Only a nominal reference relation between the elements counts, never a
+            // projection or user-defined conversion.
+            if IsReferenceElementArray(betterCarrier) && IsReferenceElementArray(worseCarrier) {
+                let betterElement = VariadicCarriers.GetElementType(betterSymbol)
+                let worseElement = VariadicCarriers.GetElementType(worseSymbol)
+                return Conversion.IsVarianceArgumentCompatible(
+                    betterElement,
+                    worseElement,
+                    allowPlatformNilCheck: true
+                ) &&
+                    !Conversion.IsVarianceArgumentCompatible(worseElement, betterElement, allowPlatformNilCheck: true)
+            }
             return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
                 !Conversion.ClassifyNonStructural(worseSymbol, betterSymbol).IsImplicit
         }

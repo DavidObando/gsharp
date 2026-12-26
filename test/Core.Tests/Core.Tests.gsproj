@@ -53,6 +53,7 @@
     <Compile Include="..\Shared\EmittedOracleResult.gs" Link="EmittedOracleResult.cs" />
     <Compile Include="..\Shared\GoldenFile.gs" Link="GoldenFile.cs" />
     <Compile Include="..\Shared\ProgramOutput.gs" Link="ProgramOutput.cs" />
+    <Compile Include="..\Shared\RawProgramOutputAttribute.gs" Link="RawProgramOutputAttribute.cs" />
   </ItemGroup>
 
   <ItemGroup>

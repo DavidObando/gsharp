@@ -60,13 +60,15 @@ class Reader {
 
     /// The overloads of the host's `String` that netstandard2.0 lacks are not
     /// candidates, and neither are host-only extension methods. Each call has no
-    /// netstandard2.0 overload, so each must fail to bind (GS0159), as csc does.
+    /// netstandard2.0 overload, so each must fail to bind, as csc does. When the
+    /// only netstandard2.0 overload is `(string)`, the char argument is rejected
+    /// against it (GS0154); otherwise the call finds no function (GS0159).
     @Theory
-    @InlineData("s.Contains('x')")
-    @InlineData("s.StartsWith('a')")
-    @InlineData("s.Replace(\"a\", \"b\", StringComparison.Ordinal)")
-    @InlineData("d.TryAdd(\"a\", 1)")
-    func HostOnlyMembers_AreNotCandidates(call string) {
+    @InlineData("s.Contains('x')", "GS0154")
+    @InlineData("s.StartsWith('a')", "GS0154")
+    @InlineData("s.Replace(\"a\", \"b\", StringComparison.Ordinal)", "GS0159")
+    @InlineData("d.TryAdd(\"a\", 1)", "GS0159")
+    func HostOnlyMembers_AreNotCandidates(call string, expected string) {
         let source = `package Issue4924
 
 import System
@@ -78,7 +80,7 @@ class Probe {
 `
         let (diagnostics, image) = Compile(NetStandardReferences(), source)
         Assert.Null(image)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == expected)
     }
 
     /// Discrimination the other way: the host target keeps the modern overload,

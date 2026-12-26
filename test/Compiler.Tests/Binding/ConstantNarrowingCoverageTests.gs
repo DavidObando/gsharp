@@ -31,7 +31,7 @@ func Main() {
 
     @Fact
     func ImportedInstanceCall_OutOfRangeIntegerLiteral_IsRejected() {
-        AssertGs0159(`package constant_narrowing_instance_bad
+        AssertRejected("GS0154", `package constant_narrowing_instance_bad
 import GSharp.Compiler.Tests.Binding
 
 func Main() {
@@ -52,7 +52,7 @@ func Call[T IConstantNarrowingSink](sink T) {
 
     @Fact
     func ConstrainedImportedInterfaceCall_OutOfRangeIntegerLiteral_IsRejected() {
-        AssertGs0159(`package constant_narrowing_constraint_bad
+        AssertRejected("GS0159", `package constant_narrowing_constraint_bad
 import GSharp.Compiler.Tests.Binding
 
 func Call[T IConstantNarrowingSink](sink T) {
@@ -116,10 +116,10 @@ func Main() {
             )
         }
 
-        private func AssertGs0159(source string) {
+        private func AssertRejected(id string, source string) {
             let result = Compile(source)
             Assert.False(result.Success)
-            Assert.Contains(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0159")
+            Assert.Contains(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == id)
         }
 
         private func AssertRejected(source string) {

@@ -436,6 +436,29 @@ internal shared class IncrementalForkPlanner {
     // Call-site identities include the whole source text. Editing any body in a file can
     // therefore change an unchanged call's interception even if its own body was reused.
     private func EditedTreeHasInterceptorTarget(baseScope BoundGlobalScope, treePairs List[TreePair]) bool {
+        // A bound scope already knows its interceptor index (nil when it has none); rebuild it
+        // from the declarations only for a scope whose set is unknown.
+        let targetKeys = if baseScope.InterceptorFunctions.IsDefault {
+            CollectTargetIndex(baseScope)
+        } else {
+            baseScope.InterceptorIndex
+        }
+        if targetKeys == nil || targetKeys.Count == 0 {
+            return false
+        }
+        for pair in treePairs {
+            for tree in[]SyntaxTree{pair.OldTree, pair.NewTree} {
+                for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+                    if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func CollectTargetIndex(baseScope BoundGlobalScope) Dictionary[string, InterceptorMapping] {
         let declared = List[FunctionSymbol](baseScope.Functions)
         for type in baseScope.Structs {
             declared.AddRange(type.Methods)
@@ -447,20 +470,7 @@ internal shared class IncrementalForkPlanner {
             declared.AddRange(type.PrivateMethods)
             declared.AddRange(type.StaticPrivateMethods)
         }
-        let targetKeys = InvocationInterceptorLowerer.TargetKeys(declared)
-        if targetKeys.Count == 0 {
-            return false
-        }
-        for pair in treePairs {
-            for tree in[]SyntaxTree{pair.OldTree, pair.NewTree} {
-                for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                    if InvocationInterception.Key(call) is {} key && targetKeys.Contains(key) {
-                        return true
-                    }
-                }
-            }
-        }
-        return false
+        return InvocationInterceptorLowerer.TargetIndex(declared)
     }
 
     // ---- Path 1: Non-mutating body-only fork (#6269) ----
@@ -747,6 +757,43 @@ internal shared class IncrementalForkPlanner {
             }
             return diagnostic
         }
+    }
+
+    // #6765: a member-level fork can add, replace or remove an interceptor, so it recomputes the set
+    // from its own declarations instead of carrying the base's. A default result keeps the meaning
+    // "unknown", which only a scope that was never bound can have.
+    private func ForkInterceptors(
+        baseScope BoundGlobalScope,
+        topLevelFunctions ImmutableArray[FunctionSymbol],
+        structMethodOverlays Dictionary[StructSymbol, StructMethodOverlay],
+        removed HashSet[FunctionSymbol]
+    ) ImmutableArray[FunctionSymbol] {
+        if baseScope.InterceptorFunctions.IsDefault {
+            return default(ImmutableArray[FunctionSymbol])
+        }
+        let visible = List[FunctionSymbol](topLevelFunctions)
+        for type in baseScope.Structs {
+            if structMethodOverlays.TryGetValue(type, out var overlay) {
+                visible.AddRange(overlay.InstanceMethods)
+                visible.AddRange(overlay.StaticMethods)
+            } else {
+                visible.AddRange(type.GetDeclaredInstanceMethods())
+                visible.AddRange(type.StaticMethods)
+            }
+            for constructor in type.ExplicitConstructors {
+                visible.Add(constructor.Function)
+            }
+        }
+        for type in baseScope.Interfaces {
+            visible.AddRange(type.Methods)
+            visible.AddRange(type.StaticMethods)
+            visible.AddRange(type.PrivateMethods)
+            visible.AddRange(type.StaticPrivateMethods)
+        }
+        return InvocationInterceptorLowerer
+            .CandidateFunctions(visible.Where((function FunctionSymbol) -> !removed.Contains(function)))
+            .OrderBy((function FunctionSymbol) -> function, SymbolSourceOrderComparer.Instance)
+            .ToImmutableArray()
     }
 
     // ---- Path 2: Non-mutating member-level reuse (#6270) ----
@@ -1076,7 +1123,7 @@ internal shared class IncrementalForkPlanner {
                 editedInterceptorFunctions.Add(function)
             }
         }
-        let changedInterceptorKeys = InvocationInterceptorLowerer.TargetKeys(editedInterceptorFunctions)
+        let changedInterceptorKeys = InvocationInterceptorLowerer.TargetIndex(editedInterceptorFunctions)
         if changedInterceptorKeys.Count > 0 {
             // Declaration initializer lambdas can depend transitively on an intercepted
             // call without contributing their effects to the member-body snapshot.
@@ -1118,7 +1165,7 @@ internal shared class IncrementalForkPlanner {
             if sites != nil {
                 for entry in sites {
                     for site in entry.Value {
-                        if changedInterceptorKeys.Contains(site.Key) ||
+                        if changedInterceptorKeys.ContainsKey(site.Key) ||
                             (site.Target != nil && removedFunctionSymbols.Contains(site.Target)) {
                             coveredKeys.Add(site.Key)
                             if !removedFunctionSymbols.Contains(entry.Key) {
@@ -1133,7 +1180,7 @@ internal shared class IncrementalForkPlanner {
             for tree in baseCompilation.SyntaxTrees {
                 for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
                     if InvocationInterception.Key(call) is {} key &&
-                        changedInterceptorKeys.Contains(key) &&
+                        changedInterceptorKeys.ContainsKey(key) &&
                         !coveredKeys.Contains(key) {
                         if sites == nil {
                             for entry in baseProgram.Functions {
@@ -1173,7 +1220,8 @@ internal shared class IncrementalForkPlanner {
             updatedTopLevelFunctions,
             combinedFailedCalls,
             updatedDelegates,
-            forkRefDelegateCache
+            forkRefDelegateCache,
+            ForkInterceptors(baseScope, updatedTopLevelFunctions, structMethodOverlays, removedFunctionSymbols)
         )
         let dirtyMembers = if dirtyMembersBuilder.Count == 0 {
             ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)

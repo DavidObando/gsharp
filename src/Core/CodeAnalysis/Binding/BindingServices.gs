@@ -79,15 +79,15 @@ internal class BindingServices {
     var BodyBindingOptions BodyBindingOptions
     internal var AttributeUseSiteOptions BodyBindingOptions
     internal var AttributeUseSiteInterceptors ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
-    internal var InterceptorLocationKeys HashSet[string]?
+    internal var InterceptorIndex Dictionary[string, InterceptorMapping]?
     internal var InterceptorsInitialized bool
 
     internal func SetInterceptors(candidates ImmutableArray[FunctionSymbol]) {
         AttributeUseSiteInterceptors = candidates
-        InterceptorLocationKeys = if candidates.IsDefaultOrEmpty {
+        InterceptorIndex = if candidates.IsDefaultOrEmpty {
             nil
         } else {
-            InvocationInterceptorLowerer.TargetKeys(candidates)
+            InvocationInterceptorLowerer.TargetIndex(candidates)
         }
         InterceptorsInitialized = true
     }
@@ -116,7 +116,7 @@ internal class BindingServices {
 
     internal func MightIntercept(syntax SyntaxNode?) bool {
         EnsureInterceptorDiscovery()
-        return InterceptorLocationKeys is {} keys && InvocationInterception.Key(syntax) is {} key && keys.Contains(key)
+        return InterceptorIndex is {} index && InvocationInterception.Key(syntax) is {} key && index.ContainsKey(key)
     }
     internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
         ReferenceEqualityComparer.Instance
@@ -124,9 +124,9 @@ internal class BindingServices {
     internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
     internal let AttributeUseSiteCache Dictionary[
-        (Target MemberInfo, Kind UseSiteAttributeKind),
+        (Target object, Kind UseSiteAttributeKind),
         UseSiteAttributeInfo?
-    ] = Dictionary[(MemberInfo, UseSiteAttributeKind), UseSiteAttributeInfo?]()
+    ] = Dictionary[(object, UseSiteAttributeKind), UseSiteAttributeInfo?]()
     internal let AttributeUseSitePresenceCache Dictionary[
         (Member MemberInfo, EnableTrim bool, EnableAot bool, EnableSingleFile bool),
         bool

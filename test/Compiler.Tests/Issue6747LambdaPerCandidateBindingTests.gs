@@ -138,7 +138,7 @@ Console.WriteLine(T(x -> { for { break } }))`, "percandidate6747source", true)
             "/r:" + producer
         )
         Assert.NotEqual(0, code)
-        AssertDiagnosticAt(output, "(3,13,", "GS0159")
+        AssertDiagnosticAt(output, "(3,13,", "GS0267")
     }
 
     @Theory

@@ -891,6 +891,57 @@ func f() int32 -> Contracts.Required(nil)
         }
     }
 
+    /// Roslyn C# 13 picks `List<int>` for an empty call against `IEnumerable<int>` (#6672),
+    /// `List<T>[]` against `IEnumerable<T>[]` (#6708), and `string[][]` against `object[][]`. The array rule follows CLR array covariance
+    /// and is used for ranking only; G# still has no array covariance conversion.
+    @Fact
+    func EmptyCallsPreferTheMoreSpecificCarrier() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(Carriers.Empty())
+Console.WriteLine(Carriers.Empty(1))
+Console.WriteLine(Carriers.Arrays[int32]())
+Console.WriteLine(Carriers.Arrays[int32](List[int32]()))
+Console.WriteLine(Carriers.Strings())
+Console.WriteLine(Carriers.Nested())
+`, "list\nlist\nlist[]\nlist[]\nlist[]\nstring[][]\n")
+    }
+
+    /// Roslyn C# 13 reports CS0121: neither carrier converts to the other,
+    /// value-type element arrays are not covariant, and a non-reference element
+    /// conversion (the `Channel<T>` reader projection) does not relate the arrays.
+    @Theory
+    @InlineData("Carriers.Unrelated()")
+    @InlineData("Carriers.Cells()")
+    @InlineData("Carriers.Chans()")
+    func EmptyCallsWithUnrelatedCarriersRemainAmbiguous(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile("import Probe\nfunc f() string -> " + call + "\n", library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(2,", log, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    /// Roslyn C# 13 binds the normal form (with nullability warning CS8620) and does not
+    /// fall back to the expanded form. G# reports the nullability mismatch as GS0154.
+    @Fact
+    func ContainerNullabilityMismatchKeepsTheNormalForm() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System.Collections.Generic
+import Probe
+func f() string -> Carriers.Normal(List[object?]())
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(3,36,3,51): error GS0154", log, StringComparison.Ordinal)
+        }
+    }
+
     private class Fixture : IDisposable {
         private let root string
         prop ContractPath string
@@ -1252,6 +1303,24 @@ namespace Probe {
   public static ReadOnlySpan<int> Echo([System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<int> xs) => xs;
   public static Retained<int> EchoRetained([System.Diagnostics.CodeAnalysis.UnscopedRef] params Retained<int> xs) => xs;
  }
+ public static class Carriers {
+  public static string Normal(params List<object> xs) => "normal:" + xs.Count;
+  public static string Empty(params List<int> xs) => "list";
+  public static string Empty(params IEnumerable<int> xs) => "enumerable";
+  public static string Arrays<T>(params IEnumerable<T>[] xs) => "enumerable[]";
+  public static string Arrays<T>(params List<T>[] xs) => "list[]";
+  public static string Strings(params IEnumerable<string>[] xs) => "enumerable[]";
+  public static string Strings(params List<string>[] xs) => "list[]";
+  public static string Unrelated(params List<string>[] xs) => "list[]";
+  public static string Unrelated(params HashSet<string>[] xs) => "set[]";
+  public static string Cells(params Cell[] xs) => "cell[]";
+  public static string Cells(params IComparable[] xs) => "comparable[]";
+  public static string Chans(params System.Threading.Channels.Channel<int>[] xs) => "channel[]";
+  public static string Chans(params System.Threading.Channels.ChannelReader<int>[] xs) => "reader[]";
+  public static string Nested(params string[][] xs) => "string[][]";
+  public static string Nested(params object[][] xs) => "object[][]";
+ }
+ public struct Cell : IComparable { public int CompareTo(object? other) => 0; }
 }`
     }
 }

@@ -3,7 +3,6 @@ package Gsharp.NET.Sdk.Tools
 import GSharp.Workers
 import Microsoft.Build.Framework
 import System
-import System.Collections
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
@@ -30,6 +29,8 @@ internal class WorkerProcessClient : IDisposable {
     private var nativeError WorkerDiagnosticCapture?
     private var containedProcess int32
 
+    /// Runs one request, or returns false when the caller must start the standalone tool.
+    /// A busy worker is such a case: waiting for it would leave the granted cores of the caller unused.
     internal func TryRun(
         path string,
         workerFlag string,
@@ -40,10 +41,17 @@ internal class WorkerProcessClient : IDisposable {
         stdout(string) -> void,
         stderr(string) -> void,
         transportMessage(string) -> void,
-        out exitCode int32
+        out exitCode int32,
+        projectState ProjectState? = nil
     ) bool {
-        lock gate {
-            exitCode = 1
+        let state = projectState ?? ProjectState()
+        exitCode = 1
+        if !Monitor.TryEnter(gate) {
+            // Normal in a parallel build, so the text has no "using standalone", which BuildTask logs at high importance.
+            transportMessage("G# worker busy or stopping; starting the standalone tool.")
+            return false
+        }
+        try {
             var completedExchange = false
             var acceptedRequest = false
             var retireWorker = false
@@ -52,18 +60,14 @@ internal class WorkerProcessClient : IDisposable {
             try {
                 cancellation.ThrowIfCancellationRequested()
                 let requestedIdentity = WorkerProtocol.ToolIdentity(path)
-                let environment = Dictionary[string, string](StringComparer.Ordinal)
-                for entry DictionaryEntry in Environment.GetEnvironmentVariables() {
-                    environment.Add(cast[string](entry.Key), cast[string](entry.Value))
-                }
                 if process?.HasExited != false ||
                     identity != requestedIdentity ||
                     toolPath != path ||
                     IdleExpired() ||
-                    !SameEnvironment(environment, workerEnvironment) {
+                    !SameEnvironment(state.Variables, workerEnvironment) {
                     Dispose()
                     try {
-                        Start(path, workerFlag, requestedIdentity, environment, cancellation)
+                        Start(path, workerFlag, requestedIdentity, state, cancellation)
                     } catch (ex Exception) when ex is IOException ||
                         ex is System.ComponentModel.Win32Exception ||
                         ex is InvalidOperationException ||
@@ -87,7 +91,7 @@ internal class WorkerProcessClient : IDisposable {
                         requestedIdentity,
                         directory,
                         arguments,
-                        environment,
+                        state.Variables,
                         workerGrant,
                         fence
                     )
@@ -156,6 +160,8 @@ internal class WorkerProcessClient : IDisposable {
                     }
                 }
             }
+        } finally {
+            Monitor.Exit(gate)
         }
     }
 
@@ -174,13 +180,13 @@ internal class WorkerProcessClient : IDisposable {
         path string,
         flag string,
         requestedIdentity string,
-        environment Dictionary[string, string],
+        state ProjectState,
         cancellation CancellationToken
     ) {
         if typeof(Process).GetMethod("Kill", []Type{typeof(bool)}) == nil {
             throw InvalidOperationException("This MSBuild runtime cannot cancel a worker process tree.")
         }
-        let pipeName = CreateProtocolPipeName()
+        let pipeName = CreateProtocolPipeName(state.PipeFolder)
         let pipe = NamedPipeServerStream(
             pipeName,
             PipeDirection.In,
@@ -189,9 +195,9 @@ internal class WorkerProcessClient : IDisposable {
             PipeOptions.Asynchronous | cast[PipeOptions](0x20000000)
         )
         protocol = pipe
-        let start = CreateStartInfo(path, flag, pipeName)
+        let start = CreateStartInfo(path, flag, pipeName, state.Host)
         start.EnvironmentVariables.Clear()
-        for entry in environment {
+        for entry in state.Variables {
             start.EnvironmentVariables.Add(entry.Key, entry.Value)
         }
         let child = Process.Start(start) ?? throw IOException("Cannot start worker.")
@@ -230,7 +236,7 @@ internal class WorkerProcessClient : IDisposable {
         cancellation.ThrowIfCancellationRequested()
         identity = requestedIdentity
         toolPath = path
-        workerEnvironment = environment
+        workerEnvironment = state.Variables
         containedProcess = child.Id
     }
 
@@ -305,8 +311,8 @@ internal class WorkerProcessClient : IDisposable {
         private func KillOwnedGroup(group int32, signal int32) int32;
         private let RegistrationGate object = SystemObject()
 
-        internal func CreateStartInfo(path string, flag string, pipeName string) ProcessStartInfo {
-            let start = ProcessStartInfo(DotnetHost.Path()){
+        internal func CreateStartInfo(path string, flag string, pipeName string, host string? = nil) ProcessStartInfo {
+            let start = ProcessStartInfo(host ?? DotnetHost.Path()){
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -320,17 +326,14 @@ internal class WorkerProcessClient : IDisposable {
             return start
         }
 
-        internal func CreateProtocolPipeName() string {
+        /// Names a pipe in the folder, or a pipe without a folder when it is empty, as on Windows.
+        internal func CreateProtocolPipeName(folder string) string {
             let random = Convert
                 .ToBase64String(Guid.NewGuid().ToByteArray())
                 .Replace('/', '_')
                 .Replace('+', '-')
                 .TrimEnd('=')
-            return if Path.DirectorySeparatorChar == '\\' {
-                "gsharp-" + random
-            } else {
-                Path.Combine(Path.GetFullPath(Path.GetTempPath()), "p" + random)
-            }
+            return if folder.Length == 0 { "gsharp-" + random } else { Path.Combine(folder, "p" + random) }
         }
 
         private func SameEnvironment(current Dictionary[string, string], previous Dictionary[string, string]?) bool {

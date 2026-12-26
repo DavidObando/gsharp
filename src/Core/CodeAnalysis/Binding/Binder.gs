@@ -349,6 +349,8 @@ partial class Binder {
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
                 return Expressions.BindAccessorCall(receiver: nil, $scope.CreateImportedClassSymbol(clrType, ce), ce)
             },
+            bindInheritedClrInstanceCall: (receiver BoundExpression, ce CallExpressionSyntax, beforeRebind() -> void) ->
+            Expressions.TryBindInheritedClrInstanceCallSyntax(receiver, ce, beforeRebind),
             applySubExpressionEffects: (syntax SyntaxNode?, operand BoundExpression?) ->
             Statements.ApplySubExpressionNarrowingEffects(syntax, operand),
             captureNarrowingSnapshot: () -> Statements.CaptureNarrowingBindSnapshot(),
@@ -7169,23 +7171,40 @@ partial class Binder {
         }
     }
 
+    private func UseSiteDefinition(candidate object) object -> switch candidate {
+        case structSym is StructSymbol: structSym.Definition ?? structSym
+        case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
+        case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
+        case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
+        default: candidate
+    }
+
+    // #6685: the checks of ReportObsoleteUseIfApplicable, without the lexical-context work it needs to report.
+    private func MayReportUseSite(candidate object) bool {
+        let target = UseSiteDefinition(candidate)
+        let requiresTarget = requiresUseSiteTarget ?? target
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        return TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out _) ||
+            TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out _) ||
+            (
+                options.EnableTrimAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+            ) ||
+            (
+                options.EnableAotAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresDynamicCode, out _)
+            ) ||
+            (
+                options.EnableSingleFileAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+            )
+    }
+
     private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {
         if candidate == nil {
             return
         }
-        let target object = if candidate is {} symbolCandidate {
-            switch symbolCandidate {
-                case structSym is StructSymbol: structSym.Definition ?? structSym
-                case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
-                case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
-                case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
-                default: symbolCandidate
-            }
-        } else if candidate is MemberInfo memberCandidate {
-            memberCandidate
-        } else {
-            return
-        }
+        let target = UseSiteDefinition(candidate)
         if !processingUseSiteChecks {
             // Preserve the premise at the selected-candidate hook, while call frames are still active.
             if PrefixBindingContext.Current != nil &&
@@ -7369,23 +7388,73 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
+        // #6703: a reflected member, a built-in singleton such as `int32` and an imported CLR type
+        // are all metadata whose attributes never change during a compilation, so they are cached.
+        // A source symbol is not cached: binding can still add attributes to it.
+        let cacheKey = UseSiteAttributeCacheKey(target)
+        let cache = binderCtx.Services.AttributeUseSiteCache
+        if cacheKey is {} lookupKey && cache.TryGetValue((lookupKey, kind), out info) {
+            return info != nil
+        }
+        var found = false
         if target is MemberInfo member {
-            let cache = binderCtx.Services.AttributeUseSiteCache
-            if cache.TryGetValue((member, kind), out info) {
-                return info != nil
-            }
-            let found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-            if !found {
-                info = nil
-            }
-            cache[(member, kind)] = info
-            return found
+            found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+        } else if target is Symbol symbol {
+            found = KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
         }
-        if target is Symbol symbol {
-            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
+        if !found {
+            info = nil
         }
-        return false
+        if cacheKey is {} key {
+            cache[(key, kind)] = info
+        }
+        return found
     }
+
+    /// #6703: the stable cache key for [`target`](paramref), or `null` when its use-site attributes
+    /// are not stable enough to cache. An imported CLR type is keyed by its canonical CLR definition,
+    /// so every instantiation and every symbol wrapper over the same metadata shares one entry.
+    /// @param target The member or symbol whose use-site attributes are read.
+    /// @returns The cache key, or `null`.
+    private func UseSiteAttributeCacheKey(target object) object? {
+        if target is MemberInfo {
+            return target
+        }
+        if target is not TypeSymbol type {
+            return nil
+        }
+        if type.IsBuiltInSingleton {
+            return type
+        }
+        if type is not ImportedTypeSymbol && type is not MetadataTypeSymbol && type is not
+        ConstructedMetadataTypeSymbol {
+            return nil
+        }
+        // ADR-0209: the key is read through the symbolic queries, never through a legacy CLR
+        // handle. A handle-backed metadata symbol is interned by its reference image set, so its
+        // definition symbol is the canonical key; an imported symbol carries its own CLR
+        // definition.
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return constructed.Definition
+        }
+        if type is not ImportedTypeSymbol imported {
+            return type
+        }
+        let importedType = imported.Type
+        return if importedType.IsGenericType && !importedType.IsGenericTypeDefinition {
+            importedType.GetGenericTypeDefinition()
+        } else {
+            importedType
+        }
+    }
+
+    // #6703: a built-in type such as `int32` is checked once per kind through the use-site cache.
+    private func HasBuiltInUseSiteAttribute(type TypeSymbol) bool ->
+    TryGetUseSiteAttribute(type, UseSiteAttributeKind.Obsolete, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.Experimental, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresUnreferencedCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresDynamicCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
 
     private func HasUseSiteAttribute(member MemberInfo) bool {
         let options = binderCtx.Services.AttributeUseSiteOptions
@@ -7485,8 +7554,10 @@ partial class Binder {
             case function is FunctionSymbol when function.ImportedMember is {} member: member
             default: target
         }
-        if pendingTarget is MemberInfo member &&
-            !HasUseSiteAttribute(member) &&
+        if (
+            (pendingTarget is MemberInfo member && !HasUseSiteAttribute(member)) ||
+                (pendingTarget is TypeSymbol type && type.IsBuiltInSingleton && !HasBuiltInUseSiteAttribute(type))
+        ) &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
@@ -7525,11 +7596,10 @@ partial class Binder {
             for pending in pendingUseSites {
                 CompilerEventSource.Log.Count("use-site.checked")
                 requiresUseSiteTarget = nil
-                let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
-                if !interceptors.IsDefaultOrEmpty &&
+                if binderCtx.Services.InterceptorIndex is {} index &&
                     pending.Call is {} call &&
                     InvocationInterception.Key(call.Syntax) is {} key {
-                    let target = InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
+                    let target = InvocationInterceptorLowerer.SelectedTarget(call, index)
                     let keys = interceptionUseSiteKeys ?? HashSet[string](StringComparer.Ordinal)
                     interceptionUseSiteKeys = keys
                     if keys.Add(key) {
@@ -7539,6 +7609,10 @@ partial class Binder {
                     }
                     requiresUseSiteTarget = target
                 }
+                if !MayReportUseSite(pending.Target) {
+                    continue
+                }
+                CompilerEventSource.Log.Count("use-site.context-entries", useSiteContexts.Count)
                 function = pending.Context
                 binderCtx.CurrentContainingType = pending.Owner
                 var functionSpan = int32.MaxValue
@@ -9136,7 +9210,7 @@ partial class Binder {
                 statements.ToImmutable()
             )
             result.InterceptorFunctions = binder.binderCtx.Services.AttributeUseSiteInterceptors
-            result.InterceptorLocationKeys = binder.binderCtx.Services.InterceptorLocationKeys
+            result.InterceptorIndex = binder.binderCtx.Services.InterceptorIndex
             result.References = references ?? binder.$scope.References
             result.ConsumerAssemblyName = binder.$scope.ConsumerAssemblyName
             result.HasExplicitConsumerAssemblyName = binder.$scope.HasExplicitConsumerAssemblyName
@@ -10583,17 +10657,20 @@ partial class Binder {
                     globalScope.Variables
                 )
             if globalScope.InterceptorFunctions.IsDefault {
-                parentScope
-                    .GetBindingServices()
-                    .SetInterceptors(
-                        InvocationInterceptorLowerer.CandidateFunctions(
-                            parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
-                        )
+                let services = parentScope.GetBindingServices()
+                services.SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(
+                        services.AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
                     )
+                )
+                // #6765: a rediscovered set is a bound fact of this scope, so record it. `IsDefault`
+                // then means "never bound" rather than "forked", which the body-local gate relies on.
+                globalScope.InterceptorFunctions = services.AttributeUseSiteInterceptors
+                globalScope.InterceptorIndex = services.InterceptorIndex
             } else {
                 let services = parentScope.GetBindingServices()
                 services.AttributeUseSiteInterceptors = globalScope.InterceptorFunctions
-                services.InterceptorLocationKeys = globalScope.InterceptorLocationKeys
+                services.InterceptorIndex = globalScope.InterceptorIndex
                 services.InterceptorsInitialized = true
             }
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes

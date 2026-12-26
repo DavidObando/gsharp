@@ -4066,6 +4066,7 @@ type sealed class GSharp.Core.CodeAnalysis.DiagnosticBag : System.Object, System
   method public Void ReportSizeOfRequiresUnmanagedType(GSharp.Core.CodeAnalysis.Text.TextLocation location, String typeName)
   method public Void ReportStackAllocCountInferredWithoutInitializer(GSharp.Core.CodeAnalysis.Text.TextLocation location)
   method public Void ReportStackAllocElementTypeNotBlittable(GSharp.Core.CodeAnalysis.Text.TextLocation location, String typeName)
+  method public Void ReportStackAllocInExceptionHandler(GSharp.Core.CodeAnalysis.Text.TextLocation location)
   method public Void ReportStackAllocInitializerLengthMismatch(GSharp.Core.CodeAnalysis.Text.TextLocation location, Int32 expected, Int32 actual)
   method public Void ReportStaticVirtualInterfaceMethodNotImplemented(GSharp.Core.CodeAnalysis.Text.TextLocation location, GSharp.Core.CodeAnalysis.Symbols.StructSymbol implementer, String interfaceName, String methodName)
   method public Void ReportStaticVirtualInterfacePropertyNotImplemented(GSharp.Core.CodeAnalysis.Text.TextLocation location, String structName, String interfaceName, String propertyName, String detail)

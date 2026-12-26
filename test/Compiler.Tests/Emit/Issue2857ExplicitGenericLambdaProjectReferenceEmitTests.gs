@@ -317,7 +317,7 @@ func Main() {
             .Matches(output, "\\berror (GS\\d{4}):")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
-        Assert.Equal([]string{"GS0159"}, diagnosticIds)
+        Assert.Equal([]string{"GS0154"}, diagnosticIds)
     }
 
     // Issue #3501: this shape was pinned as REJECTED (GS0159) while

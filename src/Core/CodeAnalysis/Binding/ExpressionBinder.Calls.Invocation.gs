@@ -319,6 +319,24 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// The CLR type whose methods an arrow-lambda argument is target-typed
+    /// against. A G# class has no reflection type, so it probes the imported
+    /// base that it inherits (#6794), the same type that binds its inherited calls.
+    private func GetReceiverClrProbeType(
+        receiverType TypeSymbol?
+    ) Type? -> CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+        receiverType,
+        $scope.References,
+        allowSymbolicErasure: true
+    ) ??
+        (
+            if receiverType is StructSymbol derived {
+                GetInheritedClrBaseType(derived, $scope.References)
+            } else {
+                default(Type?)
+            }
+        )
+
     /// Issue #908: collects the parameter lists of the CLR methods a member-style
     /// call could resolve to — static methods of the accessed class, or instance
     /// methods on the receiver plus imported extension methods — so an arrow
@@ -333,15 +351,7 @@ internal partial class ExpressionBinder {
     ) List[[]ParameterInfo] {
         let result = List[[]ParameterInfo]()
         let staticClassType = classSymbol?.ClassType
-        let receiverClrType = if classSymbol == nil {
-            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
-                receiver?.Type,
-                $scope.References,
-                allowSymbolicErasure: true
-            )
-        } else {
-            default(Type?)
-        }
+        let receiverClrType = if classSymbol == nil { GetReceiverClrProbeType(receiver?.Type) } else { default(Type?) }
         for probe in this.memberLookup.CollectImportedMethodProbes(
             staticClassType,
             receiverClrType,
@@ -1160,11 +1170,7 @@ internal partial class ExpressionBinder {
             receiverType = normalizedReceiverType
         }
         let receiverClrForProbes = if classSymbol == nil {
-            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
-                receiverType,
-                $scope.References,
-                allowSymbolicErasure: true
-            )
+            GetReceiverClrProbeType(receiverType)
         } else {
             default(Type?)
         }
@@ -4925,6 +4931,16 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
+            if TryReportSoleClrCandidateMismatch(
+                staticDeferredCandidates,
+                arguments,
+                ce,
+                methodName,
+                argumentNames,
+                staticReceiverType
+            ) {
+                return BoundErrorExpression(nil)
+            }
             Diagnostics.ReportUnableToFindFunction(
                 ce.Location,
                 methodName,
@@ -5470,7 +5486,8 @@ internal partial class ExpressionBinder {
                     methodName,
                     effectiveReceiverType,
                     typeArgSymbols
-                ) {
+                ) &&
+                !TryReportInheritedClrCallMismatch(receiver, methodName, arguments, ce, argumentNames) {
                 Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
             }
             return BoundErrorExpression(nil)
@@ -6729,6 +6746,16 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(nil)
         }
+        if TryReportSoleClrCandidateMismatch(
+            candidates,
+            arguments,
+            ce,
+            methodName,
+            argumentNames,
+            receiver?.Type ?? effectiveReceiverType
+        ) {
+            return BoundErrorExpression(nil)
+        }
         let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
             ce,
             receiverSyntax ?? receiver?.Syntax,
@@ -6746,6 +6773,104 @@ internal partial class ExpressionBinder {
             )
         )
         return BoundErrorExpression(nil)
+    }
+
+    /// Issue #6795: before an imported CLR call falls back to GS0159 ("Cannot
+    /// find function"), reports what a G# method call reports. When exactly one
+    /// candidate takes the argument count, the first argument that it rejects
+    /// gets GS0154, naming the parameter and both types. When more than one
+    /// candidate takes the count, the call gets GS0267. When the only
+    /// candidate takes a fixed, different count, the call gets GS0144. A
+    /// generic candidate leaves the call to GS0159.
+    private func TryReportSoleClrCandidateMismatch(
+        candidates IReadOnlyList[MethodInfo],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        methodName string,
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?
+    ) bool {
+        let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+        var sole MethodInfo? = nil
+        var soleMapping []?int32 = nil
+        var matches = 0
+        for candidate in candidates {
+            if TryMatchClrCandidateArity(
+                candidate,
+                arguments.Length,
+                argumentNames,
+                hasNamedArguments,
+                out var mapping,
+                out var isExpanded,
+                out _
+            ) {
+                // Generic candidates fail on inference, constraints or lambda
+                // shape, which these diagnostics do not describe.
+                if candidate.ContainsGenericParameters {
+                    return false
+                }
+                matches++
+                sole = if isExpanded { default(MethodInfo?) } else { candidate }
+                soleMapping = mapping
+            }
+        }
+        if matches == 0 {
+            if candidates.Count != 1 || hasNamedArguments || candidates[0].ContainsGenericParameters {
+                return false
+            }
+            let parameters = candidates[0].GetParameters()
+            for parameter in parameters {
+                if parameter.IsOptional ||
+                    parameter.HasDefaultValue ||
+                    ClrOverloadResolution.IsParamsArrayParameter(parameter) {
+                    return false
+                }
+            }
+            Diagnostics.ReportWrongArgumentCount(ce.Location, methodName, parameters.Length, arguments.Length)
+            return true
+        }
+        for argument in arguments {
+            if argument is BoundErrorExpression || argument.Type == TypeSymbol.Error {
+                return false
+            }
+        }
+        if matches > 1 {
+            Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            return true
+        }
+        if sole == nil {
+            return false
+        }
+        let parameters = sole.GetParameters()
+        for var i = 0; i < arguments.Length; i++ {
+            let paramIndex = soleMapping?[i] ?? i
+            if paramIndex < 0 || paramIndex >= parameters.Length || i >= ce.Arguments.Count {
+                return false
+            }
+            let parameter = parameters[paramIndex]
+            let argument = arguments[i]
+            if parameter.ParameterType.IsByRef {
+                return false
+            }
+            let target = if receiverType != nil {
+                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, sole, paramIndex)
+            } else {
+                ClrNullability.GetParameterTypeSymbol(parameter)
+            }
+            if target == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(target) {
+                return false
+            }
+            if !IsNonDeferredClrArgumentApplicable(argument, parameter, target) {
+                Diagnostics.ReportWrongArgumentType(
+                    ce.Arguments[i].Location,
+                    parameter.Name ?? string.Empty,
+                    target,
+                    argument.Type
+                )
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot

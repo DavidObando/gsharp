@@ -72,7 +72,14 @@ worker within one MSBuild node and build. Set
 results.
 
 Each node owns at most one compiler worker, with one active request. MSBuild
-still schedules projects. `GSharpWorkerGrant` supplies the per-request CPU
+still schedules projects. A compile or generator task yields its node while
+the tool runs, so the node can build another project meanwhile. A task that
+finds the worker busy logs this and uses the standalone path instead of
+waiting. MSBuild starts no further project when the projects that run or have
+yielded, plus the extra cores granted through `GSharpMaxWorkers`, reach a
+limit: one for a single node, three for two nodes, and the node count plus two
+otherwise. A higher `GSharpMaxWorkers` can therefore leave a yielded node idle.
+`GSharpWorkerGrant` supplies the per-request CPU
 grant (default `1`); the initial worker compiles serially even with a larger
 grant. The request carries the working directory, arguments, and environment.
 Workers cache only consumer-independent reference state (loaded images,
@@ -238,4 +245,4 @@ To resolve only published packages instead, delete the project's `NuGet.config` 
 
 ## Attribute-driven build diagnostics
 
-`Gsharp.NET.Sdk` enables native use-site checks for trim, AOT, and single-file attributes through `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Defaults follow the corresponding C# publish properties. The SDK evaluates defaults after project properties. Explicit `false` values override inferred analyzer settings. Roslyn `DiagnosticAnalyzer` rules are not executed over G# syntax; source generators remain supported. `GsharpSuppressRoslynAnalyzerNotice=true` hides the informational notice about that limitation. [Roslyn analyzer rules](roslyn-analyzer-rules.md) lists the upstream `CA*` and xUnit rules and how each one is classified. Set `GsharpEnableNetAnalyzers=true` to run the SDK's G#-native versions of selected .NET code-analysis (CA) rules, such as CA1018. Set `GsharpEnableXunitAnalyzers=true` to run the SDK's G#-native versions of selected xunit.analyzers rules, such as xUnit1001.
+`Gsharp.NET.Sdk` enables native use-site checks for trim, AOT, and single-file attributes through `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Defaults follow the corresponding C# publish properties. The SDK evaluates defaults after project properties. Explicit `false` values override inferred analyzer settings. `PublishTrimmed` publishes also report the ILLink dataflow warnings (for example `IL2067` and `IL2075`) at `.gs` lines. As in C#, `AnalysisLevel` defaults from the target framework and sets the default `ILLinkWarningLevel`; set `ILLinkWarningLevel` or `AnalysisLevel` to change it. Roslyn `DiagnosticAnalyzer` rules are not executed over G# syntax; source generators remain supported. `GsharpSuppressRoslynAnalyzerNotice=true` hides the informational notice about that limitation. [Roslyn analyzer rules](roslyn-analyzer-rules.md) lists the upstream `CA*` and xUnit rules and how each one is classified. Set `GsharpEnableNetAnalyzers=true` to run the SDK's G#-native versions of selected .NET code-analysis (CA) rules, such as CA1018. Set `GsharpEnableXunitAnalyzers=true` to run the SDK's G#-native versions of selected xunit.analyzers rules, such as xUnit1001.

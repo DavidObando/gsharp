@@ -340,27 +340,26 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #6641: the part that emits the parameterless constructor: the
-        // first part whose property initializers synthesize `init()`, or else
-        // the first part. Every unit decides the same way.
+        // part that synthesizes `init()` for the constructor prologue (issue
+        // #6839, (cref:ConstructorPrologueSynthesizingPart)), or else the first
+        // translated part. Every unit decides the same way.
         private func ImplicitBaseOwnerPart(symbol INamedTypeSymbol?) TypeDeclarationSyntax? {
             if symbol == nil {
                 return nil
             }
-            let parts = symbol.DeclaringSyntaxReferences
-            var owner = parts.FirstOrDefault(
-                (reference SyntaxReference) -> this.preservePartialParts &&
-                    reference.GetSyntax() is TypeDeclarationSyntax part &&
-                    part
-                        .Members
-                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                        .Any(
-                            (
-                                property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
-                            ) -> this.IsConstructorMovedPropertyInitializer(property)
-                        )
-            )
-            owner ??= parts.FirstOrDefault()
-            return owner?.GetSyntax() as TypeDeclarationSyntax
+            var first TypeDeclarationSyntax? = nil
+            if this.preservePartialParts {
+                first = this.TranslatedDeclarationParts(symbol).FirstOrDefault()
+            }
+            first ??= symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as TypeDeclarationSyntax
+            if first == nil {
+                return nil
+            }
+            return if this.preservePartialParts {
+                this.ConstructorPrologueSynthesizingPart(first) ?? first
+            } else {
+                first
+            }
         }
 
         private func IsWholeSpanPragmaDisabled(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
