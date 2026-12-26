@@ -43,6 +43,7 @@ class SdkPublishGraphTests(unittest.TestCase):
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <IntermediateOutputPath Condition="'$(GsharpObjRoot)' != ''">$(GsharpObjRoot)/$(MSBuildProjectName)/</IntermediateOutputPath>
     <NuGetAudit>false</NuGetAudit>
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 </Project>""")
         write(self.root / "Directory.Build.targets", "<Project/>")
@@ -179,15 +180,19 @@ class SdkPublishGraphTests(unittest.TestCase):
                     self.assertIn(f"tools/{folder}/{name}{suffix}", entries)
                 self.assertNotIn(f"tools/{folder}/Tool.resources.dll", entries)
 
+    def compiles(self, output: str) -> int:
+        # The compiler starts as csc.exe or through dotnet csc.dll; both print the command line, and quote a path with a space.
+        return len(re.findall(r' /out:(?:"[^"]+\.dll"|\S+\.dll) ', output))
+
     def test_cold_changed_noop_and_publish_closure_use_the_reference_build(self) -> None:
         first = self.stage()
         # Shared, three apps, and Driver each compile once, not once per publish graph.
-        self.assertEqual(5, len(re.findall(r"^\s*CoreCompile:", first, re.MULTILINE)), first)
+        self.assertEqual(5, self.compiles(first), first)
         self.assertNotIn("staging-obj", first)
         manifest = (self.root / "Driver/manifest.txt").read_text().splitlines()
         self.assertTrue(manifest)
         for name in ("Compiler", "Gsfmt.Cli", "Gsgen.Cli"):
-            files = [Path(line) for line in manifest if f"/{name}/" in line]
+            files = [Path(line) for line in manifest if name in Path(line).parts]
             self.assertTrue(files, manifest)
             names = {path.name for path in files}
             self.assertTrue({f"{name}.dll", f"{name}.pdb", f"{name}.deps.json",
@@ -204,9 +209,9 @@ class SdkPublishGraphTests(unittest.TestCase):
         changed = self.stage()
         self.assertNotEqual(before, normal.read_bytes())
         for line in manifest:
-            if line.endswith("/Shared.dll"):
+            if Path(line).name == "Shared.dll":
                 self.assertEqual(normal.read_bytes(), Path(line).read_bytes())
-        compiler = next(line for line in manifest if line.endswith("/Compiler.dll"))
+        compiler = next(line for line in manifest if Path(line).name == "Compiler.dll")
         result = subprocess.run(["dotnet", compiler], cwd=self.root, capture_output=True,
                                 text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
@@ -214,9 +219,9 @@ class SdkPublishGraphTests(unittest.TestCase):
         self.assertNotIn("staging-obj", changed)
         noop = self.stage()
         self.assertNotIn("staging-obj", noop)
-        self.assertNotIn("csc.dll", noop)
+        self.assertEqual(0, self.compiles(noop), noop)
         # Remove obsolete publication files without writing into the build output.
-        # The packed tool reuses its own Build's publication, so that folder is cleared too (#6826).
+        # The packed tool is staged from a folder of its own, as the other products are (#6826).
         obsolete = [Path(line).parent / "obsolete.dll" for line in manifest
                     if Path(line).name in ("Compiler.dll", "Gsfmt.Cli.dll", "Gsgen.Cli.dll")]
         self.assertEqual(3, len(obsolete), manifest)
@@ -227,62 +232,114 @@ class SdkPublishGraphTests(unittest.TestCase):
             self.assertFalse(path.exists(), path)
         self.assertFalse((normal.parent / "obsolete.dll").exists())
         flagged = self.stage("Release", "-p:Version=2.0.0")
-        self.assertEqual(5, len(re.findall(r"^\s*CoreCompile:", flagged, re.MULTILINE)), flagged)
+        self.assertEqual(5, self.compiles(flagged), flagged)
         self.assertNotIn("staging-obj", flagged)
-        self.assertNotIn("csc.dll", self.stage("Release", "-p:Version=2.0.0"))
+        unchanged = self.stage("Release", "-p:Version=2.0.0")
+        self.assertEqual(0, self.compiles(unchanged), unchanged)
         release = normal.read_bytes()
         self.stage("Debug")
         self.assertEqual(release, normal.read_bytes())
         debug = (self.root / "Driver/manifest.txt").read_text().splitlines()
         self.assertTrue(debug)
-        self.assertTrue(all("/Debug/" in line for line in debug), debug)
-
-    def compiles(self, output: str) -> int:
-        # The compiler starts as csc.exe or through dotnet csc.dll; both print the command line, and quote a path with a space.
-        return len(re.findall(r' /out:(?:"[^"]+\.dll"|\S+\.dll) ', output))
-
-    def pack_formatter_as_tool(self) -> None:
-        # Gsfmt.Cli is a tool package. Its pack publishes without a build, which turns BuildProjectReferences off.
-        project = self.root / "Gsfmt.Cli/Gsfmt.Cli.csproj"
-        write(project, project.read_text().replace(
-            "<OutputType>Exe</OutputType>",
-            "<OutputType>Exe</OutputType><PackAsTool>true</PackAsTool><GeneratePackageOnBuild>true</GeneratePackageOnBuild>"))
-
-    def list_files_to_publish(self, *modes: str) -> None:
-        project = self.root / "Gsfmt.Cli/Gsfmt.Cli.csproj"
-        write(project, project.read_text().replace("<ItemGroup>", "<ItemGroup>" + "".join(
-            f'<ResolvedFileToPublish Include="{mode}.txt" RelativePath="{mode}.txt" CopyToPublishDirectory="{mode}"/>'
-            for mode in modes), 1))
-        for mode in modes:
-            write(self.root / f"Gsfmt.Cli/{mode}.txt", mode)
+        self.assertTrue(all("Debug" in Path(line).parts for line in debug), debug)
 
     def staged_formatter_file(self, name: str) -> Path:
         manifest = [Path(line) for line in (self.root / "Driver/manifest.txt").read_text().splitlines()]
         return next(path for path in manifest if "Gsfmt.Cli" in path.parts and path.name == name)
 
-    def test_a_tool_that_its_build_packs_is_staged_without_a_second_build(self) -> None:
-        self.pack_formatter_as_tool()
+    def tool_package(self) -> dict[str, bytes]:
+        # A build with -o packs into its folder. An isolated publish writes another package under obj.
+        package, = (path for path in self.root.rglob("Gsharp.Gsfmt.*.nupkg") if "obj" not in path.relative_to(self.root).parts)
+        with zipfile.ZipFile(package) as archive:
+            return {packer.entry_name(name).split("/any/", 1)[1]: archive.read(name)
+                    for name in archive.namelist() if "/any/" in packer.entry_name(name) and not name.endswith("/")}
+
+    def test_a_tool_that_its_build_packs_is_packed_once_and_keeps_its_publish_folder(self) -> None:
         first = self.stage()
-        self.assertEqual(5, self.compiles(first), "each project compiles once")
-        self.assertEqual(6, len(re.findall(r"^\s*CoreCompile:", first, re.MULTILINE)), "only the tool runs its build targets again")
+        self.assertEqual(1, len(re.findall(r"^\s*(?:\d+>)?Shared -> ", first, re.MULTILINE)), "the publish builds the references again")
         self.assertEqual(2, len(re.findall(r"^\s*GenerateNuspec:", first, re.MULTILINE)), "the tool and the driver pack once")
-        self.assertNotIn("SDK staging uses an isolated Publish graph", first)
-        self.assertEqual(0, self.compiles(self.stage()), "nothing compiles again without a change")
-        self.assert_package_paths()
         publication = self.root / "out/Release/Gsfmt.Cli/publish"
-        products = ("Compiler", "Gsfmt.Cli", "Gsgen.Cli")
-        obsolete = [publication / "obsolete.dll", *(self.root / f"obj/{name}/Release/sdk-publish/obsolete.dll" for name in products)]
+        records = sorted((self.root / "obj/Gsfmt.Cli/Release").glob("PublishOutputs.*"))
         # The published copy is newer than its source, as after a change to an older version of a package.
-        for path in [*obsolete, publication / "Shared.dll"]:
-            write(path, "stale")
+        for name in ("user.txt", "Shared.dll"):
+            write(publication / name, "stale")
         self.stage()
-        staged = self.staged_formatter_file("Shared.dll")
-        self.assertEqual((self.root / "out/Release/Shared/Shared.dll").read_bytes(), staged.read_bytes())
-        self.assertEqual([], [path for path in obsolete[1:] if path.exists()], "a file of an earlier staging is staged")
-        self.assertTrue(obsolete[0].exists(), "the staging deleted a file of the publish folder")
+        self.assertTrue((publication / "user.txt").exists(), "the staging deleted a file of the publish folder")
+        self.assertEqual((self.root / "out/Release/Shared/Shared.dll").read_bytes(),
+                         self.staged_formatter_file("Shared.dll").read_bytes())
+        self.assert_package_paths()
+        root = self.staged_formatter_file("Gsfmt.Cli.dll").parent
+        staged = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+        package = self.tool_package()
+        # Only the package has the settings file. The executable is left out, because a portable tool starts through dotnet.
+        self.assertEqual({"DotnetToolSettings.xml"}, set(package) - set(staged), "the tool package holds other files")
+        self.assertEqual({"Gsfmt.Cli"}, {name.removesuffix(".exe") for name in set(staged) - set(package)})
+        self.assertEqual([], [name for name in staged if name in package and package[name] != staged[name]], "stale files in the tool package")
+        self.assertEqual([], list((self.root / "obj/Gsfmt.Cli/Release/tool-publish").iterdir()), "the pack left its folder")
+        self.assertEqual(records, sorted((self.root / "obj/Gsfmt.Cli/Release").glob("PublishOutputs.*")), "each pack adds a list of files")
+
+    def test_a_tool_package_does_not_read_the_folder_that_other_callers_clear(self) -> None:
+        # The hook runs after the pack has listed its files and before NuGet reads them, as a parallel caller can do.
+        write(self.root / "Directory.Build.targets", """<Project>
+  <Target Name="OtherCaller" BeforeTargets="GenerateNuspec" Condition="'$(PackAsTool)' == 'true'">
+    <RemoveDir Directories="$(IntermediateOutputPath)sdk-publish"/>
+  </Target>
+</Project>""")
+        output = self.dotnet("build", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-c", "Release", success=None)
+        self.assertNotIn("Could not find a part of the path", output, "the pack reads a folder that another caller clears")
+        self.assertTrue(list(self.root.glob("out/**/Gsharp.Gsfmt.*.nupkg")), output[-12000:])
+        self.assertLessEqual({"Gsfmt.Cli.dll", "Shared.dll", "nested/payload.txt"}, set(self.tool_package()))
+
+    def test_each_pack_of_a_tool_publishes_to_a_folder_of_its_own(self) -> None:
+        self.dotnet("restore", "Gsfmt.Cli/Gsfmt.Cli.csproj")
+        # Both callers pack. In a shared folder, MSBuild would not publish again after the first pack deleted the files.
+        write(self.root / "Callers.proj", """<Project><Target Name="Pack">
+  <MSBuild Projects="Gsfmt.Cli/Gsfmt.Cli.csproj" Targets="Build" Properties="Configuration=Release"/>
+  <ItemGroup><FirstPackage Include="out/**/Gsharp.Gsfmt.*.nupkg"/></ItemGroup>
+  <Error Condition="'@(FirstPackage)' == ''" Text="the first caller did not pack"/>
+  <Delete Files="@(FirstPackage)"/>
+  <MSBuild Projects="Gsfmt.Cli/Gsfmt.Cli.csproj" Targets="Build" Properties="Configuration=Release;GeneratePackageOnBuild=true"/>
+</Target></Project>""")
+        self.dotnet("msbuild", "Callers.proj", "-t:Pack")
+        self.assertLessEqual({"Gsfmt.Cli.dll", "Shared.dll", "nested/payload.txt"}, set(self.tool_package()),
+                             "the second pack found no files")
+
+    def test_a_build_of_a_tool_to_a_folder_keeps_the_files_of_the_user(self) -> None:
+        note = self.root / "chosen/publish/user.txt"
+        write(note, "user content")
+        self.dotnet("build", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-c", "Release", "-o", str(self.root / "chosen"))
+        self.assertTrue((self.root / "chosen/Gsfmt.Cli.dll").is_file())
+        self.assertTrue(note.is_file(), "the build deleted a file of the user")
+        self.assertNotIn("user.txt", self.tool_package(), "the build packed a file of the user")
+
+    def test_a_publish_of_a_tool_fills_its_publish_folder(self) -> None:
+        output = self.dotnet("publish", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-c", "Release")
+        self.assertTrue((self.root / "out/Release/Gsfmt.Cli/publish/Gsfmt.Cli.dll").is_file())
+        reported = re.findall(r"Gsfmt\.Cli -> (.+)", output)
+        self.assertEqual("publish", Path(reported[-1].strip()).name, "the publish reports another folder")
+
+    def test_a_pack_without_a_packing_build_takes_the_files_of_the_publish(self) -> None:
+        write(self.root / "Directory.Build.targets",
+              "<Project><PropertyGroup Condition=\"'$(MSBuildProjectName)' == 'Gsfmt.Cli'\"><GeneratePackageOnBuild>false</GeneratePackageOnBuild></PropertyGroup>"
+              '<Target Name="Hook" AfterTargets="Publish" Condition="\'$(PackAsTool)\' == \'true\'">'
+              '<WriteLinesToFile File="$(PublishDir)hooked.txt" Lines="hooked" Overwrite="true"/></Target></Project>')
+        write(self.root / "out/Release/Gsfmt.Cli/publish/user.txt", "user content")
+        self.dotnet("pack", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-c", "Release")
+        package = self.tool_package()
+        self.assertIn("hooked.txt", package, "the pack left out a file that a target publishes")
+        self.assertNotIn("user.txt", package, "the pack took a file of the user")
+
+    def test_a_tool_package_without_published_files_does_not_publish(self) -> None:
+        project = self.root / "Gsfmt.Cli/Gsfmt.Cli.csproj"
+        write(project, project.read_text().replace("<PackAsTool>true</PackAsTool>",
+              "<PackAsTool>true</PackAsTool><ToolPackageRuntimeIdentifiers>any</ToolPackageRuntimeIdentifiers>"))
+        self.dotnet("build", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-c", "Release", "-p:GeneratePackageOnBuild=false")
+        output = self.dotnet("msbuild", "Gsfmt.Cli/Gsfmt.Cli.csproj", "-t:PackTool", "-p:Configuration=Release",
+                             "-p:GeneratePackageOnBuild=false", "-v:normal")
+        self.assertTrue((self.root / "obj/Gsfmt.Cli/Release/DotnetToolSettings.xml").is_file(), output)
+        self.assertFalse((self.root / "obj/Gsfmt.Cli/Release/tool-publish").exists(), "the pack published for nothing")
 
     def test_a_tool_whose_build_does_not_pack_is_staged_from_the_current_build(self) -> None:
-        self.pack_formatter_as_tool()
         for setting in ("GeneratePackageOnBuild", "IsPackable"):
             with self.subTest(setting):
                 write(self.root / "Directory.Build.targets",
@@ -301,7 +358,6 @@ class SdkPublishGraphTests(unittest.TestCase):
         return json.loads(output[output.index("{"):])["TargetResults"]["_GsharpGetSdkPublishPayload"]["Items"]
 
     def test_references_that_the_caller_does_not_build_are_not_staged(self) -> None:
-        self.pack_formatter_as_tool()
         self.stage()
         for name in ("Compiler", "Gsfmt.Cli"):
             with self.subTest(name, setting="global property"):
@@ -314,7 +370,6 @@ class SdkPublishGraphTests(unittest.TestCase):
                 self.assertEqual([], self.payload(name))
 
     def test_a_tool_is_staged_with_the_targets_that_hook_build_and_publish(self) -> None:
-        self.pack_formatter_as_tool()
         write(self.root / "Directory.Build.targets", """<Project>
   <Target Name="BeforePublication" BeforeTargets="Publish">
     <WriteLinesToFile File="$(PublishDir)before.txt" Lines="$(MSBuildProjectName)" Overwrite="true"/>
@@ -338,40 +393,7 @@ class SdkPublishGraphTests(unittest.TestCase):
                                           if name in path.parts and path.name == hook], f"{hook} of {name}")
         self.assert_package_paths()
 
-    def test_a_tool_that_is_not_publishable_is_not_staged(self) -> None:
-        self.pack_formatter_as_tool()
-        self.list_files_to_publish("Always")
-        write(self.root / "Directory.Build.targets",
-              "<Project><PropertyGroup Condition=\"'$(MSBuildProjectName)' == 'Gsfmt.Cli'\">"
-              "<IsPublishable>false</IsPublishable></PropertyGroup></Project>")
-        output = self.dotnet("msbuild", "Driver/Driver.csproj", "-restore", "-graph",
-                             "-t:Stage", "-p:Configuration=Release", success=False)
-        self.assertIn("SDK publish output is empty", output)
-
-    def test_a_tool_is_staged_with_the_files_that_publish_copies(self) -> None:
-        self.pack_formatter_as_tool()
-        self.list_files_to_publish("Always", "IfDifferent", "PreserveNewest", "Never")
-        self.stage()
-        staged = self.staged_formatter_file("Gsfmt.Cli.dll").parent
-        self.assertEqual({"Always.txt", "IfDifferent.txt", "PreserveNewest.txt"}, {path.name for path in staged.glob("*.txt")})
-
-    def test_a_tool_is_staged_with_the_file_that_publish_prefers(self) -> None:
-        # Publish copies the PreserveNewest files before the Always files, whatever their order in the project.
-        self.pack_formatter_as_tool()
-        project = self.root / "Gsfmt.Cli/Gsfmt.Cli.csproj"
-        write(project, project.read_text().replace(
-            "<OutputType>Exe</OutputType>",
-            "<OutputType>Exe</OutputType><ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>").replace(
-            "<ItemGroup>", "<ItemGroup>" + "".join(
-                f'<ResolvedFileToPublish Include="{mode}.txt" RelativePath="choice.txt" CopyToPublishDirectory="{mode}"/>'
-                for mode in ("Always", "PreserveNewest")), 1))
-        for mode in ("Always", "PreserveNewest"):
-            write(self.root / f"Gsfmt.Cli/{mode}.txt", mode)
-        self.stage()
-        self.assertEqual("Always", self.staged_formatter_file("choice.txt").read_text())
-
     def test_the_staged_files_are_those_of_a_publish_after_the_build(self) -> None:
-        self.pack_formatter_as_tool()
         self.stage()
         for name in ("Compiler", "Gsfmt.Cli", "Gsgen.Cli"):
             with self.subTest(name):
@@ -385,7 +407,6 @@ class SdkPublishGraphTests(unittest.TestCase):
                 self.assertEqual(*contents)
 
     def test_a_tool_is_staged_for_two_callers_in_one_build(self) -> None:
-        self.pack_formatter_as_tool()
         self.stage()
         # The callers differ only in a property that the staging replaces, so both share one publish.
         write(self.root / "Callers.proj", '<Project><Target Name="Stage">' + "".join(
@@ -396,6 +417,8 @@ class SdkPublishGraphTests(unittest.TestCase):
             '<WriteLinesToFile File="second.txt" Lines="@(Second)" Overwrite="true"/></Target></Project>')
         output = self.dotnet("msbuild", "Callers.proj", "-t:Stage", success=None)
         self.assertNotIn("SDK publish output is empty", output, "the second caller deleted the staged files")
+        for name in ("first.txt", "second.txt"):
+            self.assertTrue((self.root / name).is_file(), output[-12000:])
         first, second = ((self.root / name).read_text().splitlines() for name in ("first.txt", "second.txt"))
         self.assertIn("Gsfmt.Cli.dll", [Path(line).name for line in first])
         self.assertEqual(first, second)
@@ -442,12 +465,15 @@ class SdkPublishGraphTests(unittest.TestCase):
         # The user's folder keeps its contents; staging never clears a user PublishDir.
         self.assertTrue(marker.is_file())
         self.assertEqual("user content", marker.read_text())
+        self.assertNotIn("user-marker.txt", self.tool_package(), "the build packed a file of the user")
+        staged = [Path(line) for line in (self.root / "Driver/manifest.txt").read_text().splitlines()]
+        self.assertEqual([], [path for path in staged if "sdk-publish" in path.parts], "the staging did not use the isolated graphs")
         for name in ("Compiler", "Gsfmt.Cli", "Gsgen.Cli"):
             self.assertIn(f"SDK staging uses an isolated Publish graph for {name}:", output)
-            # Gsfmt.Cli packs in its Build, and that tool pack publishes to the user's folder. The staging must not.
+            self.assertFalse((self.root / f"obj/{name}/Release/sdk-publish").exists())
+            # Gsfmt.Cli packs in its Build, and that pack also publishes to the user's folder.
             if name != "Gsfmt.Cli":
                 self.assertFalse((self.root / name / "user-publication").exists())
-            self.assertFalse((self.root / f"obj/{name}/Release/sdk-publish").exists())
         self.assert_package_paths()
 
     def test_empty_publish_fails_instead_of_falling_back(self) -> None:

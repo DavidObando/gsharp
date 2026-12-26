@@ -1,8 +1,6 @@
 <Project>
   <PropertyGroup>
     <_GsharpSdkPublishDirOverridden Condition="'$(PublishDir)' != ''">true</_GsharpSdkPublishDirOverridden>
-    <!-- Read the caller's value at evaluation. A tool pack in Build sets BuildProjectReferences=false later (#6826). -->
-    <_GsharpSdkCallerBuildProjectReferences>$(BuildProjectReferences)</_GsharpSdkCallerBuildProjectReferences>
   </PropertyGroup>
   <!-- The pack of a tool turns BuildProjectReferences off in this instance after the references are built. An item keeps
        the value of the caller, because MSBuild evaluates items after the properties of all imports, and before targets. -->
@@ -38,29 +36,8 @@
       <_GsharpSdkPublishStep>_GsharpClearSdkPublishDir;Publish</_GsharpSdkPublishStep>
       <_GsharpSdkPublishStep Condition="'$(PackAsTool)' == 'true'">_GsharpPublishSdkTool</_GsharpSdkPublishStep>
     </PropertyGroup>
-  </Target>
-
-  <Target Name="_GsharpReportSdkPublish" DependsOnTargets="_GsharpPrepareSdkPublish">
     <Message Importance="High" Condition="'$(_GsharpSdkPublishCompatible)' != 'true'"
              Text="SDK staging uses an isolated Publish graph for $(MSBuildProjectName): TargetFramework=$(TargetFramework), package framework=$(GsharpCompilerPackageTargetFramework), SelfContained=$(SelfContained), PublishReadyToRun=$(PublishReadyToRun), PublishSingleFile=$(PublishSingleFile), PublishAot=$(PublishAot), PublishTrimmed=$(PublishTrimmed), PublishDir=$(PublishDir), default PublishDir=$(_GsharpSdkDefaultPublishDir), UseArtifactsOutput=$(UseArtifactsOutput), NoBuild=$(NoBuild), BuildProjectReferences=$(_GsharpSdkCallerBuildProjectReferences)." />
-  </Target>
-
-  <!-- A tool that packs in its Build (PackAsTool and GeneratePackageOnBuild) has already published to the default
-       PublishDir in this instance, and MSBuild runs each target once per instance, so the staging reuses that
-       output (#6826). Clear the folder first: Publish copies only newer files, so an older dependency would
-       otherwise keep the previous file. -->
-  <PropertyGroup>
-    <_GsharpSdkPackedByBuild Condition="'$(PackAsTool)' == 'true' and '$(GeneratePackageOnBuild)' == 'true'">true</_GsharpSdkPackedByBuild>
-    <_GsharpSdkPublishSteps>_GsharpSetSdkPublishDir;Publish</_GsharpSdkPublishSteps>
-    <_GsharpSdkPublishSteps Condition="'$(_GsharpSdkPackedByBuild)' == 'true'">Build</_GsharpSdkPublishSteps>
-  </PropertyGroup>
-
-  <Target Name="_GsharpClearPackedPublishDir"
-          BeforeTargets="PrepareForPublish"
-          DependsOnTargets="_GsharpPrepareSdkPublish"
-          Condition="'$(_GsharpSdkPackedByBuild)' == 'true'">
-    <!-- Clear only the default folder; a user PublishDir keeps its contents. -->
-    <RemoveDir Directories="$(PublishDir)" Condition="'$(_GsharpSdkPublishCompatible)' == 'true' and Exists('$(PublishDir)')" />
   </Target>
 
   <Target Name="_GsharpSetSdkPublishDir" DependsOnTargets="Build">
@@ -73,17 +50,57 @@
     <RemoveDir Directories="$(PublishDir)" Condition="Exists('$(PublishDir)')" />
   </Target>
 
-  <!-- The build of a tool package packs the tool, which runs the steps of Publish for the default folder. MSBuild runs each
-       target once per project instance, so Publish needs another instance. The project and its references are built, so
-       this instance does not build the references or pack again, and compiles nothing. It also clears the folder,
-       because callers with other global properties can share it, and MSBuild then runs its targets only once. -->
+  <!-- A build that packs a tool runs the steps of Publish for the default folder. MSBuild runs each target once per
+       project instance, so Publish needs another instance. The project and its references are built, so this instance
+       does not build the references or pack again, and compiles nothing. -->
+  <PropertyGroup>
+    <_GsharpToolPublishProperties>BuildProjectReferences=false;GeneratePackageOnBuild=false</_GsharpToolPublishProperties>
+  </PropertyGroup>
+
+  <!-- The second instance also clears the folder: callers that differ only in the replaced properties share it, and
+       MSBuild then runs its targets only once. -->
   <Target Name="_GsharpPublishSdkTool">
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_GsharpClearSdkPublishDir;Publish" Properties="BuildProjectReferences=false;GeneratePackageOnBuild=false;PublishDir=$([MSBuild]::Escape('$(PublishDir)'))" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_GsharpClearSdkPublishDir;Publish" Properties="$(_GsharpToolPublishProperties);PublishDir=$([MSBuild]::Escape('$(PublishDir)'))" />
+  </Target>
+
+  <!-- PackTool packs every file of PublishDir. The default folder can hold old files and files of the user, and another
+       caller can clear the staging folder before NuGet reads the files. Each pack therefore publishes to a new folder.
+       The folder also takes the SDK's list of published files, whose default name differs for each folder.
+       The SDK reads its own _PublishCleanFile, and keeps the value only when PublishCleanFile is set.
+       The outer package of a tool with a package per runtime holds no published files. -->
+  <Target Name="_GsharpPublishToolPackage"
+          BeforeTargets="PackToolImplementation"
+          Condition="'$(PackAsTool)' == 'true' and '$(_ToolPackageShouldIncludeImplementation)' != 'false'">
+    <PropertyGroup>
+      <_GsharpToolPublishDir>$(PublishDir)</_GsharpToolPublishDir>
+      <_GsharpToolPackageFolder>tool-publish/$([System.Guid]::NewGuid().ToString('N'))/</_GsharpToolPackageFolder>
+      <_GsharpToolPackageDir>$([MSBuild]::NormalizeDirectory('$(IntermediateOutputPath)', '$(_GsharpToolPackageFolder)'))</_GsharpToolPackageDir>
+      <PublishDir>$([MSBuild]::NormalizeDirectory('$(_GsharpToolPackageDir)', 'files'))</PublishDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish" Properties="$(_GsharpToolPublishProperties);PublishDir=$([MSBuild]::Escape('$(PublishDir)'));PublishCleanFile=$(_GsharpToolPackageFolder)outputs.txt;_PublishCleanFile=$(_GsharpToolPackageFolder)outputs.txt" />
+  </Target>
+
+  <!-- NuGet can read the files in another project instance. The items carry the folder there, for the deletion. -->
+  <Target Name="_GsharpRestoreToolPublishDir" AfterTargets="PackTool" Condition="'$(_GsharpToolPublishDir)' != ''">
+    <ItemGroup>
+      <TfmSpecificPackageFile>
+        <GsharpToolPackageDir>$(_GsharpToolPackageDir)</GsharpToolPackageDir>
+      </TfmSpecificPackageFile>
+    </ItemGroup>
+    <PropertyGroup>
+      <PublishDir>$(_GsharpToolPublishDir)</PublishDir>
+    </PropertyGroup>
+  </Target>
+
+  <!-- The package is complete here, so a file that another program holds is only a warning. A pack that fails leaves
+       its folder: deleting the folders of other packs could take files that they still read. -->
+  <Target Name="_GsharpDeleteToolPackageDir" AfterTargets="GenerateNuspec">
+    <RemoveDir Directories="@(_PackageFiles->Metadata('GsharpToolPackageDir')->Distinct())" ContinueOnError="WarnAndContinue" />
   </Target>
 
   <Target Name="_GsharpPublishSdkPayload"
           Condition="'$(_GsharpSdkPublishCompatible)' == 'true'"
-          DependsOnTargets="_GsharpSetSdkPublishDir;$(_GsharpSdkPublishSteps)">
+          DependsOnTargets="_GsharpSetSdkPublishDir;$(_GsharpSdkPublishStep)">
     <ItemGroup>
       <_GsharpSdkPublishPayload Include="$(PublishDir)**/*">
         <GsharpSdkPublishRoot>$(PublishDir)</GsharpSdkPublishRoot>
@@ -94,6 +111,6 @@
   </Target>
 
   <Target Name="_GsharpGetSdkPublishPayload"
-          DependsOnTargets="_GsharpReportSdkPublish;_GsharpPublishSdkPayload"
+          DependsOnTargets="_GsharpPrepareSdkPublish;_GsharpPublishSdkPayload"
           Returns="@(_GsharpSdkPublishPayload)" />
 </Project>
