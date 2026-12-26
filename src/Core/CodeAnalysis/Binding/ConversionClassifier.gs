@@ -4387,11 +4387,11 @@ internal class ConversionClassifier {
             return BoundErrorExpression(nil)
         }
         if !isLvalue(whenTrue) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenTrue.Location, syntax.WhenTrue.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenTrue.Location, syntax.WhenTrue.SpanText)
             return BoundErrorExpression(nil)
         }
         if !isLvalue(whenFalse) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenFalse.Location, syntax.WhenFalse.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenFalse.Location, syntax.WhenFalse.SpanText)
             return BoundErrorExpression(nil)
         }
         // Branch types must match in physical storage — no implicit widening or
@@ -4425,11 +4425,11 @@ internal class ConversionClassifier {
         let requiresWritable = outerText == "ref" || outerText == "out" || outerText == "&"
         if requiresWritable {
             if RefCapabilities.IsReadOnlyStorage(whenTrue) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenTrue.Location, syntax.WhenTrue.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenTrue.Location, syntax.WhenTrue.SpanText)
                 return BoundErrorExpression(nil)
             }
             if RefCapabilities.IsReadOnlyStorage(whenFalse) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenFalse.Location, syntax.WhenFalse.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenFalse.Location, syntax.WhenFalse.SpanText)
                 return BoundErrorExpression(nil)
             }
         }

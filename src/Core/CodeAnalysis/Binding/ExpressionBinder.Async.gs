@@ -1384,11 +1384,11 @@ internal partial class ExpressionBinder {
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenTrue) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenTrueSyntax.Location, whenTrueSyntax.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenTrueSyntax.Location, whenTrueSyntax.SpanText)
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenFalse) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenFalseSyntax.Location, whenFalseSyntax.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenFalseSyntax.Location, whenFalseSyntax.SpanText)
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         // Branch storage types must match — no implicit widening, since the
@@ -1429,12 +1429,12 @@ internal partial class ExpressionBinder {
             let ownReceiver = function?.ThisParameter
             if RefCapabilities.IsReadOnlyStorage(whenTrue) ||
                 RefCapabilities.IsCapturedValueTypeReceiverStorage(whenTrue, ownReceiver) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.SpanText)
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
             if RefCapabilities.IsReadOnlyStorage(whenFalse) ||
                 RefCapabilities.IsCapturedValueTypeReceiverStorage(whenFalse, ownReceiver) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.SpanText)
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
         }

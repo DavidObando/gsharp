@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
+import System.Linq
 import Xunit
 
 /// ADR-0039: Tests for by-ref pointers — binder rules, lvalue classification, diagnostics.
@@ -51,6 +52,47 @@ var p = &(x + y)
 `
         let result = Evaluate(source)
         Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS9001")
+    }
+
+    /// The messages quote the code of the expression, not its printed syntax tree.
+    @Theory
+    @InlineData("let p = &s.N", "GS9005: Cannot take address of constant 's.N'.")
+    @InlineData("let p = &(b + 2)", "GS9001: Cannot take address of '(b + 2)': expression is not an lvalue.")
+    @InlineData("Bump(ref a)", "GS9005: Cannot take address of constant 'a'.")
+    @InlineData("Bump(ref s.V)", "GS9005: Cannot take address of constant 's.V'.")
+    @InlineData("Bump(ref Next())", "GS9001: Cannot take address of 'Next()': expression is not an lvalue.")
+    @InlineData("Bump(ref b > 1 ? a : b)", "GS9005: Cannot take address of constant 'a'.")
+    @InlineData("Bump(ref b > 1 ? b : a)", "GS9005: Cannot take address of constant 'a'.")
+    @InlineData("Bump(ref b > 1 ? Next() : b)", "GS9001: Cannot take address of 'Next()': expression is not an lvalue.")
+    @InlineData("Bump(ref b > 1 ? b : Next())", "GS9001: Cannot take address of 'Next()': expression is not an lvalue.")
+    @InlineData("Next() += 1", "GS9001: Cannot take address of 'Next()': expression is not an lvalue.")
+    @InlineData("let k = Quoting.Box[1 + 2].Make()", "GS0113: Type '1 + 2' doesn't exist.")
+    @InlineData("var ref r = s.V", "GS9005: Cannot take address of constant 's.V'.")
+    @InlineData(
+        "var ref r = Next()",
+        "GS0256: The right-hand side of a ref-aliasing local must be an lvalue (a variable, field/property, indexer access, or '*p' dereference); 'Next()' is not assignable."
+    )
+    func Diagnostics_QuoteTheExpression(statement string, expected string) {
+        let result = Evaluate(`package Quoting
+
+struct S {
+    let N int32
+    var V int32
+}
+class Box[T] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+func Bump(ref x int32) { x = x + 1 }
+func Next() int32 -> 1
+func Test(s S) {
+    let a = 1
+    var b = 2
+    ` + statement + `
+}
+`)
+        Assert.Equal(expected, string.Join("|", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")))
     }
 
     @Fact

@@ -71,6 +71,10 @@ abstract class SyntaxNode {
     /// Gets the location of this syntax node.
     open prop Location TextLocation -> TextLocation(SyntaxTree.Text, Span)
 
+    /// Gets the source text of this node, for a message that quotes the code.
+    /// (cref:ToString) prints the syntax tree instead. O(n) time in the length of the text.
+    internal prop SpanText string -> SyntaxTree.Text.ToString(Span)
+
     /// Gets the parent syntax tree for this syntax node.
     prop SyntaxTree SyntaxTree {
         get;
