@@ -112,7 +112,6 @@ internal class ConversionClassifier {
     private let createClrMethodGroupAdapter(BoundClrMethodGroupExpression, FunctionTypeSymbol) -> BoundExpression
     private let createUserMethodGroupAdapter(BoundMethodGroupExpression) -> BoundExpression
     private let getMethodGroupObservableReturnType(FunctionSymbol, TypeSymbol) -> TypeSymbol
-    private let isLvalue(BoundExpression) -> bool
     private let getRefKindFromModifier(SyntaxToken?) -> RefKind
     private let refKindToString(RefKind) -> string
     private let bindNativeProtocolConversion(TextLocation, BoundExpression, TypeSymbol) -> BoundExpression
@@ -126,13 +125,6 @@ internal class ConversionClassifier {
     private var rebindTupleElement((BoundExpression, ExpressionSyntax) -> BoundExpression)?
     private var wasNarrowedBeforeBackwardJump((SyntaxNode, AccessPath) -> bool)?
     private var isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)?
-    private var bindConditionalRefParts(
-        (ExpressionSyntax, ExpressionSyntax, ExpressionSyntax) -> (
-            Condition BoundExpression,
-            WhenTrue BoundExpression,
-            WhenFalse BoundExpression
-        )
-    )?
     private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
 
     /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
@@ -205,11 +197,6 @@ internal class ConversionClassifier {
         enterTupleConversion() -> void,
         leaveTupleConversion() -> void,
         rebindTupleElement(BoundExpression, ExpressionSyntax) -> BoundExpression,
-        bindConditionalRefParts(ExpressionSyntax, ExpressionSyntax, ExpressionSyntax) -> (
-            Condition BoundExpression,
-            WhenTrue BoundExpression,
-            WhenFalse BoundExpression
-        ),
         wasNarrowedBeforeBackwardJump(SyntaxNode, AccessPath) -> bool,
         isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)? = nil
     ) {
@@ -219,7 +206,6 @@ internal class ConversionClassifier {
         this.enterTupleConversion = enterTupleConversion
         this.leaveTupleConversion = leaveTupleConversion
         this.rebindTupleElement = rebindTupleElement
-        this.bindConditionalRefParts = bindConditionalRefParts
         this.wasNarrowedBeforeBackwardJump = wasNarrowedBeforeBackwardJump
         this.isFamilyAccessibleClrMember = isFamilyAccessibleClrMember
     }
@@ -372,9 +358,6 @@ internal class ConversionClassifier {
     /// groups requiring an ABI adapter in a capturing lambda.
     /// @param getMethodGroupObservableReturnType Callback that widens
     /// an async method's declared result to its emitted Task/ValueTask shape.
-    /// @param isLvalue Callback that classifies a bound expression
-    /// as an l-value (addressable). Used by the conditional-ref-argument
-    /// validator.
     /// @param getRefKindFromModifier Callback that maps a
     /// `ref`/`out`/`in` modifier token to a
     /// (cref:RefKind).
@@ -396,7 +379,6 @@ internal class ConversionClassifier {
         createClrMethodGroupAdapter(BoundClrMethodGroupExpression, FunctionTypeSymbol) -> BoundExpression,
         createUserMethodGroupAdapter(BoundMethodGroupExpression) -> BoundExpression,
         getMethodGroupObservableReturnType(FunctionSymbol, TypeSymbol) -> TypeSymbol,
-        isLvalue(BoundExpression) -> bool,
         getRefKindFromModifier(SyntaxToken?) -> RefKind,
         refKindToString(RefKind) -> string,
         bindNativeProtocolConversion(TextLocation, BoundExpression, TypeSymbol) -> BoundExpression,
@@ -430,7 +412,6 @@ internal class ConversionClassifier {
             throw ArgumentNullException("createUserMethodGroupAdapter")
         this.getMethodGroupObservableReturnType = getMethodGroupObservableReturnType ??
             throw ArgumentNullException("getMethodGroupObservableReturnType")
-        this.isLvalue = isLvalue ?? throw ArgumentNullException("isLvalue")
         this.getRefKindFromModifier = getRefKindFromModifier ?? throw ArgumentNullException("getRefKindFromModifier")
         this.refKindToString = refKindToString ?? throw ArgumentNullException("refKindToString")
         this.bindNativeProtocolConversion = bindNativeProtocolConversion
@@ -4323,18 +4304,24 @@ internal class ConversionClassifier {
 
     // ----- Ref-kind argument validation -----
     /// ADR-0062: binds a conditional ref-argument
-    /// (`cond ? &a : &b`) and validates the inner / outer
-    /// ref-kind compatibility, l-value-ness, and branch type agreement.
+    /// (`cond ? &a : &b`): validates the inner / outer ref-kind compatibility,
+    /// and leaves the branches to [`bindConditionalAddress`](paramref).
     /// @param syntax The conditional ref-argument syntax.
     /// @param outerModifier The outer ref-kind modifier token, or
     /// `null` for the bare `&` operand form.
+    /// @param bindConditionalAddress Callback that binds the condition and both branches, and
+    /// validates their l-value-ness and their type agreement.
     /// @returns The shaped bound expression.
     func BindConditionalRefArgument(
         syntax ConditionalRefArgumentExpressionSyntax,
         outerModifier SyntaxToken?,
         bindConditionalAddress(
-            (ExpressionSyntax, ExpressionSyntax, ExpressionSyntax, TextLocation, SyntaxToken?) -> BoundExpression
-        )? = nil
+            ExpressionSyntax,
+            ExpressionSyntax,
+            ExpressionSyntax,
+            TextLocation,
+            SyntaxToken?
+        ) -> BoundExpression
     ) BoundExpression {
         // Inner-modifier matching (GS0251). The outer modifier text is `ref`,
         // `out`, `in`, or `&`. The bare `&` form (outerModifier == null) maps
@@ -4365,86 +4352,12 @@ internal class ConversionClassifier {
             Diagnostics.ReportInlineDeclarationInConditionalRefBranch(wfRefArg.Location)
             return BoundErrorExpression(nil)
         }
-        if bindConditionalAddress != nil {
-            return bindConditionalAddress(
-                syntax.Condition,
-                syntax.WhenTrue,
-                syntax.WhenFalse,
-                syntax.Location,
-                outerModifier
-            )
-        }
-        let (condition, whenTrue, whenFalse) = if bindConditionalRefParts != nil {
-            bindConditionalRefParts!!(syntax.Condition, syntax.WhenTrue, syntax.WhenFalse)
-        } else {
-            (
-                bindExpressionWithTargetType(syntax.Condition, TypeSymbol.Bool),
-                bindExpression(syntax.WhenTrue),
-                bindExpression(syntax.WhenFalse)
-            )
-        }
-        if whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression || condition is BoundErrorExpression {
-            return BoundErrorExpression(nil)
-        }
-        if !isLvalue(whenTrue) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenTrue.Location, syntax.WhenTrue.ToString())
-            return BoundErrorExpression(nil)
-        }
-        if !isLvalue(whenFalse) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.WhenFalse.Location, syntax.WhenFalse.ToString())
-            return BoundErrorExpression(nil)
-        }
-        // Branch types must match in physical storage — no implicit widening or
-        // value-nullable adjustment, since the resulting byref selects between
-        // slots whose physical type must agree.
-        let standaloneAddress = outerModifier == nil
-        let trueStorageType = ExpressionBinder.AddressedLeafStorageType(
-            whenTrue,
-            useEffectiveNullability: !standaloneAddress
-        )
-        let falseStorageType = ExpressionBinder.AddressedLeafStorageType(
-            whenFalse,
-            useEffectiveNullability: !standaloneAddress
-        )
-        if !ExpressionBinder.ConditionalStorageTypesMatch(
-            trueStorageType,
-            falseStorageType,
-            requireExactNullability: standaloneAddress
-        ) {
-            Diagnostics.ReportConditionalRefArgumentBranchTypeMismatch(
-                syntax.Location,
-                trueStorageType?.Name ?? "?",
-                falseStorageType?.Name ?? "?"
-            )
-            return BoundErrorExpression(nil)
-        }
-        // Readonly check: for `ref` (and bare `&`), neither branch may be a
-        // read-only local. For `in` either branch may be read-only. For `out`
-        // both must be writable. (Definite-assignment is enforced elsewhere
-        // by DefiniteAssignmentAnalyzer.)
-        let requiresWritable = outerText == "ref" || outerText == "out" || outerText == "&"
-        if requiresWritable {
-            if RefCapabilities.IsReadOnlyStorage(whenTrue) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenTrue.Location, syntax.WhenTrue.ToString())
-                return BoundErrorExpression(nil)
-            }
-            if RefCapabilities.IsReadOnlyStorage(whenFalse) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(syntax.WhenFalse.Location, syntax.WhenFalse.ToString())
-                return BoundErrorExpression(nil)
-            }
-        }
-        let mergedPointeeType = ExpressionBinder.MergeConditionalStorageType(trueStorageType, falseStorageType)
-        return BoundConditionalAddressExpression(
-            nil,
-            condition,
-            whenTrue,
-            whenFalse,
-            Invariant.Required(
-                mergedPointeeType,
-                "conditional ref branches have matching types",
-                expression: "mergedPointeeType"
-            ),
-            isReadOnly: !requiresWritable
+        return bindConditionalAddress(
+            syntax.Condition,
+            syntax.WhenTrue,
+            syntax.WhenFalse,
+            syntax.Location,
+            outerModifier
         )
     }
 

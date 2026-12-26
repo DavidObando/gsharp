@@ -356,12 +356,16 @@ Run(ref e.a, ref e.b)
         Assert.Equal(MarkedLine(source), diagnostic.Location.StartLine + 1)
     }
 
-    /// The same shapes without explicit layout and through a value-type local keep the fact and run.
+    /// The same shapes without explicit layout and through a value-type local keep the fact and run. The name of
+    /// the layout annotation in the text of another annotation does not give the type an explicit layout.
     @Theory
     @InlineData("class")
     @InlineData("struct")
+    @InlineData("@DebuggerDisplay(\"StructLayout\")\nclass")
+    @InlineData("@DebuggerDisplay(\"StructLayout\")\nstruct")
     func SequentialLayoutFieldWrite_KeepsFact(kind string) {
         let result = EmittedOracle.Evaluate(`import System
+import System.Diagnostics
 
 ` + kind + ` Box {
     let Text string?
@@ -380,6 +384,36 @@ func Run() int32 {
     return 0
 }
 Run()
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("3", result.ValueText)
+    }
+
+    /// A call that writes a private field or an auto-property of a type without explicit layout cannot reach a `ref`
+    /// parameter, so it keeps the fact, also when the text of an annotation holds the name of the layout annotation.
+    @Theory
+    @InlineData("", "private var slot")
+    @InlineData("", "prop slot")
+    @InlineData("@DebuggerDisplay(\"StructLayout\")\n", "private var slot")
+    @InlineData("@DebuggerDisplay(\"StructLayout\")\n", "prop slot")
+    func CallThatWritesASequentialMember_KeepsFactOnARefParameter(annotation string, member string) {
+        let result = EmittedOracle.Evaluate(`import System.Diagnostics
+
+` + annotation + `class Cell {
+    ` + member + ` string?
+    func Clear() {
+        this.slot = nil
+    }
+}
+func Run(ref t string?, c Cell) int32 {
+    if t != nil {
+        c.Clear()
+        return t.Length
+    }
+    return 0
+}
+var text string? = "abc"
+Run(ref text, Cell())
 `)
         Assert.Empty(result.Diagnostics)
         Assert.Equal("3", result.ValueText)
