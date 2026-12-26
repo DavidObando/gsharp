@@ -44,6 +44,19 @@ is optional, owner-run evidence; it is not a merge or publish requirement.
 A cheap two-build fixpoint comparison in CI is tracked in
 [#4925](https://github.com/DavidObando/gsharp/issues/4925).
 
+Run `python3 build/selfhost-fixpoint.py` after restoring the compiler graph.
+The script cleans the Core and Compiler outputs before each stage and always
+rebuilds stage 1 with the pinned SDK. Do not run another build in the same checkout
+while the check is running.
+The script enables `GS_DEBUG_STACK=1` and starts MSBuild with node reuse disabled
+so the compiler worker receives the setting. On a build failure or image mismatch,
+it prints the evidence directory and keeps stage images, available partial outputs,
+response files, build logs, and selected toolchain settings there. The default parent
+is `~/.cache/gsharp-fixpoint`; use `--work-dir` to select another parent. Successful
+runs delete their evidence. CI publishes failed runs as the `fixpoint-failure` artifact.
+Mismatch reports give the first differing file offset after MVID normalization and,
+when available, the first differing metadata table row, method body, and metadata stream.
+
 The replacement controller is `build/selfhost-stage2.py`. It creates a new
 controller-owned work root, freezes one source snapshot, derives separate stage
 trees, runs graph discovery, restore, build, pack, test, and output acceptance

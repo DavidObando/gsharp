@@ -5500,9 +5500,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Discover handoffs through the same candidate-filtered reads that decide safety.
         // Classify each declaration once, without binding unrelated call arguments.
+        let readNames = Dictionary[(Compilation, SyntaxNode), ILookup[string, SimpleNameSyntax]]()
         var pending = HashSet[string](widened, StringComparer.Ordinal)
         while pending.Count != 0 {
-            for entry in CollectNullArgumentReads(run, pending, declarations, complete) {
+            for entry in CollectNullArgumentReads(run, pending, declarations, complete, readNames) {
                 reads[entry.Key] = entry.Value
             }
             let next = HashSet[string](StringComparer.Ordinal)
@@ -5583,7 +5584,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun,
         candidates HashSet[string],
         declarations Dictionary[string, List[ISymbol]],
-        complete HashSet[string]
+        complete HashSet[string],
+        readNames Dictionary[(Compilation, SyntaxNode), ILookup[string, SimpleNameSyntax]]
     ) Dictionary[string, List[(Kind NullArgumentReadKind, Slot string?)]] {
         let reads = Dictionary[string, List[(Kind NullArgumentReadKind, Slot string?)]](StringComparer.Ordinal)
         let names = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
@@ -5652,8 +5654,23 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if names.Count == 0 && !readsPositional && !readsIndexers {
                     continue
                 }
+                var nodes = TranslationContext.GetEffectiveNodes(root, graph.Owner)
+                if !readsPositional && !readsIndexers {
+                    // Index the effective tree once per run. Unbound names must still
+                    // block widening across the same trees as the full scan (#6692).
+                    let treeKey = (graph.Owner, root)
+                    if !readNames.TryGetValue(treeKey, out var indexed) {
+                        indexed = IndexNullArgumentReadNames(nodes)
+                        readNames[treeKey] = indexed
+                    }
+                    nodes = names
+                        .Keys
+                        .SelectMany((name string) -> indexed[name])
+                        .OrderBy((name SimpleNameSyntax) -> name.SpanStart)
+                }
                 var model SemanticModel? = nil
-                for node in TranslationContext.GetEffectiveNodes(root, graph.Owner) {
+                for node in nodes {
+                    CompilationMeasurements.Count("translation.null_argument_read_scan_nodes")
                     if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
                         model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, node.SyntaxTree)
                         CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
@@ -5731,6 +5748,17 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return reads
+    }
+
+    private func IndexNullArgumentReadNames(nodes IEnumerable[SyntaxNode]) ILookup[string, SimpleNameSyntax] {
+        let names = List[SimpleNameSyntax]()
+        for node in nodes {
+            CompilationMeasurements.Count("translation.null_argument_read_scan_nodes")
+            if node is SimpleNameSyntax name {
+                names.Add(name)
+            }
+        }
+        return names.ToLookup((name SimpleNameSyntax) -> name.Identifier.ValueText, StringComparer.Ordinal)
     }
 
     private func CollectNullArgumentPositionalPatternReads(
