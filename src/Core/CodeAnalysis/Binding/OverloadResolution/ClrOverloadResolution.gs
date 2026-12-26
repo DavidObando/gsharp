@@ -8153,11 +8153,12 @@ internal shared class ClrOverloadResolution {
             }
         }
         // The legacy tie-break phases below assume equivalent argument targets.
-        // Mixed forms with incomparable conversions must not reach those phases:
-        // a smaller parameter count or a non-generic method cannot win them.
+        // A pair involving an expanded form with incomparable conversions must
+        // not reach those phases: a smaller parameter count or a non-generic
+        // method cannot win them (#6676).
         for candidate in pool {
             for other in pool {
-                if candidate.IsExpanded != other.IsExpanded &&
+                if (candidate.IsExpanded || other.IsExpanded) &&
                     !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
                             candidate.Method,
@@ -8704,7 +8705,7 @@ internal shared class ClrOverloadResolution {
                 let explicitByRef = argTypes[i]?.IsByRef == true ||
                     (symbolicArgTypes != nil && i < symbolicArgTypes.Count && symbolicArgTypes[i] is ByRefTypeSymbol)
                 if !explicitByRef &&
-                    RefCapabilities.GetParameterRefKind(parameters[slot]) == RefKind.In &&
+                    RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameters[slot])) &&
                     target is ByRefTypeSymbol byRef {
                     result.Add(byRef.PointeeType)
                 } else {
@@ -9265,20 +9266,32 @@ internal shared class ClrOverloadResolution {
                 isAnonymousFunction,
                 symbolicSource
             )
-            if (
-                kindA == kindB &&
-                    kindA == ImplicitConversionKind.UserDefinedImplicit ||
-                    (
-                        kindA is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    ) &&
-                    (
-                        kindB is ImplicitConversionKind.Reference or
-                            ImplicitConversionKind.Boxing or
-                            ImplicitConversionKind.StructuralProjection
-                    )
-            ) &&
+            // C# gives the untyped `default` and `nil` literals no exact match, so
+            // they rank by better conversion target, never by conversion mechanism:
+            // `int?` beats `object`, and `int?` against `string` stays ambiguous
+            // (#6799).
+            if IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindA) &&
+                IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindB) {
+                cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
+            }
+            // C# ranks these conversions by better conversion target, not by
+            // mechanism: when neither target converts to the other, neither
+            // conversion is better (#6676). Array/string-to-span conversions
+            // keep their mechanism order; C# 13 does not apply them to an
+            // extension receiver at all. A G# structural projection has no C#
+            // counterpart and keeps its mechanism order against a user-defined
+            // conversion.
+            if IsTargetRankedConversion(kindA) &&
+                IsTargetRankedConversion(kindB) &&
+                (
+                    kindA == kindB ||
+                        !IsSpanTarget(paramsA[i]) &&
+                        !IsSpanTarget(paramsB[i]) &&
+                        kindA != ImplicitConversionKind.StructuralProjection &&
+                        kindB != ImplicitConversionKind.StructuralProjection ||
+                        kindA != ImplicitConversionKind.UserDefinedImplicit &&
+                        kindB != ImplicitConversionKind.UserDefinedImplicit
+                ) &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 // Issue #6705: a function argument is already ranked by its return type.
@@ -9290,7 +9303,10 @@ internal shared class ClrOverloadResolution {
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsB[i], symbolsA[i])
                 if aToB != bToA {
                     cmp = if aToB { -1 } else { 1 }
-                } else if kindA == kindB {
+                } else if kindA == kindB ||
+                    !aToB &&
+                    kindA != ImplicitConversionKind.StructuralProjection &&
+                    kindB != ImplicitConversionKind.StructuralProjection {
                     cmp = 0
                 }
             }
@@ -9314,6 +9330,32 @@ internal shared class ClrOverloadResolution {
             }
         }
         return hasStrictlyBetter
+    }
+
+    private func IsTargetRankedConversion(
+        kind ImplicitConversionKind
+    ) bool -> kind is ImplicitConversionKind.Reference or
+        ImplicitConversionKind.Boxing or
+        ImplicitConversionKind.StructuralProjection or
+        ImplicitConversionKind.UserDefinedImplicit
+
+    private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
+        generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
+        "System.Span`1"
+
+    /// A `default` argument (identity to every non-by-ref target) or a `nil`
+    /// argument (no CLR type; a reference or `Nullable<T>` target).
+    private func IsUntypedNullOrDefaultLiteral(
+        source Type?,
+        isAnonymousFunction bool,
+        kind ImplicitConversionKind
+    ) bool -> if object.ReferenceEquals(source, DefaultLiteralArgumentType) {
+        kind == ImplicitConversionKind.Identity
+    } else {
+        source == nil &&
+            !isAnonymousFunction &&
+            kind is ImplicitConversionKind.Reference or
+            ImplicitConversionKind.NullableWrap
     }
 
     private func IsBetterOmittedByRefPassingMode(

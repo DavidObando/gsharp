@@ -465,6 +465,90 @@ Console.WriteLine(Derived().Kind)
     }
 
     @Fact
+    func IncomparableExpandedTargetsAreAmbiguous() {
+        // #6676: Roslyn reports CS0121 for each call; each candidate is better
+        // for a different argument, or neither target converts to the other.
+        using let fixture = Fixture()
+        let unexpected = List[string]()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for source in[]string{`import Probe
+func f() string -> Rank.F(1, 1)
+`, `import Probe
+class A { }
+class B { }
+class Derived : Dual[A, B] { init() : base(0) { } }
+func f() string -> Derived().Pick()
+`, `import Probe
+func f() string -> Rank.Pick(1)
+`} {
+                let (exit, log) = fixture.Compile(source, library: true)
+                if exit == 0 || !log.Contains("GS0160", StringComparison.Ordinal) {
+                    unexpected.Add("$mode $source")
+                }
+            }
+        }
+        Assert.True(unexpected.Count == 0, string.Join("\n", unexpected))
+        AssertRuntime(`import System
+import Probe
+class A { }
+class Derived : Dual[A, A] { init() : base(0) { } }
+Console.WriteLine(Rank.G(1, 2))
+Console.WriteLine(Rank.Choose(1))
+Console.WriteLine(Derived().Pick())
+`, "array\nspan:1\nspan\n")
+    }
+
+    @Fact
+    func ExpandedTargetsCompareThroughReadOnlyRefsAndDefaultLiterals() {
+        // Roslyn: by-value wins over `in`/`ref readonly` for a value argument,
+        // and `default`/`nil` rank by better conversion target (string over object).
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(RefRank(1).Kind)
+Console.WriteLine(RefRank(1, 2).Kind)
+Console.WriteLine(InRank(1).Kind)
+Console.WriteLine(DefaultRank(default, default).Kind)
+Console.WriteLine(DefaultRank(nil, nil).Kind)
+Console.WriteLine(DefaultFixedRank(default).Kind)
+Console.WriteLine(DefaultFixedRank(nil, 1).Kind)
+`, "value\nvalue\nvalue\nstring\nstring\nstring\nstring\n")
+    }
+
+    @Fact
+    func NullAndDefaultRankNullableValueAgainstReferenceTargets() {
+        // Roslyn: `int?` is a better target than `object` for both `default`
+        // and `null` (int? -> object exists, not the reverse), and `int?`
+        // against `string` is ambiguous (CS0121) because neither converts.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(NullTargetRank.M(default))
+Console.WriteLine(NullTargetRank.M(nil))
+`, "int?\nint?\n")
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for call in[]string{"NullTargetRank.A(default)", "NullTargetRank.A(nil)"} {
+                let (exit, log) = fixture.Compile("import System\nimport Probe\nConsole.WriteLine(" + call + ")\n")
+                Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+                Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            }
+        }
+    }
+
+    @Fact
+    func BareDefaultBaseInitializerArgumentsTakeTheParameterType() {
+        // #6734: C# binds `base(default)` against the imported constructor.
+        AssertRuntime(`import System
+import Probe
+class ListDerived : DefaultListBase { init() : base(default) { } }
+class ValueDerived : DefaultValueBase { init() : base(default, default) { } }
+Console.WriteLine(ListDerived().Kind)
+Console.WriteLine(ValueDerived().Kind)
+`, "null\n0:null\n")
+    }
+
+    @Fact
     func ArrayIsNormalFormForGenericSpanParams() {
         AssertRuntime(`import System
 import Probe
@@ -1518,6 +1602,24 @@ namespace Probe {
   public static ReadOnlySpan<int> Echo([System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<int> xs) => xs;
   public static Retained<int> EchoRetained([System.Diagnostics.CodeAnalysis.UnscopedRef] params Retained<int> xs) => xs;
  }
+ public struct Token { public int Value; public static implicit operator Token(int x) => new Token { Value = x }; }
+ public static class Rank {
+  public static string F(int a, object b, params int[] tail) => "array";
+  public static string F(object a, params ReadOnlySpan<int> tail) => "span";
+  public static string G(int a, int b, params int[] tail) => "array";
+  public static string G(object a, params ReadOnlySpan<int> tail) => "span";
+  public static string Pick(IComparable x) => "comparable";
+  public static string Pick(params ReadOnlySpan<Token> xs) => "span";
+  public static string Choose(object x) => "object";
+  public static string Choose(params ReadOnlySpan<Token> xs) => "span:" + xs[0].Value;
+ }
+ public class RefRank { public string Kind; public RefRank(long x, params int[] t) => Kind = "value"; public RefRank(ref readonly long x, params int[] t) => Kind = "rr"; }
+ public class InRank { public string Kind; public InRank(long x, params int[] t) => Kind = "value"; public InRank(in long x, params int[] t) => Kind = "in"; }
+ public class DefaultRank { public string Kind; public DefaultRank(params string?[] xs) => Kind = "string"; public DefaultRank(params object?[] xs) => Kind = "object"; }
+ public static class NullTargetRank { public static string M(int? x) => "int?"; public static string M(object? x) => "object"; public static string A(int? x) => "int?"; public static string A(string? x) => "string"; }
+ public class DefaultFixedRank { public string Kind; public DefaultFixedRank(string? a, params int[] xs) => Kind = "string"; public DefaultFixedRank(object? a, params int[] xs) => Kind = "object"; }
+ public class DefaultListBase { public string Kind; public DefaultListBase(List<int>? xs) => Kind = xs == null ? "null" : "list"; }
+ public class DefaultValueBase { public string Kind; public DefaultValueBase(int x, string? s) => Kind = x + ":" + (s ?? "null"); }
  public static class Carriers {
   public static string Normal(params List<object> xs) => "normal:" + xs.Count;
   public static string Empty(params List<int> xs) => "list";
