@@ -623,6 +623,27 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// Issue #6851: a struct property setter mutates its receiver, so the receiver must be writable storage — the same
+    /// rule (cref:IsWritableStructFieldReceiver) applies to a field write (C# CS1612/CS8332). Without it the setter runs
+    /// on a copy and the write is silently lost.
+    /// @param prop The property whose setter is called.
+    /// @param receiver The bound instance receiver, or `null` for an implicit `this`.
+    /// @param owner The receiver's resolved struct/class type.
+    /// @param location The location to report the diagnostic against.
+    /// @returns `true` when the write was rejected and reported.
+    private func ReportStructSetterThroughNonWritableReceiver(
+        prop PropertySymbol,
+        receiver BoundExpression?,
+        owner StructSymbol,
+        location TextLocation
+    ) bool {
+        if receiver == nil || owner.IsClass || prop.IsStatic || IsWritableStructFieldReceiver(receiver) {
+            return false
+        }
+        Diagnostics.ReportFieldAssignmentThroughStructTemporary(location, prop.Name, owner)
+        return true
+    }
+
     /// Issue #6762: whether a member-write receiver is a writable ref-returning access (property, indexer or call),
     /// which is real storage however the receiver is spelled.
     /// @param receiver The bound receiver of the member write.
@@ -1948,6 +1969,14 @@ internal partial class ExpressionBinder {
                 if IsReadOnlyValueTypeReceiverVariable(variable, assignmentReceiver) &&
                     !ReceiverTypeIsReference(assignmentReceiverType) {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
+                } else if ReportStructSetterThroughNonWritableReceiver(
+                    prop,
+                    assignmentReceiver,
+                    structSymbol,
+                    syntax.EqualsToken.Location
+                ) {
+                    let _ = BindValue(prop.Type)
+                    return BoundErrorExpression(syntax)
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
                 EnforceInitOnlyAssignment(prop, assignmentReceiver, syntax.EqualsToken.Location)
@@ -3367,9 +3396,18 @@ internal partial class ExpressionBinder {
                 )
             }
             // Issue #1132: compound-mutating a property of a read-only value-type
-            // receiver mutates the value in the read-only slot — reject it.
-            if ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
+            // receiver mutates the value in the read-only slot — reject it. A ref-returning receiver (#6851) reports the
+            // setter-receiver GS0499 instead, the same as a plain `=` through it.
+            if !RefCapabilities.IsRefReturningAccess(boundReceiver) &&
+                ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, memberName)
+            } else if ReportStructSetterThroughNonWritableReceiver(
+                prop,
+                boundReceiver,
+                structSym,
+                syntax.OperatorToken.Location
+            ) {
+                return BoundErrorExpression(syntax)
             }
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
@@ -5180,6 +5218,14 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
+                if ReportStructSetterThroughNonWritableReceiver(
+                    prop,
+                    receiver,
+                    structSym,
+                    syntax.EqualsToken.Location
+                ) {
+                    return BoundErrorExpression(syntax)
+                }
                 EnforceInitOnlyAssignment(prop, receiver, syntax.EqualsToken.Location)
                 return BindPropertyAssignmentWithDeclaredReceiver(
                     receiver,
