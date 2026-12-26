@@ -8,6 +8,7 @@ import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import System
+import System.Text.RegularExpressions
 import Xunit
 
 /// Issue #5627: `Volatile.Read(ref cache!)` drops the by-ref `!`, so G# infers the result from the declared
@@ -511,20 +512,24 @@ namespace Demo
         Assert.Contains("UseTuple((() -> Volatile.Read(&full)!!, 0))", printed)
         Assert.Contains(": base(() -> Volatile.Read(&Closed.staticFull)!!)", printed)
         Assert.Contains("p.Use(() -> Volatile.Read(&full)!!)", printed)
-        Assert.Contains("let tupleValue = maybePair", printed)
+        let AssertCapture = func(name string, value string) {
+            let escaped = Regex.Escape(value)
+            Assert.Matches("(?m)^\\s*let $name = (?:$escaped|\\($escaped\\))\\s*$", printed)
+        }
+        AssertCapture("tupleValue", "maybePair")
         Assert.Contains("if tupleValue != nil", printed)
-        Assert.Contains("let tupleValue_2 = nestedMaybe", printed)
-        Assert.Contains("let tupleValue_3 = tupleValue_2.Item1", printed)
+        AssertCapture("tupleValue_2", "nestedMaybe")
+        AssertCapture("tupleValue_3", "tupleValue_2.Item1")
         Assert.Contains("if tupleValue_3 != nil", printed)
-        Assert.Contains("let tupleValue_4 = explicitPair", printed)
-        Assert.Contains("let tupleValue_5 = NextPair", printed)
-        Assert.Contains("let tupleValue_6 = nullBoxPair", printed)
+        AssertCapture("tupleValue_4", "explicitPair")
+        AssertCapture("tupleValue_5", "NextPair")
+        AssertCapture("tupleValue_6", "nullBoxPair")
         Assert.Contains("(tupleValue_6.Item1, tupleValue_6.Item2)", printed)
-        Assert.Contains("let tupleValue_7 = mutatingPair", printed)
+        AssertCapture("tupleValue_7", "mutatingPair")
         Assert.Contains("(tupleValue_7.Item1, tupleValue_7.Item2!!)", printed)
         Assert.Contains("MakeTuple(Volatile.Read(&full))", printed)
         Assert.Contains("PickSecond((Dictionary[string, int32](), Volatile.Read(&full)))", printed)
-        Assert.Contains("let tupleValue_14 = picked", printed)
+        AssertCapture("tupleValue_14", "picked")
         Assert.Contains("(tupleValue.Item1!!, tupleValue.Item2)", printed)
         Assert.Contains("() -> (Volatile.Read(&full)!!, 0)", printed)
         Assert.Contains("MakePair(Volatile.Read(&cache)).Use(() -> Volatile.Read(&full)!!)", printed)

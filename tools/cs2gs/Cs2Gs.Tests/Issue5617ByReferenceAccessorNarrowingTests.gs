@@ -5827,7 +5827,8 @@ public class Demo
             expectedOutput string? = nil,
             rejectedWarning string? = nil,
             preprocessorSymbols IEnumerable[string]? = nil,
-            conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject
+            conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject,
+            referenceQueryable bool = false
         ) string {
             let libraryImage = if library == nil {
                 Array.Empty[byte]()
@@ -5890,7 +5891,8 @@ public class Demo
                     runtimeOnlyLibrary,
                     strictIl,
                     rejectConditionalIndexWarnings,
-                    rejectedWarning
+                    rejectedWarning,
+                    referenceQueryable
                 )
                 if expectedOutput == nil {
                     Assert.Equal(expected, actual.Trim())
@@ -5941,7 +5943,8 @@ public class Demo
             runtimeOnlyLibrary bool = false,
             strictIl bool = false,
             rejectConditionalIndexWarnings bool = false,
-            rejectedWarning string? = nil
+            rejectedWarning string? = nil,
+            referenceQueryable bool = false
         ) string {
             let compiler string? = FindCompiler()
             Assert.True(
@@ -5964,6 +5967,9 @@ public class Demo
                     "import System${Environment.NewLine}Console.WriteLine(Demo.Run())${Environment.NewLine}"
                 )
                 let arguments = List[string]{compiler!!, "/target:exe", "/out:$dllPath", gsPath, mainPath}
+                if referenceQueryable {
+                    arguments.Add("/r:" + typeof(Queryable).Assembly.Location)
+                }
                 let verifyReferences = List[string]()
                 if libraryImage.Length > 0 {
                     let libraryPath = Path.Combine(

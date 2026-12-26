@@ -692,10 +692,12 @@ The printer separates adjacent statements when a leading block or parenthesis
 could complete an initializer or conversion in the previous statement. The same
 rule applies to source blocks and generated spill blocks.
 
-A constrained call keeps writable receiver storage when its type parameter can
-be a value type. Readonly fields and by-value properties supply copies to
-mutating calls. Definite reference receivers keep the same argument evaluation
-order and deferred null check.
+A constrained call or setter uses writable receiver storage when its type
+parameter can be a value type. A mutating call uses a separate copy when C#
+reads a value but the translated receiver could alias storage. The translator
+does not insert copy blocks into expression trees, query clauses, or bare
+conditional-access continuations. Definite reference receivers keep their
+argument evaluation order and deferred null check.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

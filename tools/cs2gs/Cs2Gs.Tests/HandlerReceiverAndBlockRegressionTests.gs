@@ -6,6 +6,7 @@ package Cs2Gs.Tests
 
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Formatting
+import System.Collections.Generic
 import Xunit
 
 open class HandlerReceiverAndBlockRegressionTests {
@@ -160,6 +161,108 @@ public static class Demo {
             .Replace("ARGUMENT", argument)
             .Replace("REFRESULT", if awaited { "Ref<R>(null).GetAwaiter().GetResult()" } else { "Ref<R>(null)" })
             .Replace("RESULT", result), strictIl: true, expectedOutput: "1:MN")
+    }
+
+    @Fact
+    func ConstrainedReceiverStorageMatrix_RunsLikeCSharp() {
+        // Setters require a writable receiver when T can be a struct.
+        let rows = [](string, string, string, string, string, bool){
+            ("local", "T value = x;", "value", "value.Get()", "", true),
+            ("parameter", "", "x", "x.Get()", "", true),
+            ("ref", "", "x", "x.Get()", "ref ", true),
+            ("in", "", "x", "x.Get()", "in ", false),
+            ("out", "x = y;", "x", "x.Get()", "out ", true),
+            ("field", "", "Field", "Field.Get()", "", true),
+            ("readonly", "", "ReadOnly", "ReadOnly.Get()", "", false),
+            ("property", "", "Prop", "Prop.Get()", "", false),
+            ("indexer", "", "this[0]", "Prop.Get()", "", false),
+            ("array", "T[] xs = { x };", "xs[0]", "xs[0].Get()", "", true),
+            ("cast", "", "((T)x)", "x.Get()", "", false),
+            ("conditional", "", "(choose ? x : y)", "x.Get()", "", false),
+            ("call", "", "Echo(x)", "x.Get()", "", false),
+            ("conditionalAccess", "Box<T>? h = this;", "h?.Prop", "Prop.Get()", "", false),
+            ("expressionTree", "", "e.Prop", "Prop.Get()", "", false),
+            ("queryTree", "", "e.Prop", "Prop.Get()", "", false)
+        }
+        let methods = List[string]()
+        let calls = List[string]()
+        for (kind, prefix, receiver, observe, modifier, canSet) in rows {
+            for suppress in[]string{"", "!"} {
+                // The base translator rejects authored assertions inside an expression tree.
+                if suppress != "" && (kind is "expressionTree" or "queryTree") {
+                    continue
+                }
+                for setter in[]bool{false, true} {
+                    if setter && !canSet {
+                        continue
+                    }
+                    let methodName = "Case" + methods.Count.ToString()
+                    let change = if setter {
+                        "$receiver$suppress.P = 5;"
+                    } else if kind == "expressionTree" {
+                        "Expression<Func<Box<T>, int>> read = e => ${receiver}${suppress}.Get(); return read.Compile()(this);"
+                    } else if kind == "queryTree" {
+                        "var source = new Box<T>[] { this }.AsQueryable(); return (from e in source where e.Prop.Get() > 0 select e.Prop.Get()).First();"
+                    } else if kind == "conditionalAccess" {
+                        "return $receiver$suppress.Get() ?? -1;"
+                    } else {
+                        "$receiver$suppress.Bump(3);"
+                    }
+                    let finish = if kind is "conditionalAccess" or "expressionTree" or "queryTree" {
+                        ""
+                    } else {
+                        "return $observe;"
+                    }
+                    methods.Add("public int $methodName(${modifier}T x, T y, bool choose) { $prefix $change $finish }")
+                    calls.Add("values.Add(new Box<T>(make()).$methodName(${modifier}x, make(), true));")
+                }
+            }
+        }
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+public interface IBump { void Bump(int by); int Get(); int P { get; set; } }
+public struct S : IBump {
+public int P { get; set; }
+public void Bump(int by) { P += by; }
+public int Get() => P;
+}
+public class R : IBump {
+public int P { get; set; }
+public void Bump(int by) { P += by; }
+public int Get() => P;
+}
+public class Box<T> where T : IBump {
+public T Field;
+public readonly T ReadOnly;
+public T Prop { get; set; }
+public T this[int i] => Prop;
+public Box(T value) { Field = value; ReadOnly = value; Prop = value; }
+static T Echo(T value) => value;
+METHODS
+}
+public static class Demo {
+static string Matrix<T>(Func<T> make) where T : IBump {
+    List<int> values = new List<int>();
+    T x = make();
+    CALLS
+    return string.Join(",", values);
+}
+static S MakeS() => new S { P = 1 };
+static R MakeR() => new R { P = 1 };
+public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
+}
+`
+            .Replace("METHODS", string.Join("\n", methods))
+            .Replace(
+                "CALLS",
+                string.Join("\n", calls)
+            ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1|" +
+            "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1", referenceQueryable: true)
     }
 
     @Fact

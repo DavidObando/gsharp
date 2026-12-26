@@ -3254,39 +3254,8 @@ partial class CSharpToGSharpTranslator {
             recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translatedValue GExpression? = nil
         ) GExpression? {
-            if translatedValue == nil &&
-                !this.state.HoistedExpressionValues.ContainsKey(recv) &&
-                !this.state.HoistedHandlerReceivers.ContainsKey(recv) &&
-                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
-            is ITypeParameterSymbol{IsReferenceType: false} &&
-                recv.Parent is MemberAccessExpressionSyntax member &&
-                member.Parent is InvocationExpressionSyntax invocation &&
-                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation call &&
-                !call.TargetMethod.IsStatic &&
-                !call.TargetMethod.IsExtensionMethod {
-                var storage = Unparenthesize(recv) ?? recv
-                while storage is PostfixUnaryExpressionSyntax suppression &&
-                    suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
-                    storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
-                }
-                let translatedReceiver = this.TranslateExpression(storage)
-                let operation = this.context.SemanticModel.GetOperation(storage)
-                if translatedReceiver != nil &&
-                    !call.TargetMethod.IsReadOnly &&
-                    (
-                        this.IsReadOnlyAddressableStorageOperation(operation) ||
-                            operation is IPropertyReferenceOperation{Property: {IsIndexer: false}} or
-                            IFieldReferenceOperation
-                    ) &&
-                    !this.IsWritableConstrainedReceiver(operation, recv.SpanStart) {
-                    // Copy readonly storage and property values before evaluating call arguments.
-                    let temp = this.NewHandlerTempName()
-                    return BlockExpression(
-                        []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: translatedReceiver)},
-                        IdentifierExpression(temp)
-                    )
-                }
-                return translatedReceiver
+            if translatedValue == nil && this.TryTranslateConstrainedReceiver(recv, out var constrainedReceiver) {
+                return constrainedReceiver
             }
             var translated GExpression? = translatedValue ?? this.TranslateExpression(recv)
             // Issue #3700: a `?.` / `?[` CONDITIONAL RECEIVER is null-guarded by
@@ -3307,6 +3276,85 @@ partial class CSharpToGSharpTranslator {
                 translated = EnsureNonNullAssertion(translated)
             }
             return ParenthesizeIfBareNumericLiteral(translated)
+        }
+
+        private func TryTranslateConstrainedReceiver(
+            recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            out result GExpression?
+        ) bool {
+            result = nil
+            if this.state.HoistedExpressionValues.ContainsKey(recv) ||
+                this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
+                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
+            is not ITypeParameterSymbol{IsReferenceType: false} ||
+                recv.Parent is not MemberAccessExpressionSyntax member ||
+                this.IsWithinExpressionTreeLambda(recv) {
+                return false
+            }
+            var access Microsoft.CodeAnalysis.SyntaxNode = member
+            while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                access = parenthesized
+            }
+            let method = if access.Parent is InvocationExpressionSyntax invocation && invocation.Expression == access {
+                this.context.GetSymbolInfo(member).Symbol as IMethodSymbol
+            } else if this.IsElementAssignmentTarget(member) {
+                (this.context.GetSymbolInfo(member).Symbol as IPropertySymbol)?.SetMethod
+            } else {
+                default(IMethodSymbol?)
+            }
+            if method == nil || method.IsStatic || method.IsExtensionMethod {
+                return false
+            }
+            // Keep the implicit receiver in a conditional continuation.
+            // Query clauses can lower to expression trees.
+            for ancestor in recv.Ancestors() {
+                if ancestor is QueryExpressionSyntax ||
+                    ancestor is ConditionalAccessExpressionSyntax conditional &&
+                    conditional.WhenNotNull.Span.Contains(recv.Span) {
+                    return false
+                }
+            }
+            var storage = Unparenthesize(recv) ?? recv
+            var suppressed = false
+            while storage is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                suppressed = true
+                storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
+            }
+            let operation = this.context.SemanticModel.GetOperation(storage)
+            let copy = !method.IsReadOnly &&
+                MayTranslateAsConstrainedStorage(operation) &&
+                !this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            if !suppressed && !copy {
+                return false
+            }
+            let value = this.TranslateExpression(storage)
+            if value == nil || !copy {
+                result = value
+                return true
+            }
+            let temp = this.NewHandlerTempName()
+            result = BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
+                IdentifierExpression(temp)
+            )
+            return true
+        }
+
+        // These expressions can use a storage address in G#, even when C# reads a value.
+        private func MayTranslateAsConstrainedStorage(operation IOperation?) bool -> switch operation {
+            case conversion is IConversionOperation: conversion.Conversion.IsIdentity &&
+                MayTranslateAsConstrainedStorage(conversion.Operand)
+            case conditional is IConditionalOperation: MayTranslateAsConstrainedStorage(conditional.WhenTrue) ||
+                MayTranslateAsConstrainedStorage(conditional.WhenFalse)
+            case property is IPropertyReferenceOperation:
+            !property.Property.IsIndexer || property.Property.ReturnsByRef || property.Property.ReturnsByRefReadonly
+            case invocation is IInvocationOperation:
+            invocation.TargetMethod.ReturnsByRef || invocation.TargetMethod.ReturnsByRefReadonly
+            default: operation is ILocalReferenceOperation or
+                IParameterReferenceOperation or
+                IFieldReferenceOperation or
+                IArrayElementReferenceOperation
         }
 
         private func IsWritableConstrainedReceiver(storage IOperation?, position int32) bool -> switch storage {

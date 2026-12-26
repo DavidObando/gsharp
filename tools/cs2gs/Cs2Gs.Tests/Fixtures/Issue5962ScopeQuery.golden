@@ -12,7 +12,7 @@ shared class P {
         let query = System.Linq.Enumerable.Cast[(Node?, int32)]([]Node?{seed}.Select((value Node?) -> {
             return (value, if value is Node nested { nested.Read() } else { 0 })
         })).Select(((value Node?, code int32)) -> code)
-        var total = query.Single()
+        var total = (query.Single())
         {
             let item Node? = seed
             if item != nil {
