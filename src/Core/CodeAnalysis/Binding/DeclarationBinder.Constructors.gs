@@ -1334,6 +1334,7 @@ internal partial class DeclarationBinder {
         // share these signatures with ordinary calls and self-delegation.
         var synthesizedPrimary ConstructorSymbol? = nil
         if structSymbol.HasPrimaryConstructor ||
+            (structSymbol.IsClass && structSymbol.HasDeclaredPrimaryConstructor) ||
             (
                 structSymbol.UsesConstructorOwnedDataConstruction &&
                     (

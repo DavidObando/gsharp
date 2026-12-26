@@ -343,7 +343,8 @@ internal class MetadataTokenCache {
     }
 
     /// Gets the cache mapping a class (cref:StructSymbol) to the
-    /// (cref:MethodDefinitionHandle) of its (first) ctor.
+    /// (cref:MethodDefinitionHandle) of its parameterless ctor.
+    /// Value-struct initializer helpers also use this cache.
     prop ClassCtorHandles Dictionary[StructSymbol, MethodDefinitionHandle] {
         get;
     }
@@ -358,11 +359,19 @@ internal class MetadataTokenCache {
     /// Gets the cache mapping each (cref:ConstructorSymbol) overload
     /// to its emitted (cref:MethodDefinitionHandle). ADR-0063 §9: when
     /// a class declares multiple `init(...)` overloads, each
-    /// (cref:ConstructorSymbol) gets its own MethodDef. The first
-    /// overload doubles as the entry in
-    /// (cref:ClassCtorHandles) for legacy lookups.
+    /// (cref:ConstructorSymbol) gets its own MethodDef.
     prop ExplicitCtorHandles Dictionary[ConstructorSymbol, MethodDefinitionHandle] {
         get;
+    }
+
+    internal func RegisterClassConstructor(type StructSymbol, ctor ConstructorSymbol, handle MethodDefinitionHandle) {
+        ExplicitCtorHandles[ctor] = handle
+        if ctor.Parameters.IsEmpty {
+            ClassCtorHandles[type] = handle
+        }
+        if ctor.IsSynthesizedFromPrimaryConstructor {
+            ClassPrimaryCtorHandles[type] = handle
+        }
     }
 
     /// Gets the cache mapping a (cref:StructSymbol) with static

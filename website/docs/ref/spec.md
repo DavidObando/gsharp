@@ -1696,7 +1696,12 @@ The concise member-first form `Container{ Width: 320.0, child, ...rows }`
 is also supported. Existing `Type(args){ Member = value }` object initializers
 are unchanged. A leading `Type{ ...source }` without parentheses remains
 structural projection; `Type(){ ...source }` enumerates content. Normal
-constructor and generic constraints still apply.
+constructor and generic constraints still apply. For a source class without a
+primary constructor, brace construction selects its accessible parameterless
+`init()`, regardless of declaration order. If none is declared, normal
+zero-argument overload resolution applies, including optional and variadic
+arguments. An inaccessible declared `init()` is an error. The constructor
+runs once before the member entries.
 
 ### Structural projections and object spread
 
