@@ -13,9 +13,9 @@
 CoreCLR decides the native form of a `char` field in a `@StructLayout(LayoutKind.Sequential, CharSet: CharSet.Auto)` struct when the program runs:
 
 - On Windows, `CharSet.Auto` means Unicode, so the field is a 2-byte UTF-16 unit and the struct can be blittable.
-- On other operating systems, `CharSet.Auto` means ANSI, so the field is a 1-byte unit and the struct needs marshalling.
+- In the Unix CoreCLR field-blittability check, `CharSet.Auto` selects the ANSI field path. An unannotated `char` field is then non-blittable. This is a field-layout rule, not the rule for marshalling a P/Invoke string under `CharSet.Auto`.
 
-A callback (`@UnmanagedCallersOnly`, or an unmanaged function pointer that refers to a G# method) can use only types that need no marshalling. CoreCLR therefore accepts the same callback on Windows and rejects it on Linux and macOS. The same AnyCPU assembly can run on both.
+A callback (`@UnmanagedCallersOnly`, or an unmanaged function pointer that refers to a G# method) can use only types that need no marshalling. For this field shape, the CoreCLR checks permit the callback on Windows but not on Unix when runtime marshalling is enabled. Other fields can still make the struct invalid. The same AnyCPU assembly can run on both.
 
 PR #6588 put the CoreCLR field rules in `MetadataStructLayout.ClassifyUnmanagedCallbackField`. The `SpecialType.Char` case accepts a char field only when it has `@MarshalAs(I2)` or `@MarshalAs(U2)`, or when its struct uses `CharSet.Unicode`. A `CharSet.Auto` char field is rejected on every OS with GS0648 (for `@UnmanagedCallersOnly`) or GS0405 (for `&Method`). This is safe, but it rejects programs that are valid when the program runs only on Windows.
 
@@ -39,13 +39,13 @@ The program is correct for a Windows-only application and incorrect for a cross-
 
 ### C# comparison
 
-C# compiles this shape without a diagnostic. The defect then appears only when the program runs on a non-Windows OS: the runtime reports an `InvalidProgramException` or a marshalling error when the callback is invoked or when its address is taken. G# reports errors at compile time for P/Invoke shapes that it can prove are invalid (ADR-0093, ADR-0095), so it cannot use the C# behavior unchanged.
+C# can compile this declaration; compilation does not establish that a callback is valid on every OS. Slice 0 records the compiler, analyzer and runtime outcomes for each callback form. G# keeps its compile-time validation (ADR-0093, ADR-0095).
 
 ### Constraints
 
 - The compiler has no target-OS input now. The SDK passes `RuntimeIdentifier` to package-asset resolution, not to `gsc`.
 - The build host OS must never decide the result. A decision from the host OS makes the same source produce different results on different build machines. It also lets a Windows build emit a callback that fails on Linux.
-- The compiler must never silently emit a callback that is invalid on an OS where the assembly can run.
+- Without an explicit deployment contract, the compiler must preserve portability. A target input states where the artifact may be used; it does not make the CLR reject the assembly on other operating systems.
 
 ## Decision
 
@@ -53,18 +53,14 @@ The proposal has three parts. The compiler accepts a `CharSet.Auto` char field i
 
 ### 1. Target-OS compilation input
 
-1. Add a compiler option `/targetos:<value>`. The values are `windows`, `linux`, `osx`, other RID OS names, and `any`. The default is `any`.
-2. The SDK derives the value from the project:
-   - When `RuntimeIdentifier` is set, use the OS part of the RID (`win-x64` gives `windows`).
-   - When `RuntimeIdentifiers` (plural) is set, pass `windows` only if every RID is a Windows RID. Otherwise pass `any`.
-   - Otherwise, when `TargetPlatformIdentifier` is `windows` (for example `net10.0-windows`), pass `windows`.
-   - Otherwise pass `any`.
-3. `ClassifyUnmanagedCallbackField` gets the target OS through the compilation options. Under `CharSet.Auto`, it classifies a `char` field as Unicode only when the target OS is `windows`. Under any other value, it keeps the existing rejection.
+1. Add a compiler option (proposed spelling: `--target-os`) with `windows` and `any` as its initial values. The default is `any`.
+2. The SDK forwards an explicit Windows-only deployment contract from the project. A RID can select native assets, a plural RID list can describe restore inputs, and a Windows TFM can express API availability. None alone prevents the managed artifact from loading on Unix. Do not infer the contract from any of these properties. Reject an explicit Windows contract that conflicts with a known non-Windows deployment target.
+3. `ClassifyUnmanagedCallbackField` gets the target OS through the compilation options. Under `CharSet.Auto`, this rule accepts an unannotated `char` field only when the target is `windows`. It does not override explicit field marshalling, layout, or other callback restrictions.
 4. The value is part of the incremental-compilation key and of the compiler worker's cache key. It is also recorded in the deterministic build inputs, so two builds with the same inputs produce the same output.
 
 ### 2. Assembly-wide `DisableRuntimeMarshalling`
 
-When the compilation has `[assembly: DisableRuntimeMarshalling]`, the runtime treats `char` as `char16_t` on every OS, and `CharSet` has no effect. The field then has the same 2-byte form everywhere, and the compiler accepts it without a target-OS input.
+Under the documented disabled runtime marshalling rules, `char` has a 2-byte representation and customized struct marshalling is ignored. The relevant assembly is the one declaring the callback, not an imported struct's assembly. The proposal would accept the struct without a Windows contract only if the entire callback signature satisfies those rules. This is not an exception for Auto-layout aggregates (ADR-0244).
 
 This part depends on the `DisableRuntimeMarshalling` detection that [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) adds. Slice 0 must verify on Linux and on Windows that CoreCLR applies `DisableRuntimeMarshalling` to `@UnmanagedCallersOnly` entry points. If it does not, this part is removed and only part 1 applies.
 
@@ -72,31 +68,31 @@ This part depends on the `DisableRuntimeMarshalling` detection that [ADR-0243](0
 
 When neither part applies, the compiler keeps GS0648 or GS0405. The message adds a remediation:
 
-> 'KeyEvent.Ch' uses CharSet.Auto, which is ANSI on non-Windows systems. Use 'CharSet.Unicode', '@MarshalAs(UnmanagedType.U2)', or build for a Windows target only.
+> 'KeyEvent.Ch' uses CharSet.Auto, which makes this char field non-blittable on Unix. Specify the matching native representation explicitly or declare a Windows-only deployment.
 
-A code fix offers two source rewrites: change the struct's `CharSet` to `Unicode`, or add `@MarshalAs(UnmanagedType.U2)` to the field. The user picks one, and the source then states the native form for every OS.
+A code fix can offer `@MarshalAs(UnmanagedType.U2)` for the field or `CharSet.Unicode` for the struct. These are ABI changes, not equivalent cleanups: the user must confirm the native representation. Changing the struct's charset can also change the marshalling of other fields.
 
 ### Unchanged
 
 - The compiler never uses the build host OS.
 - The compiler never adds a `CharSet` or `MarshalAs` that the source does not contain.
-- P/Invoke parameters (not callbacks) keep their current behavior. The runtime marshals non-blittable structs at a P/Invoke boundary, and [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) covers that case.
+- This proposal does not make non-blittable P/Invoke signatures legal. [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) separately proposes calling the runtime marshaller for eligible `@DllImport` signatures.
 
 ## Slice plan
 
 | Slice | Content | Acceptance criteria |
 | --- | --- | --- |
 | 0 | Runtime evidence | A C# probe on Linux and on Windows runs a callback struct with an Auto char field, with and without `DisableRuntimeMarshalling`. The record shows which combinations the runtime accepts. Part 2 is kept or removed according to the result. |
-| 1 | `/targetos` option and classifier | `gsc /targetos:windows` accepts the failing example. `gsc` without the option and `gsc /targetos:linux` keep GS0648. The emitted assembly is byte-identical across two builds on different host OSes with the same options. |
-| 2 | SDK derivation | MSBuild tests cover `RuntimeIdentifier=win-x64` (`windows`), `RuntimeIdentifier=linux-x64` (`linux`), `RuntimeIdentifiers=win-x64;linux-x64` (`any`), `net10.0-windows` (`windows`), and no value (`any`). |
-| 3 | `DisableRuntimeMarshalling` acceptance (if slice 0 keeps it) | The failing example with the assembly attribute compiles with `/targetos:any` and runs on Linux and Windows CI. |
-| 4 | Diagnostic text and code fix | The code fix produces source that compiles with `/targetos:any`, and the GS0648 text names the field. |
+| 1 | Target option and classifier | An explicit `windows` target accepts the example. The default and explicit `any` keep GS0648. With equivalent deterministic inputs, the two build hosts emit identical bytes. |
+| 2 | SDK forwarding | MSBuild tests cover explicit Windows deployment, a conflicting deployment target, and non-inference from RID, RID list and TFM. |
+| 3 | `DisableRuntimeMarshalling` acceptance (if slice 0 keeps it) | The example with the assembly attribute compiles for `any` and runs on Linux and Windows CI. |
+| 4 | Diagnostic text and code fix | The GS0648 text names the field and the code fix produces source that compiles for `any` when it selects the verified native representation. |
 
 ## Evidence plan
 
 Evidence uses counts and parity, not timing:
 
-- A matrix test with {Sequential, Explicit} × {Ansi, Unicode, Auto, none} × {no MarshalAs, I2, U2, U1} × {`any`, `windows`, `linux`} × {with, without `DisableRuntimeMarshalling`}. It counts accepted and rejected cells and compares each accepted cell with the runtime result from slice 0.
+- A matrix test with {Sequential, Explicit} × {Ansi, Unicode, Auto, none} × {no MarshalAs, I2, U2, U1} × {`any`, `windows`} × {with, without `DisableRuntimeMarshalling`}. It counts accepted and rejected cells and compares each accepted cell with the runtime result from slice 0.
 - Every accepted cell runs on the CI OSes where the target allows it.
 - A determinism test builds the same input with the same options twice and compares the output bytes.
 - Each new test has an ADR-0154 red/green witness: it fails when the classifier ignores the target OS.
@@ -111,8 +107,7 @@ Evidence uses counts and parity, not timing:
 
 ### Negative
 
-- This adds a compiler option and an SDK mapping that must stay in sync with RID names.
-- A project that sets no RID and no Windows TFM keeps the error, although it may in practice run only on Windows. The user must state the target.
+- This adds a compiler option and an SDK property. The user must state the deployment contract and distribute the output accordingly.
 
 ## Alternatives considered
 

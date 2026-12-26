@@ -165,7 +165,7 @@ func Run() int32 {
     return a(1)
 }
 Run()`)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact

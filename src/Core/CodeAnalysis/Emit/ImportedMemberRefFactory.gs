@@ -2377,7 +2377,8 @@ internal class ImportedMemberRefFactory {
         /// interface-substitution redirect is skipped — emitting the receiver's own
         /// hiding member (e.g. `List<T>`'s struct-returning
         /// `GetEnumerator`) typed as the interface enumerator, which is
-        /// unverifiable. Comparing by (cref:Type.FullName) closes that gap.
+        /// unverifiable. Comparing by runtime identity
+        /// ((cref:ClrTypeUtilities.AreSameDefinition)) closes that gap.
         private func SameOpenTypeDefinition(a Type?, b Type?) bool {
             if a == nil || b == nil {
                 return false
@@ -2385,7 +2386,7 @@ internal class ImportedMemberRefFactory {
             if a == b {
                 return true
             }
-            return a.FullName != nil && a.FullName == b.FullName
+            return ClrTypeUtilities.AreSameDefinition(a, b)
         }
 
         /// Issue #774: normalises any receiver type that carries open generic

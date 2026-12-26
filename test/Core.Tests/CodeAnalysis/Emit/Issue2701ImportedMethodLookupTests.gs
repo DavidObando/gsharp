@@ -47,8 +47,10 @@ class Issue2701ImportedMethodLookupTests {
         Assert.False(object.ReferenceEquals(metadataBool, typeof(bool)))
     }
 
+    /// Issue #6411: same-named parameter types from distinct assemblies are distinct runtime types,
+    /// so the lookup picks the overload whose parameter is defined by the argument's assembly.
     @Fact
-    func StructurallyAmbiguousOverloads_ReturnNoMatch() {
+    func HomonymParameterTypes_SelectTheOverloadOfTheDefiningAssembly() {
         let first = DefineDuplicateType("Issue2701.First")
         let second = DefineDuplicateType("Issue2701.Second")
         let declaringType = DefineOverloads(first, second)
@@ -62,7 +64,8 @@ class Issue2701ImportedMethodLookupTests {
             method,
             BindingFlags.Public | BindingFlags.Static
         )
-        Assert.Null(candidate)
+        Assert.NotNull(candidate)
+        Assert.Same(first, candidate!!.GetParameters()[0].ParameterType)
     }
 
     shared {

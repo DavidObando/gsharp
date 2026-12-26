@@ -225,6 +225,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitConversionOperand: (
+                syntax ExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitCastOperand(syntax, targetType),
             bindRefArgumentExpression: (
                 refSyntax RefArgumentExpressionSyntax,
                 parameter ParameterSymbol?
@@ -317,6 +321,10 @@ partial class Binder {
                     () -> Lambdas.BindLambdaExpression(syntax, targetType)
                 )
             },
+            bindLambdaInferringReturn: (
+                syntax LambdaExpressionSyntax,
+                targetType FunctionTypeSymbol
+            ) -> Lambdas.BindLambdaExpression(syntax, targetType, inferReturnTypeFromBody: true),
             reportExplicitLambdaParameterMismatches: (
                 syntax LambdaExpressionSyntax,
                 boundLiteral BoundFunctionLiteralExpression,
@@ -345,6 +353,8 @@ partial class Binder {
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
                 return Expressions.BindAccessorCall(receiver: nil, $scope.CreateImportedClassSymbol(clrType, ce), ce)
             },
+            bindInheritedClrInstanceCall: (receiver BoundExpression, ce CallExpressionSyntax, beforeRebind() -> void) ->
+            Expressions.TryBindInheritedClrInstanceCallSyntax(receiver, ce, beforeRebind),
             applySubExpressionEffects: (syntax SyntaxNode?, operand BoundExpression?) ->
             Statements.ApplySubExpressionNarrowingEffects(syntax, operand),
             captureNarrowingSnapshot: () -> Statements.CaptureNarrowingBindSnapshot(),
@@ -744,6 +754,13 @@ partial class Binder {
         // statements/declarations still reference this.expressions through
         // the callbacks above; expressions is wired last so its constructor
         // sees fully-initialized siblings.
+        conversions.SetLambdaBinder(
+            (syntax LambdaExpressionSyntax, targetType FunctionTypeSymbol, inferReturn bool) ->
+            Diagnostics.SuppressDuplicateDiagnosticsIn(
+                syntax.Location,
+                () -> Lambdas.BindLambdaExpression(syntax, targetType, inferReturnTypeFromBody: inferReturn)
+            )
+        )
         statements.Overloads = overloads
         statements.Expressions = expressions
         this.function = function
@@ -7158,23 +7175,40 @@ partial class Binder {
         }
     }
 
+    private func UseSiteDefinition(candidate object) object -> switch candidate {
+        case structSym is StructSymbol: structSym.Definition ?? structSym
+        case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
+        case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
+        case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
+        default: candidate
+    }
+
+    // #6685: the checks of ReportObsoleteUseIfApplicable, without the lexical-context work it needs to report.
+    private func MayReportUseSite(candidate object) bool {
+        let target = UseSiteDefinition(candidate)
+        let requiresTarget = requiresUseSiteTarget ?? target
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        return TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out _) ||
+            TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out _) ||
+            (
+                options.EnableTrimAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+            ) ||
+            (
+                options.EnableAotAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresDynamicCode, out _)
+            ) ||
+            (
+                options.EnableSingleFileAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+            )
+    }
+
     private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {
         if candidate == nil {
             return
         }
-        let target object = if candidate is {} symbolCandidate {
-            switch symbolCandidate {
-                case structSym is StructSymbol: structSym.Definition ?? structSym
-                case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
-                case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
-                case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
-                default: symbolCandidate
-            }
-        } else if candidate is MemberInfo memberCandidate {
-            memberCandidate
-        } else {
-            return
-        }
+        let target = UseSiteDefinition(candidate)
         if !processingUseSiteChecks {
             // Preserve the premise at the selected-candidate hook, while call frames are still active.
             if PrefixBindingContext.Current != nil &&
@@ -7358,23 +7392,73 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
+        // #6703: a reflected member, a built-in singleton such as `int32` and an imported CLR type
+        // are all metadata whose attributes never change during a compilation, so they are cached.
+        // A source symbol is not cached: binding can still add attributes to it.
+        let cacheKey = UseSiteAttributeCacheKey(target)
+        let cache = binderCtx.Services.AttributeUseSiteCache
+        if cacheKey is {} lookupKey && cache.TryGetValue((lookupKey, kind), out info) {
+            return info != nil
+        }
+        var found = false
         if target is MemberInfo member {
-            let cache = binderCtx.Services.AttributeUseSiteCache
-            if cache.TryGetValue((member, kind), out info) {
-                return info != nil
-            }
-            let found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-            if !found {
-                info = nil
-            }
-            cache[(member, kind)] = info
-            return found
+            found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+        } else if target is Symbol symbol {
+            found = KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
         }
-        if target is Symbol symbol {
-            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
+        if !found {
+            info = nil
         }
-        return false
+        if cacheKey is {} key {
+            cache[(key, kind)] = info
+        }
+        return found
     }
+
+    /// #6703: the stable cache key for [`target`](paramref), or `null` when its use-site attributes
+    /// are not stable enough to cache. An imported CLR type is keyed by its canonical CLR definition,
+    /// so every instantiation and every symbol wrapper over the same metadata shares one entry.
+    /// @param target The member or symbol whose use-site attributes are read.
+    /// @returns The cache key, or `null`.
+    private func UseSiteAttributeCacheKey(target object) object? {
+        if target is MemberInfo {
+            return target
+        }
+        if target is not TypeSymbol type {
+            return nil
+        }
+        if type.IsBuiltInSingleton {
+            return type
+        }
+        if type is not ImportedTypeSymbol && type is not MetadataTypeSymbol && type is not
+        ConstructedMetadataTypeSymbol {
+            return nil
+        }
+        // ADR-0209: the key is read through the symbolic queries, never through a legacy CLR
+        // handle. A handle-backed metadata symbol is interned by its reference image set, so its
+        // definition symbol is the canonical key; an imported symbol carries its own CLR
+        // definition.
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return constructed.Definition
+        }
+        if type is not ImportedTypeSymbol imported {
+            return type
+        }
+        let importedType = imported.Type
+        return if importedType.IsGenericType && !importedType.IsGenericTypeDefinition {
+            importedType.GetGenericTypeDefinition()
+        } else {
+            importedType
+        }
+    }
+
+    // #6703: a built-in type such as `int32` is checked once per kind through the use-site cache.
+    private func HasBuiltInUseSiteAttribute(type TypeSymbol) bool ->
+    TryGetUseSiteAttribute(type, UseSiteAttributeKind.Obsolete, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.Experimental, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresUnreferencedCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresDynamicCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
 
     private func HasUseSiteAttribute(member MemberInfo) bool {
         let options = binderCtx.Services.AttributeUseSiteOptions
@@ -7474,8 +7558,10 @@ partial class Binder {
             case function is FunctionSymbol when function.ImportedMember is {} member: member
             default: target
         }
-        if pendingTarget is MemberInfo member &&
-            !HasUseSiteAttribute(member) &&
+        if (
+            (pendingTarget is MemberInfo member && !HasUseSiteAttribute(member)) ||
+                (pendingTarget is TypeSymbol type && type.IsBuiltInSingleton && !HasBuiltInUseSiteAttribute(type))
+        ) &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
@@ -7514,11 +7600,10 @@ partial class Binder {
             for pending in pendingUseSites {
                 CompilerEventSource.Log.Count("use-site.checked")
                 requiresUseSiteTarget = nil
-                let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
-                if !interceptors.IsDefaultOrEmpty &&
+                if binderCtx.Services.InterceptorIndex is {} index &&
                     pending.Call is {} call &&
                     InvocationInterception.Key(call.Syntax) is {} key {
-                    let target = InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
+                    let target = InvocationInterceptorLowerer.SelectedTarget(call, index)
                     let keys = interceptionUseSiteKeys ?? HashSet[string](StringComparer.Ordinal)
                     interceptionUseSiteKeys = keys
                     if keys.Add(key) {
@@ -7528,6 +7613,10 @@ partial class Binder {
                     }
                     requiresUseSiteTarget = target
                 }
+                if !MayReportUseSite(pending.Target) {
+                    continue
+                }
+                CompilerEventSource.Log.Count("use-site.context-entries", useSiteContexts.Count)
                 function = pending.Context
                 binderCtx.CurrentContainingType = pending.Owner
                 var functionSpan = int32.MaxValue
@@ -7561,6 +7650,42 @@ partial class Binder {
             processingUseSiteChecks = false
             useSitePremise = nil
             requiresUseSiteTarget = nil
+        }
+    }
+
+    // ADR-0241 slice 2: IL2067/IL2070 for bare parameter operands, with the ADR-0234 suppression policy.
+    private func ReportDynamicallyAccessedMembersUses(body BoundNode, context FunctionSymbol? = nil) {
+        if !binderCtx.Services.AttributeUseSiteOptions.EnableTrimAnalyzer {
+            return
+        }
+        let sites = DynamicallyAccessedMembersDataflow.Collect(
+            body,
+            context ?? function,
+            binderCtx.Services.DynamicallyAccessedMembersCache,
+            binderCtx.Services.DynamicallyAccessedMembersReturnCache
+        )
+        let previousFunction = function
+        try {
+            for site in sites {
+                function = site.Context
+                useSiteLocation = site.Location
+                if CallerHasUseSiteAttribute(UseSiteAttributeKind.RequiresUnreferencedCode, nil) ||
+                    CallerSuppresses(site.Id) ||
+                    AttributeUseSiteIsSuppressed(site.Location, site.Id) {
+                    continue
+                }
+                ReportAttributeUse(
+                    site.Location,
+                    site.Id,
+                    AttributeUseSiteSeverity(site.Location, site.Id, DiagnosticSeverity.Warning),
+                    "{0}",
+                    site.Message,
+                    nil,
+                    "https://learn.microsoft.com/dotnet/core/deploying/trimming/trim-warnings/${site.Id.ToLowerInvariant()}"
+                )
+            }
+        } finally {
+            function = previousFunction
         }
     }
 
@@ -9047,6 +9172,8 @@ partial class Binder {
             // Issue #4453: top-level statements do not pass through
             // AnalyzeFunctionBody either; check their member accesses too.
             ProtectedReceiverDiagnostics.Report(topLevelBlock, synthesizedEntryPoint, binder.Diagnostics)
+            // Top-level statements belong to the synthesized entry point, which is also their suppression context.
+            binder.ReportDynamicallyAccessedMembersUses(topLevelBlock, synthesizedEntryPoint)
             binder.binderCtx.CompleteSourceNullableConstraints()
             binder.useSiteAssemblyAttributes = boundAssemblyAttributes
             binder.useSiteModuleAttributes = boundModuleAttributes
@@ -9087,7 +9214,7 @@ partial class Binder {
                 statements.ToImmutable()
             )
             result.InterceptorFunctions = binder.binderCtx.Services.AttributeUseSiteInterceptors
-            result.InterceptorLocationKeys = binder.binderCtx.Services.InterceptorLocationKeys
+            result.InterceptorIndex = binder.binderCtx.Services.InterceptorIndex
             result.References = references ?? binder.$scope.References
             result.ConsumerAssemblyName = binder.$scope.ConsumerAssemblyName
             result.HasExplicitConsumerAssemblyName = binder.$scope.HasExplicitConsumerAssemblyName
@@ -10534,17 +10661,20 @@ partial class Binder {
                     globalScope.Variables
                 )
             if globalScope.InterceptorFunctions.IsDefault {
-                parentScope
-                    .GetBindingServices()
-                    .SetInterceptors(
-                        InvocationInterceptorLowerer.CandidateFunctions(
-                            parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
-                        )
+                let services = parentScope.GetBindingServices()
+                services.SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(
+                        services.AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
                     )
+                )
+                // #6765: a rediscovered set is a bound fact of this scope, so record it. `IsDefault`
+                // then means "never bound" rather than "forked", which the body-local gate relies on.
+                globalScope.InterceptorFunctions = services.AttributeUseSiteInterceptors
+                globalScope.InterceptorIndex = services.InterceptorIndex
             } else {
                 let services = parentScope.GetBindingServices()
                 services.AttributeUseSiteInterceptors = globalScope.InterceptorFunctions
-                services.InterceptorLocationKeys = globalScope.InterceptorLocationKeys
+                services.InterceptorIndex = globalScope.InterceptorIndex
                 services.InterceptorsInitialized = true
             }
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
@@ -10902,6 +11032,7 @@ partial class Binder {
                 if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
+                binder.ReportDynamicallyAccessedMembersUses(body)
                 binder.FlushPendingUseSites()
                 if parentScope.GetBindingServices().RecordedInterceptionUseSites is {} recordedSites {
                     if binder.interceptionUseSites is {} sites {
@@ -16277,7 +16408,7 @@ partial class Binder {
                 // against a `(...)->TResult` (type-parameter-return) delegate
                 // parameter: binding `TResult := void` would wrongly make that
                 // value-returning overload applicable and tie it with the intended
-                // `(...)->void` overload (spurious GS0266). Skipping the binding
+                // `(...)->void` overload (spurious GS0160). Skipping the binding
                 // leaves the type parameter un-inferred, so the candidate is
                 // rejected and the `(...)->void` overload wins unambiguously.
                 // A nested throw-only result supplies no emittable type argument (issue #5273).
@@ -16325,6 +16456,18 @@ partial class Binder {
                     argumentElement,
                     substitution,
                     MemberLookup.SymbolicInferenceBoundKind.Exact
+                )
+            } else if parameterType is MapTypeSymbol pm {
+                // Issue #6828: `map[K, V]` is `Dictionary<K, V>`, so infer through the
+                // same hierarchy projection as a `Dictionary[K, V]` parameter. That
+                // covers map, Dictionary and Dictionary-derived arguments.
+                InferThroughGenericProjection(
+                    typeof(Dictionary[_, _]),
+                    ImmutableArray.Create(pm.KeyType, pm.ValueType),
+                    argumentType,
+                    substitution,
+                    boundKind,
+                    out _
                 )
             } else if parameterType is ArrayTypeSymbol pa && argumentType is ArrayTypeSymbol aa {
                 InferTypeArgumentsCore(
@@ -16477,22 +16620,14 @@ partial class Binder {
             }
             var foundProjection = false
             if parameterType.OpenDefinition is {} openDefinition &&
-                TryFindUniqueGenericProjection(
-                    argumentType,
+                InferThroughGenericProjection(
                     openDefinition,
-                    out var mappedArguments,
+                    parameterType.TypeArguments,
+                    argumentType,
+                    substitution,
+                    boundKind,
                     out foundProjection
                 ) {
-                if mappedArguments.Length == parameterType.TypeArguments.Length {
-                    for var i = 0; i < parameterType.TypeArguments.Length; i++ {
-                        InferTypeArgumentsCore(
-                            parameterType.TypeArguments[i],
-                            mappedArguments[i],
-                            substitution,
-                            MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
-                        )
-                    }
-                }
                 return
             }
             if !foundProjection &&
@@ -16506,6 +16641,45 @@ partial class Binder {
                 }
                 InferTypeArgumentsCore(parameterType.TypeArguments[0], elementType, substitution, boundKind)
             }
+        }
+
+        /// Infers a constructed generic parameter's type arguments from the
+        /// argument's unique projection onto the parameter's generic definition,
+        /// searching the argument's base classes and interfaces.
+        /// @param openDefinition The parameter's generic definition.
+        /// @param parameterArguments The parameter's type arguments.
+        /// @param argumentType The argument's type.
+        /// @param substitution The inferred bindings, updated in place.
+        /// @param boundKind The bound kind of the parameter position.
+        /// @param foundProjection Whether any projection onto the definition was found.
+        /// @returns True when the argument projects uniquely onto the definition.
+        private func InferThroughGenericProjection(
+            openDefinition Type,
+            parameterArguments ImmutableArray[TypeSymbol],
+            argumentType TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            boundKind MemberLookup.SymbolicInferenceBoundKind,
+            out foundProjection bool
+        ) bool {
+            if !TryFindUniqueGenericProjection(
+                argumentType,
+                openDefinition,
+                out var mappedArguments,
+                out foundProjection
+            ) {
+                return false
+            }
+            if mappedArguments.Length == parameterArguments.Length {
+                for var i = 0; i < parameterArguments.Length; i++ {
+                    InferTypeArgumentsCore(
+                        parameterArguments[i],
+                        mappedArguments[i],
+                        substitution,
+                        MemberLookup.GetNestedInferenceBoundKind(openDefinition, i, boundKind)
+                    )
+                }
+            }
+            return true
         }
 
         // Issue #3465: imported argument types can expose a generic parameter
@@ -16688,7 +16862,7 @@ partial class Binder {
         // `interface` -> InterfaceSymbol), so generic-method inference can unify
         // a parameter like `Pair[T]` against an argument like `Pair[string]` the
         // same way it already does for imported CLR generics (`List[T]`).
-        private func TryGetUserGenericArguments(
+        internal func TryGetUserGenericArguments(
             type TypeSymbol,
             @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out definition TypeSymbol?,
             out typeArguments ImmutableArray[TypeSymbol]
@@ -17504,7 +17678,7 @@ partial class Binder {
                 }
                 if TryFindMatchingClrRelationship(
                     implemented,
-                    openDefinition.FullName ?? openDefinition.Name,
+                    openDefinition,
                     requireBaseOnly: false,
                     expected,
                     tp,
@@ -17748,7 +17922,7 @@ partial class Binder {
             }
             return TryFindMatchingClrRelationship(
                 candidate,
-                constraintClr.GetGenericTypeDefinition().FullName,
+                constraintClr.GetGenericTypeDefinition(),
                 requireBaseOnly: true,
                 constraintPositions,
                 tp: nil,
@@ -17758,15 +17932,12 @@ partial class Binder {
 
         private func TryFindMatchingClrRelationship(
             root TypeSymbol,
-            openTargetDefName string?,
+            openTargetDef Type,
             requireBaseOnly bool,
             expectedPositions ImmutableArray[TypeSymbol],
             tp TypeParameterSymbol?,
             typeArgument TypeSymbol?
         ) bool {
-            if string.IsNullOrEmpty(openTargetDefName) {
-                return false
-            }
             let pending = Queue[(Signature TypeSymbol, Depth int32)]()
             let seen = HashSet[(Type, string)]()
             let seenMeta = HashSet[(MetadataTypeSymbol, string)]()
@@ -17789,11 +17960,7 @@ partial class Binder {
                 }
                 if TryGetImportedGenericDefinitionAndArguments(current, out var currentOpen, out _) &&
                     currentOpen != nil &&
-                    string.Equals(
-                        currentOpen.FullName ?? currentOpen.Name,
-                        openTargetDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    ClrTypeUtilities.AreSameDefinition(currentOpen, openTargetDef) {
                     let alignedActual = GetClrSlotAlignedArguments(current)
                     if alignedActual.Length == expectedPositions.Length {
                         let openParameters = currentOpen.GetGenericArguments()
@@ -18372,7 +18539,7 @@ partial class Binder {
             return builder.MoveToImmutable()
         }
 
-        private func TryGetImportedGenericDefinitionAndArguments(
+        internal func TryGetImportedGenericDefinitionAndArguments(
             type TypeSymbol,
             out openDefinition Type?,
             out arguments ImmutableArray[TypeSymbol]
@@ -18641,24 +18808,24 @@ partial class Binder {
             }
             if !constraintClr.IsGenericType {
                 // Non-generic interface constraint (e.g. `[T IDisposable]`).
-                if string.Equals(typeArgClr.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                if ClrTypeUtilities.AreSame(typeArgClr, constraintClr) {
                     return true
                 }
                 for interfaceType in typeArgClr.GetInterfaces() {
-                    if string.Equals(interfaceType.FullName, constraintClr.FullName, StringComparison.Ordinal) {
+                    if ClrTypeUtilities.AreSame(interfaceType, constraintClr) {
                         return true
                     }
                 }
                 return false
             }
-            let openDefName = constraintClr.GetGenericTypeDefinition().FullName
+            let openDef = constraintClr.GetGenericTypeDefinition()
             let constraintPositions = GetClrSlotAlignedArguments(constraint)
             if !constraintPositions.IsDefaultOrEmpty &&
                 !typeArgClr.IsSZArray &&
                 MemberLookup.GetProjectionReceiverImportedType(typeArgument) != nil {
                 return TryFindMatchingClrRelationship(
                     typeArgument,
-                    openDefName,
+                    openDef,
                     requireBaseOnly: false,
                     constraintPositions,
                     tp,
@@ -18671,11 +18838,7 @@ partial class Binder {
                     let openTypeArgClr = typeArgClr.GetGenericTypeDefinition()
                     for openCandidate in EnumerateSelfAndInterfaces(openTypeArgClr) {
                         if !openCandidate.IsGenericType ||
-                            !string.Equals(
-                                openCandidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(openCandidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openCandidateArgs = openCandidate.GetGenericArguments()
@@ -18709,11 +18872,7 @@ partial class Binder {
                     constraintPositions.Length == 1 {
                     for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                         if !candidate.IsGenericType ||
-                            !string.Equals(
-                                candidate.GetGenericTypeDefinition().FullName,
-                                openDefName,
-                                StringComparison.Ordinal
-                            ) {
+                            !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                             continue
                         }
                         let openParameters = candidate.GetGenericTypeDefinition().GetGenericArguments()
@@ -18741,11 +18900,7 @@ partial class Binder {
             let constraintClrArgs = constraintClr.GetGenericArguments()
             for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
                 if !candidate.IsGenericType ||
-                    !string.Equals(
-                        candidate.GetGenericTypeDefinition().FullName,
-                        openDefName,
-                        StringComparison.Ordinal
-                    ) {
+                    !ClrTypeUtilities.AreSameDefinition(candidate.GetGenericTypeDefinition(), openDef) {
                     continue
                 }
                 if GenericConstraintArgumentsMatch(

@@ -111,7 +111,9 @@ open class Issue4445DefaultDeconstructionNullabilityTests {
         let unconstrained = Translate()
         Assert.DoesNotContain("let direct T? =", unconstrained, StringComparison.Ordinal)
         Assert.DoesNotContain("annotated T? =", unconstrained, StringComparison.Ordinal)
-        Assert.Contains("suppressed = default(T)!!", unconstrained, StringComparison.Ordinal)
+        // Issue #6862: C# erases the `!`, so G# keeps the platform-typed default unchecked.
+        Assert.Contains("suppressed = default(T)", unconstrained, StringComparison.Ordinal)
+        Assert.DoesNotContain("default(T)!!", unconstrained, StringComparison.Ordinal)
         let printed = Translate(KnownReferenceSource)
         for name in[]string{
             "direct",
@@ -3238,11 +3240,14 @@ public static class Defaults
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             // Issue #4612: a `default!` on a type parameter is reported as a
-            // generic-store bridge; that report is expected here.
+            // generic-store bridge; that report is expected here. Issue #6702: a
+            // maybe-null C# value (`default`, `T?`, `[MaybeNull]`) that cs2gs asserts
+            // into non-null storage is reported as an inserted null assertion.
             Assert.DoesNotContain(
                 context.Diagnostics,
                 (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
-                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
             return printed
         }
@@ -3262,5 +3267,40 @@ public static class Defaults
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             return project
         }
+    }
+
+    /// Issue #6862: C# erases `default!`, so a forgiven `default` of a type parameter that G#
+    /// keeps as the platform type `T!` (unconstrained, `notnull`, interface-bounded) stays
+    /// unchecked in every position; a reference argument reads null as in C#.
+    @Fact
+    func ForgivenPlatformTypeParameterDefault_ReadsNullLikeCSharp() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class G<T>
+{
+    public T P { get; } = default!;
+    public T F = default!;
+    public T S { get; set; } = default!;
+    public T Local() { T x = default!; var y = default(T)!; return y ?? x; }
+    public T Ret() => default!;
+    public bool Arg() => Take(default!);
+    static bool Take(T value) => value == null;
+}
+public class N<T> where T : notnull { public T P { get; } = default!; }
+public class I<T> where T : IDisposable { public T P { get; } = default!; }
+public static class Demo
+{
+    public static string Run()
+    {
+        var g = new G<string>();
+        var v = new G<int>();
+        return "" + (g.P == null) + (g.F == null) + (g.S == null) + (g.Local() == null) +
+            (g.Ret() == null) + g.Arg() + (new N<string>().P == null) +
+            (new I<IDisposable>().P == null) + v.P + v.Ret();
+    }
+}
+`, strictIl: true, expectedOutput: "TrueTrueTrueTrueTrueTrueTrueTrue00")
+        Assert.DoesNotContain("default(T)!!", printed, StringComparison.Ordinal)
     }
 }

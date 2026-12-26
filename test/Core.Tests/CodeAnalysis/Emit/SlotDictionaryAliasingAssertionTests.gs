@@ -5,7 +5,10 @@
 package GSharp.Core.Tests.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
@@ -85,21 +88,47 @@ Console.WriteLine(p.X + p.Y + z.X + z.Y + v + miss)
         Assert.Contains("!structLiteralSlots.ContainsKey(literal)", combinedText)
         Assert.Contains("!mapIndexSlots.ContainsKey(idx)", combinedText)
         Assert.Contains("!defaultExpressionSlots.ContainsKey(def)", combinedText)
-        // receiverSpillSlots intentionally deduplicates via a `ContainsKey`
-        // guard at the allocation site — aliased receivers across spill
-        // positions share a slot by design. Make sure that explicit guard
-        // is still present so that aliasing remains safe.
-        // Issue #4656: `if (x)` in C#, `if x {` in G#. The guard must be the
-        // WHOLE condition: closed by `)` in C# or followed by the arm's `{`.
-        Assert.Matches(IfGuard("receiver"), combinedText)
-        Assert.Matches(IfGuard("assn"), combinedText)
+        // Issue #6847: receiver and assignment-value spills deduplicate
+        // through SpillSlotMap.Reserve, keyed by (purpose, node), which
+        // type-checks a reused slot instead of silently sharing it.
+        Assert.Contains("receiverSpillSlots.Reserve(SpillSlotPurpose.Receiver, receiver,", combinedText)
+        Assert.Contains("receiverSpillSlots.Reserve(SpillSlotPurpose.AssignmentValue, assn,", combinedText)
+    }
+
+    /// Issue #6847: one node needing slots for two purposes gets two slots, and a
+    /// reused slot whose type differs from the required type fails emit loudly
+    /// instead of producing invalid IL.
+    @Fact
+    func SpillSlotMap_SeparatesPurposes_AndRejectsMistypedReuse() {
+        let node = BoundLiteralExpression(nil, 1)
+        let localTypes = List[TypeSymbol]()
+        let receiver = SpillSlotMap()
+        let first = receiver.Reserve(SpillSlotPurpose.Receiver, node, localTypes, TypeSymbol.Int32)
+        Assert.Equal(first, receiver.Reserve(SpillSlotPurpose.Receiver, node, localTypes, TypeSymbol.Int32))
+        let lifted = receiver.Reserve(
+            SpillSlotPurpose.LiftedConversion,
+            node,
+            localTypes,
+            TypeSymbol.Int32,
+            second: TypeSymbol.Int64
+        )
+        Assert.NotEqual(first, lifted)
+        Assert.Equal(3, localTypes.Count)
+        Assert.Throws[InvalidOperationException](
+            () -> receiver.Reserve(SpillSlotPurpose.Receiver, node, localTypes, TypeSymbol.Int64)
+        )
+        Assert.Throws[InvalidOperationException](
+            () -> receiver.Reserve(
+                SpillSlotPurpose.LiftedConversion,
+                node,
+                localTypes,
+                TypeSymbol.Int32,
+                second: TypeSymbol.Int32
+            )
+        )
     }
 
     shared {
-        private func IfGuard(
-            key string
-        ) string -> "\\bif\\s*(?:\\(\\s*receiverSpillSlots\\.ContainsKey\\(\\s*$key\\s*\\)\\s*\\)|receiverSpillSlots\\.ContainsKey\\(\\s*$key\\s*\\)\\s*\\{)"
-
         // Issue #4656: the tree's own language, and an empty scan throws.
         private func LocateEmitterSources() IReadOnlyList[string] -> TestSource.SourceFiles(
             SearchOption.TopDirectoryOnly,

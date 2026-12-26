@@ -1322,13 +1322,16 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
 
     /// ADR-0063 §6: reports a call whose argument list matches more than one applicable
     /// overload after generic inference, conversion, optional-parameter ranking, and the
-    /// "fewest expanded defaults" tie-break.
+    /// "fewest expanded defaults" tie-break. #6807: source and imported candidate sets report the
+    /// same GS0160 ambiguity (Roslyn CS0121); this form is for callers that do not count the candidates.
     /// @param location The call-site location.
     /// @param name The callable name.
     func ReportAmbiguousOverloadResolution(location TextLocation, name string) -> ReportCallResolution(
         location,
-        DiagnosticDescriptors.AmbiguousOverloadResolution,
-        name
+        DiagnosticDescriptors.AmbiguousOverload,
+        name,
+        "multiple",
+        " Disambiguate with explicit types or named arguments."
     )
 
     /// Reports that an unconstrained type parameter prevents choosing between

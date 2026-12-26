@@ -72,6 +72,34 @@ shared class ProjectDiscovery {
         string
     ] -> ParseSwitchValuesFromResponseFile(rspPath, "r", "reference")
 
+    /// Reads the last `/trim-analyzer` switch (`+`, `-`, bare, or `:true`/`:false`) from an SDK response file.
+    internal func ParseTrimAnalyzerFromResponseFile(rspPath string) bool {
+        var enabled = false
+        for token in ReadResponseFileTokens(rspPath) {
+            if token.Length == 0 || !(token[0] == '/' || token[0] == '-') {
+                continue
+            }
+            var body = token.Substring(1)
+            if token[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
+                body = body.Substring(1)
+            }
+            if !body.StartsWith("trim-analyzer", StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+            let rest = body.Substring("trim-analyzer".Length)
+            if rest.Length == 0 || rest == "+" {
+                enabled = true
+            } else if rest == "-" {
+                enabled = false
+            } else if rest[0] == ':' || rest[0] == '=' {
+                if bool.TryParse(rest.Substring(1), out var value) {
+                    enabled = value
+                }
+            }
+        }
+        return enabled
+    }
+
     /// Reads the case-sensitive conditional symbols from an SDK response file.
     internal func ParseConditionalSymbolsFromResponseFile(rspPath string) HashSet[string] {
         let symbols = HashSet[string](StringComparer.Ordinal)

@@ -614,6 +614,277 @@ namespace Corpus.Issue2362
         )
     }
 
+    /// Issue #6839: an explicit-interface auto-property with an initializer
+    /// needs a synthesized backing field. Its name comes from the
+    /// implemented interface and member, sanitized to one identifier, not
+    /// from Roslyn's qualified member name (`IS.Value`).
+    @Fact
+    func Issue6839_ExplicitAutoPropertyInitializer_UsesAValidBackingFieldName() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IS { string Value { get; set; } }
+public class S : IS
+{
+    public string Value { get; set; } = "public";
+    string IS.Value { get; set; } = "x";
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var s = new S();
+        IS i = s;
+        var before = i.Value;
+        i.Value = "y";
+        return before + "|" + i.Value + "|" + s.Value;
+    }
+}
+`, strictIl: true, expectedOutput: "x|y|public")
+        Assert.DoesNotContain("_iS.Value", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6839: a get-only explicit-interface auto-property with an
+    /// initializer seeds the same synthesized backing field, for one
+    /// interface and for two interfaces with the same member name.
+    @Fact
+    func Issue6839_GetOnlyExplicitAutoPropertyInitializers_SeedDistinctBackingFields() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public interface IQ { int V { get; } }
+public class Single : IR
+{
+    int IR.V { get; } = 4;
+}
+public class Both : IR, IQ
+{
+    public int V { get; } = 1;
+    int IR.V { get; } = 2;
+    int IQ.V { get; } = 3;
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        IR single = new Single();
+        var both = new Both();
+        IR r = both;
+        IQ q = both;
+        return single.V + "|" + both.V + r.V + q.V;
+    }
+}
+`, strictIl: true, expectedOutput: "4|123")
+        Assert.DoesNotContain(" V = 4", printed, StringComparison.Ordinal)
+        Assert.Contains("_iR_V = 4", printed, StringComparison.Ordinal)
+        Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
+        Assert.Contains("_iQ_V", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6839: an initialized get-only explicit implementation runs its
+    /// initializer in source order with the other moved auto-property initializers.
+    @Fact
+    func Issue6839_GetOnlyExplicitAutoPropertyInitializers_RunInSourceOrder() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public static class Log
+{
+    public static string Text = "";
+    public static int Add(string s, int value) { Text += s; return value; }
+}
+public class Order : IR
+{
+    private int f = Log.Add("f", 3);
+    public int A { get; } = Log.Add("A", 1);
+    int IR.V { get; } = Log.Add("V", 2);
+    public Order() { Log.Add("ctor", 0); }
+    public int F => f;
+}
+public class Order2 : IR
+{
+    public int A { get; } = Log.Add("a", 4);
+    int IR.V { get; } = Log.Add("v", 5);
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var o = new Order();
+        IR r = o;
+        var first = Log.Text + ":" + o.A + r.V + o.F;
+        Log.Text = "";
+        var o2 = new Order2();
+        IR r2 = o2;
+        return first + "|" + Log.Text + ":" + o2.A + r2.V;
+    }
+}
+`, strictIl: true, expectedOutput: "fAVctor:123|av:45")
+        Assert.Contains("_iR_V", printed, StringComparison.Ordinal)
+    }
+
+    /// Issue #6839: with partial parts kept, the constructor prologue runs every part's
+    /// moved initializers in C# order (parts in declaration order, members in source order):
+    /// in the parts with a constructor, or else in the first part holding a moved
+    /// initializer, which synthesizes the one `init()`. Fields and backing-field properties
+    /// after a moved initializer move with it, also from another part. No two parts
+    /// synthesize clashing `init()` constructors (GS0264).
+    @Theory
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A => 1; public P() { Log.Add(\"ctor\", 0); } }",
+        "Vctor:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A { get; } = Log.Add(\"A\", 1); }",
+        "VA:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A { get; } = Log.Add(\"A\", 1); public P() { Log.Add(\"ctor\", 0); } }",
+        "VActor:21"
+    )
+    @InlineData(
+        "public partial class P : IR { public int B { get; } = Log.Add(\"B\", 3); public int V => 2; int IR.V => V; } public partial class P { public int A { get; } = Log.Add(\"A\", 1); }",
+        "BA:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); public int f = Log.Add(\"f\", 0); public int S { get; set; } = Log.Add(\"S\", 0); } public partial class P { public int A => 1; public P() { Log.Add(\"ctor\", 0); } }",
+        "VfSctor:21"
+    )
+    @InlineData(
+        "public partial class P { public int A => 1; } public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); public int f = Log.Add(\"f\", 0); }",
+        "Vf:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int g = Log.Add(\"g\", 0); public int A { get; } = Log.Add(\"A\", 1); }",
+        "VgA:21"
+    )
+    @InlineData(
+        "public partial class P : IR { int IR.V { get; } = Log.Add(\"V\", 2); } public partial class P { public int A => 1; public P(int _iR_V = 5) { Log.Add(\"ctor\", _iR_V); } }",
+        "Vctor:21"
+    )
+    func Issue6839_PartialParts_CarryMovedInitializersInOnePart(parts string, expected string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public interface IR { int V { get; } }
+public static class Log
+{
+    public static string Text = "";
+    public static int Add(string s, int value) { Text += s; return value; }
+}
+` + parts + `
+public static class Demo
+{
+    public static string Run()
+    {
+        var o = new P();
+        IR r = o;
+        return Log.Text + ":" + r.V + o.A;
+    }
+}
+`, strictIl: true, expectedOutput: expected)
+    }
+
+    /// Issue #6839: two interfaces with the same property name, and two
+    /// constructions of one generic interface, give distinct deterministic
+    /// backing-field names; a `field`-keyword explicit property shares the
+    /// same naming path.
+    @Fact
+    func Issue6839_SameNamedExplicitAutoProperties_GetDistinctDeterministicNames() {
+        let source = `
+#nullable enable
+namespace N
+{
+    public interface IA { string Value { get; set; } }
+    public interface IB { string Value { get; set; } }
+    public interface IFoo<T> { T P { get; set; } }
+    public interface IF { string Lazy { get; set; } }
+    public class C : IA, IB, IFoo<int>, IFoo<string>, IF
+    {
+        string IA.Value { get; set; } = "a";
+        string IB.Value { get; set; } = "b";
+        int IFoo<int>.P { get; set; } = 1;
+        string IFoo<string>.P { get; set; } = "s";
+        string IF.Lazy { get => field ??= "lazy"; set => field = value; }
+    }
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var c = new N.C();
+        N.IA a = c;
+        N.IB b = c;
+        N.IFoo<int> fi = c;
+        N.IFoo<string> fs = c;
+        N.IF f = c;
+        var first = a.Value + b.Value + fi.P + fs.P + f.Lazy;
+        a.Value = "A";
+        fi.P = 2;
+        f.Lazy = "set";
+        return first + "|" + a.Value + b.Value + fi.P + fs.P + f.Lazy;
+    }
+}
+`
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+            source,
+            strictIl: true,
+            expectedOutput: "ab1slazy|Ab2sset"
+        )
+        let fields = System
+            .Text
+            .RegularExpressions
+            .Regex
+            .Matches(printed, `private var (\S+) `)
+            .Select((m System.Text.RegularExpressions.Match) -> m.Groups[1].Value)
+            .ToList()
+        Assert.Equal(5, fields.Count)
+        Assert.Equal(5, fields.Distinct(StringComparer.Ordinal).Count())
+        Assert.All(fields, (name string) -> Assert.Matches(`^[A-Za-z_][A-Za-z0-9_]*$`, name))
+        Assert.Equal(
+            printed,
+            Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+                source,
+                strictIl: true,
+                expectedOutput: "ab1slazy|Ab2sset"
+            )
+        )
+    }
+
+    /// Issue #6839: explicit events and indexers synthesize no backing
+    /// member, so they keep translating and running alongside the
+    /// sanitized explicit auto-property names.
+    @Fact
+    func Issue6839_ExplicitEventAndIndexer_CompileAndRun() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public interface IE { event Action Changed; }
+public interface IIdx<T> { T this[int i] { get; set; } }
+public class E : IE, IIdx<string>
+{
+    private readonly List<Action> handlers = new List<Action>();
+    private readonly string[] items = { "p", "q" };
+    event Action IE.Changed { add { handlers.Add(value); } remove { handlers.Remove(value); } }
+    string IIdx<string>.this[int i] { get => items[i]; set => items[i] = value; }
+    public void Raise() { foreach (var handler in handlers) handler(); }
+}
+public static class Demo
+{
+    public static string Run()
+    {
+        var e = new E();
+        var count = 0;
+        IE ie = e;
+        ie.Changed += () => count++;
+        e.Raise();
+        IIdx<string> idx = e;
+        idx[1] = "r";
+        return count + "|" + idx[0] + idx[1];
+    }
+}
+`, strictIl: true, expectedOutput: "1|pr")
+    }
+
     shared {
         private func AssertRoundTripParses(rendered string) {
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(rendered)

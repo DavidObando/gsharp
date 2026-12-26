@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
@@ -498,6 +499,7 @@ Console.WriteLine("Hello, world!")
             return compilation.Emit(peStream)
         }
 
+        @RawProgramOutput
         private func CompileLoadInvokeCaptureStdout(source string, contextName string) string {
             using let peStream = MemoryStream()
             let result = Compile(source, peStream)

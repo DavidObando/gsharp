@@ -119,18 +119,17 @@ import Xunit
 ///
 /// <b>What the issue expected, and what the compiler actually does.</b>
 /// The issue expects `ys.Add("x")` to report `GS0154` naming
-/// `int32` and `string`. It reports `GS0159` — and so does the
+/// `int32` and `string`. Since #6795 it does, and so does the
 /// control `Stack[int32]().Push("x")`, whose `Push(T)` has no
-/// non-generic sibling and never had this hole. GS0159 is simply what an
-/// inapplicable imported overload reports, before and after this change; the
-/// fix makes `List.Add` behave EXACTLY like that control, which is the
+/// non-generic sibling and never had this hole: a sole imported candidate
+/// that rejects an argument reports what a G# method reports. The fix makes
+/// `List.Add` behave EXACTLY like that control, which is the
 /// point. The control is pinned as the
 /// `a-member-with-no-interface-sibling-reports-the-same-thing` row so the
 /// equivalence stays measured.
 open class Issue4013ExplicitInterfaceMemberCandidacyTests {
     /// The control: an imported member with NO non-generic interface sibling
-    /// reported `GS0159` for an inapplicable argument before this change
-    /// and still does. This is what pins the claim that the fix makes
+    /// reports `GS0154` (GS0159 before #6795) for an inapplicable argument. This is what pins the claim that the fix makes
     /// `List.Add` behave like every other imported overload, rather than
     /// inventing a new failure mode for it.
     @Fact
@@ -146,7 +145,7 @@ s.Push("x")`
             let log = Compile(tempDir, "App.gs", Source, appPath, "/target:exe")
             Assert.False(File.Exists(appPath), (`the control must not compile. Log:
 ` + "$log"))
-            Assert.Contains("GS0159", log, StringComparison.Ordinal)
+            Assert.Contains("GS0154", log, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -263,14 +262,14 @@ func main2() {
     ys.Add("x")
 }
 
-main2()`, "GS0159"}
+main2()`, "GS0154"}
             // Not specific to `List`: `Dictionary<K, V>` implements
             // `IDictionary.Add(object, object)` explicitly and had the same hole.
             yield []object{"a-dictionary-does-not-reach-idictionary-add-object-object", `package P
 import System.Collections.Generic
 
 let d = Dictionary[string, int32]()
-d.Add(1, "x")`, "GS0159"}
+d.Add(1, "x")`, "GS0154"}
             // The same hole in a user-written imported type, with an explicit
             // implementation that has NO same-named sibling on the class surface.
             // Before #4013 this bound and printed `secret`; now the type has no

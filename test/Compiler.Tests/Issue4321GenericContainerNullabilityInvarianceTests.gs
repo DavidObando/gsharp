@@ -1791,7 +1791,7 @@ func Main() {
             (
                 "annotated-non-tuple-trest-argument-rejected",
                 "    let bad = TupleApi.AcceptEight(TupleApi.BadRest())",
-                "GS0159"
+                "GS0154"
             ),
             (
                 "annotated-nine-tuple-trest-nullability-preserved",

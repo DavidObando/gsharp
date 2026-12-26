@@ -1022,7 +1022,11 @@ Printed:
             let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                // Nullable inputs forgiven into non-null slots are reported (#6702).
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                    d.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
             return GSharpPrinter.Print(unit)
         }

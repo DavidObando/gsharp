@@ -60,7 +60,7 @@ func Pick() string -> HidingDerived.Pick("derived")!!`)
         let invalid = Compile(basePath, derivedPath, `package Issue2636.Consumer
 import Issue2636.Derived
 func Pick() string -> HidingDerived.Pick(1)`)
-        Assert.Contains(invalid.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0159")
+        Assert.Contains(invalid.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0267")
     }
 
     @Fact

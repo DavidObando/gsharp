@@ -144,6 +144,293 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "3:4:1")
     }
 
+    // Issue #6750: the generic handler's type argument uses the extension call's projection.
+    // The handler constructor takes the row by value; `in` there hits gsc defect #6785.
+    @Theory
+    @InlineData("F.Touch2<string>($\"x{1}\")")
+    @InlineData("F.Touch2($\"x{1}\")")
+    func GenericHandlerInExtensionReceiver_UsesTheCallProjection(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler2<T> {
+    public readonly bool Missing;
+    public Handler2(int literalLength, int formattedCount, Row<T> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch2<T>(this Row<T> row, [InterpolatedStringHandlerArgument("row")] Handler2<T> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Handler2[string?](", printed)
+    }
+
+    // Issue #6750: method type parameters nested inside the handler's type arguments
+    // (`Handler3<List<T>>`) take the call's projection too.
+    @Theory
+    @InlineData("F.Touch3<string>($\"x{1}\")")
+    @InlineData("F.Touch3($\"x{1}\")")
+    func NestedGenericHandlerInExtensionReceiver_UsesTheCallProjection(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler3<TList> {
+    public readonly bool Missing;
+    public Handler3(int literalLength, int formattedCount, object row) { Missing = row is Row<string?> r && r.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch3<T>(this Row<T> row, [InterpolatedStringHandlerArgument("row")] Handler3<List<T>> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Handler3[List[string?]](", printed)
+    }
+
+    // Issue #6750: an annotated `T?` slot keeps its `?` when the call's explicit type
+    // argument is substituted into the hoisted handler-argument temp. Regression guard: main
+    // already passes; this pins a defect an earlier revision of this change introduced.
+    @Fact
+    func AnnotatedTypeParameterSlot_KeepsTheAnnotationUnderAnExplicitTypeArgument() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler2<T> where T : class {
+    public readonly bool Missing;
+    public Handler2(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch5<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler2<T> handler) where T : class
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => Ext.Touch5<string>(F, $"x{1}");
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.DoesNotContain("Row[string] = ", printed)
+    }
+
+    // Issue #6750: the substituted `T?` slot is annotated only where the declaration
+    // mapping could annotate the type argument; a type parameter of unknown kind stays bare.
+    @Theory
+    @InlineData(
+        "static string RunU<U>(Row<U> r) => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);",
+        "True",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U> r) where U : notnull => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });",
+        "False",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U?> r) where U : class => Ext.Touch5<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(default);",
+        "True",
+        "Row[U?] = ",
+        "Row[U] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<int>(new Row<int>(), $\"x{1}\");",
+        "False",
+        "Row[int32] = ",
+        "Row[int32?] = "
+    )
+    @InlineData(
+        "static Row<string?> F; public static string Run() => Ext.Touch5<string>(F, $\"x{1}\");",
+        "True",
+        "Row[string?] = ",
+        "Row[string] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<int?>(new Row<int?>(), $\"x{1}\");",
+        "True",
+        "Row[int32?] = ",
+        "Row[int32??] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6<string>(new Row<string>(), $\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
+    @InlineData(
+        "static string RunU<U>(Row<U> r) where U : class => Ext.Touch6<U>(r, $\"x{1}\"); public static string Run() => RunU<string>(new Row<string> { Value = \"a\" });",
+        "False",
+        "Row[U] = ",
+        "Row[U?] = "
+    )
+    @InlineData(
+        "static class Holder<C> where C : class { public static string Go(Row<C> r) => Ext.Touch6<C>(r, $\"x{1}\"); } public static string Run() => Holder<string>.Go(new Row<string>());",
+        "True",
+        "Row[C] = ",
+        "Row[C?] = "
+    )
+    @InlineData(
+        "public static string Run() => Ext.Touch6(new Row<string>(), $\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
+    @InlineData(
+        "public static string Run() => new Row<string>().ETouch6($\"x{1}\");",
+        "True",
+        "Row[string] = ",
+        "Row[string?] = "
+    )
+    func AnnotatedTypeParameterSlot_FollowsTheDeclarationAnnotationRule(
+        demo string,
+        expected string,
+        emitted string,
+        notEmitted string
+    ) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler6<T> {
+    public readonly bool Missing;
+    public Handler6(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+[InterpolatedStringHandler]
+public ref struct Handler5<T> where T : class {
+    public readonly bool Missing;
+    public Handler5(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Ext {
+    public static string Touch5<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler5<T> handler) where T : class
+        => handler.Missing.ToString();
+    public static string Touch6<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler6<T> handler)
+        => handler.Missing.ToString();
+    public static string ETouch6<T>(this Row<T?> row, [InterpolatedStringHandlerArgument("row")] Handler6<T> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    ` + demo + `
+}
+`, strictIl: true, expectedOutput: expected)
+        Assert.Contains(emitted, printed)
+        Assert.DoesNotContain(notEmitted, printed)
+    }
+
+    // Issue #6750: a `T?` nested inside an array, a tuple or a generic argument follows the
+    // same projection as a top-level one, so the hoisted temp and the argument agree.
+    @Theory
+    @InlineData("Ext.TouchA(new[] { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchT((new Row<string>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchL(new List<Row<string>> { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchCA(new[] { new Row<string>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchCT((new Row<string>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchCL(new List<Row<string>> { new Row<string>() }, $\"x{1}\")")
+    // Issue #6860: an argument already annotated at an unconstrained `T?` slot binds `T` to
+    // `string?` in G#, at every depth, so the temp and the handler keep that annotation.
+    @InlineData("Ext.TouchA(new[] { new Row<string?>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchT((new Row<string?>(), \"a\"), $\"x{1}\")")
+    @InlineData("Ext.TouchL(new List<Row<string?>> { new Row<string?>() }, $\"x{1}\")")
+    @InlineData("Ext.TouchR(F1, $\"x{1}\")")
+    func NestedAnnotatedTypeParameterSlot_FollowsTheProjectionAtEveryDepth(call string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct HN<T> {
+    public readonly bool Missing;
+    public HN(int literalLength, int formattedCount, Row<T?>[] rows) { Missing = rows[0].Value == null; }
+    public HN(int literalLength, int formattedCount, (Row<T?>, T?) pair) { Missing = pair.Item1.Value == null; }
+    public HN(int literalLength, int formattedCount, List<Row<T?>> rows) { Missing = rows[0].Value == null; }
+    public HN(int literalLength, int formattedCount, Row<T?> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+[InterpolatedStringHandler]
+public ref struct HC<T> where T : class {
+    public readonly bool Missing;
+    public HC(int literalLength, int formattedCount, Row<T?>[] rows) { Missing = rows[0].Value == null; }
+    public HC(int literalLength, int formattedCount, (Row<T?>, T?) pair) { Missing = pair.Item1.Value == null; }
+    public HC(int literalLength, int formattedCount, List<Row<T?>> rows) { Missing = rows[0].Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Ext {
+    public static string TouchA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
+    public static string TouchT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HN<T> h) => h.Missing.ToString();
+    public static string TouchL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HN<T> h) => h.Missing.ToString();
+    public static string TouchR<T>(Row<T?> row, [InterpolatedStringHandlerArgument("row")] HN<T> h) => h.Missing.ToString();
+    public static string TouchCA<T>(Row<T?>[] rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
+    public static string TouchCT<T>((Row<T?>, T?) pair, [InterpolatedStringHandlerArgument("pair")] HC<T> h) where T : class => h.Missing.ToString();
+    public static string TouchCL<T>(List<Row<T?>> rows, [InterpolatedStringHandlerArgument("rows")] HC<T> h) where T : class => h.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F1;
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+    }
+
+    // Issue #6750: the hoisted handler-argument temp and the handler take their structure from
+    // the call-site parameter type, so the containing type's type arguments are substituted too.
+    // Regression guard: main already passes; this pins a defect an earlier revision introduced.
+    @Theory
+    @InlineData("Box<string>.Touch<int>(new Row<string>(), 1, $\"x{1}\")")
+    @InlineData("new Inst<string>().Touch<int>(new Row<string>(), 1, $\"x{1}\")")
+    func ContainingTypeArguments_AreSubstitutedIntoTheHandlerArgumentTemp(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct HandlerG<C, T> {
+    public readonly bool Missing;
+    public HandlerG(int literalLength, int formattedCount, Row<C> row) { Missing = row.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Box<C> {
+    public static string Touch<T>(Row<C> row, T t, [InterpolatedStringHandlerArgument("row")] HandlerG<C, T> h)
+        => h.Missing.ToString();
+}
+public sealed class Inst<C> {
+    public string Touch<T>(Row<C> row, T t, [InterpolatedStringHandlerArgument("row")] HandlerG<C, T> h)
+        => h.Missing.ToString();
+}
+public static class Demo {
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Row[string] = ", printed)
+        Assert.DoesNotContain("Row[C]", printed.Substring(printed.IndexOf("class Demo")))
+        Assert.Contains("HandlerG[string, int32](", printed)
+    }
+
     /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler
     /// that takes it as an `in Row<string>` constructor argument is constructed.
     @Theory

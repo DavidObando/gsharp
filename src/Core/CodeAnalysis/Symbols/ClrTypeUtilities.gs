@@ -241,8 +241,10 @@ shared class ClrTypeUtilities {
     }
 
     /// Returns whether two (cref:Type)s refer to the same logical CLR
-    /// type, regardless of which reflection context produced them. Two types
-    /// are considered the same when their (cref:Type.FullName)s match.
+    /// type, regardless of which reflection context produced them. Two
+    /// definitions are the same when their (cref:Type.FullName)s match and
+    /// their assemblies define the same runtime types
+    /// ((cref:AssemblyIdentity.DefineSameRuntimeTypes(Assembly,Assembly)), issue #6411).
     /// @remarks Issue #504-reopen: constructed generics, arrays, by-ref, and pointer
     /// types are compared <em>structurally</em> (definition + element / type
     /// arguments) rather than by raw (cref:Type.FullName). The
@@ -255,9 +257,7 @@ shared class ClrTypeUtilities {
     /// `System.Boolean` lives in the `System.Runtime` facade — so
     /// the embedded strings diverge even when the two types denote the same
     /// logical CLR shape. Recursing on the type definition plus each leaf
-    /// type argument keeps the cross-context identity check correct, since
-    /// leaf non-generic types have an assembly-independent
-    /// (cref:Type.FullName).
+    /// type argument keeps the cross-context identity check correct.
     /// @param a First type.
     /// @param b Second type.
     /// @returns `true` when both types are non-null and denote the same logical CLR type.
@@ -1665,8 +1665,7 @@ shared class ClrTypeUtilities {
     private func InterfaceMatchesByName(candidate Type, target Type) bool {
         // Non-generic interfaces: direct FullName comparison.
         if !target.IsGenericType {
-            return candidate.FullName != nil &&
-                string.Equals(candidate.FullName, target.FullName, StringComparison.Ordinal)
+            return !candidate.IsGenericType && AreSameDefinition(candidate, target)
         }
         // Generic interfaces: compare the open definition's FullName (e.g.
         // `System.Collections.Generic.IEnumerable`1`) then match each
@@ -1674,10 +1673,7 @@ shared class ClrTypeUtilities {
         if !candidate.IsGenericType {
             return false
         }
-        let candidateDefinitionName = candidate.GetGenericTypeDefinition().FullName
-        let targetDefinitionName = target.GetGenericTypeDefinition().FullName
-        if candidateDefinitionName == nil ||
-            !string.Equals(candidateDefinitionName, targetDefinitionName, StringComparison.Ordinal) {
+        if !AreSameDefinition(candidate.GetGenericTypeDefinition(), target.GetGenericTypeDefinition()) {
             return false
         }
         let candidateArgs = candidate.GetGenericArguments()
@@ -1743,10 +1739,10 @@ shared class ClrTypeUtilities {
                 return false
             }
             if !self.IsGenericTypeDefinition {
-                let selfDefinitionName = self.UnderlyingSystemType.GetGenericTypeDefinition().FullName
-                let otherDefinitionName = other.UnderlyingSystemType.GetGenericTypeDefinition().FullName
-                if selfDefinitionName == nil ||
-                    !string.Equals(selfDefinitionName, otherDefinitionName, StringComparison.Ordinal) {
+                if !AreSameDefinition(
+                    self.UnderlyingSystemType.GetGenericTypeDefinition(),
+                    other.UnderlyingSystemType.GetGenericTypeDefinition()
+                ) {
                     return false
                 }
                 let aArgs = self.GetGenericArguments()
@@ -1762,9 +1758,18 @@ shared class ClrTypeUtilities {
                 return true
             }
         }
+        return AreSameDefinition(self, other)
+    }
+
+    // Issue #6411: a definition is its full name in its defining assembly. The assembly rule is
+    // AssemblyIdentity.DefineSameRuntimeTypes, which handle-backed definitions use too.
+    /// Tells whether two type definitions (or non-generic types) are the same runtime type: equal full names and
+    /// defining assemblies that (cref:AssemblyIdentity.DefineSameRuntimeTypes(Assembly,Assembly)) unifies.
+    internal func AreSameDefinition(self Type, other Type) bool {
         let selfFullName = self.FullName
-        let otherFullName = other.FullName
-        return selfFullName != nil && string.Equals(selfFullName, otherFullName, StringComparison.Ordinal)
+        return selfFullName != nil &&
+            string.Equals(selfFullName, other.FullName, StringComparison.Ordinal) &&
+            AssemblyIdentity.DefineSameRuntimeTypes(self.Assembly, other.Assembly)
     }
 
     private func AreSameFunctionPointers(self Type, other Type, selfMethod MethodBase?, otherMethod MethodBase?) bool {

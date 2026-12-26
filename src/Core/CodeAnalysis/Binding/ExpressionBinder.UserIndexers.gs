@@ -76,7 +76,7 @@ internal partial class ExpressionBinder {
                         break
                     }
                     // For interfaces (`IC : IA, IB`), hide ONLY when `existing` comes from a strictly
-                    // more-derived interface; unrelated interface siblings stay visible so callers report GS0266 (#6388).
+                    // more-derived interface; unrelated interface siblings stay visible so callers report GS0160 (#6388).
                     if (!isInterfaceHierarchy || UserTypeIsMoreDerived(owners[i], effectiveOwner)) &&
                         SameSubstitutedIndexerSignature(existing, property, substitution) {
                         hidden = true

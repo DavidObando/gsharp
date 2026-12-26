@@ -108,7 +108,11 @@ internal shared class LayoutHostTypes {
     )
 
     /// Returns the fixed storage size in bytes for a built-in value-type primitive, without reading `ClrType`.
-    internal func TryGetBuiltInStorageSize(type TypeSymbol, out size int32) bool {
+    /// @param type The primitive to measure.
+    /// @param size The storage size on success.
+    /// @param pointerSize Target pointer size in bytes for `nint`/`nuint` (`4` or `8`; `0` measures with the
+    /// host's pointers, which only a comparison against host reflection may ask for; issue #6786).
+    internal func TryGetBuiltInStorageSize(type TypeSymbol, out size int32, pointerSize int32 = 0) bool {
         size = switch TryGetSpecialType(type) {
             case SpecialType.Boolean: 1
             case SpecialType.SByte: 1
@@ -123,8 +127,8 @@ internal shared class LayoutHostTypes {
             case SpecialType.UInt64: 8
             case SpecialType.Double: 8
             case SpecialType.Decimal: 16
-            case SpecialType.IntPtr: nint.Size
-            case SpecialType.UIntPtr: nint.Size
+            case SpecialType.IntPtr: if pointerSize == 0 { LayoutPointerSize.Host } else { pointerSize }
+            case SpecialType.UIntPtr: if pointerSize == 0 { LayoutPointerSize.Host } else { pointerSize }
             default: 0
         }
         return size > 0

@@ -159,6 +159,17 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(any("has no recommendation" in e for e in errors))
         self.assertTrue(any("unknown action Mystery" in e for e in errors))
 
+    def test_supported_rules_are_listed_and_validated(self):
+        data = json.loads(inv.DATA.read_text(encoding="utf-8"))
+        data["supported"] = {}
+        self.assertIn("**No upstream rule is supported.**", inv.render(data, website=False))
+        data["supported"] = {"xUnit1001": "Built in."}
+        page = inv.render(data, website=False)
+        self.assertNotIn("**No upstream rule is supported.**", page)
+        self.assertIn("| xUnit1001 | Fact methods cannot have parameters | Built in. |", page)
+        data["supported"]["XX9999"] = "Missing."
+        self.assertIn("supported rule XX9999 is not in the inventory", inv.validate(data))
+
     def test_validation_reports_an_unknown_package(self):
         data = json.loads(inv.DATA.read_text(encoding="utf-8"))
         data["rules"][0]["package"] = "mystery"

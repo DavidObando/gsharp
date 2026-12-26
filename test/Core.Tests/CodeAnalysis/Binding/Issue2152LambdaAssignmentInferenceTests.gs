@@ -23,7 +23,7 @@ import Xunit
 /// semantics an assignment yields Unit/void, so such a lambda matches an
 /// `Action`-style `(bool) -> void` delegate parameter. Before the
 /// fix the lambda was inferred as `(bool) -> bool`, producing spurious
-/// GS0266 (ambiguous overloads) / GS0154 (parameter type mismatch). The
+/// GS0160 (ambiguous overloads) / GS0154 (parameter type mismatch). The
 /// target-typed path (issue #889) was already correct; these tests pin the
 /// target-less path and guard that value-producing bodies still infer their
 /// real value type.

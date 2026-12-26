@@ -74,6 +74,7 @@ class CommandOptionsDocumentationTests {
                         let sample = switch entry.Name {
                             case "sdk-version": "0.4.1200"
                             case "test-name-baseline": baselinePath
+                            case "expect-apps": "20"
                             default: if entry.ValueKind == OptionValueKind.Choice { entry.Choices[0] } else { "value" }
                         }
                         args = []string{"migrate", flag, sample, "--help"}

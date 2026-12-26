@@ -326,6 +326,22 @@ partial class CSharpToGSharpTranslator {
                             () -> this.TranslateElementAccessCore(elementAccess)
                         )
                     }
+                    if !this.IsElementAssignmentTarget(elementAccess) &&
+                        !(
+                            elementAccess.Parent is ArgumentSyntax refArgument &&
+                                refArgument.RefKindKeyword.RawKind != 0
+                        ) &&
+                        elementAccess.Parent is not RefExpressionSyntax &&
+                        this.DeferredReceiverCheckOperands(elementAccess, assignment: nil) is {} readOperands {
+                        let readStatements = List[GStatement]()
+                        let readValue = this.TranslateWithDeferredReceiverCheck(
+                            elementAccess,
+                            readOperands,
+                            readStatements,
+                            () -> this.TranslateElementAccessCore(elementAccess)
+                        )
+                        return cast[GExpression](BlockExpression(readStatements, readValue))
+                    }
                     return this.TranslateElementAccessCore(elementAccess)
                 }
                 case simpleLambda is SimpleLambdaExpressionSyntax {
@@ -633,8 +649,18 @@ partial class CSharpToGSharpTranslator {
                     if ObliviousNullabilityAnalyzer.IsAuthoredNullValue(
                         this.context.SemanticModel,
                         suppressNullable.Operand
-                    ) {
-                        return this.TranslateExpression(suppressNullable.Operand)
+                    ) ||
+                        this.IsPlatformTypeParameterDefault(suppressNullable.Operand) {
+                        let authoredNil = this.TranslateExpression(suppressNullable.Operand)
+                        // Issue #6746: a pinned non-null element slot cannot hold an untyped nil, so
+                        // `null!` lowers like the authored `default(T)!` already does: a typed default
+                        // of the slot, which stores null as C# does.
+                        return if authoredNil is LiteralExpression{Kind: LiteralKind.Null} &&
+                            this.PinnedCollectionElementType(suppressNullable) is {} pinnedSlot {
+                            DefaultValueExpression(pinnedSlot)
+                        } else {
+                            authoredNil
+                        }
                     }
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
@@ -5337,10 +5363,7 @@ partial class CSharpToGSharpTranslator {
             while operation is IConversionOperation {
                 operation = operation.Parent
             }
-            return TranslationContext.GetRawCSharpSymbolType(
-                (operation as IArgumentOperation)?.Parameter,
-                RawRoslynTypeReason.SyntaxDispatch
-            ) as IArrayTypeSymbol
+            return this.ProjectedArgumentParameterType(operation as IArgumentOperation) as IArrayTypeSymbol
         }
 
         private func TranslateInitializerExpression(initializer InitializerExpressionSyntax) GExpression {
@@ -5516,6 +5539,21 @@ partial class CSharpToGSharpTranslator {
                         return exprResult!!
                     }
                 )
+            }
+            if Unparenthesize(assignment.Left) is {} deferredTarget &&
+                this.DeferredReceiverCheckOperands(deferredTarget, assignment) is {} storeOperands {
+                let storeStatements = List[GStatement]()
+                let storeValue = this.TranslateWithDeferredReceiverCheck(
+                    deferredTarget,
+                    storeOperands,
+                    storeStatements,
+                    () -> AssignmentExpression(
+                        this.TranslateAssignmentTarget(assignment.Left),
+                        this.TranslateAssignmentValue(assignment),
+                        assignment.OperatorToken.Text
+                    )
+                )
+                return cast[GExpression](BlockExpression(storeStatements, storeValue))
             }
             var result GExpression? = AssignmentExpression(
                 this.TranslateAssignmentTarget(assignment.Left),

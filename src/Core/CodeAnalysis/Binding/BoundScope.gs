@@ -106,7 +106,7 @@ partial class BoundScope {
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             AttributeUseSiteOptions = GetBindingServices().AttributeUseSiteOptions,
             AttributeUseSiteInterceptors = GetBindingServices().AttributeUseSiteInterceptors,
-            InterceptorLocationKeys = GetBindingServices().InterceptorLocationKeys,
+            InterceptorIndex = GetBindingServices().InterceptorIndex,
             InterceptorsInitialized = GetBindingServices().InterceptorsInitialized,
             AttributeUseSiteContexts = GetBindingServices().AttributeUseSiteContexts,
             AttributeUseSiteAssemblyAttributes = GetBindingServices().AttributeUseSiteAssemblyAttributes,

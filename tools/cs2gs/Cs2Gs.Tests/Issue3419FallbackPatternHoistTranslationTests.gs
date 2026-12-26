@@ -427,7 +427,8 @@ Console.WriteLine(C.Read(Node()))`, "6" + Environment.NewLine + "-1")
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+                (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
+                    diagnostic.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
             TranslationTestValidation.AssertBinds(printed)
             return printed

@@ -137,7 +137,7 @@ func Check() {
     }
 
     @Fact
-    func UserDefinedGenericAndExtensionOverloads_ReportGS0155WithoutGS0266OrGS0267() {
+    func UserDefinedGenericAndExtensionOverloads_ReportGS0155WithoutGS0160OrGS0267() {
         const source = `import System
 import System.Collections.Generic
 
@@ -166,7 +166,7 @@ func Check() {
         )
         Assert.True(errors.Length == 3, actualSummary)
         Assert.All(errors, (d Diagnostic) -> Assert.Equal("GS0155", d.Id))
-        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0159" || d.Id == "GS0266" || d.Id == "GS0267")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0159" || d.Id == "GS0160" || d.Id == "GS0267")
         Assert.All(errors, (d Diagnostic) -> Assert.Equal("int32", Snippet(source, d)))
     }
 
@@ -260,7 +260,7 @@ func Check() {
 `
         let (errors, _, _) = BindWithModel(source, "issue6405_ambiguous_same_arity.gs")
         let error = Assert.Single(errors)
-        Assert.Equal("GS0266", error.Id)
+        Assert.Equal("GS0160", error.Id)
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
     }
 
@@ -529,7 +529,7 @@ func Check() {
 `
         let (errors, _, _) = BindWithModel(source, "issue6405_r6_source_generic.gs")
         let ids = errors.Select((d Diagnostic) -> d.Id).ToArray()
-        Assert.Equal([]string{"GS0266", "GS0152", "GS0266", "GS0154", "GS0266", "GS0266"}, ids)
+        Assert.Equal([]string{"GS0160", "GS0152", "GS0160", "GS0154", "GS0160", "GS0160"}, ids)
 
         // Control: omitted optional parameter typed by R does NOT disqualify unconstrained return-only R.
         const optSource = `import System
@@ -604,7 +604,7 @@ func Check() {
     }
 
     @Fact
-    func ExplicitlyTypedAsyncLambda_OverloadedUserMethod_ReportsGS0155WithoutGS0266OrGS0267() {
+    func ExplicitlyTypedAsyncLambda_OverloadedUserMethod_ReportsGS0155WithoutGS0160OrGS0267() {
         const source = `import System
 import System.Threading.Tasks
 
@@ -623,7 +623,7 @@ func Check() {
         let error = Assert.Single(errors)
         Assert.Equal("GS0155", error.Id)
         Assert.Equal("int32", Snippet(source, error))
-        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0266" || d.Id == "GS0267")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0160" || d.Id == "GS0267")
     }
 
     @Fact
@@ -1229,7 +1229,7 @@ func Check() {
     }
 
     @Fact
-    func UserOverloads_AmbiguousObjectCandidatesWithIncompatibleDelegateSibling_PreservesGS0266WithoutGS0155() {
+    func UserOverloads_AmbiguousObjectCandidatesWithIncompatibleDelegateSibling_PreservesGS0160WithoutGS0155() {
         const gsSource = `func Pick(f object, x int32, y int64) int32 -> 1
 func Pick(f object, x int64, y int32) int32 -> 2
 func Pick(f (string) -> bool, x int64, y int64) int32 -> 3
@@ -1240,7 +1240,7 @@ func Check() {
 `
         let (errors, _, _) = BindWithModel(gsSource, "issue6405_r18_ambiguous_object_overloads.gs")
         let error = Assert.Single(errors)
-        Assert.Equal("GS0266", error.Id)
+        Assert.Equal("GS0160", error.Id)
     }
 
     @Fact

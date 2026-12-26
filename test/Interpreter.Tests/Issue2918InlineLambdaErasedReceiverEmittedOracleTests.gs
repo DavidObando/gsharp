@@ -78,7 +78,10 @@ class Src {
 }`
         const statements = "let methods = Issue2948MethodDelegateOverloads[Src]()\nConsole.WriteLine(methods.Add((item) -> true))"
         let output = RunSubmission(WithExecutionScope(declarations, statements, topLevel))
-        Assert.Contains("error GS0159: Cannot find function Add.", output, StringComparison.Ordinal)
+        // Issue #6748: the untyped lambda binds against both delegates, so the call is ambiguous, as in Roslyn
+        // (CS0121).
+        let line = if topLevel { 10 } else { 11 }
+        Assert.Contains("(${line},27,${line},46): error GS0160", output, StringComparison.Ordinal)
         Assert.DoesNotContain("pred", output, StringComparison.Ordinal)
     }
 

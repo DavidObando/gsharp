@@ -266,6 +266,9 @@ def validate(data: dict) -> list[str]:
             errors.append(f"{package}: commit must be a full SHA")
         if not any(r["package"] == package for r in data["rules"]):
             errors.append(f"{package}: no rules")
+    for rule_id in data.get("supported", {}):
+        if rule_id not in ids:
+            errors.append(f"supported rule {rule_id} is not in the inventory")
     for rule in data["rules"]:
         if rule["package"] not in data["sources"]:
             errors.append(f"{rule['id']}: unknown package {rule['package']}")
@@ -297,7 +300,16 @@ def render(data: dict, website: bool) -> str:
         out.append("Roslyn analyzer packages such as the .NET code-analysis rules (`CA*`) and `xunit.analyzers` do not run on G# source. This page lists their rules at a pinned upstream version and classifies how each rule is built, so you can see which rules are candidates for a G# equivalent and which cannot apply.")
     else:
         out.append("This page is the support matrix required by [ADR-0239](adr/0239-roslyn-analyzer-compatibility.md) slice 1 ([#6712](https://github.com/DavidObando/gsharp/issues/6712)). It lists upstream Roslyn analyzer rules at a pinned version and classifies how each rule is built.")
-    out += ["", "**No upstream rule is supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules, and none of the rules below has a G# equivalent yet. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.", ""]
+    supported = data.get("supported", {})
+    if not supported:
+        out += ["", "**No upstream rule is supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules, and none of the rules below has a G# equivalent yet. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.", ""]
+    else:
+        out += ["", "**Only the rules in the next table are supported.** G# does not execute Roslyn `DiagnosticAnalyzer` rules. The SDK includes G#-native implementations of these rules; no other rule below has a G# equivalent. A rule without diagnostics in a G# build has not been checked. The SDK's informational notice about Roslyn analyzer packages stays in place.", ""]
+        out += ["## Supported rules", "", "| ID | Title | G# implementation |", "| --- | --- | --- |"]
+        by_id = {r["id"]: r for r in data["rules"]}
+        for rule_id in sorted(supported, key=natural):
+            out.append(f"| {rule_id} | {cell(by_id[rule_id]['title'])} | {cell(supported[rule_id])} |")
+        out.append("")
     out += ["## Upstream versions", "", "| Package | Upstream | Commit |", "| --- | --- | --- |"]
     for package, source in data["sources"].items():
         out.append(f"| {source['name']} | [{source['repository']}](https://github.com/{source['repository']}) `{source['tag']}` | [`{source['commit'][:12]}`](https://github.com/{source['repository']}/tree/{source['commit']}) |")

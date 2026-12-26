@@ -664,7 +664,7 @@ class Both : IA, IB { }
 let u = UnrelatedIfaceIdx()
 let b = Both()
 let _ = u[b]`, Path.Combine(tempDir, "AmbigIface.dll"), "/target:library", "/reference:" + csLibPath)
-            Assert.Contains("GS0266", ambigIfaceLog, StringComparison.Ordinal)
+            Assert.Contains("GS0160", ambigIfaceLog, StringComparison.Ordinal)
 
             let ambigSetOnlyIfaceLog = Compile(tempDir, `package P
 import InIdxReviewLib
@@ -672,7 +672,7 @@ class Both : IA, IB { }
 let u = SetOnlyUnrelatedIfaceArityIdx()
 let b = Both()
 u[b] = 1`, Path.Combine(tempDir, "AmbigSetOnlyIface.dll"), "/target:library", "/reference:" + csLibPath)
-            Assert.Contains("GS0266", ambigSetOnlyIfaceLog, StringComparison.Ordinal)
+            Assert.Contains("GS0160", ambigSetOnlyIfaceLog, StringComparison.Ordinal)
 
             let ambigMethodLog = Compile(tempDir, `package P
 import InIdxReviewLib
@@ -689,7 +689,7 @@ let _ = MixedInOverloads.M(1, 2)`, Path.Combine(
     /// Issue #6466: the omitted-`in` tie-break applies only when candidate
     /// conversion vectors tie, never across incomparable conversions.
     @Fact
-    func Issue6466_UserOmittedInOverloadResolution_IncomparableReportsGS0266_TiedPrefersByValue() {
+    func Issue6466_UserOmittedInOverloadResolution_IncomparableReportsGS0160_TiedPrefersByValue() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6466_").FullName
         try {
             let tiedPath = Path.Combine(tempDir, "Tied.dll")
@@ -712,7 +712,7 @@ Console.WriteLine("${H("a", "b")} ${H("a", in s)}")`, tiedPath)
 func F(a string, in b object, c int32 = 0) int32 -> 1
 func F[T](a object, b T) int32 -> 2
 func Use() int32 -> F("a", "b")`, reproPath, "/target:library")
-            Assert.Contains("GS0266", reproLog, StringComparison.Ordinal)
+            Assert.Contains("GS0160", reproLog, StringComparison.Ordinal)
             Assert.False(File.Exists(reproPath), "Repro must not compile. Log:\n$reproLog")
 
             let pairPath = Path.Combine(tempDir, "Pair.dll")
@@ -720,7 +720,7 @@ func Use() int32 -> F("a", "b")`, reproPath, "/target:library")
 func G(a string, in b object) int32 -> 1
 func G(a object, b string) int32 -> 2
 func Use() int32 -> G("a", "b")`, pairPath, "/target:library")
-            Assert.Contains("GS0266", pairLog, StringComparison.Ordinal)
+            Assert.Contains("GS0160", pairLog, StringComparison.Ordinal)
             Assert.False(File.Exists(pairPath), "Pair must not compile. Log:\n$pairLog")
         } finally {
             Directory.Delete(tempDir, recursive: true)

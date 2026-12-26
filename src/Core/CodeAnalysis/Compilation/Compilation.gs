@@ -73,6 +73,7 @@ open class Compilation : IDisposable {
     private var declarationDiagnostics DiagnosticList?
     private var bodyDiagnostics DiagnosticList?
     private var allDiagnostics DiagnosticList?
+    private var interception InterceptionResult?
     private var incrementalReuse IncrementalReuseReport?
     private var symbolOverlay SymbolMemberOverlay?
     private var forkBaseCompilation Compilation?
@@ -297,6 +298,7 @@ open class Compilation : IDisposable {
             Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.allDiagnostics, nil)
+            Volatile.Write[InterceptionResult?](&this.interception, nil)
             Interlocked.Exchange(&conditionalCompilation, nil)
             FailedCalls.Clear()
             semanticModels.Clear()
@@ -630,6 +632,7 @@ open class Compilation : IDisposable {
         declarationDiagnostics = nil
         bodyDiagnostics = nil
         allDiagnostics = nil
+        interception = nil
         FailedCalls.Clear()
         semanticModels.Clear()
         bodyCache = if incrementalBodyReuse { BoundBodyCache() } else { default(BoundBodyCache?) }
@@ -1147,7 +1150,8 @@ open class Compilation : IDisposable {
 
     /// Returns the diagnostics `Emit` reports before it lowers the program, with source suppressions
     /// applied (ADR-0212 §7a): the declaration diagnostics, then the body diagnostics, then, when
-    /// neither holds an error, the documentation diagnostics. The documentation rule is the one `gsc`
+    /// neither holds an error, the interceptor diagnostics (GS0650), then, when still no error, the
+    /// documentation diagnostics. The documentation rule is the one `gsc`
     /// follows: a project with an error reports no documentation warning (ADR-0212 Q14).
     /// @remarks The result is built once and cached. It forces the declaration and the body bind.
     /// @param cancellationToken Cancels this caller's wait for a build in flight, never the build.
@@ -1173,6 +1177,9 @@ open class Compilation : IDisposable {
                 }
                 ThrowIfCannotBuild_Locked()
                 var items = declaration.AddRange(body)
+                if !items.Any((d Diagnostic) -> d.IsError) {
+                    items = items.AddRange(Intercept(program).Diagnostics)
+                }
                 if !items.Any((d Diagnostic) -> d.IsError) {
                     let documentation = ValidateDocumentation(program)
                     items = items.AddRange(ApplySourceSuppressions(documentation.ToImmutableArray()))
@@ -1250,6 +1257,44 @@ open class Compilation : IDisposable {
         // #6177: documentation comments are checked with the declarations.
         Diagnostic.StampPhase(documentationDiagnostics.ToImmutableArray(), DiagnosticPhase.Declaration)
         return documentationDiagnostics
+    }
+
+    // #6696: GetDiagnostics and Emit share one interceptor validation (GS0650) of the bound program.
+    private func Intercept(program BoundProgram) InterceptionResult {
+        if Volatile.Read[InterceptionResult?](&this.interception) is {} cached &&
+            object.ReferenceEquals(cached.Source, program) {
+            return cached
+        }
+        using let overlayScope = EnterSymbolOverlay()
+        using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        let priorDiagnosticCount = program.Diagnostics.Length
+        let intercepted = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions, FindPrefixCut() != nil)
+        let diagnostics = intercepted.Diagnostics.Skip(priorDiagnosticCount).ToImmutableArray()
+        // Stamped before publication, so a later Emit cannot change a result a query already returned.
+        Diagnostic.StampPhase(diagnostics, DiagnosticPhase.Emit)
+        let result = InterceptionResult(program, intercepted, diagnostics)
+        Volatile.Write[InterceptionResult?](&this.interception, result)
+        return result
+    }
+
+    private class InterceptionResult {
+        internal init(source BoundProgram, program BoundProgram, diagnostics ImmutableArray[Diagnostic]) {
+            Source = source
+            Program = program
+            Diagnostics = diagnostics
+        }
+
+        internal prop Source BoundProgram {
+            get;
+        }
+
+        internal prop Program BoundProgram {
+            get;
+        }
+
+        internal prop Diagnostics ImmutableArray[Diagnostic] {
+            get;
+        }
     }
 
     private class DiagnosticList {
@@ -1335,8 +1380,19 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
+                // PR #6864 review: a call-site key hashes the whole file text, so an
+                // edited file that contains an interceptor target must take the same
+                // decision here as in the fork planner. Reusing it in place would keep
+                // the initializer trees of its type symbols pointing at the old text,
+                // where a stale `@InterceptsLocation` still matches.
+                let editedTreeHasInterceptorTarget = declarations is {} scopeForInterceptors &&
+                    IncrementalForkPlanner.TreesHaveInterceptorTarget(
+                        scopeForInterceptors,
+                        []SyntaxTree{oldTree, newTree}
+                    )
                 if !isForkCompilation &&
                     !sharedWithForks &&
+                    !editedTreeHasInterceptorTarget &&
                     CanReuseBoundStateFor(successor) &&
                     IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                         declarations,
@@ -2778,9 +2834,9 @@ open class Compilation : IDisposable {
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
         }
-        let priorDiagnosticCount = program.Diagnostics.Length
-        program = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions)
-        let interceptionDiagnostics = program.Diagnostics.Skip(priorDiagnosticCount).ToImmutableArray()
+        let interception = Intercept(program)
+        program = interception.Program
+        let interceptionDiagnostics = interception.Diagnostics
         let configuredDiagnostics = allDiagnostics.AddRange(interceptionDiagnostics)
         if interceptionDiagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {
             return (nil, program, configuredDiagnostics)
@@ -2789,6 +2845,10 @@ open class Compilation : IDisposable {
         // Issue #5767: fold each conversion of a constant floating operand to its literal before
         // capture boxing and the async and iterator rewriters replace a `const` local read with a
         // box-cell or state-machine field read that is no longer constant.
+        // #6631: the type symbols hold the initializer trees the emitter reads, so the interceptor
+        // replacement for them happens here, on the emit path, next to the other pass that rewrites
+        // the same trees. The validation above already reported these call sites.
+        InvocationInterceptorLowerer.LowerSymbolInitializers(program, GlobalScope.Functions)
         using let constantConversionPhase = CompilationMeasurements.BeginPhase("lowering.constant-conversions")
         program = ConstantConversionFolder.Lower(program)
         constantConversionPhase?.Dispose()

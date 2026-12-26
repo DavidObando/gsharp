@@ -175,8 +175,9 @@ shared class DocumentSyncHandler {
         return DiagnosticComputationResult(DocumentContent(syntaxTree, newLines, project, workspace), diagnostics)
     }
 
-    // The wire code of a compiler diagnostic names its phase ("Syntax", "Semantic", "Binding"), and only a
-    // documentation diagnostic carries its own id. The phase is the query whose result holds the instance.
+    // ADR-0212 amendment (#6816): the wire code of a compiler diagnostic is its GS ID, and `data.phase` names
+    // its phase ("Syntax", "Semantic", "Binding"): the query whose result holds the instance. A documentation
+    // diagnostic has no phase.
     private func AppendCompilationDiagnostics(
         syntaxTree SyntaxTree,
         compilation Compilation,
@@ -204,7 +205,7 @@ shared class DocumentSyncHandler {
             body.Add(d)
         }
         for d in own {
-            let code string? = if parse.Contains(d) {
+            let phase string? = if parse.Contains(d) {
                 "Syntax"
             } else if declaration.Contains(d) {
                 "Semantic"
@@ -213,15 +214,14 @@ shared class DocumentSyncHandler {
             } else {
                 nil
             }
-            AddCompilerDiagnostic(diagnostics, code, d, syntaxTree.Text, severityOptions)
+            AddCompilerDiagnostic(diagnostics, phase, d, syntaxTree.Text, severityOptions)
         }
     }
 
-    // #6802: the severity policy keys on the diagnostic's own id; the wire code stays the phase code
-    // that ADR-0212 S6 fixes (the id when there is no phase code).
+    // #6802: the severity policy keys on the diagnostic's own id, which is also its wire code (#6816).
     private func AddCompilerDiagnostic(
         diagnostics List[GSharp.LanguageServer.Protocol.Diagnostic],
-        code string?,
+        phase string?,
         diagnostic GSharp.Core.CodeAnalysis.Diagnostic,
         sourceText SourceText,
         severityOptions DiagnosticSeverityOptions
@@ -232,12 +232,13 @@ shared class DocumentSyncHandler {
         }
         diagnostics.Add(
             BuildDiagnostic(
-                code ?? d.Id,
+                d.Id,
                 d.Message,
                 d.Location.Span.Start,
                 d.Location.Span.End,
                 sourceText,
-                ToLspSeverity(d.Severity)
+                ToLspSeverity(d.Severity),
+                phase
             )
         )
     }
@@ -248,7 +249,8 @@ shared class DocumentSyncHandler {
         start int32,
         end int32,
         sourceText SourceText,
-        severity GSharp.LanguageServer.Protocol.DiagnosticSeverity
+        severity GSharp.LanguageServer.Protocol.DiagnosticSeverity,
+        phase string? = nil
     ) GSharp
         .LanguageServer
         .Protocol
@@ -261,7 +263,8 @@ shared class DocumentSyncHandler {
                 Message: message,
                 Range: Range(ToPosition(start, sourceText), ToPosition(end, sourceText)),
                 Severity: severity,
-                Source: Constants.LanguageIdentifier
+                Source: Constants.LanguageIdentifier,
+                Data: if phase != nil { DiagnosticData{Phase: phase} } else { nil }
             }
     }
 

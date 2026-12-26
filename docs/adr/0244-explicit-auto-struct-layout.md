@@ -29,12 +29,12 @@ struct Entry {
 
 ### C# comparison
 
-C# compiles `Entry` and emits `TypeAttributes.AutoLayout`, so `typeof(Entry).StructLayoutAttribute.Value` is `LayoutKind.Auto`. The runtime may reorder the fields. C# reports errors for these uses:
+C# compiles `Entry` and emits `TypeAttributes.AutoLayout`, so `typeof(Entry).StructLayoutAttribute.Value` is `LayoutKind.Auto`. The runtime may reorder the fields. The C# compiler and the CLR reject different uses:
 
 - `[FieldOffset]` on a field of a type without Explicit layout (CS0636).
-- Passing the struct to a P/Invoke: no compile-time error, but the runtime rejects the call with `MarshalDirectiveException`.
+- A `[DllImport]` declaration can compile with an Auto-layout struct. CoreCLR can reject the call with `MarshalDirectiveException`, as observed with an otherwise unmanaged Auto-layout struct on macOS. Use slice 0 to record the results for each signature and runtime.
 
-These C# rules are claims that slice 0 verifies before implementation:
+An unmanaged Auto-layout struct with a fixed-size buffer compiled and ran on macOS with .NET 11. The probe used `sizeof`, pointer indexing, `stackalloc`, and an `unmanaged` constraint. Slice 0 extends that comparison to the other supported platforms and operations:
 
 - `sizeof(Entry)` and pointers to `Entry` are allowed in unsafe code when the struct is unmanaged; the runtime computes the size.
 - A fixed-size buffer is allowed in an Auto-layout struct.
@@ -46,7 +46,7 @@ These C# rules are claims that slice 0 verifies before implementation:
 
 1. `@StructLayout(LayoutKind.Auto)` is accepted on structs and classes. GS0346 remains for values that are not `LayoutKind` members.
 2. The emitter writes `TypeAttributes.AutoLayout`. A `ClassLayout` row is written only when `Pack` or `Size` is given, as in C#; slice 0 confirms the C# behavior for `Pack` and `Size` with Auto.
-3. On a class, the explicit attribute has the same result as no attribute.
+3. On a class, explicit Auto preserves the default layout kind. Explicit `CharSet`, `Pack` and `Size` are separate metadata inputs; do not infer from `AutoLayout` that those inputs can be discarded. Slice 0 verifies their metadata and runtime behavior.
 4. `@FieldOffset` on a field of an Auto-layout type keeps GS0348.
 5. Reflection reports `LayoutKind.Auto`, and the G# metadata reader reads the layout back from both MetadataLoadContext and handle-backed imports.
 
@@ -63,12 +63,12 @@ These C# rules are claims that slice 0 verifies before implementation:
 
 ### 3. Interop boundaries stay rejected
 
-An Auto-layout type is never blittable, even when all its fields are blittable. These positions keep their errors:
+For G# interop validation, reject an Auto-layout aggregate even when all its fields are unmanaged. Keep these positions out of scope:
 
-- a `@DllImport` or `@LibraryImport` parameter, return, or `ref`, `out` or `in` pointee (GS0349 or GS0352);
+- a `@DllImport` or `@LibraryImport` parameter, return, or `ref`, `out` or `in` pointee (use the applicable interop diagnostic; for example GS0349 for a non-blittable struct in `@DllImport`);
 - an `@UnmanagedCallersOnly` parameter or return, or an unmanaged function-pointer callback (GS0648 or GS0405);
 - a field of an aggregate that reaches any of the positions above, checked recursively;
-- the runtime-marshalled aggregates of [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md).
+- the runtime-marshalled aggregates of [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md), also when runtime marshalling is disabled. The `CharSet.Auto` proposal in [ADR-0242](0242-target-aware-auto-charset-callback-fields.md) does not change these layout restrictions.
 
 The GS0349 message for this case says that the type has Auto layout and that Sequential or Explicit is needed.
 
@@ -127,6 +127,6 @@ Rejected. Classes already default to Auto, so this adds nothing for the C# code 
 ## References
 
 - `src/Core/CodeAnalysis/Binding/StructLayoutBinder.gs`: the GS0346 rejection.
-- `src/Core/CodeAnalysis/Binding/StructLayoutMetadata.gs`: the documented rejection.
+- `src/Core/CodeAnalysis/Symbols/StructLayoutMetadata.gs`: the documented rejection.
 - `src/Core/CodeAnalysis/Binding/BlittableDetector.gs`: blittability classification.
 - [StructLayoutAttribute](https://learn.microsoft.com/dotnet/api/system.runtime.interopservices.structlayoutattribute).

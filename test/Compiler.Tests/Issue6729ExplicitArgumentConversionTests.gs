@@ -148,7 +148,7 @@ class SourceDerived : Base { }
                 "library-downcast",
                 "let b Base = Base()\nConsole.WriteLine(Calls.Exact(b))",
                 "Base b = new Base(); Calls.Exact(b);",
-                "GS0159"
+                "GS0154"
             }
         }
 

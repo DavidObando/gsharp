@@ -213,6 +213,67 @@ public static class Demo {
         Assert.Contains("Stored Node?", printed, StringComparison.Ordinal)
     }
 
+    /// #5524: the issue's own example. A call through the base passes `null!`, so the base
+    /// parameter and the override's parameter widen together, and the direct-read `var`
+    /// aliases read them as nullable.
+    @Fact
+    func Issue5524_WalkerExample_WidensTheHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public class Walker {
+    public virtual int Depth(Node parent) { var p = parent; return p == null ? 0 : 1; }
+    public int Go() => Depth(null!);
+}
+public class Deep : Walker { public override int Depth(Node child) { var c = child; return c == null ? 10 : 11; } }
+public static class Demo { public static string Run() => new Walker().Go() + "|" + new Deep().Go(); }
+`, strictIl: true, expectedOutput: "0|10")
+        Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("child Node?", printed, StringComparison.Ordinal)
+    }
+
+    /// #5524: a `var` alias is unannotated inferred storage, so it forwards a widened
+    /// constructor parameter into the field it is stored in.
+    @Fact
+    func Issue5524_VarAliasConstructorForwarding_WidensTheField() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public class Holder {
+    public Node Parent = new Node();
+    public Holder(Node parent) { var local = parent; Parent = local; }
+}
+public static class Demo { public static string Run() => ReferenceEquals(new Holder(null!).Parent, null).ToString(); }
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("Parent Node?", printed, StringComparison.Ordinal)
+    }
+
+    /// #5524/#6643: a `var` alias of an override's widened parameter forwards into an interface
+    /// property, which widens with its implementation (an output property of a closed hierarchy).
+    @Fact
+    func Issue5524_VarAliasThroughHierarchy_WidensTheInterfaceProperty() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Node { }
+public interface IStore { Node Value { get; set; } }
+public class Store : IStore { public virtual Node Value { get; set; } = new Node(); }
+public class Base { public virtual bool Accept(Node first, IStore s) => first == null; }
+public class Derived : Base {
+    public override bool Accept(Node second, IStore s) { var copy = second; s.Value = copy; return copy == null; }
+}
+public static class Demo {
+    public static string Run() { IStore s = new Store(); Base b = new Derived(); return b.Accept(null!, s) + "|" + (s.Value == null); }
+}
+`, strictIl: true, expectedOutput: "True|True")
+        Assert.Contains("first Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("second Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("Value Node?", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func NullAssignedToOverrideParameter_WidensTheHierarchy() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -1315,6 +1376,7 @@ public static class Storage { public static string Value = ""; }
 `)
         )
         let siblings = []CSharpCompilation{a, b}
+        let reported = List[string?]()
         let Translate = func(compilation CSharpCompilation, path string) string {
             let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
             let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
@@ -1332,6 +1394,60 @@ public static class Storage { public static string Value = ""; }
         let storage = Translate(a, "StorageA.cs")
         Assert.Contains("var Value string =", storage, StringComparison.Ordinal)
         Assert.Contains("Set(value string)", storage, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func Issue6702_LinkedLocal_DirectNullSeed_InsertsNoAssertion() {
+        let reader = `
+public static class Reader {
+    public static bool Read() {
+        string copy = Storage.Value;
+        return Sinks.Check(copy);
+    }
+}`
+        let imported = Compile("S", NullableContextOptions.Enable, nil, ("Sinks.cs", `
+public static class Sinks { public static bool Check(string value) => value == null; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(imported.Emit(image).Success)
+        image.Position = 0
+        let a = Compile("A", NullableContextOptions.Enable, nil, ("Reader.cs", reader), ("StorageA.cs", `
+public static class Storage {
+    public static string Value = "";
+    public static void Clear() => Value = null!;
+}
+public static class Sinks { public static bool Check(string value) => value == null; }
+`))
+        let b = Compile(
+            "B",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Reader.cs", reader),
+            ("StorageB.cs", `
+public static class Storage { public static string Value = ""; }
+`)
+        )
+        let siblings = []CSharpCompilation{a, b}
+        let reported = List[string?]()
+        let Translate = func(compilation CSharpCompilation, path string) string {
+            let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
+            let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
+            let text = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)),
+                    context
+                )
+            )
+            reported.AddRange(context.Diagnostics.Select((d TranslationDiagnostic) -> d.DiagnosticId))
+            return text
+        }
+        let readerA = Translate(a, "Reader.cs")
+        let readerB = Translate(b, "Reader.cs")
+        let storage = Translate(a, "StorageA.cs")
+        Assert.DoesNotContain("!!", readerA, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", readerB, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", storage, StringComparison.Ordinal)
+        Assert.DoesNotContain(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, reported)
     }
 
     /// Row 31.
@@ -1857,6 +1973,128 @@ public static class Usage {
             CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), importedContext)
         )
         Assert.Contains("prop Author string -> Meta?.Author", imported)
+    }
+
+    /// Oahu `BookLibrary.cs:631`: null written from a sibling project into an
+    /// emitted-reference property that implements a get-only interface property.
+    @Fact
+    func NullWrittenThroughEmittedReference_WidensSourceOwnedPropertyHierarchy() {
+        let data = Compile("Data", NullableContextOptions.Disable, nil, ("Entities.cs", `
+namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+public interface IConversion { string DownloadFileName { get; } }
+public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
+`))
+        using let image = System.IO.MemoryStream()
+        Assert.True(data.Emit(image).Success)
+        image.Position = 0
+        let core = Compile(
+            "Core",
+            NullableContextOptions.Disable,
+            MetadataReference.CreateFromStream(image),
+            ("Library.cs", `
+public static class Library {
+    public static void Reset(Conversion conv) { conv.DownloadFileName = null; }
+    public static int Length(Conversion conv) => conv.DownloadFileName.Length;
+}
+`)
+        )
+        let siblings = []CSharpCompilation{data, core}
+        let Translate = func(compilation CSharpCompilation) string {
+            let tree = compilation.SyntaxTrees.Single()
+            let model = compilation.GetSemanticModel(tree)
+            return GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, model),
+                    TranslationContext(compilation, model, tree.FilePath, siblings)
+                )
+            )
+        }
+        let dataPrinted = Translate(data)
+        let corePrinted = Translate(core)
+        Assert.True(
+            System.Text.RegularExpressions.Regex.Matches(dataPrinted, "DownloadFileName string\\?").Count == 2,
+            dataPrinted + "\n----\n" + corePrinted
+        )
+        Assert.Contains("conv.DownloadFileName = nil", corePrinted)
+    }
+
+    /// Core.Tests `OverloadResolutionPropertyTests`: a maybe-null value from a
+    /// nullable-enabled sibling reaches a source parameter that implements an
+    /// imported interface member; the C# has no `!`, so none is emitted. A
+    /// value-type construction of the same imported interface must not pin it.
+    @Fact
+    func MaybeNullIntoImportedInterfaceImplementation_DoesNotAssert() {
+        let producer = Compile("Producer", NullableContextOptions.Enable, nil, ("Producer.cs", `
+using System.Reflection;
+using System.Collections.Immutable;
+public readonly struct Result<T> where T : MethodBase {
+    private Result(T? best, ImmutableArray<T> ambiguous) { Best = best; Ambiguous = ambiguous; }
+    public T? Best { get; }
+    public ImmutableArray<T> Ambiguous { get; }
+    internal static Result<T> None() => new(default, ImmutableArray<T>.Empty);
+    internal static Result<T> Single(T best) => new(best, ImmutableArray<T>.Empty);
+}
+public static class Resolver {
+    public static Result<T> Resolve<T>(System.Collections.Generic.IEnumerable<T> candidates) where T : MethodBase
+        => System.Linq.Enumerable.FirstOrDefault(candidates) is { } best ? Result<T>.Single(best) : Result<T>.None();
+}
+`))
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Disable,
+            producer.ToMetadataReference(),
+            ("Comparer.cs", `
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+internal sealed class Comparer : IEqualityComparer<MethodInfo> {
+    public static readonly Comparer Instance = new();
+    private Comparer() { }
+    public bool Equals(MethodInfo x, MethodInfo y) => x is null ? y is null : y is not null && x.MetadataToken == y.MetadataToken;
+    public int GetHashCode(MethodInfo obj) => obj.MetadataToken;
+}
+public struct Key { public int Value; }
+internal sealed class KeyComparer : IEqualityComparer<Key> {
+    public bool Equals(Key x, Key y) => x.Value == y.Value;
+    public int GetHashCode(Key obj) => obj.Value;
+}
+`),
+            ("Use.cs", `
+using System.Linq;
+using System.Reflection;
+public static class Use {
+    public static bool Same() {
+        var first = Resolver.Resolve(new MethodInfo[0]);
+        var second = Resolver.Resolve(new MethodInfo[0]);
+        return Comparer.Instance.Equals(first.Best, second.Best)
+            && first.Ambiguous.SequenceEqual(second.Ambiguous, Comparer.Instance);
+    }
+    public static bool Exact(MethodInfo exact, MethodInfo[] distractors) {
+        var candidates = new[] { exact }
+            .Concat(distractors.Where(m => !Comparer.Instance.Equals(m, exact)))
+            .Distinct(Comparer.Instance)
+            .ToArray();
+        var result = Resolver.Resolve(candidates);
+        return Contains(candidates, result.Best) && Comparer.Instance.Equals(exact, result.Best);
+    }
+    private static bool Contains(MethodInfo[] candidates, MethodInfo method)
+        => candidates.Any(candidate => Comparer.Instance.Equals(candidate, method));
+    public static void Seed() => Sink(null);
+    private static void Sink(string text) { }
+}
+`)
+        )
+        let siblings = []CSharpCompilation{producer, consumer}
+        let tree = consumer.SyntaxTrees.Single((t SyntaxTree) -> t.FilePath == "Use.cs")
+        let model = consumer.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, model),
+                TranslationContext(consumer, model, tree.FilePath, siblings)
+            )
+        )
+        Assert.False(printed.Contains("!!"), printed)
     }
 
     private func Compile(

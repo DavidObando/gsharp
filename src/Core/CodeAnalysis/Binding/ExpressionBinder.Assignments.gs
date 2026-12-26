@@ -143,6 +143,24 @@ internal partial class ExpressionBinder {
         // (shared or instance) of the enclosing type.
         if variable is ImplicitStaticPropertyVariableSymbol implicitStaticProp {
             if !implicitStaticProp.Property.HasSetter {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if TryBindRefGetterWriteThrough(
+                    implicitStaticProp.Property,
+                    receiver: nil,
+                    implicitStaticProp.StructType,
+                    implicitStaticProp.StructType,
+                    syntax.IdentifierToken.Location,
+                    syntax.EqualsToken.Location,
+                    conversions.BindConversion(
+                        syntax.Expression.Location,
+                        boundExpression,
+                        implicitStaticProp.Property.Type
+                    ),
+                    out var staticRefWriteThrough
+                ) {
+                    return staticRefWriteThrough
+                }
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
             }
             reportObsoleteUseIfApplicable(
@@ -500,8 +518,8 @@ internal partial class ExpressionBinder {
     /// read-only value-type binding whose member write must report `GS0127`.
     /// Implicit field receivers remain writable when the current constructor or
     /// static initializer may assign that field.
-    private func IsReadOnlyValueTypeReceiverVariable(variable VariableSymbol) bool {
-        if !variable.IsReadOnly || ReceiverVariableIsThis(variable) {
+    private func IsReadOnlyValueTypeReceiverVariable(variable VariableSymbol, receiver BoundExpression) bool {
+        if !variable.IsReadOnly || ReceiverVariableIsThis(variable) || IsWritableRefReturningReceiver(receiver) {
             return false
         }
         return switch variable {
@@ -563,7 +581,7 @@ internal partial class ExpressionBinder {
     /// its own "not assignable" diagnostic instead.
     private func TryBindRefGetterWriteThrough(
         prop PropertySymbol,
-        receiver BoundExpression,
+        receiver BoundExpression?,
         receiverStructType StructSymbol,
         declaringType StructSymbol,
         memberLocation TextLocation,
@@ -575,10 +593,13 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression(nil)
             return false
         }
+        // The store reads the getter, so it reports the getter's use the way a property access does.
+        binderCtx.UseSiteSelections(memberLocation).Property(prop, write: false)
         // ADR-0187 / issue #4350: a non-@UnscopedRef getter cannot return into
         // its (possibly copied) receiver, so the write lands in the storage the
         // reference names regardless of the receiver's writability — C#'s rule.
-        if !receiverStructType.IsClass &&
+        if receiver != nil &&
+            !receiverStructType.IsClass &&
             !IsWritableStructFieldReceiver(receiver) &&
             (prop.GetterSymbol?.HasUnscopedRef ?? true) {
             Diagnostics.ReportFieldAssignmentThroughStructTemporary(equalsLocation, prop.Name, receiverStructType)
@@ -602,6 +623,34 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// Issue #6851: a struct property setter mutates its receiver, so the receiver must be writable storage — the same
+    /// rule (cref:IsWritableStructFieldReceiver) applies to a field write (C# CS1612/CS8332). Without it the setter runs
+    /// on a copy and the write is silently lost.
+    /// @param prop The property whose setter is called.
+    /// @param receiver The bound instance receiver, or `null` for an implicit `this`.
+    /// @param owner The receiver's resolved struct/class type.
+    /// @param location The location to report the diagnostic against.
+    /// @returns `true` when the write was rejected and reported.
+    private func ReportStructSetterThroughNonWritableReceiver(
+        prop PropertySymbol,
+        receiver BoundExpression?,
+        owner StructSymbol,
+        location TextLocation
+    ) bool {
+        if receiver == nil || owner.IsClass || prop.IsStatic || IsWritableStructFieldReceiver(receiver) {
+            return false
+        }
+        Diagnostics.ReportFieldAssignmentThroughStructTemporary(location, prop.Name, owner)
+        return true
+    }
+
+    /// Issue #6762: whether a member-write receiver is a writable ref-returning access (property, indexer or call),
+    /// which is real storage however the receiver is spelled.
+    /// @param receiver The bound receiver of the member write.
+    /// @returns `true` when the receiver returns a writable reference.
+    private func IsWritableRefReturningReceiver(receiver BoundExpression) bool ->
+    RefCapabilities.IsRefReturningAccess(receiver) && !RefCapabilities.IsReadOnlyReference(receiver)
+
     private func IsWritableStructFieldReceiver(receiver BoundExpression) bool {
         if receiver is BoundBlockExpression block {
             return IsWritableStructFieldReceiver(block.Expression)
@@ -615,7 +664,7 @@ internal partial class ExpressionBinder {
             return IsWritableStructFieldReceiver(tuple.Receiver)
         }
         if RefCapabilities.IsRefReturningAccess(receiver) {
-            return !RefCapabilities.IsReadOnlyReference(receiver)
+            return IsWritableRefReturningReceiver(receiver)
         }
         if receiver is BoundVariableExpression variable {
             // Unboxing a narrowed reference slot yields a controlled-mutability
@@ -1072,6 +1121,25 @@ internal partial class ExpressionBinder {
                 out var prop,
                 out var propertyOwner
             ) {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if !prop.HasSetter &&
+                    TryBindRefGetterWriteThrough(
+                        prop,
+                        receiver: nil,
+                        propertyOwner,
+                        propertyOwner,
+                        syntax.FieldIdentifier.Location,
+                        syntax.EqualsToken.Location,
+                        conversions.BindConversion(
+                            syntax.Value.Location,
+                            BindAssignmentRhs(syntax.Value, prop.Type),
+                            prop.Type
+                        ),
+                        out var staticRefWriteThrough
+                    ) {
+                    return staticRefWriteThrough
+                }
                 if !AccessibilityChecker.IsAccessible(prop.SetterAccessibility, propertyOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         syntax.FieldIdentifier.Location,
@@ -1224,6 +1292,20 @@ internal partial class ExpressionBinder {
                 staticConverted,
                 staticTargetSymbol,
                 staticContainerType: nil
+            )
+        }
+        // Issue #6793: `Inherited.Member = v` writes through `this.Inherited`, as
+        // the bare read of an inherited imported member does (#1582).
+        if NamesOnlyInheritedClrInstanceMember(receiverName) {
+            return BindMemberFieldAssignmentExpression(
+                MemberFieldAssignmentExpressionSyntax(
+                    syntax.SyntaxTree,
+                    NameExpressionSyntax(syntax.SyntaxTree, syntax.Receiver),
+                    syntax.DotToken,
+                    syntax.FieldIdentifier,
+                    syntax.EqualsToken,
+                    syntax.Value
+                )
             )
         }
         let variable VariableSymbol? = BindVariableReference(receiverName, syntax.Receiver.Location)
@@ -1898,8 +1980,17 @@ internal partial class ExpressionBinder {
                 // (a reference-type receiver mutates the heap object and the
                 // enclosing `this` are both exempt via ReceiverVariableIsThis /
                 // ReceiverTypeIsReference).
-                if IsReadOnlyValueTypeReceiverVariable(variable) && !ReceiverTypeIsReference(assignmentReceiverType) {
+                if IsReadOnlyValueTypeReceiverVariable(variable, assignmentReceiver) &&
+                    !ReceiverTypeIsReference(assignmentReceiverType) {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
+                } else if ReportStructSetterThroughNonWritableReceiver(
+                    prop,
+                    assignmentReceiver,
+                    structSymbol,
+                    syntax.EqualsToken.Location
+                ) {
+                    let _ = BindValue(prop.Type)
+                    return BoundErrorExpression(syntax)
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
                 EnforceInitOnlyAssignment(prop, assignmentReceiver, syntax.EqualsToken.Location)
@@ -2037,7 +2128,8 @@ internal partial class ExpressionBinder {
         // receiver, `b.Field = v` mutates the heap object, not the binding, so
         // it must be allowed; only value-type receivers (where the field write
         // would mutate the value stored in the read-only slot) stay rejected.
-        if IsReadOnlyValueTypeReceiverVariable(variable) && !ReceiverTypeIsReference(assignmentReceiverType) {
+        if IsReadOnlyValueTypeReceiverVariable(variable, assignmentReceiver) &&
+            !ReceiverTypeIsReference(assignmentReceiverType) {
             Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
         }
         if field.IsReadOnly && !IsReadOnlyFieldAssignmentAllowed(field, fieldDeclaringType, receiverIsThisField) {
@@ -3318,9 +3410,18 @@ internal partial class ExpressionBinder {
                 )
             }
             // Issue #1132: compound-mutating a property of a read-only value-type
-            // receiver mutates the value in the read-only slot — reject it.
-            if ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
+            // receiver mutates the value in the read-only slot — reject it. A ref-returning receiver (#6851) reports the
+            // setter-receiver GS0499 instead, the same as a plain `=` through it.
+            if !RefCapabilities.IsRefReturningAccess(boundReceiver) &&
+                ReceiverBlocksValueTypeMemberWrite(boundReceiver) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, memberName)
+            } else if ReportStructSetterThroughNonWritableReceiver(
+                prop,
+                boundReceiver,
+                structSym,
+                syntax.OperatorToken.Location
+            ) {
+                return BoundErrorExpression(syntax)
             }
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
@@ -4511,6 +4612,37 @@ internal partial class ExpressionBinder {
 
     private func BindIndexAssignmentExpression(syntax IndexAssignmentExpressionSyntax) BoundExpression {
         let name = syntax.TargetIdentifier.ValueText
+        // Issue #6793: `Inherited[i] = v` and `Inherited[i, j] = v` write
+        // through `this.Inherited`, as the qualified forms do.
+        if syntax.Indices.Count == 1 && NamesOnlyInheritedClrInstanceMember(name) {
+            return BindIndexedWriteThroughChain(
+                chainBase: nil,
+                remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                indexSyntax: syntax.Indices[0],
+                valueSyntax: syntax.Value,
+                boundValueOverride: nil,
+                compoundOperatorToken: nil,
+                compoundRhsSyntax: nil,
+                diagnosticLocation: syntax.TargetIdentifier.Location,
+                outerSyntax: syntax
+            )
+        }
+        if NamesOnlyInheritedClrInstanceMember(name) {
+            return BindMemberIndexAssignmentExpression(
+                MemberIndexAssignmentExpressionSyntax(
+                    syntax.SyntaxTree,
+                    IndexExpressionSyntax(
+                        syntax.SyntaxTree,
+                        NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                        syntax.OpenBracketToken,
+                        syntax.Indices,
+                        syntax.CloseBracketToken
+                    ),
+                    syntax.EqualsToken,
+                    syntax.Value
+                )
+            )
+        }
         let variable VariableSymbol? = BindVariableReference(
             name,
             syntax.TargetIdentifier.Location,
@@ -5131,6 +5263,14 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
+                if ReportStructSetterThroughNonWritableReceiver(
+                    prop,
+                    receiver,
+                    structSym,
+                    syntax.EqualsToken.Location
+                ) {
+                    return BoundErrorExpression(syntax)
+                }
                 EnforceInitOnlyAssignment(prop, receiver, syntax.EqualsToken.Location)
                 return BindPropertyAssignmentWithDeclaredReceiver(
                     receiver,
@@ -5879,6 +6019,21 @@ internal partial class ExpressionBinder {
                 out var prop,
                 out var propertyOwner
             ) {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if !prop.HasSetter &&
+                    TryBindRefGetterWriteThrough(
+                        prop,
+                        receiver: nil,
+                        propertyOwner,
+                        propertyOwner,
+                        syntax.FieldIdentifier.Location,
+                        syntax.EqualsToken.Location,
+                        conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type),
+                        out var staticRefWriteThrough
+                    ) {
+                    return staticRefWriteThrough
+                }
                 if !AccessibilityChecker.IsAccessible(prop.SetterAccessibility, propertyOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         syntax.FieldIdentifier.Location,

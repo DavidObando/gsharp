@@ -42,3 +42,6 @@ internal shared class InvocationInterception {
 
 /// The bound call-site key and the interceptor selected for its use-site diagnostics.
 internal data struct InterceptionUseSite(Key string, Target FunctionSymbol?) { }
+
+/// The interceptor and attribute that name one location, or nil members when more than one does.
+internal data struct InterceptorMapping(Function FunctionSymbol?, Attribute BoundAttribute?) { }

@@ -318,6 +318,12 @@ internal partial class DeclarationBinder {
             // same-compilation user type — still ranks on its erased shape
             // instead of abandoning resolution here.
             // Issue #533: allow null (nil literal) through.
+            // #6734: a bare `default` takes its type from the selected
+            // parameter, exactly like an ordinary imported call (#1391).
+            if boundArguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
+                argTypes[i] = ClrOverloadResolution.DefaultLiteralArgumentType
+                continue
+            }
             let t Type? = getEffectiveArgumentClrTypeForOverloadResolution(boundArguments[i].Type)
             if t == nil && boundArguments[i].Type != TypeSymbol.Null {
                 argsAllTyped = false

@@ -73,6 +73,7 @@ internal partial class OverloadResolver {
     private let conversions ConversionClassifier
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
+    private let bindExplicitConversionOperand(ExpressionSyntax, TypeSymbol) -> BoundExpression
     private let bindRefArgumentExpression(RefArgumentExpressionSyntax, ParameterSymbol?) -> BoundExpression
     private let tryRebindInlineOutVarPlaceholder(
         BoundExpression,
@@ -117,6 +118,7 @@ internal partial class OverloadResolver {
     private let describeConstraint(TypeParameterSymbol) -> string
     private let getCurrentFunction() -> FunctionSymbol?
     private let bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)?
+    private let bindLambdaInferringReturn((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)?
     private let reportExplicitLambdaParameterMismatches(
         (LambdaExpressionSyntax, BoundFunctionLiteralExpression, FunctionTypeSymbol, ImmutableArray[RefKind]) -> bool
     )?
@@ -129,6 +131,7 @@ internal partial class OverloadResolver {
         ) -> BoundExpression
     )?
     private let bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)?
+    private let bindInheritedClrInstanceCall((BoundExpression, CallExpressionSyntax, () -> void) -> BoundExpression?)?
     private let applySubExpressionEffects((SyntaxNode?, BoundExpression?) -> void)?
     private let captureNarrowingSnapshot(() -> StatementBinder.NarrowingBindSnapshot)?
     private let restoreNarrowingSnapshot((StatementBinder.NarrowingBindSnapshot) -> void)?
@@ -160,6 +163,9 @@ internal partial class OverloadResolver {
     /// (re)binds an expression with an explicit target type, used to finalize a
     /// deferred target-typed conditional/if/switch argument against its resolved
     /// parameter type.
+    /// @param bindExplicitConversionOperand Callback that binds the operand of
+    /// an explicit conversion spelling (`T(x)`), the same entry point that
+    /// `cast[T](x)` uses, so a block operand converts its tail explicitly.
     /// @param bindRefArgumentExpression Callback to bind a
     /// (cref:RefArgumentExpressionSyntax) against a known parameter
     /// symbol (or `null` in the first, parameter-unknown, pass).
@@ -236,6 +242,10 @@ internal partial class OverloadResolver {
     /// arrow-lambda syntax against a target (cref:FunctionTypeSymbol),
     /// used to target-type a deferred un-typed arrow-lambda argument from the
     /// resolved parameter's delegate shape. May be `null`.
+    /// @param bindLambdaInferringReturn Issue #6788: binds an arrow lambda
+    /// against closed parameter types and infers its return type from the
+    /// body, so a method type parameter reachable only through a delegate
+    /// return can be inferred (C# output-type inference). May be `null`.
     /// @param bindUserTypeStaticCall Issue #1147: callback that finalizes
     /// a `Type.Method(args)` static (`shared`) user call against a
     /// resolved struct/class, used by the unqualified implicit-`this` path
@@ -245,12 +255,18 @@ internal partial class OverloadResolver {
     /// finalizes an unqualified call as a qualified static call against a
     /// referenced-assembly CLR type brought into scope by a type import
     /// (C# `using static System.Math`). May be `null`.
+    /// @param bindInheritedClrInstanceCall Issue #6794: callback that binds an
+    /// unqualified call as `this.Name(...)` when the enclosing class inherits an
+    /// instance method of that name from an imported base, after it calls its
+    /// last argument to undo the pre-bound arguments, or returns `null`.
+    /// May be `null`.
     init(
         binderCtx BinderContext,
         memberLookup MemberLookup,
         conversions ConversionClassifier,
         bindExpression(ExpressionSyntax) -> BoundExpression,
         bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression,
+        bindExplicitConversionOperand(ExpressionSyntax, TypeSymbol) -> BoundExpression,
         bindRefArgumentExpression(RefArgumentExpressionSyntax, ParameterSymbol?) -> BoundExpression,
         tryRebindInlineOutVarPlaceholder(
             BoundExpression,
@@ -287,6 +303,7 @@ internal partial class OverloadResolver {
         describeConstraint(TypeParameterSymbol) -> string,
         getCurrentFunction() -> FunctionSymbol?,
         bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)? = nil,
+        bindLambdaInferringReturn((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)? = nil,
         reportExplicitLambdaParameterMismatches(
             (
                 LambdaExpressionSyntax,
@@ -304,6 +321,7 @@ internal partial class OverloadResolver {
             ) -> BoundExpression
         )? = nil,
         bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)? = nil,
+        bindInheritedClrInstanceCall((BoundExpression, CallExpressionSyntax, () -> void) -> BoundExpression?)? = nil,
         applySubExpressionEffects((SyntaxNode?, BoundExpression?) -> void)? = nil,
         captureNarrowingSnapshot(() -> StatementBinder.NarrowingBindSnapshot)? = nil,
         restoreNarrowingSnapshot((StatementBinder.NarrowingBindSnapshot) -> void)? = nil,
@@ -325,6 +343,8 @@ internal partial class OverloadResolver {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
+        this.bindExplicitConversionOperand = bindExplicitConversionOperand ??
+            throw ArgumentNullException("bindExplicitConversionOperand")
         this.bindRefArgumentExpression = bindRefArgumentExpression ??
             throw ArgumentNullException("bindRefArgumentExpression")
         this.tryRebindInlineOutVarPlaceholder = tryRebindInlineOutVarPlaceholder ??
@@ -358,9 +378,11 @@ internal partial class OverloadResolver {
         this.describeConstraint = describeConstraint ?? throw ArgumentNullException("describeConstraint")
         this.getCurrentFunction = getCurrentFunction ?? throw ArgumentNullException("getCurrentFunction")
         this.bindLambdaWithTarget = bindLambdaWithTarget
+        this.bindLambdaInferringReturn = bindLambdaInferringReturn
         this.reportExplicitLambdaParameterMismatches = reportExplicitLambdaParameterMismatches
         this.bindUserTypeStaticCall = bindUserTypeStaticCall
         this.bindImportedClrStaticCall = bindImportedClrStaticCall
+        this.bindInheritedClrInstanceCall = bindInheritedClrInstanceCall
         this.applySubExpressionEffects = applySubExpressionEffects
         this.captureNarrowingSnapshot = captureNarrowingSnapshot
         this.restoreNarrowingSnapshot = restoreNarrowingSnapshot

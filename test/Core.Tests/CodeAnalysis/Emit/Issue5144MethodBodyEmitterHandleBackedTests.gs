@@ -2678,7 +2678,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 typePatternScratchSlots ?? Dictionary[BoundTypePattern, int32](),
                 Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)](),
                 Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)](),
-                Dictionary[BoundExpression, int32](),
+                SpillSlotMap(),
                 Dictionary[BoundExpression, int32]()
             )
             let stmts = ImmutableArray.CreateBuilder[BoundStatement](expressions.Length)

@@ -19,7 +19,7 @@ import Xunit
 /// ADR-0063: tests for user-defined method overloading and optional parameters
 /// with compile-time-constant defaults. Covers free-function overload sets,
 /// duplicate-signature rejection (GS0264), invalid-default diagnostics (GS0265),
-/// ambiguous-resolution (GS0266), no-applicable-overload (GS0267), and the
+/// ambiguous-resolution (GS0160), no-applicable-overload (GS0267), and the
 /// happy-path "omit trailing optional" + "omit middle optional via named arg"
 /// patterns from §3 / §6 of the ADR.
 open class OverloadAndOptionalParameterTests {
@@ -273,7 +273,7 @@ f()
     }
 
     @Fact
-    func Issue4971_OriginalRepro_RejectsDeclarationWithGS0264AndNoLateGS0266() {
+    func Issue4971_OriginalRepro_RejectsDeclarationWithGS0264AndNoLateGS0160() {
         const source = `import System
 func pickS(x string) string -> "string"
 func pickS(x string?) string -> "string?"
@@ -293,7 +293,7 @@ Console.WriteLine(nullable("a"))
         Assert.Equal(5, dup.Location.StartCharacter)
         Assert.Equal(2, dup.Location.EndLine)
         Assert.Equal(10, dup.Location.EndCharacter)
-        Assert.DoesNotContain(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.DoesNotContain(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     @Fact

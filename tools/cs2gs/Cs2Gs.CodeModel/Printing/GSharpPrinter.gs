@@ -1258,8 +1258,11 @@ shared class GSharpPrinter {
             return sb.ToString()
         }
         var expressionBody = RenderExpression(lambda.ExpressionBody, indent)
-        if lambda.ExpressionBody is WithExpression {
-            // Keep the low-precedence `with` tail inside the lambda body.
+        // Keep the low-precedence `with` tail inside the lambda body, and keep a
+        // leading block operand (`{ …; x } == y`) from parsing as the block body.
+        if lambda.ExpressionBody is WithExpression ||
+            lambda.ExpressionBody is not BlockExpression &&
+            expressionBody.StartsWith('{') {
             expressionBody = "($expressionBody)"
         }
         return "$asyncPrefix($parameters) -> $expressionBody"
