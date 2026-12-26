@@ -46,7 +46,7 @@ Binding `cond ? x : y` in value context enforces:
    - Else if `Tx -> Ty` implicit and not `Ty -> Tx`, result is `Ty` (convert true arm).
    - Else if `Ty -> Tx` implicit and not `Tx -> Ty`, result is `Tx` (convert false arm).
    - Else if both are implicit numeric conversions, use existing numeric tie-break precedence (ADR-0037) to choose the wider canonical numeric target.
-   - Else if one arm is `nil` and the other is nullable/reference-compatible, use the non-`nil` arm type.
+   - Else if one arm is `nil` and the other is nullable/reference-compatible, use the nullable form of the non-`nil` arm type.
    - Else emit a new diagnostic (`GS0263`: no common conditional result type).
 
 Produce a new `BoundConditionalExpression` node for value semantics.
@@ -58,7 +58,7 @@ In ref-kind argument positions and address-of contexts, if the operand is a cond
 Rules stay aligned with ADR-0061:
 
 - Both branches must be lvalues.
-- Branch pointee types must match exactly (no cross-branch value-conversion for byref).
+- Branch pointee types must match (no cross-branch value conversion for byref). For `ref`, `out`, and `in`, they may differ in the nullability of references.
 - `ref`/`out`/`&` require writable branches; `in` may target read-only branches.
 - Ref-safe-to-escape is computed per branch; combined scope is the narrower one.
 - `out var`/`out let`/`out _` inside a branch remains rejected (existing GS0261 behavior).
@@ -86,9 +86,7 @@ Keep existing ADR-0061 diagnostics where applicable (notably branch type mismatc
 
 - **GS0263**: conditional expression branches have no common result type.
 
-Retire/refactor:
-
-- **GS0259** (conditional outside ref context) is removed once generalized ternary is enabled, because the expression is now valid in general contexts.
+**GS0259** remains for branches with inner ref-kind modifiers outside a reference position. A plain `cond ? a : b` is valid in general contexts.
 
 ## Consequences
 
