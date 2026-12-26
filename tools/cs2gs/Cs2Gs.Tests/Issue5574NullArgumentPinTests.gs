@@ -12,6 +12,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
 import System.Linq
@@ -1709,8 +1710,11 @@ namespace Demo
     /// classified by its consumer, exactly as a read in its own project is. Handing it to an
     /// imported non-null `Accept(string x)` is a fixed sink, so the property hierarchy stays pinned
     /// rather than EF-promoted, and the read gets no `!!` that would throw where C# passes the null.
-    @Fact
-    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer() {
+    @Theory
+    @InlineData("new Demo.Store().Set(conv, default(string));")
+    @InlineData("conv.DownloadFileName = null;")
+    @InlineData("conv.DownloadFileName = (null!);")
+    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer(store string) {
         let (data, image) = Compile(`namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
 namespace Demo
 {
@@ -1726,28 +1730,243 @@ namespace Demo
             NullableContextOptions.Enable,
             Array.Empty[MetadataReference]()
         )
-        let (core, _) = Compile(`namespace Demo.App
+        let (core, _) = Compile(`using System.Reflection;
+namespace Demo.App
 {
     public static class Probe
     {
         public static bool Run()
         {
             var conv = new Demo.Conversion();
-            new Demo.Store().Set(conv, default(string));
-            return Demo.External.Accept(conv.DownloadFileName);
+            ` + store + `
+            var property = typeof(Demo.Conversion).GetProperty(nameof(Demo.Conversion.DownloadFileName));
+            var readState = new NullabilityInfoContext().Create(property).ReadState;
+            return Demo.External.Accept(conv.DownloadFileName) && readState != NullabilityState.NotNull;
         }
     }
 }`, "Core", NullableContextOptions.Disable, []MetadataReference{image, external})
         let repository = []CSharpCompilation{data, core}
         let dataPrinted = Translate(data, repository)
         let corePrinted = Translate(core, repository)
-        Assert.False(corePrinted.Contains("!!", StringComparison.Ordinal), dataPrinted + "\n----\n" + corePrinted)
+        Assert.DoesNotContain("conv.DownloadFileName!!", corePrinted, StringComparison.Ordinal)
         Assert.Contains("prop DownloadFileName string\n", dataPrinted.ReplaceLineEndings("\n"))
-        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string?) bool -> x == nil\n    }\n}\n"
-        Assert.Equal("True", CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()").Trim())
+        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string) bool -> object?(x) == nil\n    }\n}\n"
+        Assert.Equal(
+            "True" + Environment.NewLine,
+            CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()")
+        )
+    }
+
+    @Theory
+    @InlineData("get { return p; } set { p = value; }", "enabled")
+    @InlineData("get => p; set => p = value;", "warnings")
+    @InlineData("get { return p; } set { p = value; }", "disabled")
+    @InlineData("get => p; set => p = value;", "disabled")
+    func PinnedObliviousPropertyPreservesStorageAndMetadata(accessors string, mode string) {
+        let context = switch mode {
+            case "enabled": NullableContextOptions.Enable
+            case "warnings": NullableContextOptions.Warnings
+            default: NullableContextOptions.Disable
+        }
+        let directives = if mode == "enabled" { "#nullable disable\n" } else { "" }
+        let mappedEntity = if mode == "disabled" { "EntityBase" } else { "Entity" }
+        let (compilation, _) = Compile(directives + `using System;
+using System.Reflection;
+using System.ComponentModel.DataAnnotations;
+namespace Microsoft.EntityFrameworkCore
+{
+    public class DbSet<T> { }
+    public interface IC { string P { get; } }
+    public class EntityBase : IC
+    {
+        private string p;
+        [Required]
+        public virtual string P { ` + accessors + ` }
+        public EntityBase(string initial) { P = initial; }
+    }
+    public class Entity : EntityBase { public Entity(string initial) : base(initial) { } }
+    public class Override : EntityBase
+    {
+        public Override(string initial) : base(initial) { }
+        public override string P { get => base.P; set => base.P = value; }
+    }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<` + mappedEntity + `> Items { get; set; } }
+    public static class Probe
+    {
+#nullable enable
+        private static bool Accept(string text) => text is null;
+#nullable restore
+        private static T Forward<T>(T value) => value;
+        public static string Run()
+        {
+            var entity = new Entity("before");
+            var fromConstructor = entity.P;
+            entity.P = null;
+            var overridden = new Override("initial");
+            overridden.P = null;
+            var property = typeof(Entity).GetProperty(nameof(EntityBase.P));
+            var required = property.IsDefined(typeof(RequiredAttribute), true);
+            var state = new NullabilityInfoContext().Create(property).ReadState;
+            return $"{fromConstructor}/{Accept(Forward<string>(entity.P))}/{Accept(overridden.P)}/{required}/{state}";
+        }
+    }
+}`, "InheritedEntity", context, Array.Empty[MetadataReference]())
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        Assert.Equal(
+            "before/True/True/True/Unknown" + Environment.NewLine,
+            CompileAndRun(
+                []string{printed},
+                "Microsoft.EntityFrameworkCore.Probe.Run()",
+                "System.ComponentModel.Annotations.dll"
+            )
+        )
+    }
+
+    @Fact
+    func PinnedObliviousPropertyDoesNotRewriteQuotedQueryMembers() {
+        let (compilation, _) = Compile(`using System;
+using System.Linq;
+namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+namespace Demo
+{
+    public interface IRow { string P { get; } }
+    public class Row : IRow { public string P { get; set; } }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<Row> Rows { get; set; } }
+    public interface IStore { void Set(Row row, string v); }
+    public class Store : IStore { public void Set(Row row, string v) { row.P = v; } }
+    public static class Probe
+    {
+#nullable enable
+        private static bool Accept(string text) => text is null;
+#nullable restore
+        public static bool Pin()
+        {
+            var row = new Row();
+            new Store().Set(row, default(string));
+            return Accept(row.P);
+        }
+
+        public static string Run()
+        {
+            var rows = Enumerable.Empty<Row>().AsQueryable();
+            var query = from r in rows
+                        let property = r.P
+                        where r.P == "a"
+                        orderby r.P
+                        select r.P;
+            var grouped = from r in rows
+                          join s in rows on r.P equals s.P
+                          group r.P by s.P;
+            return query.Expression.ToString() + grouped.Expression.ToString();
+        }
+    }
+}`, "QuotedQuery", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        let query = printed[printed.IndexOf("func Run()", StringComparison.Ordinal) ..]
+        Assert.Contains("-> r.P == ", query, StringComparison.Ordinal)
+        Assert.DoesNotContain("??", query, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            "cast[string]",
+            query[.. query.IndexOf("let grouped", StringComparison.Ordinal)],
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func PinnedGenericPropertyWithoutObliviousMetadataRejectsNilWrite() {
+        let external = CompileFixedStringSink()
+        let (compilation, _) = Compile(`namespace Demo
+{
+    public interface IHas<T> where T : class { T P { get; } }
+    public class Box<T> : IHas<T> where T : class { public T P { get; set; } }
+    public static class Probe
+    {
+        public static bool Run()
+        {
+            var box = new Box<string>();
+            box.P = null;
+            return FixedStringSink.Accept(box.P);
+        }
+    }
+}`, "PinnedGeneric", NullableContextOptions.Disable, []MetadataReference{external})
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        let tree = GSharp
+            .Core
+            .CodeAnalysis
+            .Syntax
+            .SyntaxTree
+            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+        let sink = GSharp
+            .Core
+            .CodeAnalysis
+            .Syntax
+            .SyntaxTree
+            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(FixedStringSinkStandIn))
+        let scope_ = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .BindGlobalScope(previous: nil, ImmutableArray.Create(tree, sink))
+        let diagnostic = Assert.Single(
+            scope_
+                .Diagnostics
+                .Concat(GSharp.Core.CodeAnalysis.Binding.Binder.BindProgram(scope_).Diagnostics)
+                .Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.IsError)
+        )
+        let store = printed.IndexOf("box.P = nil", StringComparison.Ordinal)
+        Assert.True(store >= 0, printed)
+        Assert.Equal("GS0155", diagnostic.Id)
+        Assert.Equal(store + "box.P = ".Length, diagnostic.Location.Span.Start)
+        Assert.Equal(3, diagnostic.Location.Span.Length)
+    }
+
+    @Fact
+    func PinnedObliviousGroupKeyRetainsTheQueryProvider() {
+        let external = CompileFixedStringSink()
+        let (compilation, _) = Compile(`using System;
+using System.Linq;
+namespace Demo
+{
+    public interface IRow { string P { get; } }
+    public class Row : IRow { public string P { get; set; } }
+    public static class Probe
+    {
+        public static bool Pin()
+        {
+            var row = new Row();
+            row.P = null;
+            return FixedStringSink.Accept(row.P);
+        }
+        public static bool Run()
+        {
+            var rows = Queryable.AsQueryable(new Row[0]);
+            var grouped = from r in rows group r by r.P into g select g.Key;
+            return grouped.Expression.ToString().Contains(".GroupBy(") && grouped.Count() == 0;
+        }
+    }
+}`, "PinnedGrouping", NullableContextOptions.Disable, []MetadataReference{external})
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        Assert.Contains("-> cast[string](string?(r.P))", printed, StringComparison.Ordinal)
+        Assert.Equal(
+            "True" + Environment.NewLine,
+            CompileAndRun([]string{printed, FixedStringSinkStandIn}, "Demo.Probe.Run()", "System.Linq.Queryable.dll")
+        )
     }
 
     shared {
+        private const FixedStringSinkStandIn string = "package Demo\n\nshared class FixedStringSink {\n    func Accept(s string) bool -> object?(s) == nil\n}\n"
+
+        private func CompileFixedStringSink() MetadataReference {
+            let (_, image) = Compile(
+                "namespace Demo { public static class FixedStringSink { public static bool Accept(string s) => s == null; } }",
+                "FixedStrings",
+                NullableContextOptions.Enable,
+                Array.Empty[MetadataReference]()
+            )
+            return image
+        }
+
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)
             let printed = TranslateFile(compilation, source.Path, []CSharpCompilation{compilation})
@@ -1854,7 +2073,11 @@ namespace Demo
             return (compilation, MetadataReference.CreateFromStream(peStream))
         }
 
-        private func CompileAndRun(printedFiles IReadOnlyList[string], callExpression string) string {
+        private func CompileAndRun(
+            printedFiles IReadOnlyList[string],
+            callExpression string,
+            referenceFileName string? = nil
+        ) string {
             let compiler string? = FindCompiler()
             Assert.True(compiler != nil, "gsc.dll must be built before running this test.")
             let workDir = Path.Combine(AppContext.BaseDirectory, "issue-5574-e2e", Guid.NewGuid().ToString("N"))
@@ -1862,6 +2085,12 @@ namespace Demo
             try {
                 let dllPath = Path.Combine(workDir, "Snippet.dll")
                 let arguments = List[string]{compiler!!, "/target:exe", "/out:$dllPath"}
+                if referenceFileName != nil {
+                    arguments.Add(
+                        "/reference:" +
+                            Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, referenceFileName)
+                    )
+                }
                 for var i = 0; i < printedFiles.Count; i++ {
                     let gsPath = Path.Combine(workDir, "Unit$i.gs")
                     File.WriteAllText(gsPath, printedFiles[i])
