@@ -66,7 +66,7 @@ False
             } finally {
                 Console.SetOut(previous)
             }
-            return outWriter.ToString().ReplaceLineEndings(Environment.NewLine)
+            return outWriter.ToString().ReplaceLineEndings("\n")
         }
     }
 }
