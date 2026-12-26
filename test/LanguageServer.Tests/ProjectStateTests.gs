@@ -172,17 +172,22 @@ open class ProjectStateTests {
             project.ReferenceSourcePath = rspPath
             project.UpdateFile(
                 Path.Combine(tempDir, "Program.gs"),
-                "import System\nfunc Create(t Type) object? -> Activator.CreateInstance(t)\n"
+                "import System\nfunc Create(t Type) object? -> Activator.CreateInstance(t)\n" +
+                    "func Pick() Type -> typeof(Object)\nfunc Picked() object? -> Activator.CreateInstance(Pick())\n"
             )
             let enabled = project.GetCompilation()
             Assert.True(enabled.EnableTrimAnalyzer)
             Assert.Contains(enabled.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2067")
+            Assert.Contains(enabled.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2072")
             File.WriteAllLines(rspPath, []string{"/r:" + bclPath, "/trim-analyzer+", "-trim-analyzer-"})
             File.SetLastWriteTimeUtc(rspPath, DateTime.UtcNow.AddSeconds(1))
             let disabled = project.GetCompilation()
             Assert.NotSame(enabled, disabled)
             Assert.False(disabled.EnableTrimAnalyzer)
-            Assert.DoesNotContain(disabled.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2067")
+            Assert.DoesNotContain(
+                disabled.GetDiagnostics(),
+                (diagnostic CoreDiagnostic) -> diagnostic.Id == "IL2067" || diagnostic.Id == "IL2072"
+            )
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
