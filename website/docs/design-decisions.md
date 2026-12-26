@@ -289,6 +289,9 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0239](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0239-roslyn-analyzer-compatibility.md) | Accepted | Selective compatibility with Roslyn analyzer rules | Adopts tested G#-native ports of selected rules, not general Roslyn analyzer execution. |
 | [0240](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0240-ranking-only-array-covariance-for-imported-params-carriers.md) | Accepted | Ranking-only array covariance for imported params carriers | Imported reference-element array carriers rank by CLR array covariance; G# arrays stay invariant. |
 | [0241](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0241-build-time-dynamically-accessed-members-dataflow.md) | Accepted | Build-time `DynamicallyAccessedMembers` dataflow warnings | Adds a subset of ILLink's `DynamicallyAccessedMembers` mismatch warnings at build time, gated on parity with publish-time ILLink. |
+| [0242](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0242-target-aware-auto-charset-callback-fields.md) | Proposed | Target-aware `CharSet.Auto` char fields in callback structs | Proposes an explicit Windows deployment contract for Auto char callback fields, never a build-host decision. |
+| [0243](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0243-runtime-marshalling-formatted-nonblittable-aggregates.md) | Proposed | Runtime marshalling for formatted non-blittable aggregates | Lets `@DllImport` pass formatted structs with marshalled fields through runtime marshalling, with one classifier for source and imports. |
+| [0244](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0244-explicit-auto-struct-layout.md) | Proposed | Explicit `StructLayout(LayoutKind.Auto)` | Accepts and emits Auto layout, and keeps Auto-layout types out of P/Invoke and callback signatures. |
 
 ## Build and source identity
 

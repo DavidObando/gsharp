@@ -47,7 +47,7 @@ class Issue3076GenericStaticClrStoreEmittedSessionTests {
         } finally {
             Console.SetOut(previousOut)
         }
-        Assert.Equal(expected, outWriter.ToString().ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, outWriter.ToString().ReplaceLineEndings("\n"))
     }
 
     shared {

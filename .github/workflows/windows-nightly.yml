@@ -28,12 +28,16 @@ name: windows-nightly
 # Mirrors cs2gs-nightly's conventions: each suite runs to completion with its
 # exit code captured, results land in the step summary and a trx artifact,
 # and a final gate step turns any failure into a red workflow run.
+# On main, the report job files a P0 issue or comments on the open one.
 
 on:
   schedule:
     # 09:23 UTC — clear of cs2gs-nightly's 07:17 UTC slot.
     - cron: '23 9 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   # Parallel MSBuild nodes corrupt $GITHUB_ENV via Nerdbank.GitVersioning's
@@ -161,3 +165,24 @@ jobs:
                 "${{ steps.sdk.outputs.exit_code }}" != "0" ]]; then
             exit 1
           fi
+
+  report:
+    name: Report nightly failure
+    needs: windows
+    if: always() && github.repository == 'DavidObando/gsharp' && github.ref == 'refs/heads/main' && needs.windows.result != 'success'
+    runs-on: ubuntu-latest
+    concurrency: windows-nightly-p0
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: File or update P0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.windows.result }}
+        run: python3 build/cs2gs-apps-gate-issues.py platform-nightly --job windows --result "$RESULT" --timeout-minutes 90

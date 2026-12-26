@@ -7,7 +7,7 @@ package Cs2Gs.Tests
 import Cs2Gs.Pipeline
 import System
 import System.Collections.Generic
-import System.Diagnostics
+import System.IO
 import System.Linq
 import System.Reflection
 import System.Threading
@@ -15,8 +15,8 @@ import System.Threading.Tasks
 import Xunit
 
 /// Covers the #1748 subprocess-runner fixes directly against real child
-/// processes (CI is Linux-only per `.github/workflows/build.yml`, so
-/// `/bin/sh` is always available): concurrent stdout+stderr draining
+/// processes, which run in the bash of (cref:GitBash) on every system:
+/// concurrent stdout+stderr draining
 /// (no pipe-buffer deadlock), timeout-triggered kill of a wedged child, and
 /// (cref:System.Diagnostics.ProcessStartInfo.ArgumentList)-based
 /// argument passing (no hand-rolled quoting).
@@ -33,7 +33,11 @@ open class ProcessRunnerTests {
         let script = "yes stdout-line-01234567890123456789012345678901234567890 | head -c 200000 >&1; " +
             "yes stderr-line-01234567890123456789012345678901234567890 | head -c 200000 >&2; " +
             "exit 7"
-        let runTask = ProcessRunner.RunAsync("/bin/sh", []string{"-c", script}, timeout: TimeSpan.FromSeconds(30))
+        let runTask = ProcessRunner.RunAsync(
+            GitBash.FileName,
+            []string{"-c", script},
+            timeout: TimeSpan.FromSeconds(30)
+        )
         // If ProcessRunner regresses to sequential ReadToEnd, this deadlocks;
         // fail fast instead of hanging the test run indefinitely.
         let winner = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(20)))
@@ -56,7 +60,11 @@ open class ProcessRunnerTests {
     /// report the timeout rather than silently returning partial/zero output.
     @Fact
     func Run_ChildExceedsTimeout_IsKilledAndReportsTimeout() {
-        let result = ProcessRunner.Run("/bin/sh", []string{"-c", "sleep 60"}, timeout: TimeSpan.FromMilliseconds(300))
+        let result = ProcessRunner.Run(
+            GitBash.FileName,
+            []string{"-c", "sleep 60"},
+            timeout: TimeSpan.FromMilliseconds(300)
+        )
         Assert.True(result.TimedOut)
         Assert.Equal(-1, result.ExitCode)
         Assert.Contains("timed out", result.Stderr, StringComparison.OrdinalIgnoreCase)
@@ -69,20 +77,20 @@ open class ProcessRunnerTests {
     @Fact
     func Run_ArgumentsWithSpacesAndQuotes_PassThroughExactly() {
         let args []string = []string{"arg with spaces", "arg\"with\"quotes", "trailing\\backslash\\"}
-        // `sh -c '... "$@"' _ <args>`: $0 becomes the placeholder "_", and the
+        // `bash -c '... "$@"' _ <args>`: $0 becomes the placeholder "_", and the
         // real arguments land in "$@" exactly as ArgumentList delivered them.
-        let shArgs = []string{"-c", "for a in \"$$@\"; do printf '%s\\n' \"$$a\"; done", "_"}.Concat(args).ToArray()
-        let result = ProcessRunner.Run("/bin/sh", shArgs, timeout: TimeSpan.FromSeconds(10))
+        let bashArgs = []string{"-c", "for a in \"$$@\"; do printf '%s\\n' \"$$a\"; done", "_"}.Concat(args).ToArray()
+        let result = ProcessRunner.Run(GitBash.FileName, bashArgs, timeout: TimeSpan.FromSeconds(10))
         Assert.False(result.TimedOut)
         Assert.Equal(0, result.ExitCode)
-        let lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+        let lines = result.Stdout.Split("\n", StringSplitOptions.RemoveEmptyEntries)
         Assert.Equal(args, lines)
     }
 
     @Fact
     func Run_EnvironmentOverrides_AreVisibleToChild() {
         let result = ProcessRunner.Run(
-            "/bin/sh",
+            GitBash.FileName,
             []string{"-c", "printf '%s' \"$$GSHARP_PROCESS_RUNNER_TEST\""},
             timeout: TimeSpan.FromSeconds(10),
             environment: Dictionary[string, string]{["GSHARP_PROCESS_RUNNER_TEST"] = "current-package"}
@@ -115,7 +123,7 @@ open class ProcessRunnerTests {
             }
             Environment.SetEnvironmentVariable("DOTNET_ROLL_FORWARD", "LatestMajor")
             let result = ProcessRunner.Run(
-                "/bin/sh",
+                GitBash.FileName,
                 []string{
                     "-c",
                     "printf 'MSBuildSDKsPath=%s\\n' \"$${MSBuildSDKsPath:-<unset>}\"; " +
@@ -132,7 +140,7 @@ open class ProcessRunnerTests {
                 timeout: TimeSpan.FromSeconds(10)
             )
             Assert.Equal(0, result.ExitCode)
-            let lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            let lines = result.Stdout.Split("\n", StringSplitOptions.RemoveEmptyEntries)
             for name in sdkVars {
                 Assert.Contains(name + "=<unset>", lines)
             }
@@ -152,7 +160,7 @@ open class ProcessRunnerTests {
             Environment.SetEnvironmentVariable("MSBuildSDKsPath", "/fake/inherited-sdks")
             Environment.SetEnvironmentVariable("DOTNET_ROLL_FORWARD", "LatestMajor")
             let overridden = ProcessRunner.Run(
-                "/bin/sh",
+                GitBash.FileName,
                 []string{"-c", "printf '%s|%s' \"$${MSBuildSDKsPath:-<unset>}\" \"$${DOTNET_ROLL_FORWARD:-<unset>}\""},
                 timeout: TimeSpan.FromSeconds(10),
                 environment: Dictionary[string, string]{
@@ -163,7 +171,7 @@ open class ProcessRunnerTests {
             Assert.Equal(0, overridden.ExitCode)
             Assert.Equal("/custom/caller-sdks|LatestMajor", overridden.Stdout)
             let removed = ProcessRunner.RunWithRemovedEnvironment(
-                "/bin/sh",
+                GitBash.FileName,
                 []string{"-c", "printf '%s' \"$${DOTNET_ROLL_FORWARD:-<unset>}\""},
                 []string{"DOTNET_ROLL_FORWARD"},
                 timeout: TimeSpan.FromSeconds(10)
@@ -182,7 +190,7 @@ open class ProcessRunnerTests {
     /// inherited.
     @Fact
     func Run_NeverInheritsStdin_ChildSeesImmediateEof() {
-        let result = ProcessRunner.Run("cat", Array.Empty[string](), timeout: TimeSpan.FromSeconds(10))
+        let result = ProcessRunner.Run(GitBash.FileName, []string{"-c", "cat"}, timeout: TimeSpan.FromSeconds(10))
         Assert.False(result.TimedOut)
         Assert.Equal(0, result.ExitCode)
         Assert.Equal(string.Empty, result.Stdout)
@@ -196,31 +204,43 @@ open class ProcessRunnerTests {
     @Fact
     async func Run_ExternalCancellation_ThrowsAndKillsChild() {
         using let cts = CancellationTokenSource()
-        const marker = "gsharp-1817-external-cancel-probe"
-        let runTask = ProcessRunner.RunAsync(
-            "/bin/sh",
-            []string{"-c", ": $marker; sleep 60"},
-            timeout: TimeSpan.FromSeconds(30),
-            cancellationToken: cts.Token
-        )
-        // Let the child actually start before cancelling externally, so this
-        // exercises the external-token path rather than racing process start.
-        await Task.Delay(TimeSpan.FromMilliseconds(300))
-        cts.Cancel()
-        await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func() Task {
-                return runTask
+        let heartbeat = Path.Combine(AppContext.BaseDirectory, "external-cancel-" + Guid.NewGuid().ToString("N"))
+        File.WriteAllText(heartbeat, "")
+        try {
+            // The loop shows that it lives by a file that grows. It runs in a subshell, so that only a kill of the
+            // whole tree stops it, and it ends when the file is gone, in case the kill regresses.
+            let runTask = ProcessRunner.RunAsync(
+                GitBash.FileName,
+                []string{
+                    "-c",
+                    `(for i in {1..300}; do [ -f "$1" ] || exit; echo >> "$1"; sleep 0.1; done); :`,
+                    "_",
+                    heartbeat
+                },
+                timeout: TimeSpan.FromSeconds(30),
+                cancellationToken: cts.Token
+            )
+            // Let the child actually start before cancelling externally, so this
+            // exercises the external-token path rather than racing process start.
+            for var i = 0; i < 100 && FileInfo(heartbeat).Length == 0; i++ {
+                await Task.Delay(100)
             }
-        )
-        // KillTree runs before the exception is thrown, but reaping is
-        // async relative to our assertion; poll briefly instead of asserting
-        // instantaneously.
-        var stillRunning = IsProcessRunning(marker)
-        for var i = 0; i < 20 && stillRunning; i++ {
-            await Task.Delay(100)
-            stillRunning = IsProcessRunning(marker)
+            Assert.True(FileInfo(heartbeat).Length > 0, "The child must run before the cancellation.")
+            cts.Cancel()
+            await Assert.ThrowsAnyAsync[OperationCanceledException](
+                func() Task {
+                    return runTask
+                }
+            )
+            let length = FileInfo(heartbeat).Length
+            await Task.Delay(TimeSpan.FromSeconds(1))
+            Assert.True(
+                length == FileInfo(heartbeat).Length,
+                "External cancellation must kill the child process tree, not leak it."
+            )
+        } finally {
+            File.Delete(heartbeat)
         }
-        Assert.False(stillRunning, "External cancellation must kill the child process tree, not leak it.")
     }
 
     /// #1817 N2: once the drain-timeout window elapses, `using var
@@ -262,16 +282,5 @@ open class ProcessRunnerTests {
             unobserved,
             "A late read-task fault must be observed by ObserveWhenDone, not left to the finalizer."
         )
-    }
-
-    shared {
-        private func IsProcessRunning(marker string) bool {
-            let psi = ProcessStartInfo("pgrep"){RedirectStandardOutput = true, UseShellExecute = false}
-            psi.ArgumentList.Add("-f")
-            psi.ArgumentList.Add(marker)
-            using let pgrep Process? = Process.Start(psi)
-            pgrep!!.WaitForExit(2000)
-            return pgrep!!.ExitCode == 0
-        }
     }
 }

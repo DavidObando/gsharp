@@ -1261,7 +1261,8 @@ internal partial class StatementBinder {
     ) {
         let expression = bindExpression(syntax.Expression, true)
         let prelude = ImmutableArray.CreateBuilder[BoundStatement]()
-        let callExpression = UnwrapNormalizedCallBlock(expression, prelude)
+        let completion = UnwrapNormalizedCallBlock(expression, prelude)
+        let callExpression = UnwrapNormalizedCallBlock(UnwrapCallCompletion(completion), prelude)
         if callExpression is BoundErrorExpression {
             return (ImmutableArray[BoundStatement].Empty, nil, BoundExpressionStatement(nil, callExpression), nil)
         }
@@ -1299,8 +1300,21 @@ internal partial class StatementBinder {
             }
         }
         let capturedCall = CaptureDeferArguments(callExpression, prefix, operands)
+        // ADR-0174 D7: complete the call inside the cleanup shield, not during operand capture.
+        let cleanup = switch completion {
+            case await_ is BoundAwaitExpression when await_.LogicalCompletionOperand != nil:
+            BoundAwaitExpression.CreateImplicitCompletion(
+                await_.Syntax,
+                capturedCall,
+                await_.Type,
+                await_.AwaiterTypeSymbol
+            )
+            case bridge is BoundImportedCallExpression when bridge.LogicalCompletionOperand != nil:
+            binderCtx.ChannelRuntime.BindBlockingWait(capturedCall, bridge.Type)
+            default: capturedCall
+        }
         // ADR-0208: only source operands run now, not the method body or synthetic location-capture helpers.
-        return (prefix.ToImmutable(), capturedCall, nil, BoundBlockStatement(syntax, operands.ToImmutable()))
+        return (prefix.ToImmutable(), cleanup, nil, BoundBlockStatement(syntax, operands.ToImmutable()))
     }
 
     private func CaptureDeferArguments(
@@ -1309,7 +1323,6 @@ internal partial class StatementBinder {
         operands ImmutableArray[BoundStatement].Builder
     ) BoundExpression -> CaptureCallOperands(
         expression,
-        prefix,
         func(receiver BoundExpression) BoundExpression {
             operands.Add(BoundExpressionStatement(nil, receiver))
             return CaptureCallReceiver(receiver, prefix, isDefer: true)
@@ -1331,7 +1344,6 @@ internal partial class StatementBinder {
     // emit wrong dispatch or invalid metadata.
     private func CaptureCallOperands(
         expression BoundExpression,
-        prefix ImmutableArray[BoundStatement].Builder,
         captureReceiver Func[BoundExpression, BoundExpression],
         captureArgument Func[BoundExpression, BoundExpression]
     ) BoundExpression {
@@ -1374,29 +1386,14 @@ internal partial class StatementBinder {
                 ){MethodTypeArguments = call.MethodTypeArguments}
             }
             case call is BoundImportedCallExpression {
-                let captureStart = prefix.Count
-                let arguments = CaptureArguments(call.Arguments, captureArgument)
-                let copy = BoundImportedCallExpression(
+                rebuilt = BoundImportedCallExpression(
                     call.Syntax,
                     call.Function,
-                    arguments,
+                    CaptureArguments(call.Arguments, captureArgument),
                     call.ArgumentRefKinds,
                     call.TypeArgumentSymbols,
                     call.StaticContainerType
                 )
-                // This closed capture created exactly this assignment and read.
-                // A generic operand replacement cannot prove that value origin.
-                if call.Arguments.Length == 1 &&
-                    object.ReferenceEquals(call.LogicalCompletionOperand, call.Arguments[0]) &&
-                    prefix.Count == captureStart +
-                    1 &&
-                    prefix[captureStart] is BoundVariableDeclaration captured &&
-                    object.ReferenceEquals(captured.Initializer, call.LogicalCompletionOperand) &&
-                    arguments[0] is BoundVariableExpression read &&
-                    object.ReferenceEquals(captured.Variable, read.Variable) {
-                    copy.RecordLogicalCompletion(read)
-                }
-                rebuilt = copy
             }
             case call is BoundImportedInstanceCallExpression {
                 rebuilt = call.CopySignatureReturnTypeTo(
@@ -1495,7 +1492,6 @@ internal partial class StatementBinder {
         prefix ImmutableArray[BoundStatement].Builder
     ) BoundExpression -> CaptureCallOperands(
         expression,
-        prefix,
         (receiver BoundExpression) -> CaptureCallReceiver(receiver, prefix),
         (argument BoundExpression) -> CaptureGoOperand(argument, prefix)
     )
@@ -1959,13 +1955,7 @@ internal partial class StatementBinder {
         // ADR-0174 D4/D5: the goroutine, not the spawning function, consumes
         // a suspending operand's ValueTask — unwrap the caller-side completion
         // (implicit await or root bridge) the call binder applied.
-        if expression is BoundAwaitExpression awaited {
-            expression = awaited.Expression
-        } else if expression is BoundImportedCallExpression{Function: {Name: "Wait"}} bridge &&
-            bridge.Function.ImportedClass.ClassType.FullName == "Gsharp.Concurrency.Blocking" &&
-            bridge.Arguments.Length == 1 {
-            expression = bridge.Arguments[0]
-        }
+        expression = UnwrapCallCompletion(expression, allowExplicitCompletion: true)
         if !(expression is BoundCallExpression) &&
             !(expression is BoundIndirectCallExpression) &&
             !(expression is BoundUserInstanceCallExpression) &&
@@ -3245,6 +3235,26 @@ internal partial class StatementBinder {
             thrown,
             handler
         )
+
+        private func UnwrapCallCompletion(
+            expression BoundExpression,
+            allowExplicitCompletion bool = false
+        ) BoundExpression {
+            if expression.LogicalCompletionOperand is {} operand {
+                return operand
+            }
+            if allowExplicitCompletion {
+                return switch expression {
+                    case awaited is BoundAwaitExpression: awaited.Expression
+                    case bridge is BoundImportedCallExpression{Function: {Name: "Wait"}} when
+                    bridge.Function.ImportedClass.ClassType.FullName == "Gsharp.Concurrency.Blocking" &&
+                        bridge.Arguments.Length == 1:
+                    bridge.Arguments[0]
+                    default: expression
+                }
+            }
+            return expression
+        }
 
         private func UnwrapNormalizedCallBlock(
             expression BoundExpression,

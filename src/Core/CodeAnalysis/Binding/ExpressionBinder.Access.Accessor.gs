@@ -5085,7 +5085,7 @@ internal partial class ExpressionBinder {
         for argExpr in FlattenCommaList(argsSyntax) {
             if !TryBuildTypeClauseFromExpression(argExpr, out var typeClause) {
                 if reportInvalidSyntax {
-                    Diagnostics.ReportUndefinedType(argExpr.Location, argExpr.ToString())
+                    Diagnostics.ReportUndefinedType(argExpr.Location, argExpr.SpanText)
                 }
                 return false
             }
