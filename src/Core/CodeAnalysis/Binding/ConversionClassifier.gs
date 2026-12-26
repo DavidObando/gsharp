@@ -342,9 +342,7 @@ internal class ConversionClassifier {
     /// @param bindExpression Callback to re-bind a sub-expression
     /// through the still-on-Binder expression-binding entry point.
     /// @param bindExpressionWithTargetType Callback to bind a sub-
-    /// expression with a target-type hint (used by
-    /// (cref:BindConditionalRefArgument) to bind the condition as
-    /// (cref:TypeSymbol.Bool)).
+    /// expression with a target-type hint.
     /// @param isFormattableStringTargetType Callback to test whether
     /// a target type is one of the ADR-0055 Tier 4 formattable-string
     /// shapes (`IFormattable` / `FormattableString`). Kept on
@@ -4317,7 +4315,8 @@ internal class ConversionClassifier {
     /// @param outerModifier The outer ref-kind modifier token, or
     /// `null` for the bare `&` operand form.
     /// @param bindConditionalAddress Callback that binds the condition and both branches, and
-    /// validates their l-value-ness and their type agreement.
+    /// validates that the branches are l-values, agree in type and are writable where the
+    /// outer modifier needs it.
     /// @returns The shaped bound expression.
     func BindConditionalRefArgument(
         syntax ConditionalRefArgumentExpressionSyntax,
@@ -4330,7 +4329,7 @@ internal class ConversionClassifier {
             SyntaxToken?
         ) -> BoundExpression
     ) BoundExpression {
-        // Inner-modifier matching (GS0251). The outer modifier text is `ref`,
+        // Inner-modifier matching (GS0262). The outer modifier text is `ref`,
         // `out`, `in`, or `&`. The bare `&` form (outerModifier == null) maps
         // to `ref`/`&` semantics; an inner `in`/`out` on a `&` operand is a
         // mismatch since `&` already denotes mutable byref.
@@ -4345,10 +4344,8 @@ internal class ConversionClassifier {
             Diagnostics.ReportConditionalRefArgumentInnerModifierMismatch(wfMod.Location, outerText, wfMod.Text)
             return BoundErrorExpression(nil)
         }
-        // Each branch must itself be a plain lvalue expression — not a nested
-        // conditional, not a ref-argument, not an inline-declaration. We
-        // explicitly reject the inline-declaration form here (GS0250) before
-        // attempting to bind.
+        // An inline declaration in a branch is rejected (GS0261) before any
+        // branch is bound. The callback checks the branches themselves.
         if syntax.WhenTrue is RefArgumentExpressionSyntax wtRefArg && wtRefArg.IsInlineDeclaration {
             let _ = bindExpressionWithTargetType(syntax.Condition, TypeSymbol.Bool)
             Diagnostics.ReportInlineDeclarationInConditionalRefBranch(wtRefArg.Location)
@@ -4482,7 +4479,7 @@ internal class ConversionClassifier {
             } else if argument is BoundConditionalAddressExpression condAddr {
                 // ADR-0061: conditional address-of also accepted at ref-kind
                 // parameter positions. The shared pointee type was validated
-                // by BindConditionalRefArgument.
+                // by ExpressionBinder.BindConditionalAddressCore.
                 let pointeeType = condAddr.PointeeType
                 if pointeeType == TypeSymbol.Error ||
                     expectedType == TypeSymbol.Error ||
