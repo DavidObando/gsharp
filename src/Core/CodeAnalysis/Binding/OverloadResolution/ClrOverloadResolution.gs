@@ -8155,7 +8155,28 @@ internal shared class ClrOverloadResolution {
                     tiedPreferred.Add(candidate)
                 }
             }
-            if tiedPreferred.Count > 0 && tiedPreferred.Count < pool.Count {
+            // The tied-form rules aren't transitive across different parameter
+            // counts (M<T>(T) > M<T>(T, int = 0) > M(int, ...int) > M<T>(T)).
+            // When every candidate is beaten, C# reports CS0121; never let a
+            // later phase pick one of them (#6852).
+            if tiedPreferred.Count == 0 {
+                return Result[T].AmbiguousResult(
+                    pool
+                        .Select(
+                            (
+                                item(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> item.Method
+                        )
+                        .ToImmutableArray()
+                )
+            }
+            if tiedPreferred.Count < pool.Count {
                 pool = tiedPreferred
             }
             if pool.Count == 1 {

@@ -213,6 +213,30 @@ func V(a int32, b int32 = 0) string -> "V int"
         }
     }
 
+    /// Issue #6852: the tied-form rules can beat every candidate in a cycle
+    /// (`Cyc<T>(T)` beats `Cyc<T>(T, int = 0)`, which beats
+    /// `Cyc(int, params int[])`, which beats `Cyc<T>(T)`). Roslyn reports
+    /// CS0121, so the call stays ambiguous instead of falling through to a later
+    /// phase.
+    @Theory
+    @InlineData("import Probe", "Defaults.Cyc(1)")
+    @InlineData("", "Cyc(1)")
+    func TiedTargets_CyclicFormRules_StayAmbiguous(header string, call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+` + header + `
+Console.WriteLine(` + call + `)
+func Cyc[T](a T) string -> "generic"
+func Cyc[T](a T, b int32 = 0) string -> "generic default"
+func Cyc(a int32, r ...int32) string -> "params"
+`)
+            Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+            Assert.Contains("GS0160", log)
+        }
+    }
+
     /// Issue #6854: ADR-0088's constraint tie-break still ranks candidates with the
     /// same open signature, such as same-named extensions from two classes that
     /// differ only in `where T : struct`.
@@ -420,6 +444,9 @@ namespace Probe {
   public static string Z(int a, params int[] r) => "Z params";
   public static string V<T>(T a, int b = 0) => "V generic";
   public static string V(int a, int b = 0) => "V int";
+  public static string Cyc<T>(T a) => "generic";
+  public static string Cyc<T>(T a, int b = 0) => "generic default";
+  public static string Cyc(int a, params int[] r) => "params";
 }
 public static class Spec {
    public static string A<T, U>(System.Collections.Generic.List<T>? a, System.Collections.Generic.List<U> b) => "a1";
