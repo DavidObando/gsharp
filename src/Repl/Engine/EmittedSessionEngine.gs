@@ -130,12 +130,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
             let snapshot = CaptureChainSnapshot()
             let compilation = CreateAnalysisCompilation(content.SyntaxTree, snapshot)
             let baseline = AnalysisBridge.AnalyzeTokens(content, compilation)
-            let diagnostics = content
-                .SyntaxTree
-                .Diagnostics
-                .Concat(compilation.GlobalScope.Diagnostics)
-                .Concat(compilation.BoundProgram.Diagnostics)
-            return AnalysisBridge.WithDiagnostics(baseline, diagnostics, content.SyntaxTree.Text)
+            return AnalysisBridge.WithDiagnostics(baseline, compilation.GetDiagnostics(), content.SyntaxTree.Text)
         } catch {
             return AnalysisBridge.AnalyzeTokens(text)
         }

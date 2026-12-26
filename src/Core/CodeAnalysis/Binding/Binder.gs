@@ -4869,9 +4869,7 @@ partial class Binder {
                         BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
                     }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
-                } else if !identifierToken.IsMissing {
-                    // The parser synthesized a missing type name token and
-                    // already reported GS0005 for it. GS0113 "Type ''" would repeat it.
+                } else {
                     Diagnostics.ReportUndefinedType(identifierToken.Location, identifierToken.ValueText)
                 }
                 return nil
