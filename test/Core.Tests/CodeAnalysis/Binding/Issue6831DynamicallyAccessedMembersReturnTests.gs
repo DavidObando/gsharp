@@ -36,6 +36,7 @@ public static class Source {
     public static Type Fields() => typeof(object);
     public static T Same<T>(T value) => value;
     public static Type PickFrom(System.Collections.Generic.List<string> names) => typeof(object);
+    public static Type PickFromArray(System.Collections.Generic.List<string>[] names) => typeof(object);
 }
 public static class Holder<T> {
     public static Type Get() => typeof(T);
@@ -293,6 +294,33 @@ func FromMetadata() object? -> Activator.CreateInstance(Source.PickFrom(List[str
                 prefix + "'DamReturnFixture.Source.PickFrom(List<String>)'" + suffix
             },
             messages
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericArrayParameterTypes_UseTheElementMetadataName(mode MetadataModelMode) {
+        let source = `package DamReturn
+import System
+import System.Collections.Generic
+import DamReturnFixture
+func Pick(names []List[string]) Type -> typeof(Object)
+func FromSource() object? -> Activator.CreateInstance(Pick([]List[string]{}))
+func FromMetadata() object? -> Activator.CreateInstance(Source.PickFromArray([]List[string]{}))
+`
+        let diagnostics = Compile(source, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let prefix = "'type' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicParameterlessConstructor' " +
+            "in call to 'System.Activator.CreateInstance(Type)'. The return value of method "
+        let suffix = " does not have matching annotations. The source value must declare at least the same " +
+            "requirements as those declared on the target location it is assigned to."
+        Assert.Equal(
+            []string{
+                prefix + "'DamReturn.<Program>.Pick(List`1[])'" + suffix,
+                prefix + "'DamReturnFixture.Source.PickFromArray(List`1[])'" + suffix
+            },
+            diagnostics.Where((d Diagnostic) -> d.Id == "IL2072").Select((d Diagnostic) -> d.Message).ToArray()
         )
     }
 }

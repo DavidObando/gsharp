@@ -202,8 +202,9 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             if type.IsGenericParameter {
                 return type.Name
             }
-            if type.IsArray && type.GetElementType() is {} element {
-                return "${DisplayClr(element)}[${string.Empty.PadLeft(type.GetArrayRank() - 1, ',')}]"
+            // ILLink names an array by its element's bare metadata name (`List`1[]`), which is reflection's Name.
+            if type.IsArray {
+                return type.Name
             }
             let arguments = if type.IsGenericType { type.GetGenericArguments() } else { Type.EmptyTypes }
             let levels = List[Type]()
@@ -313,6 +314,9 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             if current is TypeParameterSymbol parameter {
                 return parameter.Name
             }
+            if current is SliceTypeSymbol || current is MetadataArrayTypeSymbol {
+                return MetadataName(current)
+            }
             if current is StructSymbol || current is InterfaceSymbol {
                 let chain = List[TypeSymbol]()
                 var level TypeSymbol? = current
@@ -394,6 +398,39 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 )
             }
             return string.Join(".", parts)
+        }
+
+        // An array element's bare metadata name, as ILLink prints arrays: no namespace, no declaring type, no
+        // generic arguments, but the arity suffix (`List`1[]`, `Box`1[][]`).
+        private func MetadataName(type TypeSymbol?) string {
+            let current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            switch current {
+                case slice is SliceTypeSymbol {
+                    return "${MetadataName(slice.ElementType)}[]"
+                }
+                case array is MetadataArrayTypeSymbol {
+                    return "${MetadataName(array.ElementType)}[]"
+                }
+                case parameter is TypeParameterSymbol {
+                    return parameter.Name
+                }
+                default { }
+            }
+            let parameters = if current != nil {
+                OwnTypeParameters(current)
+            } else {
+                ImmutableArray[TypeParameterSymbol].Empty
+            }
+            if current is StructSymbol || current is InterfaceSymbol {
+                let name = ShortName(current?.Name ?? string.Empty)
+                return if parameters.IsDefaultOrEmpty { name } else { "${name}`${parameters.Length}" }
+            }
+            if current != nil && MetadataTypeSymbolQueries.TryGetFullName(current, out var fullName) {
+                let bracket = fullName.IndexOf('[')
+                let name = if bracket < 0 { fullName } else { fullName.Substring(0, bracket) }
+                return name.Substring(Math.Max(name.LastIndexOf('.'), name.LastIndexOf('+')) + 1)
+            }
+            return ShortName(current?.Name ?? string.Empty)
         }
 
         private func OwnTypeArguments(type TypeSymbol) ImmutableArray[TypeSymbol] -> switch type {
