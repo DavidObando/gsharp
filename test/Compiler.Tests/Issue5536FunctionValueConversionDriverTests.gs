@@ -2566,7 +2566,7 @@ class Program {
             let rebound = Errors(shape, "s = nil")
             Assert.Equal(Errors(shape, "Console.Write(\"\")"), rebound)
             if shape.StartsWith("Calls.", StringComparison.Ordinal) {
-                Assert.Equal([]string{"GS0159 (5,25)", "GS0155 (10,35)", "GS0155 (10,41)"}, rebound)
+                Assert.Equal([]string{"GS0267 (5,25)", "GS0155 (10,35)", "GS0155 (10,41)"}, rebound)
             }
         }
     }

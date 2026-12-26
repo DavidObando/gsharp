@@ -42,7 +42,7 @@ class Issue2701ImportedStructMethodEmitTests {
         let source = OahuSource.Replace("Render(true)", "Render(1)", StringComparison.Ordinal)
         using let artifacts = Compile(source, expectSuccess: false)
         Assert.NotEqual(0, artifacts.ExitCode)
-        Assert.Contains("GS0159", artifacts.Diagnostics, StringComparison.Ordinal)
+        Assert.Contains("GS0154", artifacts.Diagnostics, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", artifacts.Diagnostics, StringComparison.Ordinal)
     }
 

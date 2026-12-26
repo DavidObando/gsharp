@@ -1294,6 +1294,20 @@ internal partial class ExpressionBinder {
                 staticContainerType: nil
             )
         }
+        // Issue #6793: `Inherited.Member = v` writes through `this.Inherited`, as
+        // the bare read of an inherited imported member does (#1582).
+        if NamesOnlyInheritedClrInstanceMember(receiverName) {
+            return BindMemberFieldAssignmentExpression(
+                MemberFieldAssignmentExpressionSyntax(
+                    syntax.SyntaxTree,
+                    NameExpressionSyntax(syntax.SyntaxTree, syntax.Receiver),
+                    syntax.DotToken,
+                    syntax.FieldIdentifier,
+                    syntax.EqualsToken,
+                    syntax.Value
+                )
+            )
+        }
         let variable VariableSymbol? = BindVariableReference(receiverName, syntax.Receiver.Location)
         if variable == nil {
             return BindExpression(syntax.Value)
@@ -4598,6 +4612,37 @@ internal partial class ExpressionBinder {
 
     private func BindIndexAssignmentExpression(syntax IndexAssignmentExpressionSyntax) BoundExpression {
         let name = syntax.TargetIdentifier.ValueText
+        // Issue #6793: `Inherited[i] = v` and `Inherited[i, j] = v` write
+        // through `this.Inherited`, as the qualified forms do.
+        if syntax.Indices.Count == 1 && NamesOnlyInheritedClrInstanceMember(name) {
+            return BindIndexedWriteThroughChain(
+                chainBase: nil,
+                remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                indexSyntax: syntax.Indices[0],
+                valueSyntax: syntax.Value,
+                boundValueOverride: nil,
+                compoundOperatorToken: nil,
+                compoundRhsSyntax: nil,
+                diagnosticLocation: syntax.TargetIdentifier.Location,
+                outerSyntax: syntax
+            )
+        }
+        if NamesOnlyInheritedClrInstanceMember(name) {
+            return BindMemberIndexAssignmentExpression(
+                MemberIndexAssignmentExpressionSyntax(
+                    syntax.SyntaxTree,
+                    IndexExpressionSyntax(
+                        syntax.SyntaxTree,
+                        NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                        syntax.OpenBracketToken,
+                        syntax.Indices,
+                        syntax.CloseBracketToken
+                    ),
+                    syntax.EqualsToken,
+                    syntax.Value
+                )
+            )
+        }
         let variable VariableSymbol? = BindVariableReference(
             name,
             syntax.TargetIdentifier.Location,
