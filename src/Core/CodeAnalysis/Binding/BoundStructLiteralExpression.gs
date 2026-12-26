@@ -312,8 +312,7 @@ class BoundStructLiteralExpression : BoundExpression {
         }
 
         internal func UsesPrimaryConstructor(type StructSymbol) bool -> if type.IsClass {
-            !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
-                (type.Definition ?? type).HasDeclaredPrimaryConstructor
+            !MetadataTypeSymbolQueries.IsImportedAggregate(type) && (type.Definition ?? type).HasPrimaryConstructor
         } else {
             type.HasDataConstructionPrimary
         }

@@ -1701,7 +1701,8 @@ primary constructor, brace construction selects its accessible parameterless
 `init()`, regardless of declaration order. If none is declared, normal
 zero-argument overload resolution applies, including optional and variadic
 arguments. An inaccessible declared `init()` is an error. The constructor
-runs once before the member entries.
+runs once before the member entries. An empty class primary list `()` adds no
+overload if the class has an authored `init`.
 
 ### Structural projections and object spread
 

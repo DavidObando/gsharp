@@ -84,18 +84,114 @@ System.Console.WriteLine(ArgumentChild{}.Value)
         Assert.Equal(Encoding.UTF8.GetBytes("0\n42\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
     }
 
+    @Theory
+    @InlineData("", "", "value int32")
+    @InlineData("[T]", "[int32]", "value int32")
+    @InlineData("", "", "value int32 = 3")
+    @InlineData("[T]", "[int32]", "value int32 = 3")
+    func EmptyPrimaryListKeepsOnlyTheAuthoredConstructor(
+        genericDeclaration string,
+        genericUse string,
+        parameter string
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile((`open class BaseDECL {
+    var V int32
+    init(PARAMETER) { V = value }
+}
+class Child() : BaseTYPE {
+    init(value int32) : base(value) { }
+}
+System.Console.WriteLine(Child(9).V)
+System.Console.WriteLine(typeof(Child).GetConstructors().Length)
+`)
+            .Replace("DECL", genericDeclaration)
+            .Replace("TYPE", genericUse)
+            .Replace("PARAMETER", parameter), "authored-constructor", true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("9\n1\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
+    }
+
     @Fact
-    func EmptyPrimaryConstructorDoesNotUseBodyOverload() {
+    func EmptyPrimaryListUsesAuthoredParameterlessConstructor() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let assembly = fixture.Compile(`class Node() {
+    var V int32
+    init() { V = 3 }
+}
+System.Console.WriteLine(Node().V)
+System.Console.WriteLine(Node{}.V)
+`, "authored-parameterless", true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("3\n3\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
+    }
+
+    @Fact
+    func EmptyPrimaryListDoesNotSupplyAnAttributeConstructor() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`class TagAttribute() : System.Attribute {
+    public init(value int32) { }
+}
+@Tag(9)
+class Valid { }
+@Tag
+class Invalid { }
+`, "missing-attribute-constructor", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("missing-attribute-constructor.gs(6,1,6,5): error GS0583:", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "missing-attribute-constructor.dll")))
+    }
+
+    @Theory
+    @InlineData("()")
+    @InlineData("{Value: 42}")
+    func EmptyPrimaryListCannotSupplyAnAuthoredRequiredParameter(construction string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`class Node() {
     var Value int32
     init(value int32) { Value = value }
 }
-System.Console.WriteLine(Node{Value: 42}.Value)
-System.Console.WriteLine(Node(7).Value)
-`, "empty-primary-constructor", true)
+let value = Node` + construction, "missing-empty-primary", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("missing-empty-primary.gs(5,13,5,17): error GS0144:", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "missing-empty-primary.dll")))
+    }
+
+    @Theory
+    @InlineData("open class B(V int32) : A(3) { }\nclass E : B { }", "(5,7,5,8)")
+    @InlineData("open class B(V int32) : A() { }\nclass E : B { init() { } }", "(5,15,5,19)")
+    @InlineData("open class B[T](V T) : A(3) { }\nclass E : B[int32] { }", "(5,7,5,8)")
+    @InlineData("open class B(V int32) : System.Exception(\"m\") { }\nclass E : B { }", "(5,7,5,8)")
+    @InlineData("open class B(V int32) : A { }\nclass E : B { }", "(5,7,5,8)")
+    func ImplicitBaseCallRejectsRequiredForwardingConstructor(declarations string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "open class A {\n    init(value int32 = 3) { }\n}\n" + declarations + "\nlet value = E()",
+            "missing-base-constructor",
+            true
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("missing-base-constructor.gs" + span + ": error GS0214:", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "missing-base-constructor.dll")))
+    }
+
+    @Fact
+    func ImplicitBaseCallsForwardOptionalArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`class C : B
+open class A {
+    var X int32
+    init(value int32 = 3) { X = value }
+}
+open class B(V int32 = 9) : A
+class D : B { init() { } }
+class EmptyPrimary() : A
+System.Console.WriteLine(C().V + C().X)
+System.Console.WriteLine(D().V + D().X)
+System.Console.WriteLine(EmptyPrimary().X)
+`, "optional-base-constructor", true)
         IlVerifier.Verify(assembly)
-        Assert.Equal(Encoding.UTF8.GetBytes("42\n7\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
+        Assert.Equal(Encoding.UTF8.GetBytes("12\n12\n3\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
     }
 
     @Fact
