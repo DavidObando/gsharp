@@ -1398,6 +1398,8 @@ internal class ConversionClassifier {
                 return bindExpressionWithTargetType(lambdaSyntax, type!!)
             }
             ExpressionTreeRestrictionValidator.Validate(expressionTreeLiteral, type!!, Diagnostics)
+            let bodyFunction = expressionTreeLiteral.BodyBindingFunction ?? expressionTreeLiteral.Function
+            bodyFunction.IsExpressionTreeBody = true
             return BoundConversionExpression(nil, type!!, expressionTreeLiteral)
         }
         if RequiresRuntimeDelegateReturnValidation(expression, type, out var runtimeLambdaSyntax) {

@@ -64,6 +64,9 @@ class BoundFunctionLiteralExpression : BoundExpression {
     /// revalidated if a runtime delegate overload is selected.
     internal prop DeferredExpressionTreeReturnValidation bool
 
+    // Arrow lambdas bind their body with a provisional function symbol.
+    internal prop BodyBindingFunction FunctionSymbol?
+
     /// Gets or sets the enclosing method/type type parameter this GENERIC
     /// local-function literal (`let Name[T, ...] = func ...`)
     /// referenced in its own signature, an own type-parameter constraint, or

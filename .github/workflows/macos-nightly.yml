@@ -51,7 +51,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup .NET 10 (for multitarget tests)
+      - name: Setup .NET 10 (for multitarget and pack tests)
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -115,6 +115,7 @@ jobs:
         id: e2e
         env:
           GSHARP_REQUIRE_ALL_MULTITARGET: '1'
+          GSHARP_REQUIRE_NET10_PACK: '1'
         run: |
           set +e
           ./build/run-e2e-tests.sh \
