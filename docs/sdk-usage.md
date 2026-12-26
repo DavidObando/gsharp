@@ -72,7 +72,14 @@ worker within one MSBuild node and build. Set
 results.
 
 Each node owns at most one compiler worker, with one active request. MSBuild
-still schedules projects. `GSharpWorkerGrant` supplies the per-request CPU
+still schedules projects. A compile or generator task yields its node while
+the tool runs, so the node can build another project meanwhile. A task that
+finds the worker busy logs this and uses the standalone path instead of
+waiting. MSBuild starts no further project when the projects that run or have
+yielded, plus the extra cores granted through `GSharpMaxWorkers`, reach a
+limit: one for a single node, three for two nodes, and the node count plus two
+otherwise. A higher `GSharpMaxWorkers` can therefore leave a yielded node idle.
+`GSharpWorkerGrant` supplies the per-request CPU
 grant (default `1`); the initial worker compiles serially even with a larger
 grant. The request carries the working directory, arguments, and environment.
 Workers cache only consumer-independent reference state (loaded images,
