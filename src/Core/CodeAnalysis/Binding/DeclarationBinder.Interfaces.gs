@@ -179,7 +179,7 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportWrongTypeArgumentCount(baseLocation, baseName, iface.TypeParameters.Length, 0)
                     continue
                 }
-                baseInterfaces.Add(iface)
+                AddInterface(baseInterfaces, iface)
                 continue
             }
             // An imported CLR interface (e.g. `: System.IDisposable`) is a valid
@@ -197,7 +197,7 @@ internal partial class DeclarationBinder {
                     )
                     continue
                 }
-                baseClrInterfaces.Add(resolved)
+                AddInterface(baseClrInterfaces, resolved)
                 continue
             }
             // Anything else (a user class/struct or a CLR class) is illegal —

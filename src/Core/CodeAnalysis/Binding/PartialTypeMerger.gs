@@ -17,11 +17,11 @@ import System.Linq
 /// declarations of the same type (same package + name) into ONE synthetic
 /// declaration node before the two-phase shell/body binder runs. Grouping,
 /// deterministic part ordering (ADR-0066), and head-consistency validation
-/// (GS0475-GS0483) all happen here; the existing
+/// (GS0475-GS0483) happen here, except for the comparison of the base classes
+/// (GS0481), which needs types and belongs to the body binder; the existing
 /// `DeclareStructShell`/`BindStructDeclarationBody` (and interface
 /// equivalents) then run once per merged node, exactly as they do for a lone
-/// declaration. This keeps the body binder, installers, symbols, and emitter
-/// untouched: one merged node yields one shell, one symbol, and one TypeDef.
+/// declaration: one merged node yields one shell, one symbol, and one TypeDef.
 internal shared class PartialTypeMerger {
     private struct BaseClauseInfo {
         init(
@@ -331,7 +331,7 @@ internal shared class PartialTypeMerger {
                 diagnostics.ReportPartialMultipleDeinit(deinitializer.Location, name)
             }
         }
-        // Base clause (GS0481) + union.
+        // Base clauses of all parts, and at most one constructor argument list (GS0481).
         let baseInfo = ResolveStructBaseClause(parts, primary, name, diagnostics)
         let mergedShared = MergeSharedBlocks(
             primary.SyntaxTree,
@@ -465,34 +465,17 @@ internal shared class PartialTypeMerger {
                 diagnostics.ReportPartialBaseClauseConflict(part.Identifier?.Location ?? default(TextLocation), name)
             }
         }
-        // GS0481: for classes, a differing FIRST base entry names a different
-        // base class. (Structs cannot have a base class, so their first entry is
-        // always an interface — union handles those with no conflict.)
-        if primary.IsClass {
-            var firstBase string? = nil
-            for part in basedParts.Where((p StructDeclarationSyntax) -> p.BaseTypeClauses.Count > 0) {
-                let entry = part.BaseTypeClauses[0].DottedName
-                if firstBase == nil {
-                    firstBase = entry
-                } else if !string.Equals(firstBase, entry, StringComparison.Ordinal) {
-                    diagnostics.ReportPartialBaseClauseConflict(
-                        part.Identifier?.Location ?? default(TextLocation),
-                        name
-                    )
-                }
-            }
-        }
-        // Union the base type clauses, de-duplicating by textual (dotted) name.
-        let seen = HashSet[string](StringComparer.Ordinal)
-        let uniqueClauses = List[TypeClauseSyntax]()
-        for part in basedParts {
-            for clause in part.BaseTypeClauses {
-                if seen.Add(clause.DottedName) {
-                    uniqueClauses.Add(clause)
-                }
-            }
-        }
-        let mergedClauses = BuildSeparatedList(primary.SyntaxTree, uniqueClauses)
+        // The binder knows the types, so it collapses repeated interfaces and compares the base classes (§C).
+        let mergedClauses = BuildSeparatedList(
+            primary.SyntaxTree,
+            basedParts
+                .SelectMany(
+                    func(p StructDeclarationSyntax) IEnumerable[TypeClauseSyntax] {
+                        return p.BaseTypeClauses
+                    }
+                )
+                .ToList()
+        )
         return BaseClauseInfo(
             basedParts[0].BaseColonToken,
             baseTypeIdentifier: nil,
@@ -536,7 +519,7 @@ internal shared class PartialTypeMerger {
             typeParametersMatch = false
             diagnostics.ReportPartialTypeParameterMismatch(part.Identifier?.Location ?? default(TextLocation), name)
         }
-        // Base interfaces: union across parts, de-duplicating by textual name.
+        // Base interfaces: the bases of every part; the binder collapses the repeated ones.
         let basedParts = parts.Where((p InterfaceDeclarationSyntax) -> p.HasBaseInterfaces).ToList()
         let baseColon SyntaxToken? = basedParts.FirstOrDefault()?.BaseColonToken
         var mergedBaseInterfaces GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[TypeClauseSyntax]
@@ -544,16 +527,16 @@ internal shared class PartialTypeMerger {
             mergedBaseInterfaces = basedParts.FirstOrDefault()?.BaseTypeClauses ??
                 GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[TypeClauseSyntax](ImmutableArray[SyntaxNode].Empty)
         } else {
-            let seen = HashSet[string](StringComparer.Ordinal)
-            let unique = List[TypeClauseSyntax]()
-            for part in basedParts {
-                for clause in part.BaseTypeClauses {
-                    if seen.Add(clause.DottedName) {
-                        unique.Add(clause)
-                    }
-                }
-            }
-            mergedBaseInterfaces = BuildSeparatedList(primary.SyntaxTree, unique)
+            mergedBaseInterfaces = BuildSeparatedList(
+                primary.SyntaxTree,
+                basedParts
+                    .SelectMany(
+                        func(p InterfaceDeclarationSyntax) IEnumerable[TypeClauseSyntax] {
+                            return p.BaseTypeClauses
+                        }
+                    )
+                    .ToList()
+            )
         }
         let primaryIdentifier = primary.Identifier ??
             throw InvalidOperationException("A partial declaration must have an identifier.")

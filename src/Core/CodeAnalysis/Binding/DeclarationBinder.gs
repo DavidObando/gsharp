@@ -673,7 +673,13 @@ internal partial class DeclarationBinder {
             while current != nil {
                 let currentDef = current.Definition ?? current
                 if onPath.Contains(currentDef) {
-                    let baseLocation = GetBaseClauseLocation(currentDef)
+                    // The first base of a partial class can be an interface of another part.
+                    let baseClause = if structBaseBindings.TryGetValue(currentDef, out var binding) {
+                        binding.BaseClassClause
+                    } else {
+                        default(TypeClauseSyntax?)
+                    }
+                    let baseLocation = baseClause?.Identifier?.Location ?? GetBaseClauseLocation(currentDef)
                     Diagnostics.ReportClassInheritanceCycle(baseLocation, currentDef.Name)
                     // Break the back-edge so subsequent base-chain walks (member
                     // lookup, the emitter, etc.) terminate. Binding already
