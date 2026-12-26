@@ -3520,7 +3520,12 @@ internal partial class ExpressionBinder {
         // longer be readonly once any content element/spread is present.
         // Plain member-only literals (the pre-ADR-0180 shape) keep the
         // original readonly local unchanged.
-        let litTemp = LocalVariableSymbol(litTempName, isReadOnly: !hasContentElement, structSymbol!!)
+        let literalType = structSymbol!!
+        let litTemp = LocalVariableSymbol(
+            litTempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(literalType),
+            literalType
+        )
         $scope.TryDeclareVariable(litTemp)
         let bracedStatements = ImmutableArray.CreateBuilder[BoundStatement]()
         if argumentStatements != nil {
@@ -4153,7 +4158,11 @@ internal partial class ExpressionBinder {
         // (BindCollectionSpreadStatements), so it can no longer be readonly
         // once any content element/spread is present — mirroring the primary
         // struct-literal path.
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: !hasContentElement, resultType)
+        let tempVar = LocalVariableSymbol(
+            tempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(resultType),
+            resultType
+        )
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         binderCtx.RecordImplicitUseSiteExpression?(syntax, construction)
@@ -4402,7 +4411,7 @@ internal partial class ExpressionBinder {
         }
         let tempName = "$$implit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, tp)
+        let tempVar = LocalVariableSymbol(tempName, isReadOnly: ReceiverTypeIsReference(tp), tp)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, BoundTypeParameterConstructionExpression(syntax, tp)))
@@ -4415,6 +4424,16 @@ internal partial class ExpressionBinder {
                 continue
             }
             let receiverExpr = BoundVariableExpression(initSyntax, tempVar)
+            if initSyntax.Value is CollectionInitializerExpressionSyntax{Target: nil} braced &&
+                TryEmitMemberCollectionInitializer(
+                    receiverExpr,
+                    memberName,
+                    initSyntax.FieldIdentifier,
+                    braced,
+                    statements
+                ) {
+                continue
+            }
             if tp.ClassConstraint is StructSymbol classConstraint {
                 if TypeMemberModel.TryGetFieldIncludingInherited(
                     classConstraint,

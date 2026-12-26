@@ -119,12 +119,12 @@ open partial class Parser {
     // colliding with statement-bodied constructs of the form `if Cond() { ... }`
     // we require either `{}` (empty) or `{ Identifier =` so a `{ Identifier .`
     // (member access in a body) is not absorbed.
-    private func LooksLikeObjectInitializerBrace() bool {
-        let k1 = Peek(1).Kind
+    private func LooksLikeObjectInitializerBrace(braceOffset int32 = 0) bool {
+        let k1 = Peek(braceOffset + 1).Kind
         if k1 == SyntaxKind.CloseBraceToken {
             return true
         }
-        return k1 == SyntaxKind.IdentifierToken && Peek(2).Kind == SyntaxKind.EqualsToken
+        return k1 == SyntaxKind.IdentifierToken && Peek(braceOffset + 2).Kind == SyntaxKind.EqualsToken
     }
 
     private func ParseObjectInitializerList() SeparatedSyntaxList[PropertyInitializerSyntax] {
@@ -151,11 +151,7 @@ open partial class Parser {
                 // rather than an ordinary assignment value. This lets the
                 // construction-with-initializer-suffix form (issue #522) carry
                 // a nested collection member alongside constructor arguments.
-                value = if Current.Kind == SyntaxKind.OpenBraceToken {
-                    ParseCollectionInitializerExpression(target: nil)
-                } else {
-                    ParseExpression()
-                }
+                value = ParseFieldInitializerValue()
             } finally {
                 suppressTrailingObjectInitializer = savedSuppress
                 suppressStructLiteral = savedStructLiteral
@@ -1347,7 +1343,7 @@ open partial class Parser {
     // assignment value.
     private func ParseFieldInitializerValue() ExpressionSyntax {
         if Current.Kind == SyntaxKind.OpenBraceToken {
-            return ParseCollectionInitializerExpression(target: nil)
+            return ParseCollectionInitializerExpression(target: nil, isMemberValue: true)
         }
         return ParseExpression()
     }

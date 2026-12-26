@@ -775,6 +775,20 @@ internal partial class ExpressionBinder {
         anchor SyntaxNode
     ) BoundExpression? {
         let propertyName = memberIdentifier.ValueText
+        if receiverType is TypeParameterSymbol {
+            let tree = anchor.SyntaxTree
+            let position = memberIdentifier.Span.Start
+            return BindFieldAssignmentExpression(
+                FieldAssignmentExpressionSyntax(
+                    tree,
+                    SyntaxToken(tree, SyntaxKind.IdentifierToken, position, receiverLocal.Name, nil),
+                    SyntaxToken(tree, SyntaxKind.DotToken, position, ".", nil),
+                    memberIdentifier,
+                    separator,
+                    valueSyntax
+                )
+            )
+        }
         if receiverType is InterfaceSymbol interfaceSymbol {
             if !TypeMemberModel.TryGetPropertyWithOwner(
                 interfaceSymbol,
