@@ -6,11 +6,11 @@ expects with trailing comments on the reported line:
 
     // illink: IL2067                ILLink reports IL2067 on this line at publish.
     // build: IL2067                 gsc reports IL2067 on this line at build time.
-    // build-only: IL2026 #6866      gsc reports IL2026 here and ILLink does not;
+    // build-only: IL2067 #1234      gsc reports IL2067 here and ILLink does not;
                                      a known subset violation tracked by the issue.
 
 Several IDs in one marker are comma-separated, and one comment can hold several
-markers (`// illink: IL2057 build-only: IL2026 #6866`). The harness compiles the corpus
+markers (`// illink: IL2070 build-only: IL2067 #1234`). The harness compiles the corpus
 with `gsc` (dotnet build), runs ILLink over it (dotnet publish --no-build), and
 compares {file, ID, line} sets, never columns or timings:
 
