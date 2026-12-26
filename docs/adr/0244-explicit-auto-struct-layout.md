@@ -49,17 +49,21 @@ An unmanaged Auto-layout struct with a fixed-size buffer compiled and ran on mac
 3. On a class, explicit Auto preserves the default layout kind. Explicit `CharSet`, `Pack` and `Size` are separate metadata inputs; do not infer from `AutoLayout` that those inputs can be discarded. Slice 0 verifies their metadata and runtime behavior.
 4. `@FieldOffset` on a field of an Auto-layout type keeps GS0348.
 5. Reflection reports `LayoutKind.Auto`, and the G# metadata reader reads the layout back from both MetadataLoadContext and handle-backed imports.
+6. A reference-assembly layout with placeholder fields does not prove the implementation layout. Apply [ADR-0243 §2](0243-runtime-marshalling-formatted-nonblittable-aggregates.md#2-one-shared-classifier). Do not infer Auto or admit the type through the new pointer rule from such metadata.
 
 ### 2. Layout-sensitive operations
 
 | Operation | Decision |
 | --- | --- |
-| `sizeof(T)` | Allowed where C# allows it. The compiler emits the `sizeof` opcode and never folds a constant for an Auto-layout type. |
-| Pointer `*T`, pointer arithmetic, `stackalloc` | Allowed where C# allows it. The stride uses the `sizeof` opcode (the same path as #6766). |
+| `sizeof(T)` | Keep ADR-0135's eligibility rules. Emit the `sizeof` opcode, not a constant, for an Auto-layout struct. |
+| Pointer `*T` and pointer arithmetic | Keep the existing ADR-0122 pointees. In managed G# code, also allow an Auto-layout value struct for which `IsUnmanaged` is true and whose layout is not a reference-assembly placeholder. The stride uses `sizeof` (#6766). |
+| `stackalloc` | Keep the existing eligible element types and add the same Auto-layout unmanaged structs. Use `sizeof` for the element stride. |
 | `fixed` statement over a field | Allowed, as for other structs (ADR-0125). |
-| Fixed-size buffer field | Follows C# after slice 0 verification. |
-| `unmanaged` constraint | Follows C# after slice 0 verification. ADR-0135's `IsUnmanaged` query does not change unless slice 0 shows C# differs. |
+| Fixed-size buffer field | Keep the existing rule for buffer element types. Auto layout alone does not forbid such fields. |
+| `unmanaged` constraint | Keep ADR-0135's `IsUnmanaged`: layout is not part of the constraint. |
 | `Unsafe.SizeOf[T]()` | No compiler change; the runtime computes it. |
+
+This is not a general switch from blittability to `IsUnmanaged` in `Binder.ReportIllegalUnmanagedPointee`. A Sequential or Explicit non-blittable struct (for example with a plain `bool` or a non-blittable `char` field) still reports GS0398 as a pointer pointee. An unmanaged Auto-layout struct can contain those fields; an Auto-layout class or a struct with a managed field still reports GS0398.
 
 ### 3. Interop boundaries stay rejected
 
@@ -67,6 +71,7 @@ For G# interop validation, reject an Auto-layout aggregate even when all its fie
 
 - a `@DllImport` or `@LibraryImport` parameter, return, or `ref`, `out` or `in` pointee (use the applicable interop diagnostic; for example GS0349 for a non-blittable struct in `@DllImport`);
 - an `@UnmanagedCallersOnly` parameter or return, or an unmanaged function-pointer callback (GS0648 or GS0405);
+- a raw pointer to an Auto-layout struct, including multiple pointer levels and pointers nested in a boundary aggregate: GS0349 for `@DllImport` and `@LibraryImport`; GS0648 or GS0405 for callbacks. Do not extend `IsBlittableValueStructPointee` or allow the current pointer-to-pointer shortcut to bypass this check. C# permits such a raw pointer in `[DllImport]` and the CLR can pass its address without marshalling the pointee; the proposal does not promise a native contract for that pointee's layout.
 - a field of an aggregate that reaches any of the positions above, checked recursively;
 - the runtime-marshalled aggregates of [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md), also when runtime marshalling is disabled. The `CharSet.Auto` proposal in [ADR-0242](0242-target-aware-auto-charset-callback-fields.md) does not change these layout restrictions.
 
@@ -78,7 +83,12 @@ cs2gs keeps `@StructLayout(LayoutKind.Auto)` when the C# source has it, and the 
 
 ### Amendment
 
-When accepted, this ADR amends ADR-0093 §1. ADR-0093 gets a pointer to this one when it is accepted.
+When accepted, this ADR amends ADR-0093 §1 and ADR-0122 §4. Both get a pointer to this ADR on acceptance.
+
+### Decisions to confirm at acceptance
+
+- Admit unmanaged Auto-layout pointees only in managed G# code. Do not extend the exception to non-blittable Sequential or Explicit structs.
+- Reject raw Auto-layout pointers at every interop boundary, even when the CLR passes the address unchanged.
 
 ## Slice plan
 
@@ -86,8 +96,8 @@ When accepted, this ADR amends ADR-0093 §1. ADR-0093 gets a pointer to this one
 | --- | --- | --- |
 | 0 | C# evidence | C# probes record the diagnostics and runtime results for `sizeof`, pointers, fixed buffers, `unmanaged`, `Pack`/`Size` with Auto, and P/Invoke use. Rows in §2 that differ from the probes are corrected before slice 1. |
 | 1 | Binder and emit | The failing example compiles. `typeof(Entry).StructLayoutAttribute.Value` is `Auto` at run time. The `TypeDef` flags and `ClassLayout` rows match Roslyn's for the same declaration. |
-| 2 | Layout-sensitive operations | `sizeof`, pointer and `stackalloc` tests run and pass ILVerify. IL tests show the `sizeof` opcode, not a constant. |
-| 3 | Interop rejection | Each position in §3 reports its diagnostic for a direct and a nested Auto-layout struct, from source and from both import paths. |
+| 2 | Layout-sensitive operations | `sizeof`, pointer and `stackalloc` tests for unmanaged Auto show the `sizeof` opcode and run. Assert GS0398 for an Auto struct with managed fields and for Sequential structs with non-blittable `bool` or `char` fields, and the existing GS0399 for ineligible `stackalloc` elements. |
+| 3 | Interop rejection | Check each position in §3 for direct, nested and pointer-wrapped Auto-layout structs from source and both import paths. Test `DateTime` from the .NET 10 reference pack and its implementation assembly. |
 | 4 | cs2gs | A corpus test translates a C# struct with `LayoutKind.Auto` and the G# output keeps the attribute and compiles. |
 
 ## Evidence plan
@@ -129,4 +139,6 @@ Rejected. Classes already default to Auto, so this adds nothing for the C# code 
 - `src/Core/CodeAnalysis/Binding/StructLayoutBinder.gs`: the GS0346 rejection.
 - `src/Core/CodeAnalysis/Symbols/StructLayoutMetadata.gs`: the documented rejection.
 - `src/Core/CodeAnalysis/Binding/BlittableDetector.gs`: blittability classification.
+- `src/Core/CodeAnalysis/Binding/Binder.gs`: `ReportIllegalUnmanagedPointee`.
+- `src/Core/CodeAnalysis/Binding/PInvokeBinder.gs`: the separate interop pointee check.
 - [StructLayoutAttribute](https://learn.microsoft.com/dotnet/api/system.runtime.interopservices.structlayoutattribute).
