@@ -2031,7 +2031,8 @@ internal class LambdaBinder {
             targetFunctionType == nil ||
             inferReturnTypeFromBody
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
-            DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation
+            DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
+            BodyBindingFunction = placeholder
         }
         if !needsExplicitParameterAdapter {
             return literal
@@ -2048,6 +2049,7 @@ internal class LambdaBinder {
             ImmutableArray.Create(exactTargetParameterSlots)
         )
         adapted.DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation
+        adapted.BodyBindingFunction = placeholder
         return adapted
     }
 

@@ -31,7 +31,7 @@ import System.Reflection
 /// `ObjectCreation`, not `Invocation`.
 abstract class BoundCallOperationExpression : BoundExpression {
     internal open override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
-        recorder.Member(CalledFunction)
+        recorder.Member(CalledFunction, directCall: true)
     }
 
     /// Initializes a new instance of the (cref:BoundCallOperationExpression) class.
