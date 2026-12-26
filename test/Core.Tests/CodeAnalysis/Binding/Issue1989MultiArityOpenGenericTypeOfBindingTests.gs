@@ -175,20 +175,25 @@ class C {
     @Fact
     func EscapedTypeNamedUnderscore_DoesNotShadowOpenPlaceholder() {
         let result = Evaluate(`import System
+import System.Collections.Generic
 
 class $_ { }
 
 Console.WriteLine(typeof(Func[_]).IsGenericTypeDefinition)
 Console.WriteLine(typeof(Func[$_]).IsGenericTypeDefinition)
+Console.WriteLine(typeof(Dictionary[_, _].Enumerator).IsGenericTypeDefinition)
+Console.WriteLine(nameof(List[_]))
 `)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("True\nFalse\n", result.Output.Replace("\r\n", "\n"))
+        Assert.Equal("True\nFalse\nTrue\nList\n", result.Output.Replace("\r\n", "\n"))
     }
 
     @Theory
     @InlineData("class _ { }")
     @InlineData("func _() { }")
     @InlineData("class Holder { var _ int32 }")
+    @InlineData("class Holder(_ int32) { }")
+    @InlineData("data class Holder(_ int32) { }")
     @InlineData("let value = _")
     @InlineData("let value = (_ = 1)")
     func BareUnderscore_IsNotAnIdentifier(source string) {
@@ -196,8 +201,17 @@ Console.WriteLine(typeof(Func[$_]).IsGenericTypeDefinition)
         Assert.Contains(
             diagnostics,
             (d Diagnostic) ->
-            d.Id == "GS0005" && d.Location.Span.Start == source.IndexOf('_') && d.Location.Span.Length == 1
+            d.Id == "GS0703" && d.Location.Span.Start == source.IndexOf('_') && d.Location.Span.Length == 1
         )
+    }
+
+    @Fact
+    func ReservedUnderscoreFieldHasOneDiagnostic() {
+        let result = Evaluate("class C { var _ int32 }")
+        let diagnostic = Assert.Single(result.Diagnostics)
+        Assert.Equal("GS0703", diagnostic.Id)
+        Assert.Equal(14, diagnostic.Location.Span.Start)
+        Assert.Contains("is reserved", diagnostic.Message)
     }
 
     shared {

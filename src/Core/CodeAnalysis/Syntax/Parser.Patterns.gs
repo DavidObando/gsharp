@@ -777,8 +777,8 @@ open partial class Parser {
         var closeParen SyntaxToken? = nil
         if Current.Kind == SyntaxKind.OpenParenthesisToken {
             openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-            if Current.Kind == SyntaxKind.IdentifierToken && CanStartTypeClause(Peek(1)) {
-                identifier = MatchToken(SyntaxKind.IdentifierToken)
+            if IsBindingName(Current) && CanStartTypeClause(Peek(1)) {
+                identifier = MatchBindingName()
             }
             typeClause = ParseTypeClause()
             closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
@@ -1028,11 +1028,11 @@ open partial class Parser {
         }
         // case let v = await task { ... } — a Task[T] arm.
         if Current.Kind == SyntaxKind.LetKeyword &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.AwaitKeyword {
             NextToken() // consume `let`
-            let awaitIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+            let awaitIdentifier = MatchBindingName()
             MatchToken(SyntaxKind.EqualsToken)
             MatchToken(SyntaxKind.AwaitKeyword)
             let task = ParseArmOperand()
@@ -1070,11 +1070,11 @@ open partial class Parser {
         }
         // case let v = <-ch { ... } — receive, bind (ADR-0077).
         if Current.Kind == SyntaxKind.LetKeyword &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.LeftArrowToken {
             NextToken() // consume `let`
-            let identifier = MatchToken(SyntaxKind.IdentifierToken)
+            let identifier = MatchBindingName()
             MatchToken(SyntaxKind.EqualsToken)
             MatchToken(SyntaxKind.LeftArrowToken)
             let channel = ParseArmOperand()

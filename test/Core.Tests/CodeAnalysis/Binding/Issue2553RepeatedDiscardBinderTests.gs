@@ -39,7 +39,7 @@ for (item, _, _) in [1](int32, int32, int32){(7, 8, 9)} {
         Assert.Contains(
             result.Diagnostics,
             (diagnostic Diagnostic) ->
-            diagnostic.Id == "GS0005" && diagnostic.Location.Span.Start == 30
+            diagnostic.Id == "GS0703" && diagnostic.Location.Span.Start == 30
         )
     }
 
@@ -63,6 +63,49 @@ Holder{}.Run()
 `)
         Assert.Empty(result.Diagnostics)
         Assert.Equal("once\n5\n", result.Output.Replace("\r\n", "\n"))
+    }
+
+    @Fact
+    func DiscardSpellingsDoNotShadowAnEscapedField() {
+        let result = Evaluate(`import System
+class Probe {
+    var $_ int32 = 2
+    prop P int32 {
+        get { return $_ }
+        set(_) {
+            if $_ != 2 { throw InvalidOperationException("Discarded setter parameter hid the field.") }
+        }
+    }
+    func Run(_ int32) int32 {
+        let _ = Int32.TryParse("12", out var _)
+        let _ = Int32.TryParse("13", out let _)
+        let value string? = "ready"
+        if let _ = value { /* The check does not write the field. */ }
+        guard let _ = value else { return 0 }
+        while let _ = value { break }
+        try { throw InvalidOperationException() }
+        catch (_ InvalidOperationException) when $_ == 2 { /* The filter already checked the field. */ }
+        return $_
+    }
+}
+func (_ Probe) Skip() int32 -> 40
+let probe = Probe{}
+probe.P = 9
+Console.WriteLine(probe.Run(99) + probe.Skip())
+_, _ = nil, nil
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("42\n", result.Output.Replace("\r\n", "\n"))
+    }
+
+    @Fact
+    func NamedEscapedArgumentSkipsBareDiscard() {
+        let result = Evaluate(`import System
+func Echo(_ int32, $_ int32) int32 -> $_
+Console.WriteLine(Echo(12, $_: 42))
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("42\n", result.Output.Replace("\r\n", "\n"))
     }
 
     @Fact

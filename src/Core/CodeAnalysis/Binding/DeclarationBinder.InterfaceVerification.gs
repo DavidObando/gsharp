@@ -8756,11 +8756,12 @@ internal partial class DeclarationBinder {
                         out offendingLocation
                     )
                 }
-                case catchClause is CatchClauseSyntax when catchClause.Identifier != nil {
+                case catchClause is CatchClauseSyntax when catchClause.Identifier is {} catchIdentifier &&
+                    catchIdentifier.Kind != SyntaxKind.UnderscoreKeyword {
                     return TryFindInstanceMemberReference(
                         catchClause.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, []string{catchClause.Identifier.ValueText}),
+                        WithShadowed(shadowedNames, []string{catchIdentifier.ValueText}),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8866,7 +8867,9 @@ internal partial class DeclarationBinder {
                         ) {
                             return true
                         }
-                        ifLetNames.Add(binding.Identifier.ValueText)
+                        if binding.Identifier.Kind != SyntaxKind.UnderscoreKeyword {
+                            ifLetNames.Add(binding.Identifier.ValueText)
+                        }
                     }
                     let ifLetShadowed = WithShadowed(shadowedNames, ifLetNames)
                     if TryFindInstanceMemberReference(
@@ -8899,7 +8902,9 @@ internal partial class DeclarationBinder {
                         ) {
                             return true
                         }
-                        whileLetNames.Add(binding.Identifier.ValueText)
+                        if binding.Identifier.Kind != SyntaxKind.UnderscoreKeyword {
+                            whileLetNames.Add(binding.Identifier.ValueText)
+                        }
                     }
                     return TryFindInstanceMemberReference(
                         whileLet.Body,

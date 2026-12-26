@@ -560,7 +560,7 @@ func Run(callback () -> string) int32 {
             action = callback
             try {
                 throw Exception("boom")
-            } catch {
+            } catch { /* The caught exception does not change the alias. */
             }
             true
         }) {

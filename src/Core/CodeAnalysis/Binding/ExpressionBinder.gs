@@ -1970,11 +1970,7 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let name = syntax.IdentifierToken.ValueText
         if syntax.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword {
-            Diagnostics.ReportUnexpectedToken(
-                syntax.IdentifierToken.Location,
-                syntax.IdentifierToken.Kind,
-                SyntaxKind.IdentifierToken
-            )
+            Diagnostics.ReportReservedUnderscore(syntax.IdentifierToken.Location)
             isResolvedVariable = false
             return BoundErrorExpression(syntax)
         }

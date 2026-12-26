@@ -2740,6 +2740,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'stackalloc' cannot be used in a 'catch' filter, a 'catch' body or a 'finally' body. Move the allocation out of the handler."
     )
+    internal let ReservedUnderscore DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0703",
+        DiagnosticSeverity.Error,
+        "'_' is reserved for discards. Use '$$_' to spell the identifier."
+    )
     internal let EmptyStatementBlock DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0702",
         DiagnosticSeverity.Warning,

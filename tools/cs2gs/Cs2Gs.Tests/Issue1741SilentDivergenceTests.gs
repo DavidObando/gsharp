@@ -186,7 +186,7 @@ namespace Demo
     }
 }`)
         let printed = GSharpPrinter.Print(unit)
-        Assert.Contains("_ = Next()", printed, StringComparison.Ordinal)
+        Assert.Contains("\n        _ = Next()", printed, StringComparison.Ordinal)
     }
 
     shared {

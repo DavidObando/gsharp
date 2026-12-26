@@ -2741,7 +2741,7 @@ internal partial class StatementBinder {
 
     private func BindExpressionStatement(syntax ExpressionStatementSyntax) BoundStatement {
         if syntax.Expression is AssignmentExpressionSyntax assignment && IsDiscard(assignment.IdentifierToken) {
-            return BindVariableDeclaration(
+            return BindOrdinaryVariableDeclaration(
                 VariableDeclarationSyntax(
                     assignment.SyntaxTree,
                     nil,
@@ -2754,7 +2754,8 @@ internal partial class StatementBinder {
                     nil,
                     assignment.EqualsToken,
                     assignment.Expression
-                )
+                ),
+                syntax
             )
         }
         // ADR-0072 / issue #4967: a `??=` statement discards its value, so it

@@ -477,7 +477,7 @@ internal partial class StatementBinder {
             $scope = BoundScope($scope)
             // ADR-0177 A: `catch (Type)` and bare `catch` bind nothing. The
             // emitter pops the exception off the stack instead of storing it.
-            let variable = if catchSyntax.Identifier == nil {
+            let variable = if catchSyntax.Identifier == nil || IsDiscard(catchSyntax.Identifier) {
                 default(VariableSymbol?)
             } else {
                 bindLocalVariable(catchSyntax.Identifier, true, catchType)

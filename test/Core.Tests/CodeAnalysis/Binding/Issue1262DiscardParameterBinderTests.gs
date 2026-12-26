@@ -60,10 +60,10 @@ open class Issue1262DiscardParameterBinderTests {
     func ReferencingDiscardParameter_DoesNotBind_NoGS0101() {
         // `_` is a discard: it is not added to the body scope, so referencing it
         // does NOT resolve to a parameter. The reference is an reserved-token
-        // error (GS0005), never GS0101.
+        // error (GS0703), never GS0101.
         let result = Evaluate("let h = (_ int32) -> _ + 1\n")
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0101")
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0005")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0703")
     }
 
     shared {

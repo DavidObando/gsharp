@@ -105,6 +105,9 @@ Printed:
         }`)
         Assert.Contains("catch { /* No statements after translation. */ }", body)
         Assert.Contains("// cleanup is unnecessary", body)
+        let inline = GetMethodBody("try { Use(n); } catch { /* already handled */ }")
+        Assert.Contains("// already handled", inline)
+        Assert.DoesNotContain("No statements after translation.", inline)
     }
 
     /// C# `while (cond)` maps to the canonical G# `while` form

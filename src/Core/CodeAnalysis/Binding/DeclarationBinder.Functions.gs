@@ -613,7 +613,9 @@ internal partial class DeclarationBinder {
                 receiverType = TypeSymbol.Error
             }
             explicitReceiverParameter = ParameterSymbol(recvName, receiverType, declaringSyntax: receiverSyntax)
-            seenParameterNames.Add(recvName)
+            if !explicitReceiverParameter.IsDiscard {
+                seenParameterNames.Add(recvName)
+            }
             parameters.Add(explicitReceiverParameter)
             // ADR-0187 / issue #4350: a nullable receiver (`left Box[T]?`, the
             // C# `Box<T>?` operand of a reference-type operator) still names the

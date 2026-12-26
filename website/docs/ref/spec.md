@@ -329,14 +329,25 @@ name is `_`, use `$_`. Names like `_count` and `__` are ordinary identifiers.
 | --- | --- |
 | Assignment statement target | `_ = Next()` |
 | Assignment list or deconstruction target | `x, _ = 2, 3` |
-| Parameter | `(_ int32, e int32) -> e + 1` |
+| Parameter | `(_ int32, e int32) -> e + 1`, `set(_)`, `func (_ C) M()` |
 | Loop variable | `for _ in items { … }` |
 | Pattern | `case _: "other"` |
 | `out` argument | `Int32.TryParse("12", out _)` (also `out var _` and `out let _`) |
-| Open type argument | `typeof(Dictionary[_, _])` |
+| Open type argument | `typeof(Dictionary[_, _])`, `nameof(List[_])` |
 | Resource declaration | `using let _ = Open()` |
 | Declaration with a type clause | `let _ string = value` |
 | Inferred declaration (transition) | `let _ = Next()`, `var _ = Next()` |
+| Conditional binding | `if let _ = value`, `guard let _ = value`, `while let _ = value` |
+| Typed catch binding | `catch (_ IOException)`, `catch (_ IOException) when condition` |
+| Select binding | `case let _ = <-channel`, `case let _ = await task` |
+
+Bare `_` cannot name a constant, fixed binding, tuple element, label, `goto`
+target, import alias, type alias, type parameter, enum member, property, event,
+object initializer member, or named argument. It also cannot name a type,
+function, field, or primary-constructor parameter that introduces a member,
+or be read as a value. Escape a real identifier named `_` as `$_`.
+An escaped named argument such as `$_: value` selects a real parameter named
+`_`, never a discard slot.
 
 `_ = expr` evaluates `expr` once and discards its result. The expression
 uses the same initializer and conversion rules as an inferred discard

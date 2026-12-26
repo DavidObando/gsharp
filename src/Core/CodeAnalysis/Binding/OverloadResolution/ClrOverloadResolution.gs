@@ -12037,7 +12037,7 @@ internal shared class ClrOverloadResolution {
                 }
             }
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            /* An incomplete generic hierarchy cannot establish this conversion by reflection. */
+            /* An unreadable signature does not prove a new() constraint failure. */
         }
         return nil
     }

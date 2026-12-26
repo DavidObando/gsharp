@@ -2858,7 +2858,11 @@ internal partial class DeclarationBinder {
                         propertySymbol.GetterBodySyntax = getAccessor?.Body
                     }
                     if hasSetter && (setAccessor?.Body != nil || isExplicitAbstract) {
-                        let setterParam = ParameterSymbol(setterParamName, propType)
+                        let setterParam = ParameterSymbol(
+                            setterParamName,
+                            propType,
+                            declaringSyntax: setAccessor?.ParameterIdentifier
+                        )
                         let setterParameters = if isIndexer {
                             indexerParameters.Add(setterParam)
                         } else {
@@ -3927,7 +3931,11 @@ internal partial class DeclarationBinder {
                         propertySymbol.GetterBodySyntax = getAccessor.Body
                     }
                     if hasSetter && setAccessor?.Body != nil {
-                        let setterParam = ParameterSymbol(setterParamName, propType)
+                        let setterParam = ParameterSymbol(
+                            setterParamName,
+                            propType,
+                            declaringSyntax: setAccessor?.ParameterIdentifier
+                        )
                         let setterSymbol = FunctionSymbol(
                             "set_$propName",
                             ImmutableArray.Create(setterParam),

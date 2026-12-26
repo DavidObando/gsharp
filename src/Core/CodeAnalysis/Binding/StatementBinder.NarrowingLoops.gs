@@ -10848,11 +10848,13 @@ internal partial class StatementBinder {
                     )
                 }
                 bindType = StripAllNullability(bindType) ?? bindType
-                localTypes[binding.Identifier.ValueText] = bindType
+                if !IsDiscard(binding.Identifier) {
+                    localTypes[binding.Identifier.ValueText] = bindType
+                }
                 return
             }
             case catchClause is CatchClauseSyntax {
-                if catchClause.Identifier is {} catchId && catchId.ValueText.Length > 0 {
+                if catchClause.Identifier is {} catchId && !IsDiscard(catchId) && catchId.ValueText.Length > 0 {
                     localTypes[catchId.ValueText] = if catchClause.TypeClause != nil {
                         ResolveCalleeTypeClause(catchClause.TypeClause, calleeTypeParams)
                     } else {

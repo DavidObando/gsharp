@@ -771,14 +771,18 @@ partial class Binder {
             // instance-vs-parameter precedence — instance pseudo-vars win
             // today via TryDeclareVariable's silent-skip — is preserved
             // verbatim for backward compatibility).
-            let paramNames = HashSet[string](function.Parameters.Select((p ParameterSymbol) -> p.Name))
+            let paramNames = HashSet[string](
+                function.Parameters.Where((p ParameterSymbol) -> !p.IsDiscard).Select((p ParameterSymbol) -> p.Name)
+            )
             // `seenMembers` tracks names already consumed by an instance
             // field/property so we can refuse to expose a same-named static
             // member by bare name (instance wins). It is also reused as the
             // de-dup set within the instance-member inheritance walk below.
             let seenMembers = HashSet[string]()
             if function.ThisParameter is {} thisParameter {
-                $scope.TryDeclareVariable(thisParameter)
+                if !thisParameter.IsDiscard {
+                    $scope.TryDeclareVariable(thisParameter)
+                }
                 // ADR-0058 / ADR-0184 / issue #376: EVERY struct instance member's
                 // `this` is implicitly `scoped ref` in C#, not just a `ref struct`'s
                 // — its REF-safe-context is the method body, so a reference into the
@@ -5071,7 +5075,7 @@ partial class Binder {
             return nil
         }
         if syntax.Identifier is {Kind: SyntaxKind.UnderscoreKeyword} placeholder {
-            Diagnostics.ReportUnexpectedToken(placeholder.Location, placeholder.Kind, SyntaxKind.IdentifierToken)
+            Diagnostics.ReportReservedUnderscore(placeholder.Location)
             return nil
         }
         // Issue #3336: merged partial type clauses retain the declaring part's tree.

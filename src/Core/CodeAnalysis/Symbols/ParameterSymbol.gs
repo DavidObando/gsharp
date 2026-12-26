@@ -23,11 +23,12 @@ internal enum ParameterValueScope {
 
 /// Represents a function declaration parameter symbol in the language.
 class ParameterSymbol : LocalVariableSymbol {
-    internal prop IsDiscard bool -> switch RawDeclaringSyntax {
-        case token is SyntaxToken: token.Kind == SyntaxKind.UnderscoreKeyword
-        case parameter is ParameterSyntax: parameter.Identifier?.Kind == SyntaxKind.UnderscoreKeyword
-        default: false
+    internal prop IsDiscard bool {
+        get;
+        private set;
     }
+
+    internal prop CallSiteName string -> if IsDiscard { string.Empty } else { Name }
 
     private var hasUnscopedRef bool
     private var usesUpdatedEscapeRules bool = true
@@ -57,6 +58,11 @@ class ParameterSymbol : LocalVariableSymbol {
         isScoped bool = false,
         refKind RefKind = RefKind.None
     ) : base(name, refKind == RefKind.None || refKind == RefKind.In, type, declaringSyntax) {
+        IsDiscard = switch declaringSyntax {
+            case token is SyntaxToken: token.Kind == SyntaxKind.UnderscoreKeyword
+            case parameter is ParameterSyntax: parameter.Identifier?.Kind == SyntaxKind.UnderscoreKeyword
+            default: false
+        }
         IsVariadic = isVariadic
         IsScoped = isScoped
         RefKind = refKind
@@ -75,6 +81,7 @@ class ParameterSymbol : LocalVariableSymbol {
         name string? = nil
     ) {
         init(name ?? source.Name, type, source.IsVariadic, declaringSyntax, source.IsScoped, source.RefKind)
+        IsDiscard = source.IsDiscard
         hasUnscopedRef = source.HasUnscopedRef
         usesUpdatedEscapeRules = source.UsesUpdatedEscapeRules
         callerInfo = source.callerInfo

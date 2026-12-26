@@ -558,7 +558,7 @@ open partial class Parser {
             ) {
                 let token = NextToken()
                 if !parsingMultiAssignmentTarget {
-                    Diagnostics.ReportUnexpectedToken(token.Location, token.Kind, SyntaxKind.IdentifierToken)
+                    Diagnostics.ReportReservedUnderscore(token.Location)
                     return NameExpressionSyntax(
                         syntaxTree,
                         SyntaxToken.Missing(syntaxTree, SyntaxKind.IdentifierToken, token.Position)

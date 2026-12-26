@@ -39,11 +39,11 @@ shared class P {
         var (left, right) = (0, 0)
         left, right = 3, 4
         var caller = Counter{}
-        let _ = caller.Touch()
+        _ = caller.Touch()
         var accessor = Counter{}
-        let _ = accessor.Next
+        _ = accessor.Next
         var indexed = Counter{}
-        let _ = indexed[0]
+        _ = indexed[0]
         var current Node? = if flag { Node() } else { default(Node?) }
         let read () -> int32 = () -> {
             if current is Node nested {

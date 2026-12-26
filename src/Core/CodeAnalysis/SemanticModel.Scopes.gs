@@ -328,6 +328,7 @@ partial class SemanticModel {
             return
         }
         if function.ThisParameter is {} thisParameter &&
+            !thisParameter.IsDiscard &&
             (name == nil || string.Equals(thisParameter.Name, name, StringComparison.Ordinal)) &&
             seen.Add(thisParameter.Name) {
             result.Add(thisParameter)

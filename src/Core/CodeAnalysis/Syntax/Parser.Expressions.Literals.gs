@@ -333,7 +333,14 @@ open partial class Parser {
             Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
             NameOfGenericArgumentScansToCloseParen(1) {
             let identifier = MatchToken(SyntaxKind.IdentifierToken)
-            let typeArguments = ParseTypeArgumentList()
+            let saved = allowOpenGenericTypeArgument
+            allowOpenGenericTypeArgument = true
+            var typeArguments TypeArgumentListSyntax
+            try {
+                typeArguments = ParseTypeArgumentList()
+            } finally {
+                allowOpenGenericTypeArgument = saved
+            }
             return GenericNameExpressionSyntax(syntaxTree, identifier, typeArguments)
         }
         return ParseExpression()
@@ -351,7 +358,9 @@ open partial class Parser {
             return false
         }
         while true {
-            if !TryScanTypeClause(&pos) {
+            if Peek(pos).Kind == SyntaxKind.UnderscoreKeyword {
+                pos++
+            } else if !TryScanTypeClause(&pos) {
                 return false
             }
             if Peek(pos).Kind == SyntaxKind.CommaToken {
@@ -509,7 +518,7 @@ open partial class Parser {
             // position. That is what makes `f(x = v)` legal; the ambiguous case
             // (the target also naming a parameter of the callee) is diagnosed at
             // bind time rather than silently reinterpreted.
-            if Current.Kind == SyntaxKind.IdentifierToken &&
+            if IsBindingName(Current) &&
                 (
                     Peek(1).Kind == SyntaxKind.ColonToken ||
                         (attributeArguments && Peek(1).Kind == SyntaxKind.EqualsToken)
@@ -612,7 +621,11 @@ open partial class Parser {
                 if CanStartTypeClause(Current) {
                     declType = ParseTypeClause()
                 }
-                result = RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, ident, discardToken: nil, declType)
+                result = if ident.Kind == SyntaxKind.UnderscoreKeyword {
+                    RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, nil, ident, declType)
+                } else {
+                    RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, ident, nil, declType)
+                }
                 return true
             }
             if payloadIsDiscard {
@@ -1387,7 +1400,7 @@ open partial class Parser {
         // inside plain parens is the ADR-0061 conditional-ref form
         // `(cond ? a : b)`, whose colon never immediately follows the first
         // identifier, so one token of lookahead disambiguates.
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+        if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
             return ParseLabeledTupleLiteral(left)
         }
         // Issue #522: a parenthesised expression is a fresh inner context —
@@ -1446,7 +1459,7 @@ open partial class Parser {
     /// ADR-0172: parses one tuple-literal element — an optional
     /// `name :` label followed by the element expression.
     private func ParseTupleLiteralElement() ExpressionSyntax {
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+        if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
             let nameToken = MatchToken(SyntaxKind.IdentifierToken)
             let colonToken = MatchToken(SyntaxKind.ColonToken)
             let value = ParseExpression()

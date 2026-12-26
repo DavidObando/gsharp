@@ -51,7 +51,7 @@ open partial class Parser {
 
     private func ParseIfLetBindingClause() IfLetBindingClauseSyntax {
         let letKeyword = MatchToken(SyntaxKind.LetKeyword)
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         let typeClause = ParseOptionalTypeClauseBeforeEquals()
         let equalsToken = MatchToken(SyntaxKind.EqualsToken)
         suppressTrailingObjectInitializer++

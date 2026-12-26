@@ -2,11 +2,12 @@
 
 Every diagnostic emitted by `gsc` carries a stable `GS####` identifier, a severity level, a human-readable message, and a source location (file, line, column). This document enumerates all identifiers so that project files can suppress or promote them using standard MSBuild properties.
 
-## Empty control-statement blocks
+## Discards and empty control blocks
 
 | ID | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
 | GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
+| GS0703 | Error | Bare `_` is used as a name or a value outside a discard position. | Use `$_` for an identifier named `_`. |
 
 ## Imported attribute support gaps
 

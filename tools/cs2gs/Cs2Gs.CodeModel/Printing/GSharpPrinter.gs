@@ -143,6 +143,8 @@ shared class GSharpPrinter {
         }
     }
 
+    private func EscapeUnderscoreName(name string) string -> if name == "_" { "$$_" } else { name }
+
     private func RenderKindKeyword(kind TypeDeclarationKind) string {
         switch kind {
             case TypeDeclarationKind.Class {
@@ -224,7 +226,7 @@ shared class GSharpPrinter {
                         ", ",
                         tuple.ElementTypes.Select(
                             (t GTypeReference, i int32) -> if tuple.ElementNames?[i] is {} elementName {
-                                "$elementName ${RenderType(t)}"
+                                "${EscapeUnderscoreName(elementName)} ${RenderType(t)}"
                             } else {
                                 RenderType(t)
                             }
@@ -730,7 +732,7 @@ shared class GSharpPrinter {
                 return "${RenderPostfixTarget(invocation.Target, indent)}$typeArgs($args)"
             }
             case namedArgument is NamedArgumentExpression {
-                return "${namedArgument.Name}: ${RenderExpression(namedArgument.Value, indent)}"
+                return "${EscapeUnderscoreName(namedArgument.Name)}: ${RenderExpression(namedArgument.Value, indent)}"
             }
             case index is IndexExpression {
                 return "${RenderPostfixTarget(index.Target, indent)}[${string.Join(", ", index.Indices.Select((i GExpression) -> RenderExpression(i, indent)))}]"
@@ -817,7 +819,7 @@ shared class GSharpPrinter {
                     ", ",
                     tuple.Elements.Select(
                         (e GExpression, i int32) -> if tuple.ElementNames?[i] is {} label {
-                            "$label: ${RenderExpression(e, indent)}"
+                            "${EscapeUnderscoreName(label)}: ${RenderExpression(e, indent)}"
                         } else {
                             RenderExpression(e, indent)
                         }

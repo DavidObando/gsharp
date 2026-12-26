@@ -531,7 +531,7 @@ open class ProtectedBase {
 }
 func Outside(s Secret, items []Secret, b ProtectedBase) int32 {
     let (a, b1) = s
-    for (x, y) in items {
+    for (x, y) in items { /* Only deconstruction accessibility is under test. */
     }
     let (pa, pb) = b
     return 0

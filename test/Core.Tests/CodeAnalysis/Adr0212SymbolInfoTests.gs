@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -19,6 +20,19 @@ import Xunit
 /// (cref:SemanticModel.GetTypeClauseSymbols) answer the questions the language server asked
 /// of internal bound-node members.
 open class Adr0212SymbolInfoTests {
+    @Fact
+    func DiscardAssignmentHasAnOriginalStatementAnchor() {
+        let tree = SyntaxTree.Parse("func Test() { _ = 42 }")
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let statement = tree.Root.DescendantNodes().OfType[ExpressionStatementSyntax]().Single()
+        let assignment = Assert.IsType[AssignmentExpressionSyntax](statement.Expression)
+        let bound = Assert.IsType[BoundVariableDeclaration](model.GetBoundNode(statement))
+        Assert.Same(statement, bound.Syntax)
+        Assert.Same(statement, model.GetBoundNode(assignment)?.Syntax)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(assignment).Type)
+    }
+
     @Fact
     func FoldedConstant_NamesTheConstantField() {
         let (model, tree) = CreateModel(Source)

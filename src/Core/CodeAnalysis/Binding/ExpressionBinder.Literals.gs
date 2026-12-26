@@ -606,7 +606,7 @@ internal partial class ExpressionBinder {
         names = Array.Empty[string]()
         arities = Array.Empty[int32]()
         firstGenericSegment = -1
-        if !typeClause.HasQualifier || typeClause.IsArray || typeClause.IsNullable || lookupType("_") != nil {
+        if !typeClause.HasQualifier || typeClause.IsArray || typeClause.IsNullable {
             return false
         }
         segments = GetTypeClauseSegmentNames(typeClause)

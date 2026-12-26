@@ -294,7 +294,7 @@ open partial class Parser {
             // Lookahead: if the next two tokens are IDENT '=', consume them as alias + equals.
             var aliasIdentifier SyntaxToken? = nil
             var equalsToken SyntaxToken? = nil
-            if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.EqualsToken {
+            if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.EqualsToken {
                 aliasIdentifier = MatchToken(SyntaxKind.IdentifierToken)
                 equalsToken = MatchToken(SyntaxKind.EqualsToken)
             }
@@ -426,9 +426,7 @@ open partial class Parser {
             // `unsafe` modifier (issue #1202) is consumed inside
             // ParseAggregateDeclaration so it composes with the other modifiers.
             member = ParseAggregateDeclaration(accessibilityModifier)
-        } else if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "type" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "type" && IsBindingName(Peek(1)) {
             // Issue #3510: `type` is contextual now — it heads a declaration
             // only when followed by an identifier at member position (the
             // erased-alias form `type Name [TParams]? = Target`, plus the
@@ -763,6 +761,11 @@ open partial class Parser {
     private func MatchToken(kind SyntaxKind) SyntaxToken {
         if Current.Kind == kind {
             return NextToken()
+        }
+        if Current.Kind == SyntaxKind.UnderscoreKeyword && kind == SyntaxKind.IdentifierToken {
+            let rejectedName = NextToken()
+            Diagnostics.ReportReservedUnderscore(rejectedName.Location)
+            return rejectedName
         }
         // Report GS0005 once for each token where the parser stops. A second
         // expected-token error at the same token only repeats the first one.

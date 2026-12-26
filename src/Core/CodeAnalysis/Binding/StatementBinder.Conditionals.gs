@@ -1846,13 +1846,9 @@ internal partial class StatementBinder {
                 statements.Add(BoundExpressionStatement(syntax, initialValue))
                 continue
             }
-            let assignedValue = if initialValue.Type is TupleTypeSymbol{HasNilElement: true} unresolvedTuple {
-                let resolvedTuple = TupleTypeSymbol.ResolveNilElements(unresolvedTuple)
-                conversions.BindConversion(
-                    initialValue.Syntax?.Location ?? syntax.Location,
-                    initialValue,
-                    resolvedTuple
-                )
+            let resolvedType = TupleTypeSymbol.ResolveNilElements(initialValue.Type)
+            let assignedValue = if resolvedType != initialValue {
+                conversions.BindConversion(initialValue.Syntax?.Location ?? syntax.Location, initialValue, resolvedType)
             } else {
                 initialValue
             }

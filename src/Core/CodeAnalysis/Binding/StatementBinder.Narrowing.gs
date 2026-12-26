@@ -4264,8 +4264,10 @@ internal partial class StatementBinder {
                     } else {
                         initExpr.Type
                     }
-                    let local = LocalVariableSymbol(binding.Identifier.ValueText, true, valueType)
-                    $scope.TryDeclareVariable(local)
+                    if !IsDiscard(binding.Identifier) {
+                        let local = LocalVariableSymbol(binding.Identifier.ValueText, true, valueType)
+                        $scope.TryDeclareVariable(local)
+                    }
                 }
                 if ifLetExpr.Guard != nil {
                     ApplyDeferredBlockArgumentNarrowingEffects(ifLetExpr.Guard)
@@ -10226,7 +10228,10 @@ internal partial class StatementBinder {
         return BindOrdinaryVariableDeclaration(syntax)
     }
 
-    private func BindOrdinaryVariableDeclaration(syntax VariableDeclarationSyntax) BoundStatement {
+    private func BindOrdinaryVariableDeclaration(
+        syntax VariableDeclarationSyntax,
+        sourceStatement StatementSyntax? = nil
+    ) BoundStatement {
         // Issue #491 (ADR-0060 follow-up): a `let ref` / `var ref` declaration introduces a
         // ref-aliasing local. The local's IL slot stores a managed pointer (`T&`) into the
         // initializer's lvalue; the symbol's static type remains `T` and reads/writes through
@@ -10407,7 +10412,7 @@ internal partial class StatementBinder {
                             if !fn.Parameters.IsDefaultOrEmpty && !binderCtx.IsPreservedTopLevelGlobal(declaredSelf) {
                                 let selfNames = ImmutableArray.CreateBuilder[string](fn.Parameters.Length)
                                 for parameter in fn.Parameters {
-                                    selfNames.Add(parameter.Name)
+                                    selfNames.Add(parameter.CallSiteName)
                                 }
                                 declaredSelf.CallableParameterNames = selfNames.MoveToImmutable()
                                 if isReadOnly &&
@@ -10733,7 +10738,7 @@ internal partial class StatementBinder {
                 )
             }
         }
-        return BoundVariableDeclaration(syntax, declaredVariable, convertedInitializer, constValue)
+        return BoundVariableDeclaration(sourceStatement ?? syntax, declaredVariable, convertedInitializer, constValue)
     }
 
     private func IsExternalCallableSource(expression BoundExpression) bool -> IsExternalCallableSource(
@@ -14332,7 +14337,7 @@ internal partial class StatementBinder {
                 } else {
                     let builder = ImmutableArray.CreateBuilder[string](parameters.Length)
                     for parameter in parameters {
-                        builder.Add(parameter.Name)
+                        builder.Add(parameter.CallSiteName)
                     }
                     builder.MoveToImmutable()
                 }
@@ -14349,7 +14354,7 @@ internal partial class StatementBinder {
                 }
                 let names = ImmutableArray.CreateBuilder[string](parameters.Length)
                 for parameter in parameters {
-                    names.Add(parameter.Name)
+                    names.Add(parameter.CallSiteName)
                 }
                 return CallableParameterNameNode(names.MoveToImmutable())
             }

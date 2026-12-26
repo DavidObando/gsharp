@@ -96,10 +96,24 @@ class Issue3462DiscardAssignmentTranslationTests {
         return (state * 10) + local;
     }
 }`)
-        Assert.Contains("_ = Touch(1)", rendered, StringComparison.Ordinal)
-        Assert.Contains("_ = if true { Touch(9) } else { Touch(8) }", rendered, StringComparison.Ordinal)
-        Assert.Contains("_ = Value", rendered, StringComparison.Ordinal)
-        Assert.Contains("_ = this[3]", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = Touch(1)", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line
+                .TrimStart()
+                .StartsWith("_ = if true { Touch(9) } else { Touch(8) }", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = Value", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = this[3]", StringComparison.Ordinal)
+        )
         Assert.Contains("local = 4", rendered, StringComparison.Ordinal)
         Assert.Contains("local++", rendered, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(rendered)
@@ -1061,7 +1075,10 @@ public static class Probe
         return 1;
     }
 }`)
-        Assert.Contains("_ = value!!.Length", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = value!!.Length", StringComparison.Ordinal)
+        )
         TranslationTestValidation.AssertBinds(rendered)
         let result = EmittedOracle.Evaluate(rendered + Environment.NewLine + "Probe.Run(nil)")
         Assert.IsType[NullReferenceException](result.UnhandledException)
@@ -1091,7 +1108,10 @@ public sealed class Probe
     }
 }`)
         Assert.Contains("Touch(4)", rendered, StringComparison.Ordinal)
-        Assert.Contains("_ = Touch(5)", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = Touch(5)", StringComparison.Ordinal)
+        )
         TranslationTestValidation.AssertBinds(rendered)
         let result = EmittedOracle.Evaluate(rendered + Environment.NewLine + "Probe().Run()")
         Assert.Empty(result.Diagnostics.Where((d Diagnostic) -> d.IsError))
@@ -1111,7 +1131,10 @@ public static class Probe
         return 1;
     }
 }`)
-        Assert.Contains("_ = await Task.FromResult(7)", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = await Task.FromResult(7)", StringComparison.Ordinal)
+        )
         TranslationTestValidation.AssertBinds(rendered)
     }
 
@@ -1135,7 +1158,10 @@ public sealed class Probe
         yield return state;
     }
 }`)
-        Assert.Contains("_ = Touch(7)", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            rendered.Split('\n'),
+            (line string) -> line.TrimStart().StartsWith("_ = Touch(7)", StringComparison.Ordinal)
+        )
         Assert.Contains("yield state", rendered, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(rendered)
     }

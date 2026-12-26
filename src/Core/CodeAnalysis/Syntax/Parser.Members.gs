@@ -1127,7 +1127,7 @@ open partial class Parser {
                 if (accessorKeyword.Text == "set" || accessorKeyword.Text == "init") &&
                     Current.Kind == SyntaxKind.OpenParenthesisToken {
                     openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-                    paramIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+                    paramIdentifier = MatchBindingName()
                     closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
                 }
                 // Optional body or semicolon
@@ -1339,9 +1339,7 @@ open partial class Parser {
         // function body — disambiguated by the field position inside a struct
         // body). The element type and count are captured as the `[N]T` array
         // type clause; the field decays to a `*T` to the first element.
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "fixed" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "fixed" && IsBindingName(Peek(1)) {
             let fixedKeyword = NextToken()
             let fbIdentifier = MatchToken(SyntaxKind.IdentifierToken)
             let fbType = ParseTypeClause()
@@ -2165,7 +2163,7 @@ open partial class Parser {
             return false
         }
         var ahead = 2
-        if !TryScanParameterAnnotations(&ahead) || Peek(ahead).Kind != SyntaxKind.IdentifierToken {
+        if !TryScanParameterAnnotations(&ahead) || !IsBindingName(Peek(ahead)) {
             return false
         }
         ahead++
@@ -2212,7 +2210,7 @@ open partial class Parser {
             return false
         }
         var ahead = 1
-        if !TryScanParameterAnnotations(&ahead) || Peek(ahead).Kind != SyntaxKind.IdentifierToken {
+        if !TryScanParameterAnnotations(&ahead) || !IsBindingName(Peek(ahead)) {
             return false
         }
         ahead++

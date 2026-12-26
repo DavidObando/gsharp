@@ -4820,21 +4820,21 @@ internal shared class PrefixBindingContext {
         }
         if target is GuardLetStatementSyntax guardLet {
             for binding in guardLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if binding.Identifier.Kind != SyntaxKind.UnderscoreKeyword && binding.Identifier.ValueText == name {
                     return InferIfLetBindingShape(binding, guardLet, context, depth, visited)
                 }
             }
         }
         if target is IfLetStatementSyntax ifLet {
             for binding in ifLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if binding.Identifier.Kind != SyntaxKind.UnderscoreKeyword && binding.Identifier.ValueText == name {
                     return InferIfLetBindingShape(binding, ifLet, context, depth, visited)
                 }
             }
         }
         if target is WhileLetStatementSyntax whileLet {
             for binding in whileLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if binding.Identifier.Kind != SyntaxKind.UnderscoreKeyword && binding.Identifier.ValueText == name {
                     return InferIfLetBindingShape(binding, whileLet, context, depth, visited)
                 }
             }

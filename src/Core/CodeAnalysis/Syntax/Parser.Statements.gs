@@ -149,7 +149,7 @@ open partial class Parser {
         // commits here, so existing identifiers named `fixed` are unaffected.
         if Current.Kind == SyntaxKind.IdentifierToken &&
             Current.Text == "fixed" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.StarToken {
             return ParseFixedStatement()
         }
@@ -274,7 +274,7 @@ open partial class Parser {
                 fallthrough
             }
             default {
-                if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+                if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
                     // ADR-0070 / issue #1884: `label: statement`. A label on a
                     // loop names it for `break`/`continue`; a label on any
                     // other statement is a `goto` target. The binder tells

@@ -2211,7 +2211,7 @@ internal class ImportedMemberRefFactory {
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length
                     } catch (NotSupportedException) {
-                        /* A candidate with unreadable parameters does not match by parameter count. */
+                        /* Keep the candidate if its parameter count cannot be read. */
                     }
                     if parametersMatch {
                         if fallback != nil {
@@ -2565,7 +2565,7 @@ internal class ImportedMemberRefFactory {
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length
                     } catch (NotSupportedException) {
-                        /* A candidate with unreadable parameters does not match by parameter count. */
+                        /* Keep the candidate if its parameter count cannot be read. */
                     }
                     if parametersMatch {
                         if fallback != nil {
