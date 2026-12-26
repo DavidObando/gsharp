@@ -1133,9 +1133,25 @@ internal partial class OverloadResolver {
             let paramsElements = paramsArray.Elements.ToBuilder()
             let evaluations = ImmutableArray.CreateBuilder[BoundStatement]()
             let sourceCaptures = Dictionary[int32, BoundExpression]()
+            // PR #6879 review: the params argument is evaluated last, so an element
+            // after every fixed argument in source order already runs in order where
+            // it is, inside the packed array or its carrier's `Add` call. Only an
+            // element that a later fixed argument follows needs a capture. Handler
+            // forwarding reads captures by source index, so it keeps every capture.
+            var lastFixedSource = -1
+            for var sourceIndex = 0; sourceIndex < sourceToParameterMapping.Length; sourceIndex++ {
+                if sourceToParameterMapping[sourceIndex] != paramsIndex {
+                    lastFixedSource = sourceIndex
+                }
+            }
+            let keepTrailingElements = !HasHandlerSourceForwarding(parameterOrderedArguments)
             paramsElementIndex = 0
             for var sourceIndex = 0; sourceIndex < sourceToParameterMapping.Length; sourceIndex++ {
                 let parameterIndex = sourceToParameterMapping[sourceIndex]
+                if parameterIndex == paramsIndex && keepTrailingElements && sourceIndex > lastFixedSource {
+                    paramsElementIndex++
+                    continue
+                }
                 var argument = if parameterIndex == paramsIndex {
                     paramsElements[paramsElementIndex]
                 } else {
@@ -1229,6 +1245,10 @@ internal partial class OverloadResolver {
             if expression is BoundImportedCallExpression call && call.Arguments.Length == 1 {
                 return FindPackedParamsArray(call.Arguments[0])
             }
+            // Issue #6625: an `Add`-built params carrier records its packed elements.
+            if expression is BoundBlockExpression{ParamsAddCarrierElements: {} elements} {
+                return elements
+            }
             return nil
         }
 
@@ -1259,6 +1279,10 @@ internal partial class OverloadResolver {
                     call.StaticContainerType,
                     call.RawType
                 )
+            }
+            if expression is BoundBlockExpression{ParamsAddCarrierElements: {}} carrier &&
+                replacement is BoundArrayCreationExpression elements {
+                return VariadicCarriers.ReplaceAddCarrierElements(carrier, elements)
             }
             return expression
         }
@@ -1401,6 +1425,12 @@ internal partial class OverloadResolver {
             // substituted argument's own nullability, issue #4361 — so this peel
             // exposes whatever `ClrNullability`'s projection decided for it.)
             let parameterType = ClrNullability.GetParameterTypeSymbol(parameter).UnwrapAnyNullability()
+            // PR #6879 review: a custom `Add` carrier's element is the argument at its
+            // iteration type's position, which CLR identity cannot pick when two
+            // arguments erase alike (`Multi<string, string?>`).
+            if VariadicCarriers.TryGetReflectedAddCarrierElement(parameterType, out var carrierElement) {
+                return carrierElement
+            }
             // A parameter that states nothing about its element positions (no
             // annotation wrapper) has an element type with no nullability to
             // read, which is the element CLR type as it stands.

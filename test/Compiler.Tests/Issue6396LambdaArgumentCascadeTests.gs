@@ -8,9 +8,10 @@ import Xunit
 
 /// Issue #6396: when an explicitly typed lambda parameter does not accept the
 /// element type of the candidate's delegate parameter, the call reports that
-/// error and not also GS0159 "Cannot find function". A misspelled function, or
-/// a call with no lambda parameter mismatch, still reports GS0159. So does an
-/// enclosing call whose argument holds the mismatched call.
+/// error and not also GS0159 "Cannot find function". A misspelled function
+/// still reports GS0159, and so does an enclosing call whose argument holds the
+/// mismatched call. A call with no lambda parameter mismatch reports GS0154 at
+/// the argument that its only candidate rejects (#6795).
 class Issue6396LambdaArgumentCascadeTests {
     @Theory
     @InlineData("instance-reference-element", "List[string]().Find((s int32) -> true)", "GS0155", "int32")
@@ -23,7 +24,7 @@ class Issue6396LambdaArgumentCascadeTests {
     @InlineData("checked-wrapper", "List[string]().Find(checked((s int32) -> true))", "GS0155", "int32")
     @InlineData("unchecked-wrapper", "List[string]().Find(unchecked((s int32) -> true))", "GS0155", "int32")
     @InlineData("misspelled-function", "List[string]().Fnd((s string) -> true)", "GS0159", "Fnd((s string) -> true)")
-    @InlineData("non-lambda-argument", "List[string]().Find(1)", "GS0159", "Find(1)")
+    @InlineData("non-lambda-argument", "List[string]().Find(1)", "GS0154", "1")
     func CallWithOneArgumentError_ReportsOneDiagnostic(name string, call string, id string, snippet string) {
         let (source, output) = CompileRejected(name, call)
         let match = Assert.Single(ErrorPattern().Matches(output))

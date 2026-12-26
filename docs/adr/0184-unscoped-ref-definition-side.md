@@ -311,6 +311,12 @@ hoist because it is the only established accessor-to-member equivalence; the
 equivalent member-level plus getter-level spelling is not warned, while
 `set`/`init` and event `add`/`remove` placements are.
 
+Issue #6763 adds one exact mapping: when every accessor of a non-partial
+property or indexer carries the same attribute (no target or a `method:`
+target), cs2gs emits it once as the member-level `@method:` annotation, which
+G# applies to every accessor. That placement means the same thing as the C#
+source. An attribute on only some accessors still produces the warning.
+
 ### D1 (additional): GS0219 conformance fix
 
 `return this;` **by value** from a `ref struct` instance method is legal, with or

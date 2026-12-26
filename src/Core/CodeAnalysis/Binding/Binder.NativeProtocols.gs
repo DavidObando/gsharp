@@ -286,7 +286,8 @@ partial class Binder {
                 if protocol is InterfaceSymbol owned {
                     owned.Methods.Select((slot FunctionSymbol) -> (Slot: slot, ImportedSlot: default(MethodInfo?)))
                 } else {
-                    MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!
+                    MemberLookupHandleQueries
+                        .GetReflectionTypeOrNull(protocol, $scope.References)!!
                         .GetMethods()
                         .Select(
                             (slot MethodInfo) -> (

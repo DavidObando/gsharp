@@ -17,7 +17,7 @@ import Xunit.Sdk
 /// return type / a constraint) alongside a non-generic overload with a matching
 /// parameter list must, for a call without explicit type arguments, exclude the
 /// generic candidate and bind the non-generic overload — previously this was
-/// wrongly reported as GS0266 ambiguous.
+/// wrongly reported as GS0160 ambiguous.
 ///
 /// These tests compile, IL-verify, and run the minimal repro end to end. The
 /// non-generic overload returns a real `Box` (Tag = 99) while the generic

@@ -130,7 +130,8 @@ func Use() {
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
         let fn = tree.Root.Members.OfType[FunctionDeclarationSyntax]().Single()
-        let xsDecl = fn.Body!!
+        let xsDecl = fn
+            .Body!!
             .Statements
             .OfType[VariableDeclarationSyntax]()
             .Single((d VariableDeclarationSyntax) -> d.Identifier.Text == "xs")

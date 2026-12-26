@@ -3,7 +3,7 @@
 set -euo pipefail
 
 MANIFEST_NAME="artifact-manifest.sha256"
-RIDS="linux-x64 linux-arm64 win-x64 win-arm64 osx-x64 osx-arm64"
+RIDS="linux-x64 linux-arm64 win-x64 win-arm64 osx-arm64"
 
 fail() {
     echo "FAIL: $*" >&2

@@ -338,33 +338,33 @@ open class SdkLayoutTests {
         Assert.Equal(
             "$$(_GsharpHotReloadActive)",
             string(
-                prepareTarget.Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!.Attribute(
-                    XName?("CopyRuntime")!!
-                )
+                prepareTarget
+                    .Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!
+                    .Attribute(XName?("CopyRuntime")!!)
             )
         )
         Assert.Equal(
             "$$(_GsharpHotReloadActive)",
             string(
-                prepareTarget.Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!.Attribute(
-                    XName?("WriteBootstrap")!!
-                )
+                prepareTarget
+                    .Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!
+                    .Attribute(XName?("WriteBootstrap")!!)
             )
         )
         Assert.Equal(
             "true",
             string(
-                manifestTarget.Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!.Attribute(
-                    XName?("CopyRuntime")!!
-                )
+                manifestTarget
+                    .Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!
+                    .Attribute(XName?("CopyRuntime")!!)
             )
         )
         Assert.Equal(
             "true",
             string(
-                manifestTarget.Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!.Attribute(
-                    XName?("WriteBootstrap")!!
-                )
+                manifestTarget
+                    .Element(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")!!
+                    .Attribute(XName?("WriteBootstrap")!!)
             )
         )
         Assert.Equal(

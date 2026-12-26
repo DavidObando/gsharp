@@ -248,8 +248,12 @@ internal class SessionScratch {
         BoundNode,
         (VT int32, TA int32, Result int32, Spare int32)
     ]()
-    internal let ReceiverSpillSlots Dictionary[BoundExpression, int32] = Dictionary[BoundExpression, int32]()
+    internal let ReceiverSpillSlots SpillSlotMap = SpillSlotMap()
     internal let StackAllocResultSlots Dictionary[BoundStackAllocExpression, int32] = Dictionary[
+        BoundStackAllocExpression,
+        int32
+    ]()
+    internal let StackAllocCountSlots Dictionary[BoundStackAllocExpression, int32] = Dictionary[
         BoundStackAllocExpression,
         int32
     ]()
@@ -286,6 +290,7 @@ internal class SessionScratch {
         this.ChannelOpSlots.Count +
         this.ReceiverSpillSlots.Count +
         this.StackAllocResultSlots.Count +
+        this.StackAllocCountSlots.Count +
         this.IndexAssignmentValueSlots.Count +
         this.LiftedBinaryOperatorSlots.Count +
         this.NullableCoalesceSpillSlots.Count +
@@ -306,6 +311,7 @@ internal class SessionScratch {
         this.ChannelOpSlots.EnsureCapacity(0) +
         this.ReceiverSpillSlots.EnsureCapacity(0) +
         this.StackAllocResultSlots.EnsureCapacity(0) +
+        this.StackAllocCountSlots.EnsureCapacity(0) +
         this.IndexAssignmentValueSlots.EnsureCapacity(0) +
         this.LiftedBinaryOperatorSlots.EnsureCapacity(0) +
         this.NullableCoalesceSpillSlots.EnsureCapacity(0) +
@@ -357,6 +363,9 @@ internal class SessionScratch {
         }
         if this.StackAllocResultSlots.Count != 0 {
             this.StackAllocResultSlots.Clear()
+        }
+        if this.StackAllocCountSlots.Count != 0 {
+            this.StackAllocCountSlots.Clear()
         }
         if this.IndexAssignmentValueSlots.Count != 0 {
             this.IndexAssignmentValueSlots.Clear()

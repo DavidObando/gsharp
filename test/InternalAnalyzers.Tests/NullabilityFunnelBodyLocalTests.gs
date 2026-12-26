@@ -92,15 +92,13 @@ internal shared class Consumer {
     // The test project builds against the SDK's GSharp.Core, whose `DiagnosticDelta.BodyLocal` and
     // `BodyLocalFallbackReason` are internal, so the test reads them by reflection.
     private func ReadBodyLocal(delta DiagnosticDelta) bool -> cast[bool](
-        typeof(DiagnosticDelta).GetProperty("BodyLocal", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(
-            delta
-        )!!
+        typeof(DiagnosticDelta)
+            .GetProperty("BodyLocal", BindingFlags.Instance | BindingFlags.NonPublic)!!
+            .GetValue(delta)!!
     )
 
-    private func ReadFallbackReason(delta DiagnosticDelta) string -> typeof(DiagnosticDelta).GetProperty(
-        "BodyLocalFallbackReason",
-        BindingFlags.Instance | BindingFlags.NonPublic
-    )!!
+    private func ReadFallbackReason(delta DiagnosticDelta) string -> typeof(DiagnosticDelta)
+        .GetProperty("BodyLocalFallbackReason", BindingFlags.Instance | BindingFlags.NonPublic)!!
         .GetValue(delta)
         ?.ToString() ??
         "(none)"

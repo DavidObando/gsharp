@@ -300,9 +300,10 @@ partial class Binder {
         }
         let assemblyIdentity = identity.Substring(0, separator)
         let name = identity.Substring(separator + 1)
-        let assembly = $scope.References!!.Assemblies.SingleOrDefault(
-            (item Assembly) -> item.FullName == assemblyIdentity
-        )
+        let assembly = $scope
+            .References!!
+            .Assemblies
+            .SingleOrDefault((item Assembly) -> item.FullName == assemblyIdentity)
         let type = assembly?.GetType(name, throwOnError: false)
         if type == nil {
             throw InvalidDataException("missing exact native protocol contract reference '" + identity + "'")

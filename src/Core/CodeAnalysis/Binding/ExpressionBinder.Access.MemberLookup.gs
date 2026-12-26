@@ -5568,7 +5568,7 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350 / #6388: jointly resolve exact `this[System.Index]` across a
         // user type and its inherited CLR base/interfaces so exact CLR `this[Index]` beats
         // optional-trailing source `this[Index, int = 0]`, hiding applies before arity filtering,
-        // and ties report GS0266.
+        // and ties report GS0160.
         if target.Type is StructSymbol or InterfaceSymbol {
             if TryResolveConcreteExactIndexer(
                 target.Type,
@@ -5742,7 +5742,7 @@ internal partial class ExpressionBinder {
         }
         // Issue #6388: unified source + inherited CLR counted `Length`/`Count` + `this[int32]` resolution
         // for concrete source classes, structs, and interfaces (covering both split shapes, optional trailing
-        // parameters, ancestry hiding, and GS0266 ambiguity on unrelated interfaces/equal optional overloads).
+        // parameters, ancestry hiding, and GS0160 ambiguity on unrelated interfaces/equal optional overloads).
         if target.Type is StructSymbol or InterfaceSymbol {
             let srcUserList = List[TypeSymbol]{target.Type}
             let srcClrList = CollectConcreteSourceClrAncestors(target.Type, clrType)
@@ -6398,7 +6398,7 @@ internal partial class ExpressionBinder {
         }
         // Issue #6388: unified source + inherited CLR counted `Length`/`Count` + `this[int32]` write resolution
         // for concrete source classes, structs, and interfaces (covering both split shapes, optional trailing
-        // parameters, ancestry hiding, and GS0266 ambiguity on unrelated interfaces/equal optional overloads).
+        // parameters, ancestry hiding, and GS0160 ambiguity on unrelated interfaces/equal optional overloads).
         if targetType is StructSymbol or InterfaceSymbol {
             let srcWriteUserList = List[TypeSymbol]{targetType}
             let srcWriteClrList = CollectConcreteSourceClrAncestors(targetType, clrType)
@@ -10210,7 +10210,7 @@ internal partial class ExpressionBinder {
             // Omitted-`in` tie-breaking (`RefKind.None` beating `RefKind.In`) applies only within
             // same or inheritance-related constructed declaring owners; unrelated interfaces declaring
             // `this[T]` vs `this[in T]` (including distinct generic instantiations `IIdx[A]` vs `IIdx[B]`)
-            // must remain ambiguous (`GS0266`) while preserving ordinary conversion ranking (#6388).
+            // must remain ambiguous (`GS0160`) while preserving ordinary conversion ranking (#6388).
             if selected.Parameters.Length > 0 && selected.Parameters[0].RefKind == RefKind.None {
                 let AreJointOwnersRelated = func(
                     a(IsUser bool, Owner TypeSymbol?, ClrDecl Type?, ClrOwner TypeSymbol?),
@@ -14464,11 +14464,7 @@ internal partial class ExpressionBinder {
                     right.GetGenericTypeDefinition() is {} rightDefinition &&
                     (
                         leftDefinition == rightDefinition ||
-                            (
-                                leftDefinition.FullName != nil &&
-                                    leftDefinition.FullName == rightDefinition.FullName &&
-                                    leftDefinition.Assembly.GetName().Name == rightDefinition.Assembly.GetName().Name
-                            )
+                            ClrTypeUtilities.AreSameDefinition(leftDefinition, rightDefinition)
                     ) &&
                     leftArguments
                         .Zip(rightArguments)

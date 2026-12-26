@@ -41,6 +41,7 @@ Coverage and costs below are qualitative estimates, **not measured percentages**
 | CA usage | Correct framework API and argument usage are valuable; selected bound calls, attributes and symbols transfer, not every syntactic pattern. | Medium / medium. | Medium for operation walks; **go**, selected rules. |
 | CA naming | CLR-facing naming guidance can help API consistency, but G# naming conventions and compiler-generated names differ. | Low to medium / medium for configuration and exceptions. | Low symbol walks; **conditional go** for explicit policy opt-in. |
 | CA maintainability | Selected semantic complexity or unused-member checks may help; C# structure, trivia and generated-code assumptions do not directly carry over. | Medium to high / medium to high. | Medium to high for body/flow scans; **defer** pending evidence. |
+| CA documentation | Not applicable (amended 2026-12-24). The category's only rule at the pinned version, CA1200, is a C# syntax rule over `cref` attributes in C# documentation comments. | None. | None; **no**, not applicable to G#. |
 | xunit.analyzers | Test declaration/attribute mistakes such as xUnit1001 and selected assertion calls are valuable. Symbol and invocation rules are candidates; syntax-based rules, suppressors and framework-version-specific behavior are not automatic. | Medium per rule / high for xUnit v2/v3 and upstream rule changes. | Low to medium on test projects, potentially high for body rules; **go**, start with one declaration rule, then reassess. |
 | Trim, AOT, single-file | Early source feedback complements publish. ADR-0234 covers the three gated attribute use-site warnings above, not all `IL2xxx`/`IL3xxx`: e.g. `DynamicallyAccessedMembers` dataflow, reflection, and annotation consistency remain gaps. | High for sound flow / high as runtime annotations and warning semantics change. | Potentially high for dataflow in build and LSP; **go** for a separately scoped, high-value native gap after evidence; **no** blanket analyzer parity. |
 | StyleCop and IDE* | Most are tailored to C# syntax, trivia, formatting, or C# IDE behavior; G# has different syntax and tooling. A few semantic IDE rules may be meaningful individually. | High to reproduce / high upstream churn. | Potentially high on every edit; **no** package compatibility, consider isolated native rules only on demand. |
@@ -74,6 +75,10 @@ Each numbered item is a separately reviewable PR and follow-up issue, contingent
 6. Scope one trim/AOT dataflow gap using a failing example and publish-vs-build comparison; implement only if correctness, cost, and deduplication are demonstrated. ILLink remains the publish authority.
 7. Reassess coverage, costs, and demand before any larger compatibility proposal. A separate ADR and maintainer approval are required for a Roslyn bridge or expanded language semantics.
 
+## Amendment 2026-12-24: CA documentation category is not applicable (#6712)
+
+The original family table did not assess the NetAnalyzers Documentation category. The maintainer classified it as not applicable to G#. Its only rule at the pinned version, CA1200 ("Avoid using cref tags with a prefix"), registers only a C# syntax-node action over `cref` attributes in C# documentation comments. It is C#-syntax-only, so it is a non-goal under this ADR, and a G# rule with the same intent would be a separate rule, not compatibility. The family table and the generated support matrix (`build/roslyn-rule-inventory.json`) record this classification.
+
 ## Consequences
 
 Users get incremental, explicit compatibility and source-correct diagnostics without introducing Roslyn into gsc. Native ports can honor G# semantics and reuse existing infrastructure. They also incur per-rule implementation, upstream tracking and testing costs, so the set will be small and can lag upstream. Existing packages will continue to lack most rules; documentation and the notice must make that clear. An approved port cannot replace publish-time deployment checks. No compatibility or speed claim is inferred from this proposal alone.
@@ -97,3 +102,14 @@ ILLink and other post-compile tools can analyze emitted CLR shape and reachable 
 ### No additional support
 
 This has the lowest implementation and maintenance cost and preserves the existing notice, native use-site warnings and ILLink publish checks. It leaves meaningful xUnit and CA feedback absent during development. Reject as the long-term default, but prefer it to a speculative or unsound bridge; defer any rule whose value and fidelity are not established.
+
+## Amendment 2026-12-24: packaging, opt-in and IDs of native ports (#6714, #6715)
+
+**Status**: Accepted (approved by the maintainer, 2026-12-24).
+
+The Decision section does not say how ported rules ship or which IDs and severities they use. The maintainer approved this policy for every native port:
+
+- **Packaging.** Ported rules ship inside `Gsharp.NET.Sdk` (under `tools/analyzers/`), not as separate NuGet packages.
+- **Opt-in.** Each upstream family has one MSBuild property that adds its ported rules to `@(GsharpCodeAnalyzer)`, such as `GsharpEnableXunitAnalyzers` for xunit.analyzers. The default is off.
+- **IDs.** A port keeps the upstream ID where the semantics are equivalent, as the Decision section requires. A port whose behavior differs materially uses a distinct G# ID.
+- **Severity.** A port keeps the upstream default severity.

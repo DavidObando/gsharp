@@ -127,9 +127,10 @@ class Api {
                     Assert.Equal("BAIE", trace!!.GetValue(nil))
                 }
                 trace!!.SetValue(nil, string.Empty)
-                let ordinary object? = assemblies[1].GetType("OrderedTree4755.Api", throwOnError: true)!!.GetMethod(
-                    "Ordinary"
-                )!!.Invoke(nil, nil)
+                let ordinary object? = assemblies[1]
+                    .GetType("OrderedTree4755.Api", throwOnError: true)!!
+                    .GetMethod("Ordinary")!!
+                    .Invoke(nil, nil)
                 Assert.Equal("7/2/7/9", Describe(ordinary))
                 Assert.Equal("BAIE", trace!!.GetValue(nil))
                 trace!!.SetValue(nil, string.Empty)

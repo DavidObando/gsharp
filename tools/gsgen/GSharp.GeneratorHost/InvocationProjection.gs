@@ -230,10 +230,19 @@ internal class InvocationProjection : BoundTreeWalker {
 
         private func Walk(compilation Compilation) InvocationProjection {
             let walker = InvocationProjection()
-            for pair in BoundProgramOrder.Functions(compilation.BoundProgram) {
-                walker.VisitStatement(pair.Value)
-            }
-            walker.VisitStatement(compilation.BoundProgram.Statement)
+            // #6631: one enumeration of every bound root that holds user calls, so an initializer
+            // kind cannot be missed here while the interceptor pass rewrites it.
+            BoundProgramOrder.VisitUserCode(
+                compilation.BoundProgram,
+                (node BoundExpression) -> {
+                    walker.VisitExpression(node)
+                    return node
+                },
+                (node BoundStatement) -> {
+                    walker.VisitStatement(node)
+                    return node
+                }
+            )
             return walker
         }
 

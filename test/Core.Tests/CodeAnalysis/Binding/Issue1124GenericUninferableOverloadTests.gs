@@ -20,10 +20,10 @@ import Xunit
 /// return type / a constraint) alongside a non-generic overload with a matching
 /// parameter list, a call without explicit type arguments must exclude the
 /// generic candidate (C# §11.6.4.2: type inference failure makes the method
-/// inapplicable) and bind the unique non-generic overload — not report GS0266
+/// inapplicable) and bind the unique non-generic overload — not report GS0160
 /// ambiguity. Explicit type arguments must still select the generic overload,
 /// inferable generics must still participate, and genuinely ambiguous calls
-/// must still report GS0266.
+/// must still report GS0160.
 open class Issue1124GenericUninferableOverloadTests {
     @Fact
     func UninferableGeneric_PlusNonGeneric_ResolvesToNonGeneric_NoDiagnostics() {
@@ -107,7 +107,7 @@ class C {
     }
 
     @Fact
-    func GenuineAmbiguity_BetweenNonGenericOverloads_StillReportsGS0266() {
+    func GenuineAmbiguity_BetweenNonGenericOverloads_StillReportsGS0160() {
         const source = `
 package p
 interface IA {}
@@ -126,7 +126,7 @@ class C {
 }
 `
         let result = EmittedOracle.Evaluate(source)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0160")
     }
 
     private class CallCollector : BoundTreeWalker {

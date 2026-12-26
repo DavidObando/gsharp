@@ -1717,12 +1717,15 @@ partial class CSharpToGSharpTranslator {
                 this.ForConditionRequiresHoist(forStatement.Condition) ||
                 (
                     forStatement.Declaration != nil &&
-                        forStatement.Declaration!!.Variables.Any(
-                            (declarator VariableDeclaratorSyntax) -> declarator.Initializer != nil &&
-                                this.context.GetDeclaredSymbol(declarator) is ILocalSymbol forLocal &&
-                                this.state.SharedCaptureCells.ContainsKey(forLocal) &&
-                                this.InitializerReferencesSymbol(declarator.Initializer!!.Value, forLocal)
-                        )
+                        forStatement
+                            .Declaration!!
+                            .Variables
+                            .Any(
+                                (declarator VariableDeclaratorSyntax) -> declarator.Initializer != nil &&
+                                    this.context.GetDeclaredSymbol(declarator) is ILocalSymbol forLocal &&
+                                    this.state.SharedCaptureCells.ContainsKey(forLocal) &&
+                                    this.InitializerReferencesSymbol(declarator.Initializer!!.Value, forLocal)
+                            )
                 )
         }
 

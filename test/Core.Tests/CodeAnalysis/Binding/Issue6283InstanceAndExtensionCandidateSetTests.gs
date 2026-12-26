@@ -613,7 +613,7 @@ func Use(h Host, d D) {
 `
         let tree = SyntaxTree.Parse(SourceText.From(source, "ambig_private.gs"))
         let error = Assert.Single(ErrorsOf(Compilation(tree)))
-        Assert.Equal("GS0266", error.Id)
+        Assert.Equal("GS0160", error.Id)
     }
 
     @Fact

@@ -1788,10 +1788,12 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(2, reusedFields.Count)
         Assert.Equal(2, freshFields.Count)
         for var i = 0; i < reusedFields.Count; i++ {
-            let reusedTok = reusedFields[i].Type!!
+            let reusedTok = reusedFields[i]
+                .Type!!
                 .DescendantTokens()
                 .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType")
-            let freshTok = freshFields[i].Type!!
+            let freshTok = freshFields[i]
+                .Type!!
                 .DescendantTokens()
                 .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType")
             let reusedSym = reusedModel.GetSymbolInfo(reusedTok).Symbol
@@ -2103,12 +2105,14 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
         let reusedStruct = lastReused!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
         let freshStruct = lastFresh!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
-        let reusedParamTok = reusedStruct.PrimaryConstructorParameters!!
+        let reusedParamTok = reusedStruct
+            .PrimaryConstructorParameters!!
             .First()
             .Type!!
             .DescendantTokens()
             .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType")
-        let freshParamTok = freshStruct.PrimaryConstructorParameters!!
+        let freshParamTok = freshStruct
+            .PrimaryConstructorParameters!!
             .First()
             .Type!!
             .DescendantTokens()

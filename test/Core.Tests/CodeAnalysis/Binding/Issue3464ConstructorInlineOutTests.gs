@@ -840,7 +840,7 @@ value`)
 
 AmbiguousGenericOutChoice[int32](out var value)
 value`)
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0160")
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0125" or "GS0236"))
     }
 
@@ -1034,7 +1034,7 @@ DuplicateNamedWithoutOut(first: 1, first: 2)`)
 }
 
 NoApplicableWithoutOut(true)`)
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0266" or "GS0267"))
+        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0160" or "GS0267"))
     }
 
     @Fact
@@ -1436,7 +1436,7 @@ LocatedNoOutChoice(result: out _, other: out var invalid)`)
 
 AmbiguousCtor(out var value)
 value`)
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0160")
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> (diagnostic.Id is "GS0125" or "GS0236"))
     }
 
@@ -1454,7 +1454,7 @@ value`)
 
 AmbiguousLetCtor(out let value)
 value`)
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0160")
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0125")
     }
 
@@ -1471,7 +1471,7 @@ value`)
 }
 
 AmbiguousDiscardCtor(out _)`)
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0266")
+        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0160")
         Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0125")
     }
 

@@ -161,9 +161,9 @@ class Values {
         let load = AssemblyLoadContext("decimal-constants", isCollectible: true)
         using let image = MemoryStream(File.ReadAllBytes(constants.Path))
         let assembly = load.LoadFromStream(image)
-        let fields = assembly.GetType("DecimalValues.Values", throwOnError: true)!!.GetFields(
-            BindingFlags.Public | BindingFlags.Static
-        )
+        let fields = assembly
+            .GetType("DecimalValues.Values", throwOnError: true)!!
+            .GetFields(BindingFlags.Public | BindingFlags.Static)
         Assert.Equal(4, fields.Length)
         for field in fields {
             Assert.True(field.IsInitOnly)
@@ -223,18 +223,17 @@ Console.WriteLine(P.ClassNil == nil && P.DefaultNil == nil && P.InterfaceNil == 
         try {
             using let image = MemoryStream(File.ReadAllBytes(program.Path))
             let assembly = load.LoadFromStream(image)
-            let fields = assembly.GetType("NullValues.P", throwOnError: true)!!.GetFields(
-                BindingFlags.Public | BindingFlags.Static
-            )
+            let fields = assembly
+                .GetType("NullValues.P", throwOnError: true)!!
+                .GetFields(BindingFlags.Public | BindingFlags.Static)
             Assert.Equal(7, fields.Length)
             for field in fields {
                 Assert.True(field.IsLiteral)
                 Assert.Null(field.GetRawConstantValue())
             }
-            let read = assembly.GetType("NullValues.P", throwOnError: true)!!.GetMethod(
-                "Read",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-            )!!
+            let read = assembly
+                .GetType("NullValues.P", throwOnError: true)!!
+                .GetMethod("Read", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
             let instructions = IlInstructionReader.Read(read.GetMethodBody()!!.GetILAsByteArray()!!)
             Assert.NotEmpty(instructions)
             Assert.Contains(instructions, (instruction IlInstruction) -> instruction.OpCode == OpCodes.Ldnull)

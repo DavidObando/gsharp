@@ -630,10 +630,9 @@ class ByteStringRuntimeTests {
             return result
         }
 
-        private func Owner(value ByteString) object? -> typeof(ByteString).GetField(
-            "owner",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!!.GetValue(value)
+        private func Owner(value ByteString) object? -> typeof(ByteString)
+            .GetField("owner", BindingFlags.Instance | BindingFlags.NonPublic)!!
+            .GetValue(value)
 
         @MethodImpl(MethodImplOptions.NoInlining)
         private func DetachedOwner()(Value ByteString, Owner WeakReference) {

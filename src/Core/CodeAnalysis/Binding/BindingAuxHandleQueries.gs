@@ -912,6 +912,15 @@ internal shared class BindingAuxHandleQueries {
                 )
                 return true
             }
+            // Issue #6625 (#6879 review): a non-generic params collection, such as an
+            // `Add`-built carrier, has its element type only in metadata.
+            if ClrOverloadResolution.GetParamsElementClrType(carrierClr) is {} paramsElementClr {
+                elementType = TypeSymbol.FromClrTypeWithoutNullability(
+                    paramsElementClr,
+                    NullabilityFreeReason.TypeStructure
+                )
+                return true
+            }
         }
         elementType = TypeSymbol.Error
         return false

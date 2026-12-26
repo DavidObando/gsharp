@@ -109,6 +109,8 @@ func (value int32) Abs() int32 {
 }
 ```
 
+An extension declared on a value type `T` does not apply to a `T?` receiver; use `v?.M()` or `v!!.M()`.
+
 Generic functions use bracketed type parameters and bracketed type arguments.
 
 Parameters may carry a ref-kind modifier (`ref`, `out`, `in`, or `scoped`) and may declare a compile-time-constant default value to become optional. Two functions sharing a name are overloads when they differ by parameter types, arity, or ref-kinds; differing by return type alone is not a distinguishing signature. See the [feature matrix](../ref/feature-matrix.md) for the full capability table.

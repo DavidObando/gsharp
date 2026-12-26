@@ -77,9 +77,13 @@ Derived{}`)
         Assert.NotNull(result.Value)
         Assert.True(result.Value!!.GetType().BaseType!!.GetProperty("Value")!!.GetMethod!!.IsVirtual)
         Assert.Contains(
-            result.Value!!.GetType().BaseType!!.GetFields(
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-            ),
+            result
+                .Value!!
+                .GetType()
+                .BaseType!!
+                .GetFields(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                ),
             (field FieldInfo) -> field.FieldType == typeof(int32) && object.Equals(field.GetValue(result.Value), 1)
         )
         let deconstruct MethodInfo? = result.Value!!.GetType().BaseType!!.GetMethod("Deconstruct")

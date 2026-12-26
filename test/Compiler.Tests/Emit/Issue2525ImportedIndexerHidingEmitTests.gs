@@ -246,13 +246,13 @@ import Issue2525.Contracts
     @Theory
     @InlineData("func Bad(value IAmbiguous) string -> value[\"key\"]")
     @InlineData("func Bad(value IDiamondAmbiguous) string -> value[\"key\"]")
-    func UnrelatedIndexerAmbiguity_ReportsGS0266(declaration string) {
+    func UnrelatedIndexerAmbiguity_ReportsGS0160(declaration string) {
         let source = (`package Issue2525.Errors
 import Issue2525.Contracts
 
 ` + "$declaration")
         using let result = Compile(source, "library", expectSuccess: false)
-        Assert.Contains("GS0266", result.Diagnostics, StringComparison.Ordinal)
+        Assert.Contains("GS0160", result.Diagnostics, StringComparison.Ordinal)
         Assert.DoesNotContain("GS0116", result.Diagnostics, StringComparison.Ordinal)
     }
 

@@ -1052,10 +1052,10 @@ class P {
                     artifacts,
                     (artifact TriageArtifact) -> artifact.SourceLocation.CsLine == expectedLine &&
                         artifact.SourceLocation.CsColumn == expectedColumn &&
-                        artifact.OffendingCSharpConstruct!!.Snippet!!.Contains(
-                            expectedSnippet,
-                            StringComparison.Ordinal
-                        )
+                        artifact
+                            .OffendingCSharpConstruct!!
+                            .Snippet!!
+                            .Contains(expectedSnippet, StringComparison.Ordinal)
                 )
             } finally {
                 Directory.Delete(directory, recursive: true)

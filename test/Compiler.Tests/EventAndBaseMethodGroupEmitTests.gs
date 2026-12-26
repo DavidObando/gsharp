@@ -294,9 +294,10 @@ func Main() {
                                 instruction.OpCode == OpCodes.Callvirt
                         )
                         .Where(
-                            (instruction IlInstruction) -> method.Module.ResolveMethod(
-                                instruction.MetadataToken!!
-                            )!!.Name is "add_Changed" or
+                            (instruction IlInstruction) -> method
+                                .Module
+                                .ResolveMethod(instruction.MetadataToken!!)!!
+                                .Name is "add_Changed" or
                                 "remove_Changed"
                         )
                 )
@@ -367,9 +368,10 @@ class Child : Parent[string] {
                         instruction.OpCode == OpCodes.Callvirt
                 )
                 .Where(
-                    (instruction IlInstruction) -> method.Module.ResolveMethod(
-                        instruction.MetadataToken!!
-                    )!!.Name == name
+                    (instruction IlInstruction) -> method
+                        .Module
+                        .ResolveMethod(instruction.MetadataToken!!)!!
+                        .Name == name
                 )
                 .ToArray()
             let call = Assert.Single(calls)

@@ -209,7 +209,7 @@ class Derived : ImportedBase {
 
 let derived = List[Derived]()
 derived.Add(Derived{})
-Console.WriteLine(Probes.CountBaseList(derived))`, "GS0159"}
+Console.WriteLine(Probes.CountBaseList(derived))`, "GS0154"}
             // The map spelling: a DIFFERENT path (the argument erases to the
             // imported base, not to `object`, so the CLR comparison reports
             // identity and #3989's gate is the one that has to refuse it).
@@ -222,7 +222,7 @@ class Derived : ImportedBase {
 
 let entries = map[string, Derived]{}
 entries["k"] = Derived{}
-Console.WriteLine(Probes.CountBaseMap(entries))`, "GS0159"}
+Console.WriteLine(Probes.CountBaseMap(entries))`, "GS0154"}
             // The same unsound bind reached from inside a G# function rather than
             // from a local: the argument's type is spelled by a parameter, so the
             // refusal cannot depend on how the value was introduced.
@@ -238,7 +238,7 @@ func hand(items List[Derived]) string {
     return Probes.CountBaseList(items)
 }
 
-Console.WriteLine(hand(List[Derived]()))`, "GS0159"}
+Console.WriteLine(hand(List[Derived]()))`, "GS0154"}
             // The enum surrogate control. Refused BEFORE this change too, by
             // `ExcludeErasureOnlyEnumCandidates` — pinned so the asymmetry between
             // surrogates stays measured rather than assumed.
@@ -254,7 +254,7 @@ enum MyEnum {
 
 let values = List[MyEnum]()
 values.Add(MyEnum.A)
-Console.WriteLine(Probes.CountIntList(values))`, "GS0159"}
+Console.WriteLine(Probes.CountIntList(values))`, "GS0154"}
         }
 
         /// Every legitimate neighbour that must keep binding.

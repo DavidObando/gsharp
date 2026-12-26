@@ -7385,8 +7385,8 @@ internal partial class ExpressionBinder {
                     rightConv,
                     rightTarget,
                     argTypes[i],
-                    i < arguments.Length && arguments[i] is BoundFunctionLiteralExpression,
-                    if i < arguments.Length { arguments[i].Type } else { nil }
+                    i < arguments.Length && ExpressionBinder.IsAnonymousFunctionArgument(arguments[i]),
+                    if i < argSymbols.Length { argSymbols[i] } else { nil }
                 )
                 if argCmp < 0 {
                     leftBetter = true

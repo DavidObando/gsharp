@@ -109,6 +109,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         pointeeName
     )
 
+    /// GS0701: a `stackalloc` inside an exception handler or filter.
+    /// @param location The `stackalloc` keyword location.
+    func ReportStackAllocInExceptionHandler(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.StackAllocInExceptionHandler
+    )
+
     /// GS0399: a `stackalloc [n]T` expression (ADR-0124 / issue #1024)
     /// names an element type `T` that is not unmanaged/blittable. Stack
     /// buffers are raw, GC-untracked memory, so only blittable primitives

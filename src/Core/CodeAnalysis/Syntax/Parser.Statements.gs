@@ -449,9 +449,7 @@ open partial class Parser {
                     }
                     braceDepth--
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
             if parenthesisDepth != 0 || bracketDepth != 0 || braceDepth != 0 {
                 continue

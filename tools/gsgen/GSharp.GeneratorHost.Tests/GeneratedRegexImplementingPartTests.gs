@@ -1161,10 +1161,9 @@ partial class P {
         private const GeneratedPackage string = "System.Text.RegularExpressions.Generated"
         private func RegexGenerator() string? -> RegexGeneratorPath()
 
-        private func Invoke(type Type, method string, arguments ...object?) object? -> type.GetMethod(
-            method,
-            BindingFlags.Public | BindingFlags.Static
-        )!!.Invoke(nil, arguments)
+        private func Invoke(type Type, method string, arguments ...object?) object? -> type
+            .GetMethod(method, BindingFlags.Public | BindingFlags.Static)!!
+            .Invoke(nil, arguments)
 
         private func CountOccurrences(text string, value string) int32 {
             var count = 0

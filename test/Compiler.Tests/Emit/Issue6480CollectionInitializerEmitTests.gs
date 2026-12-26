@@ -237,7 +237,7 @@ func Bad(flag bool) Bag {
         Assert.True(diagnostics.Contains("GS0263"), "unexpected diagnostics:\n" + diagnostics)
         Assert.Contains("(13,9", diagnostics)
         Assert.DoesNotContain("GS0159", diagnostics)
-        Assert.DoesNotContain("GS0266", diagnostics)
+        Assert.DoesNotContain("GS0160", diagnostics)
         Assert.DoesNotContain("GS0267", diagnostics)
     }
 
@@ -681,7 +681,7 @@ Bad(false)`
         Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
         Assert.Contains("to 'Goo.IBlob'", diagnostics)
         Assert.DoesNotContain("GS0267", diagnostics)
-        Assert.DoesNotContain("GS0266", diagnostics)
+        Assert.DoesNotContain("GS0160", diagnostics)
     }
 
     @Fact
@@ -801,7 +801,7 @@ Console.WriteLine(Run(false))`
     }
 
     @Fact
-    func SourceOverloadedAdd_UnifiedBaseIncompatibleWithBoth_ReportsGS0267_NotGS0266() {
+    func SourceOverloadedAdd_UnifiedBaseIncompatibleWithBoth_ReportsGS0267_NotGS0160() {
         using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
         let source = `package Probe
 import Goo
@@ -821,7 +821,7 @@ let _ = Bad(false)`
         let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
         Assert.NotEqual(0, exit)
         Assert.True(diagnostics.Contains("GS0267"), "unexpected diagnostics:\n" + diagnostics)
-        Assert.DoesNotContain("GS0266", diagnostics)
+        Assert.DoesNotContain("GS0160", diagnostics)
     }
 
     @Fact

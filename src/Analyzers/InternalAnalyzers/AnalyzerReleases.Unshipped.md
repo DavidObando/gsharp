@@ -9,3 +9,4 @@ GSA0007 | GSharp.InternalAnalyzers | Warning | Route CLR type conversions throug
 GSA0008 | GSharp.InternalAnalyzers | Warning | Query nullability through TypeSymbol instead of testing wrapper types directly
 GSA0009 | GSharp.InternalAnalyzers | Warning | Route translator nullability reads and decisions through NullabilityImportAdapter
 GSA0010 | GSharp.InternalAnalyzers | Warning | Route translator type reads through EffectiveTypeResolver or audited raw-type escape hatches
+GSA0011 | GSharp.InternalAnalyzers | Warning | Normalize program output before comparing it with a newline literal

@@ -16,7 +16,7 @@ import Xunit
 /// Issue #1154: overload resolution must select the unique applicable
 /// overload that needs an implicit nullable-widening conversion (T → T?) when
 /// a second, wholly non-applicable overload (e.g. `F(string)`) also
-/// exists — without a spurious GS0266 ambiguity. This test proves the selected
+/// exists — without a spurious GS0160 ambiguity. This test proves the selected
 /// `F([]?uint8)` overload actually runs: a non-null array argument flows
 /// into the nullable-array overload body and produces its distinctive output.
 open class Issue1154NullableWideningOverloadEmitTests {

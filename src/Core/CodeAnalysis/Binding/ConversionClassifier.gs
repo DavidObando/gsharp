@@ -67,7 +67,13 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
 
-    internal func IsAccessibleBuilder(method MethodInfo) bool {
+    /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
+    /// @param prefix The name prefix.
+    /// @returns The synthetic local name.
+    internal func NextSyntheticLocalName(prefix string) string ->
+    "<${prefix}${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+
+    internal func IsAccessibleBuilder(method MethodBase) bool {
         let owner = method.DeclaringType
         if owner == nil {
             return false
@@ -133,6 +139,70 @@ internal class ConversionClassifier {
             WhenFalse BoundExpression
         )
     )?
+    private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
+
+    /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
+    /// creates after this classifier.
+    /// @param bind Binds a function literal against a delegate target, optionally inferring the return type from
+    /// the body.
+    internal func SetLambdaBinder(bind(LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression) {
+        bindLambdaWithTarget = bind
+    }
+
+    /// Issue #6747 / #6748: binds [`lambda`](paramref) against one candidate's delegate target, as C# does for
+    /// each candidate, and reports whether the body and its returns convert without an error. Source and
+    /// imported overload resolution share this check.
+    /// @param lambda The function literal.
+    /// @param target The candidate's delegate shape.
+    /// @param parameterType The candidate's parameter type.
+    /// @returns `true` when the literal converts to the candidate's parameter.
+    internal func IsLambdaApplicableToTarget(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "per-candidate literal applicability requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, target, false)
+            let converted = BindConversion(lambda.Location, bound, parameterType)
+            return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    /// Issue #6748: binds [`lambda`](paramref) with one candidate's parameter types and infers its return type
+    /// from the body, as C# does to rank a lambda argument against each candidate.
+    /// @param lambda The implicitly typed function literal.
+    /// @param parameterTypes The candidate's delegate parameter types.
+    /// @returns The inferred function type, or `null` when the body does not bind without an error.
+    internal func InferLambdaFunctionType(
+        lambda LambdaExpressionSyntax,
+        parameterTypes ImmutableArray[TypeSymbol]
+    ) FunctionTypeSymbol? {
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = Invariant.Required(
+                bindLambdaWithTarget,
+                "lambda return inference requires a lambda binder",
+                expression: "bindLambdaWithTarget"
+            )(lambda, FunctionTypeSymbol.Get(parameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object), true)
+            return if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound is BoundFunctionLiteralExpression literal &&
+                literal.FunctionType is FunctionTypeSymbol inferred &&
+                inferred.ReturnType != TypeSymbol.Error {
+                inferred
+            } else {
+                nil
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
 
     internal func SetExpressionNarrowingHooks(
         expressionNarrowingVersion() -> int32,
@@ -1334,14 +1404,15 @@ internal class ConversionClassifier {
                 Diagnostics.ReportExpressionTreeTargetMustBeDelegate(diagnosticLocation, type!!)
                 return BoundErrorExpression(nil)
             }
-            // Issue #3518: expression-tree returns initially retain a lambda's
-            // natural body shape. Rebind only when its return needs a
-            // user-defined implicit conversion so LambdaBinder can choose the
-            // target return and EmitTrailingExpression can materialize it.
+            // Issue #3518/#6764: expression-tree returns initially retain a lambda's
+            // natural body shape. When the return needs an implicit conversion that
+            // changes the value's representation (numeric, nullable, boxing or
+            // user-defined), rebind against the target, as the delegate path does,
+            // so the body carries the conversion (`Expression.Convert`). A reference
+            // upcast keeps the natural body, as in C#.
             if expressionTreeLiteral.Syntax is LambdaExpressionSyntax lambdaSyntax &&
                 expressionTreeLiteral.FunctionType is FunctionTypeSymbol sourceFunction &&
-                sourceFunction.ReturnType != expressionTreeTargetFunction.ReturnType &&
-                HasUserDefinedImplicitConversionForTypes(
+                RequiresExpressionTreeReturnConversion(
                     sourceFunction.ReturnType,
                     expressionTreeTargetFunction.ReturnType
                 ) {
@@ -6416,9 +6487,11 @@ internal class ConversionClassifier {
             if usesPrimaryZero &&
                 slot.Source == nil &&
                 explicitNames?.Contains(slot.Name) != true &&
-                resolvedPlan.Construction.UserType!!.PrimaryConstructorParameters.FirstOrDefault(
-                    (parameter ParameterSymbol) -> parameter.Name == slot.Name
-                ) is {} parameter {
+                resolvedPlan
+                    .Construction
+                    .UserType!!
+                    .PrimaryConstructorParameters
+                    .FirstOrDefault((parameter ParameterSymbol) -> parameter.Name == slot.Name) is {} parameter {
                 let owner = resolvedPlan.Construction.UserType!!
                 let zero = MagicCollectionZeroValue.TrySynthesizePrimaryArgument(
                     constructionSyntax ?? expression.Syntax,
@@ -8981,6 +9054,18 @@ internal class ConversionClassifier {
             return HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
         }
 
+        private func RequiresExpressionTreeReturnConversion(sourceReturn TypeSymbol, targetReturn TypeSymbol) bool {
+            if sourceReturn == TypeSymbol.Error ||
+                targetReturn == TypeSymbol.Error ||
+                targetReturn == TypeSymbol.Void ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceReturn, targetReturn) ||
+                Conversion.IsRepresentationPreservingImplicit(sourceReturn, targetReturn) {
+                return false
+            }
+            return Conversion.ClassifyNonStructural(sourceReturn, targetReturn).IsImplicit ||
+                HasUserDefinedImplicitConversionForTypes(sourceReturn, targetReturn)
+        }
+
         private func TryGetEligibleRuntimeDelegateFunctionLiteral(
             expression BoundExpression,
             @NotNullWhen(true) out literal BoundFunctionLiteralExpression?
@@ -9591,7 +9676,7 @@ internal class ConversionClassifier {
 
         // Issue #1182: the written `default(T)` / `T()` must denote the same type as the
         // parameter. Symbol identity covers the common case (including user value types
-        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR full-name and
+        // whose <see cref="TypeSymbol.ClrType"/> is null pre-emit); the CLR runtime-identity and
         // name fallbacks cover imported types and re-resolved symbol instances.
         private func DefaultTypeMatchesParameter(defType TypeSymbol?, paramType TypeSymbol?) bool {
             if defType == nil || paramType == nil {
@@ -9606,7 +9691,7 @@ internal class ConversionClassifier {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(defType, out var defClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(paramType, out var paramClr) {
-                return string.Equals(defClr.FullName, paramClr.FullName, StringComparison.Ordinal)
+                return ClrTypeUtilities.AreSame(defClr, paramClr)
             }
             return string.Equals(defType.Name, paramType.Name, StringComparison.Ordinal)
         }

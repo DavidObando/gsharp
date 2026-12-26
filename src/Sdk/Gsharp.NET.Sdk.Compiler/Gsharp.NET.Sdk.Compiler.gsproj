@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?><Project Sdk="Gsharp.NET.Sdk">
 
-  <!-- ADR-0207: ReadyToRun gsc packages, one per RID. This project packs six nupkgs
+  <!-- ADR-0207: ReadyToRun gsc packages, one per RID. This project packs five nupkgs
        (Gsharp.NET.Sdk.Compiler.<rid>) in one build. The outer build runs the empty project build.
        Then it calls Pack for each RID in the list. The inner call publishes the compiler with
        crossgen2 for that RID, checks the portable runtime set and packs the result. -->
@@ -32,7 +32,7 @@
 
     <!-- Keep in step with src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Sdk.props. -->
     <GsharpCompilerPackTargetFramework>net10.0</GsharpCompilerPackTargetFramework>
-    <GsharpCompilerPackRuntimeIdentifiers>linux-x64;linux-arm64;win-x64;win-arm64;osx-x64;osx-arm64</GsharpCompilerPackRuntimeIdentifiers>
+    <GsharpCompilerPackRuntimeIdentifiers>linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64</GsharpCompilerPackRuntimeIdentifiers>
     <!-- The portable runtime set: files that reach user output or a user process. They stay
          portable IL and are never in a RID package. -->
     <GsharpPortableRuntimeSet>Gsharp.Runtime.Channels.dll;Gsharp.Runtime.Values.dll;Gsharp.Extensions.dll;Gsharp.HotReload.Runtime.dll</GsharpPortableRuntimeSet>
@@ -43,7 +43,7 @@
     <Description>ReadyToRun G# compiler for $(GsharpCompilerPackRid). Gsharp.NET.Sdk restores it with PackageDownload. Reference the SDK, not this package.</Description>
   </PropertyGroup>
 
-  <!-- The six RID packages share one README and the icon of the other packages (issue #5621). -->
+  <!-- The five RID packages share one README and the icon of the other packages (issue #5621). -->
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)..\..\..\assets\COMPILER_README.md" Pack="true" PackagePath="README.md" Visible="false" />
     <None Include="$(MSBuildThisFileDirectory)..\..\..\assets\gsharp-icon.png" Pack="true" PackagePath="icon.png" Visible="false" />

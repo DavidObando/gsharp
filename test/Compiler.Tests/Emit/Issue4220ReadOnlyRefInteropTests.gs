@@ -50,7 +50,9 @@ func Run() {
         let control = assemblies[1].GetType("Imported.Source")!!.GetMethod("View")!!
         Assert.Equal(
             control.ReturnParameter.GetRequiredCustomModifiers().Select((t Type) -> t.FullName),
-            assemblies[1].GetType("Imported.Reader")!!.GetMethod("Invoke")!!
+            assemblies[1]
+                .GetType("Imported.Reader")!!
+                .GetMethod("Invoke")!!
                 .ReturnParameter
                 .GetRequiredCustomModifiers()
                 .Select((t Type) -> t.FullName)
@@ -85,7 +87,9 @@ func Run() {
             )
         }
         Assert.Equal(
-            assemblies[1].GetType("Imported.Source")!!.GetProperty("Property")!!
+            assemblies[1]
+                .GetType("Imported.Source")!!
+                .GetProperty("Property")!!
                 .GetRequiredCustomModifiers()
                 .Select((t Type) -> t.FullName),
             source.GetProperty("Property")!!.GetRequiredCustomModifiers().Select((t Type) -> t.FullName)
@@ -108,10 +112,11 @@ func Run() {
 }`, directory, "Driver", library, roslyn)
         Assert.Equal(
             169,
-            EmittedFixture.LoadTogether(library, roslyn, driver)[2].GetType("Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(library, roslyn, driver)[2]
+                .GetType("Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
         let rejected = CreateCSharp(`class Bad {
     void Run() {
@@ -147,10 +152,11 @@ public class Driver {
         IlVerifier.Verify(library, []string{imported})
         Assert.Equal(
             136,
-            EmittedFixture.LoadTogether(imported, library)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 
@@ -213,10 +219,11 @@ public class Driver {
 }`, directory, "Consumer", imported)
         Assert.Equal(
             189,
-            EmittedFixture.LoadTogether(imported, library)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 
@@ -282,10 +289,11 @@ public class Driver {
         IlVerifier.Verify(library, []string{imported})
         Assert.Equal(
             54,
-            EmittedFixture.LoadTogether(imported, library)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 
@@ -309,10 +317,11 @@ public class Driver {
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(
             126,
-            EmittedFixture.LoadTogether(producer, consumer)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(producer, consumer)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 
@@ -352,10 +361,11 @@ public class Driver {
         IlVerifier.Verify(library, []string{imported})
         Assert.Equal(
             42,
-            EmittedFixture.LoadTogether(imported, library)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 
@@ -474,10 +484,11 @@ public class Box[T] {
 }`, directory, "RefConsumer", reference)
         Assert.Equal(
             168,
-            EmittedFixture.LoadTogether(result.Path, consumer)[1].GetType("Driver")!!.GetMethod("Run")!!.Invoke(
-                nil,
-                nil
-            )
+            EmittedFixture
+                .LoadTogether(result.Path, consumer)[1]
+                .GetType("Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
         )
     }
 

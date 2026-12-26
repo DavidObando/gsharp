@@ -996,10 +996,10 @@ unsafe func Main() {
     }
 
     @Theory
-    @InlineData("MissingAttributeClr", "GS0159")
-    @InlineData("WrongCallConvClr", "GS0159")
-    @InlineData("UnmanagedToManagedClr", "GS0159")
-    @InlineData("OverloadedMismatchClr", "GS0159")
+    @InlineData("MissingAttributeClr", "GS0154")
+    @InlineData("WrongCallConvClr", "GS0154")
+    @InlineData("UnmanagedToManagedClr", "GS0154")
+    @InlineData("OverloadedMismatchClr", "GS0267")
     @InlineData("MissingAttributeDllImport", "GS0154")
     @InlineData("WrongCallConvAssignment", "GS0156")
     @InlineData("ImportedWrongCallConv", "GS0156")

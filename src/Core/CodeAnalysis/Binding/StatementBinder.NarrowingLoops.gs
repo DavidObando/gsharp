@@ -5615,10 +5615,9 @@ internal partial class StatementBinder {
     private func CallMayWrite(callNode BoundExpression, root VariableSymbol?) bool {
         let services = binderCtx.Services
         services.EnsureInterceptorDiscovery()
-        if services.InterceptorLocationKeys != nil &&
+        if services.InterceptorIndex is {} index &&
             callNode is BoundCallOperationExpression call &&
-            CallMayWrite(InvocationInterception.CallSyntax(call.Syntax)) &&
-            InvocationInterceptorLowerer.SelectedTarget(call, services.AttributeUseSiteInterceptors) != nil {
+            InvocationInterceptorLowerer.SelectedTarget(call, index) != nil {
             return true
         }
         return root != nil && CallEffectsMayOverwriteRoot(callNode, root.Type)
@@ -7557,13 +7556,13 @@ internal partial class StatementBinder {
             return false
         }
         let openType = if reflected.IsGenericType { reflected.GetGenericTypeDefinition() } else { reflected }
-        if openType.FullName == targetOpenInterface.FullName {
+        if ClrTypeUtilities.AreSameDefinition(openType, targetOpenInterface) {
             return true
         }
         try {
             for iface in reflected.GetInterfaces() {
                 let openIface = if iface.IsGenericType { iface.GetGenericTypeDefinition() } else { iface }
-                if openIface.FullName == targetOpenInterface.FullName {
+                if ClrTypeUtilities.AreSameDefinition(openIface, targetOpenInterface) {
                     return true
                 }
             }
@@ -7577,7 +7576,7 @@ internal partial class StatementBinder {
         var current = if type != nil { ReflectionType(type) } else { default(Type?) }
         while current != nil {
             let openCur = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
-            if openCur.FullName == targetOpenClass.FullName {
+            if ClrTypeUtilities.AreSameDefinition(openCur, targetOpenClass) {
                 return true
             }
             current = current.BaseType

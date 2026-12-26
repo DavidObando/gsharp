@@ -1884,16 +1884,20 @@ internal partial class DeclarationBinder {
                     return true
                 }
                 if userAttribute.Declaration != nil {
-                    if userAttribute.Declaration!!.PrimaryConstructorParameters?.Any(
-                        (parameter ParameterSyntax) -> parameter.Identifier?.ValueText == name
-                    ) == true {
+                    if userAttribute
+                        .Declaration!!
+                        .PrimaryConstructorParameters
+                        ?.Any((parameter ParameterSyntax) -> parameter.Identifier?.ValueText == name) == true {
                         return true
                     }
-                    if userAttribute.Declaration!!.Constructors.Any(
-                        (constructor ConstructorDeclarationSyntax) -> constructor.Parameters.Any(
-                            (parameter ParameterSyntax) -> parameter.Identifier?.ValueText == name
-                        )
-                    ) {
+                    if userAttribute
+                        .Declaration!!
+                        .Constructors
+                        .Any(
+                            (constructor ConstructorDeclarationSyntax) -> constructor.Parameters.Any(
+                                (parameter ParameterSyntax) -> parameter.Identifier?.ValueText == name
+                            )
+                        ) {
                         return true
                     }
                 }

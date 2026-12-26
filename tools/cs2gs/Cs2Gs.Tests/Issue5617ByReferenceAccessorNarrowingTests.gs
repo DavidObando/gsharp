@@ -3969,7 +3969,8 @@ public static class Demo {
                 .Append(cast[MetadataReference](MetadataReference.CreateFromImage(image.ToArray()))),
             options
         )
-        let method = root.GetTypeByMetadataName("Demo")!!
+        let method = root
+            .GetTypeByMetadataName("Demo")!!
             .GetMembers("Forward")
             .OfType[IMethodSymbol]()
             .Single()
@@ -4014,7 +4015,8 @@ public static class Demo {
         let independent = root.WithAssemblyName("IndependentTupleEpoch5326")
         let otherModel = independent.GetSemanticModel(tree)
         let other = TranslationContext(independent, otherModel, tree.FilePath)
-        let otherMethod = independent.GetTypeByMetadataName("Demo")!!
+        let otherMethod = independent
+            .GetTypeByMetadataName("Demo")!!
             .GetMembers("Forward")
             .OfType[IMethodSymbol]()
             .Single()
@@ -5859,9 +5861,11 @@ public class Demo
                 }
                 peStream.Position = 0
                 let expected = cast[string](
-                    loadContext.LoadFromStream(peStream).GetType("Demo", throwOnError: true)!!.GetMethod(
-                        "Run"
-                    )!!.Invoke(nil, nil)
+                    loadContext
+                        .LoadFromStream(peStream)
+                        .GetType("Demo", throwOnError: true)!!
+                        .GetMethod("Run")!!
+                        .Invoke(nil, nil)
                 )
                 if expectedOutput != nil {
                     Assert.Equal(expectedOutput, expected)

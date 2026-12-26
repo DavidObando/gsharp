@@ -136,8 +136,15 @@ namespace LibA
         }
     }
 }`
-        let (_, printedA) = TranslateTwoProjects(LibBSource, LibASource)
+        let diagnostics = List[TranslationDiagnostic]()
+        let (_, printedA) = TranslateTwoProjects(LibBSource, LibASource, diagnosticsA: diagnostics)
         Assert.Contains("sink.Accept(foo.Name!!)", Compact(printedA))
+        // Issue #6702: LibB's widening of `Name` makes the inserted assertion reportable in LibA.
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId &&
+                d.Message?.Contains("foo.Name", StringComparison.Ordinal) == true
+        )
     }
 
     @Fact
@@ -720,10 +727,12 @@ namespace LibB
 }`
 
         // ---- Helpers -------------------------------------------------------------
-        private func TranslateTwoProjects(sourceB string, sourceA string, obliviousB bool = true)(
-            PrintedB string,
-            PrintedA string
-        ) {
+        private func TranslateTwoProjects(
+            sourceB string,
+            sourceA string,
+            obliviousB bool = true,
+            diagnosticsA List[TranslationDiagnostic]? = nil
+        )(PrintedB string, PrintedA string) {
             let projectB = if obliviousB { LoadOblivious(sourceB, "LibB") } else { LoadEnabled(sourceB, "LibB") }
             let projectA = LoadOblivious(
                 sourceA,
@@ -732,7 +741,7 @@ namespace LibB
             )
             let siblings = []CSharpCompilation{projectA.Compilation, projectB.Compilation}
             let printedB = TranslateProject(projectB, siblings)
-            let printedA = TranslateProject(projectA, siblings)
+            let printedA = TranslateProject(projectA, siblings, diagnosticsA)
             TranslationTestValidation.AssertBinds(printedA, printedB)
             return (printedB, printedA)
         }
@@ -823,7 +832,8 @@ namespace LibB
 
         private func TranslateProject(
             project LoadedCSharpProject,
-            siblingCompilations IReadOnlyList[CSharpCompilation]
+            siblingCompilations IReadOnlyList[CSharpCompilation],
+            diagnostics List[TranslationDiagnostic]? = nil
         ) string {
             let translator = CSharpToGSharpTranslator()
             let document = Assert.Single(project.Documents)
@@ -835,6 +845,7 @@ namespace LibB
                 repositoryCompilations: siblingCompilations
             )
             let unit = translator.TranslateDocument(document, context)
+            diagnostics?.AddRange(context.Diagnostics)
             return GSharpPrinter.Print(unit)
         }
 

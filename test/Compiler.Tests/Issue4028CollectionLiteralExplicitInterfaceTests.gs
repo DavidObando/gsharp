@@ -57,7 +57,7 @@ import Xunit
 /// <b>What is left is the reported hole and only it.</b> A genuine
 /// `string` at a genuine `int32`, or a same-compilation
 /// `Celsius` at an `int32` it does not convert to: no erasure to
-/// repair, so the widening member goes and the call reports `GS0159` — the
+/// repair, so the widening member goes and the call reports `GS0154` (`GS0159` before #6795) — the
 /// same diagnostic the author-written form already reported, which is the bar
 /// the issue sets.
 ///
@@ -170,7 +170,7 @@ import System
 import System.Collections.Generic
 
 let ys = List[int32]{"x"}
-Console.WriteLine(ys.Count)`, "GS0159"}
+Console.WriteLine(ys.Count)`, "GS0154"}
             // RED BEFORE: the same hole one interface over —
             // Dictionary<K, V>.System.Collections.IDictionary.Add(object, object).
             yield []object{"a-dictionary-literal-with-a-wrong-value-no-longer-reaches-idictionary-add", `package P
@@ -178,7 +178,7 @@ import System
 import System.Collections.Generic
 
 let d = Dictionary[string, int32]{"a": "x"}
-Console.WriteLine(d.Count)`, "GS0159"}
+Console.WriteLine(d.Count)`, "GS0154"}
             // RED BEFORE: the comment's second shape — an ordinary call whose
             // argument carries a same-compilation type that does NOT convert.
             yield []object{"an-ordinary-call-with-a-same-compilation-argument-that-does-not-convert", `package P
@@ -191,7 +191,7 @@ struct Celsius {
 
 let ys = List[int32]()
 ys.Add(Celsius{ Degrees: 2.5 })
-Console.WriteLine(ys.Count)`, "GS0159"}
+Console.WriteLine(ys.Count)`, "GS0154"}
             // RED BEFORE: the two-argument form of the same, on IDictionary.
             yield []object{"a-dictionary-add-with-a-same-compilation-argument-that-does-not-convert", `package P
 import System
@@ -203,7 +203,7 @@ struct Celsius {
 
 let d = Dictionary[string, int32]()
 d.Add("a", Celsius{ Degrees: 1.0 })
-Console.WriteLine(d.Count)`, "GS0159"}
+Console.WriteLine(d.Count)`, "GS0154"}
             // Review finding: a collection literal whose ELEMENT type is declared
             // in this compilation was suggested to be an open hole, on the reading
             // that the erased-receiver escape waves it through. Measured, it is
@@ -249,7 +249,7 @@ import System.Collections.Generic
 
 let ys = List[int32]()
 ys.Add("x")
-Console.WriteLine(ys.Count)`, "GS0159"}
+Console.WriteLine(ys.Count)`, "GS0154"}
         }
 
         /// The neighbours that must keep binding: the three dependencies #4013

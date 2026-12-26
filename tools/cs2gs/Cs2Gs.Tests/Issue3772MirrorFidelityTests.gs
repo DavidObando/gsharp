@@ -209,7 +209,8 @@ class Issue3772MirrorFidelityTests : IDisposable {
             project
                 .Descendants("DependencyProjects")
                 .Single((element XElement) -> element.Attribute(XName?("Include")!!) != nil)
-                .Attribute(XName?("Include")!!)!!.Value
+                .Attribute(XName?("Include")!!)!!
+                .Value
         )
         Assert.Equal(
             []string{

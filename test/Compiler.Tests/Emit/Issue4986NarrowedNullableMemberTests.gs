@@ -220,7 +220,7 @@ func pick(n Meter?) Meter -> n != nil ? n.GetValueOrDefault() : Meter()
         Assert.NotEqual(0, rejected.ExitCode)
         Assert.DoesNotContain("GS0113", rejected.Output, StringComparison.Ordinal)
         Assert.True(
-            Regex.IsMatch(rejected.Output, `\(2,43,2,62\): error GS0159: [^\n]*GetValueOrDefault`),
+            Regex.IsMatch(rejected.Output, `\(2,43,2,62\): error GS0144: [^\n]*GetValueOrDefault`),
             rejected.Output
         )
         let accepted = Compile(`import Fixture4986

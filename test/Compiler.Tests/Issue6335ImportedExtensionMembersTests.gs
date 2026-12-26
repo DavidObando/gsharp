@@ -1937,7 +1937,7 @@ func Main() {
             Assert.False(File.Exists(propApp), "Ambiguous property must not compile:\n" + propLog)
             Assert.Contains("GS0160", ErrorIds(propLog))
 
-            // Ambiguous extension indexer -> GS0266.
+            // Ambiguous extension indexer -> GS0160.
             let idxApp = Path.Combine(dir, "AmbigIdx.dll")
             const idxSrc = `package AmbigIdx6335
 import System
@@ -1959,7 +1959,7 @@ func Main() {
                 "/reference:" + ambigLibPath
             )
             Assert.False(File.Exists(idxApp), "Ambiguous indexer must not compile:\n" + idxLog)
-            Assert.Contains("GS0266", ErrorIds(idxLog))
+            Assert.Contains("GS0160", ErrorIds(idxLog))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -5297,7 +5297,7 @@ func main() { }
             let out1 = Path.Combine(dir, "A1.dll")
             let log1 = Compile(dir, "A1.gs", ambigDirectIdxSrc, out1, "/target:exe", "/reference:" + libPath)
             Assert.False(File.Exists(out1), "Ambiguous concrete interface this[Index] must fail:\n" + log1)
-            Assert.Contains("GS0266", log1, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log1, StringComparison.Ordinal)
 
             let ambigDirectRngSrc = `package main
 import System
@@ -5308,7 +5308,7 @@ func main() { }
             let out2 = Path.Combine(dir, "A2.dll")
             let log2 = Compile(dir, "A2.gs", ambigDirectRngSrc, out2, "/target:exe", "/reference:" + libPath)
             Assert.False(File.Exists(out2), "Ambiguous concrete interface this[Range] must fail:\n" + log2)
-            Assert.Contains("GS0266", log2, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log2, StringComparison.Ordinal)
 
             let ambigConstrainedSrc = `package main
 import System
@@ -5323,7 +5323,7 @@ func main() { }
                 File.Exists(out3),
                 "Ambiguous constrained interface this[Index]/this[Range] must fail:\n" + log3
             )
-            Assert.Contains("GS0266", log3, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log3, StringComparison.Ordinal)
 
             let privLenNoExtSrc = `package main
 import System
@@ -5349,7 +5349,7 @@ func main() { }
             let out5 = Path.Combine(dir, "A5.dll")
             let log5 = Compile(dir, "A5.gs", ambigCountedSrc, out5, "/target:exe", "/reference:" + libPath)
             Assert.False(File.Exists(out5), "Ambiguous constrained split counted this[int] must fail:\n" + log5)
-            Assert.Contains("GS0266", log5, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log5, StringComparison.Ordinal)
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -5730,21 +5730,21 @@ func Write[T ISrcReadOnlyInt14](x T) { x[^1] = 1 }
 func main() { }
 `, "GS0116")
 
-            // 4. Variant interface inheritance `ICov<string>` + `ICov<object>` must report GS0266 (concrete & constrained).
+            // 4. Variant interface inheritance `ICov<string>` + `ICov<object>` must report GS0160 (concrete & constrained).
             ExpectFail("cov_concrete", `package main
 import System
 import ExtR14Diag
 func Read(x ICovBoth14) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("cov_constrained", `package main
 import System
 import ExtR14Diag
 func Read[T ICovBoth14](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
 
-            // 5. Mixed unrelated source + CLR exact `this[Index]` constraints must report GS0266.
+            // 5. Mixed unrelated source + CLR exact `this[Index]` constraints must report GS0160.
             ExpectFail("mixed_src_clr_idx", `package main
 import System
 import ExtR14Diag
@@ -5754,33 +5754,33 @@ interface ISrcExactIdx14 {
 interface IMixedExactIdx14 : ISrcExactIdx14, IClrExactIdx14 { }
 func Read[T IMixedExactIdx14](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
 
-            // 6. Ambiguous Length / Slice / concrete counted this[int] must report GS0266.
+            // 6. Ambiguous Length / Slice / concrete counted this[int] must report GS0160.
             ExpectFail("ambig_len_constrained", `package main
 import System
 import ExtR14Diag
 func Read[T IAmbigLenCounted14](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("ambig_slice_constrained", `package main
 import System
 import ExtR14Diag
 func Cut[T IAmbigSlice14](x T) int32 -> x[1..2]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("ambig_concrete_counted_int", `package main
 import System
 import ExtR14Diag
 func Read(x IAmbigIntCounted14) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("ambig_concrete_slice", `package main
 import System
 import ExtR14Diag
 func Cut(x IAmbigSlice14) int32 -> x[1..2]
 func main() { }
-`, "GS0266")
+`, "GS0160")
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -6026,7 +6026,7 @@ func Write[T IMixed15](x T) { x[^1] = 1 }
 func main() { }
 `, "GS0116")
 
-            // 2. Unrelated source `this[object]` + CLR `this[object]`: BOTH read and write must report GS0266.
+            // 2. Unrelated source `this[object]` + CLR `this[object]`: BOTH read and write must report GS0160.
             ExpectFail("mixed_obj_read_ambig", `package main
 import System
 import ExtR15Diag
@@ -6036,7 +6036,7 @@ interface ISrcObj15 {
 interface IBothObj15 : ISrcObj15, IClrObjIdx15 { }
 func Read[T IBothObj15](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("mixed_obj_write_ambig", `package main
 import System
 import ExtR15Diag
@@ -6046,7 +6046,7 @@ interface ISrcObj15 {
 interface IBothObj15 : ISrcObj15, IClrObjIdx15 { }
 func Write[T IBothObj15](x T) { x[^1] = 1 }
 func main() { }
-`, "GS0266")
+`, "GS0160")
 
             // 3. Constructed generic ancestry: `IDerived[string]` must NOT hide unrelated `IBase[object]`.
             ExpectFail("constructed_generic_ancestry_ambig", `package main
@@ -6060,7 +6060,7 @@ interface IDerived15[T] : IBase15[T] {
 interface IMixedGen15 : IDerived15[string], IBase15[object] { }
 func Read[T IMixedGen15](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -6306,19 +6306,19 @@ func Write(x PrivateSetterInIdx16) { x[^1] = 1 }
 func main() { }
 `, "GS0116")
 
-            // 2. Unrelated interfaces `IByValIdx16` + `IByInIdx16` must still report GS0266 (concrete & constrained).
+            // 2. Unrelated interfaces `IByValIdx16` + `IByInIdx16` must still report GS0160 (concrete & constrained).
             ExpectFail("ambig_val_in_concrete", `package main
 import System
 import ExtR16Diag
 func Read(x IAmbigValIn16) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
             ExpectFail("ambig_val_in_constrained", `package main
 import System
 import ExtR16Diag
 func Read[T IAmbigValIn16](x T) int32 -> x[^1]
 func main() { }
-`, "GS0266")
+`, "GS0160")
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -6444,14 +6444,14 @@ func Main() {
                 }
             }
 
-            // 1. Unrelated source interfaces with identical `this[int32]` must report GS0266.
+            // 1. Unrelated source interfaces with identical `this[int32]` must report GS0160.
             ExpectFail("src_unrelated_int_ambig", `package main
 interface ISrcIntA17 { prop this[i int32] int32 { get } }
 interface ISrcIntB17 { prop this[i int32] int32 { get } }
 interface ISrcIntAB17 : ISrcIntA17, ISrcIntB17 { }
 func Read[T ISrcIntAB17](x T) int32 -> x[1]
 func Main() { }
-`, "GS0266")
+`, "GS0160")
 
             // 2. Sole `this[in int32]` must reject `out n` modifier with GS0235.
             ExpectFail("in_indexer_rejects_out", `package main
@@ -7622,14 +7622,14 @@ func Main() {
             Assert.Equal([]string{"122:231"}, NonEmptyLines(output))
 
             // Negative controls: unrelated `IByValObj24` (`this[object]`) + `IByInObj24` (`this[in object]`)
-            // MUST report GS0266 on BOTH read and write for `x[^1]`.
+            // MUST report GS0160 on BOTH read and write for `x[^1]`.
             let ExpectAmbiguous = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
-                Assert.False(File.Exists(outDll), "Expected GS0266 for " + tag + ":\n" + failLog)
+                Assert.False(File.Exists(outDll), "Expected GS0160 for " + tag + ":\n" + failLog)
                 Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
                 Assert.DoesNotContain("GS0005", failLog, StringComparison.Ordinal)
-                Assert.Contains("GS0266", failLog, StringComparison.Ordinal)
+                Assert.Contains("GS0160", failLog, StringComparison.Ordinal)
             }
             ExpectAmbiguous("unrelated_byval_vs_in_read", `package main
 import System
@@ -8390,7 +8390,7 @@ func Main() {
             Assert.Equal(0, exit)
             Assert.Equal([]string{"cobj:70:85:3:2", "copt:203:250:210", "split:30:44:25:0"}, NonEmptyLines(output))
 
-            // Concrete ambiguity diagnostics (GS0266): unrelated interfaces & equal-ranked optional overloads.
+            // Concrete ambiguity diagnostics (GS0160): unrelated interfaces & equal-ranked optional overloads.
             let diagCases = [](Tag string, Body string){
                 ("iface-int-read", "let _ = ic[^1]"),
                 ("iface-int-write", "ic[^1] = 1"),
@@ -8448,8 +8448,8 @@ func Probe(ic ICInt32, icIdx ICIdx32, eqInt EqualOptInt32, eqIdx EqualOptIdx32) 
                     "/target:library",
                     "/reference:" + libPath
                 )
-                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
-                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0160:\n" + diagLog)
+                Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
                 Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
             }
         } finally {
@@ -8676,7 +8676,7 @@ func Main() {
                 NonEmptyLines(output)
             )
 
-            // Item 5: unrelated interfaces IC : IA, IB both declaring `this[object]` report GS0266 on `x[^1]`.
+            // Item 5: unrelated interfaces IC : IA, IB both declaring `this[object]` report GS0160 on `x[^1]`.
             let diagCases = [](Tag string, Body string){
                 ("obj-iface-read", "let _ = ic[^1]"),
                 ("obj-iface-write", "ic[^1] = 1")
@@ -8707,8 +8707,8 @@ func Probe(ic ICObj33) {
                     "/target:library",
                     "/reference:" + libPath
                 )
-                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
-                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0160:\n" + diagLog)
+                Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
                 Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
             }
         } finally {
@@ -8935,7 +8935,7 @@ func Main() {
             )
 
             // Item 2a: `DerivedDistinct34 : ClrGenHideBase34[Local34]` with `this[Index, object? = nil]` must NOT
-            // hide CLR `Base<Local34>.this[Index, Local34? = default]` — equal-arity tie must report GS0266.
+            // hide CLR `Base<Local34>.this[Index, Local34? = default]` — equal-arity tie must report GS0160.
             const diagSrc = `package App6388R34Diag
 import System
 import ExtR34Polish
@@ -8956,8 +8956,8 @@ func Probe(d DerivedDistinct34) {
 `
             let diagDll = Path.Combine(dir, "diag_distinct.dll")
             let diagLog = Compile(dir, "diag_distinct.gs", diagSrc, diagDll, "/target:library", "/reference:" + libPath)
-            Assert.False(File.Exists(diagDll), "DerivedDistinct34 must fail with GS0266:\n" + diagLog)
-            Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(diagDll), "DerivedDistinct34 must fail with GS0160:\n" + diagLog)
+            Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(dir, recursive: true)
@@ -9085,7 +9085,7 @@ func Main() {
             Assert.Equal([]string{"compound:15:True", "genhide:901:1", "clremit:42:99"}, NonEmptyLines(output))
 
             // Items 2a & 3: distinct constructed CLR instantiations IClrIdx35[A35] vs IClrIdx35[B35] must NOT
-            // falsely hide or collapse by erased metadata (must report GS0266 on Index and ordinary reads/writes).
+            // falsely hide or collapse by erased metadata (must report GS0160 on Index and ordinary reads/writes).
             let diagCases = [](Tag string, Body string){
                 ("hide-user-idx-read", "let _ = bothHide[^1]"),
                 ("hide-user-idx-write", "bothHide[^1] = 1"),
@@ -9121,8 +9121,8 @@ func Probe(bothHide IBothHide35, bothDedup IBothDedup35) {
                     "/target:library",
                     "/reference:" + libPath
                 )
-                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
-                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0160:\n" + diagLog)
+                Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
                 Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
             }
         } finally {
@@ -9289,7 +9289,7 @@ func Main() {
             )
 
             // Item 1: IUserA : IInIdx36[A] declaring by-value this[Index] + IBoth : IUserA, IInIdx36[B]
-            // must NOT let omitted-in tie-break pick IUserA over unrelated IInIdx36[B] (must report GS0266).
+            // must NOT let omitted-in tie-break pick IUserA over unrelated IInIdx36[B] (must report GS0160).
             let diagCases = [](Tag string, Body string){
                 ("in-tie-read", "let _ = both[^1]"),
                 ("in-tie-write", "both[^1] = 1")
@@ -9320,8 +9320,8 @@ func Probe(both IBothIn36) {
                     "/target:library",
                     "/reference:" + libPath
                 )
-                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
-                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0160:\n" + diagLog)
+                Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
                 Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
             }
         } finally {
@@ -9512,7 +9512,7 @@ func Main() {
                 NonEmptyLines(output)
             )
 
-            // Item 2: indexing IParamsBoth37 with 2 source-defined keys reports GS0266 without crashing (no IndexOutOfRangeException / GS9998).
+            // Item 2: indexing IParamsBoth37 with 2 source-defined keys reports GS0160 without crashing (no IndexOutOfRangeException / GS9998).
             const diagSrc = `package App6388R37Diag
 import ExtR37Nine
 
@@ -9531,8 +9531,8 @@ func Probe(both IParamsBoth37) {
                 "/target:library",
                 "/reference:" + libPath
             )
-            Assert.False(File.Exists(diagDll), "IParamsBoth37 2-key lookup must fail with GS0266:\n" + diagLog)
-            Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(diagDll), "IParamsBoth37 2-key lookup must fail with GS0160:\n" + diagLog)
+            Assert.Contains("GS0160", diagLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(dir, recursive: true)
@@ -9620,7 +9620,7 @@ func Main() {
     /// lists (matching `MemberLookup.IsBetterSymbolicIndexerCandidate`), `BindClrIndexerArguments`
     /// packs bare `nil` into a 1-element array when the `params` array carrier is non-null while
     /// keeping `default` as `null` on nullable carriers, and normal-over-expanded tie-breaking in
-    /// `OverloadResolver` never resolves incomparable conversion vectors (`GS0266`).
+    /// `OverloadResolver` never resolves incomparable conversion vectors (`GS0160`).
     @Fact
     func Issue6388_R39_ExpandedIndexArity_NonNullParamsNilPacking_AndIncomparableParamsAmbiguity_ExecuteAndVerify() {
         let dir = CreateWorkDir("issue6388-r39")
@@ -9707,7 +9707,7 @@ func Main() {
             Assert.Equal(0, nilExit)
             Assert.Equal([]string{"params_nil:len:1:elem_null:null:null"}, NonEmptyLines(nilOutput))
 
-            // Item 5 (6ee3a8fe #2): incomparable conversion vectors must report GS0266, never tie-break via normal-over-expanded.
+            // Item 5 (6ee3a8fe #2): incomparable conversion vectors must report GS0160, never tie-break via normal-over-expanded.
             const diagSrc = `package App6388R39Diag
 func F(a string, rest ...object) int32 -> 1
 func F(a object, rest ...string) int32 -> 2
@@ -9722,7 +9722,7 @@ func Main() {
             let diagExe = Path.Combine(dir, "diag.dll")
             let diagLog = Compile(dir, "diag.gs", diagSrc, diagExe, "/target:exe")
             Assert.False(File.Exists(diagExe), "Incomparable conversion vectors must be ambiguous:\n" + diagLog)
-            Assert.Equal([]string{"GS0266", "GS0266"}, ErrorIds(diagLog))
+            Assert.Equal([]string{"GS0160", "GS0160"}, ErrorIds(diagLog))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -9730,8 +9730,8 @@ func Main() {
 
     /// Issue #6388 R40: bare `default` on non-null `params int[]` stays normal form (`null`) while
     /// bare `nil` on non-null `params string?[]` packs `[nil]`; `AreUserCandidateConversionsTied`
-    /// requires equivalent target types (`F(IA)` vs `F(...IB)` -> `GS0266`) and gates Phase 2c
-    /// default-count tie-breaking (`F(string, object, int = 0)` vs `F(object, ...string)` -> `GS0266`);
+    /// requires equivalent target types (`F(IA)` vs `F(...IB)` -> `GS0160`) and gates Phase 2c
+    /// default-count tie-breaking (`F(string, object, int = 0)` vs `F(object, ...string)` -> `GS0160`);
     /// constrained source-interface indexers support `??=` with live mutable-struct storage; and
     /// CLR indexers with `private set` are rejected on `??=`.
     @Fact
@@ -9837,7 +9837,7 @@ func Main() {
                 NonEmptyLines(okOutput)
             )
 
-            // Items 2 & 3: unrelated interface targets & incomparable default-count vectors stay ambiguous (GS0266).
+            // Items 2 & 3: unrelated interface targets & incomparable default-count vectors stay ambiguous (GS0160).
             const ambigSrc = `package App6388R40Ambig
 interface IA40 { }
 interface IB40 { }
@@ -9857,7 +9857,7 @@ func Main() {
             let ambigExe = Path.Combine(dir, "ambig.dll")
             let ambigLog = Compile(dir, "ambig.gs", ambigSrc, ambigExe, "/target:exe")
             Assert.False(File.Exists(ambigExe), "Unrelated/incomparable overloads must be ambiguous:\n" + ambigLog)
-            Assert.Equal([]string{"GS0266", "GS0266"}, ErrorIds(ambigLog))
+            Assert.Equal([]string{"GS0160", "GS0160"}, ErrorIds(ambigLog))
 
             // Item 5: constrained and concrete CLR indexers with `private set` are rejected on `??=`.
             const privSrc = `package App6388R40Priv
@@ -9888,9 +9888,9 @@ func Main() {
 
     /// Issue #6388 R41: Phase 2d non-generic-over-generic tie-break in `OverloadResolver.Candidates`
     /// only fires when per-argument conversions and parameter types tie, keeping incomparable
-    /// `F(string, object, int32 = 0)` vs `F[T](object, ...T)` calls ambiguous (`GS0266`).
+    /// `F(string, object, int32 = 0)` vs `F[T](object, ...T)` calls ambiguous (`GS0160`).
     @Fact
-    func Issue6388_R41_IncomparableNonGenericTieBreak_ReportsGS0266() {
+    func Issue6388_R41_IncomparableNonGenericTieBreak_ReportsGS0160() {
         let dir = CreateWorkDir("issue6388-r41")
         try {
             const diagSrc = `package App6388R41
@@ -9907,11 +9907,11 @@ func Main() {
                 File.Exists(diagExe),
                 "Incomparable non-generic vs generic call must be ambiguous:\n" + diagLog
             )
-            Assert.Equal([]string{"GS0266"}, ErrorIds(diagLog))
+            Assert.Equal([]string{"GS0160"}, ErrorIds(diagLog))
 
             // R43 (C# §12.6.4.3, verified against .NET 11 csc): non-generic beats generic before expanded-length
             // (`M2(...object)` beats `M2[T](T, ...object)` and `M3(...object)` beats `M3[T](T)`), while two
-            // expanded overloads that both omit optional defaults (`M5`) remain ambiguous (`GS0266`, csc `CS0121`).
+            // expanded overloads that both omit optional defaults (`M5`) remain ambiguous (`GS0160`, csc `CS0121`).
             const okSrc = `package App6388R43Ok
 import System
 
@@ -9964,10 +9964,10 @@ func Main() { let _ = M5(1) }
             let m5Exe = Path.Combine(dir, "m5.dll")
             let m5Log = Compile(dir, "m5.gs", m5Src, m5Exe, "/target:exe")
             Assert.False(File.Exists(m5Exe), "Two defaulted expanded overloads must be ambiguous:\n" + m5Log)
-            Assert.Equal([]string{"GS0266"}, ErrorIds(m5Log))
+            Assert.Equal([]string{"GS0160"}, ErrorIds(m5Log))
 
             // R55: non-transitive tie-break cycle {A > B > C > A} plus incomparable 4th overload D
-            // must remain ambiguous (GS0266) and never promote D (C# §12.6.4.1 Condorcet winner).
+            // must remain ambiguous (GS0160) and never promote D (C# §12.6.4.1 Condorcet winner).
             const cyc1Src = `package App6388R55Cyc1
 func F(a string, b object, c object, rest ...int32) int32 -> 1
 func F[T](a string, b object, c T) int32 -> 2
@@ -9979,9 +9979,9 @@ func Main() { let _ = F("a", "b", cast[object](0)) }
             let cyc1Log = Compile(dir, "cyc1.gs", cyc1Src, cyc1Exe, "/target:exe")
             Assert.False(
                 File.Exists(cyc1Exe),
-                "Cyclic tied group + incomparable D (3-arg) must report GS0266:\n" + cyc1Log
+                "Cyclic tied group + incomparable D (3-arg) must report GS0160:\n" + cyc1Log
             )
-            Assert.Equal([]string{"GS0266"}, ErrorIds(cyc1Log))
+            Assert.Equal([]string{"GS0160"}, ErrorIds(cyc1Log))
 
             const cyc2Src = `package App6388R55Cyc2
 func F[T](a T, b object, rest ...int32) int32 -> 1
@@ -9994,9 +9994,9 @@ func Main() { let _ = F("a", "b") }
             let cyc2Log = Compile(dir, "cyc2.gs", cyc2Src, cyc2Exe, "/target:exe")
             Assert.False(
                 File.Exists(cyc2Exe),
-                "Cyclic tied group + incomparable D (2-arg) must report GS0266:\n" + cyc2Log
+                "Cyclic tied group + incomparable D (2-arg) must report GS0160:\n" + cyc2Log
             )
-            Assert.Equal([]string{"GS0266"}, ErrorIds(cyc2Log))
+            Assert.Equal([]string{"GS0160"}, ErrorIds(cyc2Log))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -10495,8 +10495,8 @@ public sealed class SameRngImpl65<T> : IDerivedRng65<T, T>
             let ExpectAmbiguous = func(tag string, src string) {
                 let exe = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, exe, "/target:exe", "/reference:" + libPath)
-                Assert.False(File.Exists(exe), tag + " must report GS0266:\n" + log)
-                Assert.Equal([]string{"GS0266"}, ErrorIds(log))
+                Assert.False(File.Exists(exe), tag + " must report GS0160:\n" + log)
+                Assert.Equal([]string{"GS0160"}, ErrorIds(log))
             }
 
             ExpectAmbiguous("constrained_idx_amb", `package main

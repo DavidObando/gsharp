@@ -183,6 +183,52 @@ func Suppressed() int32 {
         Assert.Contains(bindDiagnostics, (d Diagnostic) -> d.Id == "GS9305")
     }
 
+    @Theory
+    @InlineData("FEATURE_PREVIEW", true)
+    @InlineData("_PREVIEW", true)
+    @InlineData("PREVIEW", true)
+    @InlineData("GSA0005", true)
+    @InlineData("1FEATURE", false)
+    @InlineData("FEATURE-PREVIEW", false)
+    func IdentifierFormId_IsAcceptedWithoutGS9305(id string, wellFormed bool) {
+        let source = `package App
+
+@SuppressDiagnostic("` + id + `")
+func Suppressed() int32 {
+    return 1
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "app.gs")))
+        let reported = compilation
+            .GlobalScope
+            .Diagnostics
+            .Concat(compilation.BoundProgram.Diagnostics)
+            .Any((d Diagnostic) -> d.Id == "GS9305")
+        Assert.Equal(!wellFormed, reported)
+    }
+
+    @Fact
+    func IdentifierFormId_SuppressesItsDiagnostic() {
+        const source = `package App
+
+func Ping() int32 {
+    return 1
+}
+
+@SuppressDiagnostic("FEATURE_PREVIEW")
+func Suppressed() int32 {
+    return Ping()
+}
+
+func NotSuppressed() int32 {
+    return Ping()
+}
+`
+        let produced = Run(source, PreviewProbeAnalyzer())
+        let hit = Assert.Single(produced.Where((d Diagnostic) -> d.Id == "FEATURE_PREVIEW"))
+        Assert.Equal("func NotSuppressed() int32 {", LineOfEnclosingFunction(source, hit))
+    }
+
     @Fact
     func EmptyArgumentList_ReportsGS9305() {
         const source = `package App
@@ -309,7 +355,30 @@ Console.WriteLine(inner)
         )
     }
 
+    /// Reports FEATURE_PREVIEW on every call expression.
+    @GSharpDiagnosticAnalyzer
+    private class PreviewProbeAnalyzer : GSharpDiagnosticAnalyzer {
+        override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(
+            Adr0175DiagnosticSuppressionTests.PreviewRule
+        )
+
+        override func Initialize(context AnalysisContext) -> context.RegisterSyntaxNodeAction(
+            (ctx SyntaxNodeAnalysisContext) -> ctx.ReportDiagnostic(
+                Diagnostic.Create(Adr0175DiagnosticSuppressionTests.PreviewRule, ctx.Node.Location)
+            ),
+            SyntaxKind.CallExpression
+        )
+    }
+
     shared {
+        private let PreviewRule DiagnosticDescriptor = DiagnosticDescriptor(
+            "FEATURE_PREVIEW",
+            "Preview probe",
+            "Preview probe hit.",
+            "Testing",
+            DiagnosticSeverity.Warning,
+            isEnabledByDefault: true
+        )
         private let ProbeRule DiagnosticDescriptor = DiagnosticDescriptor(
             "PROBE001",
             "Probe",

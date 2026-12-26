@@ -2163,13 +2163,13 @@ public static class Probe {
             assemblies[2].GetType("Probe")!!.GetMethod("Run")!!.Invoke(nil, nil)
         )
         let api Type? = assemblies[1].GetType("ClassCopyTree4776.Api")
-        let owner = assemblies[1].GetType("ClassCopyTree4776.Leaf`1")!!.MakeGenericType(
-            if csType == "int" { typeof(int32) } else { typeof(string) }
-        )
+        let owner = assemblies[1]
+            .GetType("ClassCopyTree4776.Leaf`1")!!
+            .MakeGenericType(if csType == "int" { typeof(int32) } else { typeof(string) })
         let originalObject object? = Activator.CreateInstance(owner, 8)
-        let method = api!!.GetMethod(if throughBase { "Base" } else { "Build" })!!.MakeGenericMethod(
-            if csType == "int" { typeof(int32) } else { typeof(string) }
-        )
+        let method = api!!
+            .GetMethod(if throughBase { "Base" } else { "Build" })!!
+            .MakeGenericMethod(if csType == "int" { typeof(int32) } else { typeof(string) })
         let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object? {originalObject}))
         let visitor = CopyVisitor()
         visitor.Visit(tree.Body)

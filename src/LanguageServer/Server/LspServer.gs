@@ -2225,7 +2225,14 @@ class LspServer : IDisposable {
                         .Append(',')
                         .Append(d.Range.End?.Character)
                 }
-                builder.Append('|').Append(d.Code?.Value).Append('|').Append(d.Message).Append('\n')
+                builder
+                    .Append('|')
+                    .Append(d.Code?.Value)
+                    .Append('|')
+                    .Append(d.Data?.Phase)
+                    .Append('|')
+                    .Append(d.Message)
+                    .Append('\n')
             }
             let bytes = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))
             return Convert.ToHexString(bytes)

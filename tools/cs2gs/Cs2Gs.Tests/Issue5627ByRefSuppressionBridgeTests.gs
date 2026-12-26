@@ -862,9 +862,19 @@ namespace Demo
         Assert.Contains("var a = []string{\"ok\"}\n        a = []string{Volatile.Read(&fullString)!!}\n", printed)
         Assert.Contains("b = Volatile.Read(&fullNullableRow)!!\n", printed)
         Assert.Contains("bAlias = Volatile.Read(&fullNullableRow)!!\n", printed)
-        Assert.Contains("wrappedRows[0]!![0] = Volatile.Read(&fullString)!!\n", printed)
-        Assert.Contains("deepExplicit[0][0]!![0] = Volatile.Read(&fullString)!!\n", printed)
-        Assert.Contains("rowLeafRows[0]!![0] = Volatile.Read(&fullString)!!\n", printed)
+        // Issue #6016: a suppressed receiver may be null, and C# reads the stored value before the store throws.
+        Assert.Contains(
+            "let __spill0 = wrappedRows[0]\n            let __spill1 = Volatile.Read(&fullString)\n            __spill0!![0] = __spill1!!\n",
+            printed
+        )
+        Assert.Contains(
+            "let __spill2 = deepExplicit[0][0]\n            let __spill3 = Volatile.Read(&fullString)\n            __spill2!![0] = __spill3!!\n",
+            printed
+        )
+        Assert.Contains(
+            "let __spill4 = rowLeafRows[0]\n            let __spill5 = Volatile.Read(&fullString)\n            __spill4!![0] = __spill5!!\n",
+            printed
+        )
         Assert.Contains("c3 = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("let guardedRow []string? = []string?{Volatile.Read(&stringCache)}", printed)
         Assert.Contains("TakeStringArray(guardedRow)", printed)
@@ -905,7 +915,11 @@ namespace Demo
         Assert.Contains("b3!!.Value = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("bNonNull.Value = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("bNested.Value[0] = Volatile.Read(&stringCache)\n", printed)
-        Assert.Contains("nullableBoxes[0]!!.Value = Volatile.Read(&fullString)!!\n", printed)
+        // Issue #6016: the suppressed receiver is checked after C# reads the stored value.
+        Assert.Contains(
+            "let __spill6 = nullableBoxes[0]\n            let __spill7 = Volatile.Read(&fullString)\n            __spill6!!.Value = __spill7!!\n",
+            printed
+        )
         Assert.Contains("dAwait = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("[]string?{\"ok\", Volatile.Read(&stringCache)}", printed)
         Assert.Contains("b2.Value = Volatile.Read(&stringCache)\n", printed)

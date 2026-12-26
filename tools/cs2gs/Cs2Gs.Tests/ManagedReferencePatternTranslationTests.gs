@@ -1355,7 +1355,8 @@ public class Probe {
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.DoesNotContain(
             context.Diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
+                diagnostic.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
         )
         Assert.True(text.Contains("(item managed[int32]?) -> Read(item!!)", StringComparison.Ordinal), text)
         Assert.True(

@@ -740,6 +740,17 @@ class Diagnostic {
 
     @JsonPropertyName("message")
     prop Message string
+
+    // ADR-0212 amendment (#6816): server data; `code` carries the GS ID.
+    @JsonPropertyName("data")
+    @JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)
+    prop Data DiagnosticData?
+}
+
+/// The phase whose query holds a compiler diagnostic: "Syntax", "Semantic" or "Binding".
+class DiagnosticData {
+    @JsonPropertyName("phase")
+    prop Phase string
 }
 
 class PublishDiagnosticsParams {

@@ -9,6 +9,15 @@
     <PackageReference Include="@(XunitRunnerVisualStudioPackageReference)" />
   </ItemGroup>
 
+  <!-- GSA0011 (issue #6769): normalize program output before comparing it with a newline literal.
+       GSA0004-GSA0010 guard compiler-internal invariants; tests inspect those representations on purpose. -->
+  <PropertyGroup Condition="'$(IsTestProject)' == 'true' And '$(MSBuildProjectName)' != 'InternalAnalyzers.Tests'">
+    <NoWarn>$(NoWarn);GSA0004;GSA0005;GSA0006;GSA0007;GSA0008;GSA0009;GSA0010</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsTestProject)' == 'true' And '$(MSBuildProjectName)' != 'InternalAnalyzers.Tests'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Analyzers/InternalAnalyzers/InternalAnalyzers.gsproj" OutputItemType="GsharpCodeAnalyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(IsTestProject)' == 'true'">
     <None Include="$(MSBuildThisFileDirectory)xunit.runner.json" Link="xunit.runner.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

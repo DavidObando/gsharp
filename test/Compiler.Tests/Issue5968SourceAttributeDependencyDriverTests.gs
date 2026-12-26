@@ -1410,7 +1410,8 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
                                 .GetField(
                                     "Code",
                                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-                                )!!.GetValue(attribute)
+                                )!!
+                                .GetValue(attribute)
                         )
                     )
                     .OrderBy((value int32) -> value)

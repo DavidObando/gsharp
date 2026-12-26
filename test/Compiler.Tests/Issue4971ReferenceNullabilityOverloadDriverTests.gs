@@ -27,7 +27,7 @@ Console.WriteLine(nullable("a"))
 `, "Repro4971", executable: true)
         Assert.Equal(1, reproCode)
         Assert.Contains("(3,6,3,11): error GS0264:", reproOutput, StringComparison.Ordinal)
-        Assert.DoesNotContain("GS0266", reproOutput, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS0160", reproOutput, StringComparison.Ordinal)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Repro4971.dll")))
 
         let (declCode, declOutput) = fixture.TryCompile(`package DeclsOnly4971

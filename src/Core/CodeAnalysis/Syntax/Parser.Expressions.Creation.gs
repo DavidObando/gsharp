@@ -1650,9 +1650,7 @@ open partial class Parser {
                 case SyntaxKind.EndOfFileToken {
                     return false
                 }
-                default {
-                    let _ = 0
-                }
+                default { }
             }
         }
     }

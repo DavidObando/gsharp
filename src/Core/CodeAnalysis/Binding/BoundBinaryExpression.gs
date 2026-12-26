@@ -68,4 +68,12 @@ class BoundBinaryExpression : BoundBinaryOperationExpression {
     prop IsChecked bool {
         get;
     }
+
+    /// Rebuilds this operation over new operands, keeping its operator and
+    /// checked context (issue #6781).
+    internal func WithOperands(
+        syntax SyntaxNode?,
+        left BoundExpression,
+        right BoundExpression
+    ) BoundBinaryExpression -> BoundBinaryExpression(syntax, left, Op, right, IsChecked)
 }

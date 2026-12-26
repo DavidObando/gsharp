@@ -45,7 +45,7 @@ func F(value MissingType) {
 `
         let diagnostics = DocumentSyncHandler.ComputeDiagnostics(source, skipBinding: true).Diagnostics
         Assert.NotEmpty(diagnostics)
-        Assert.All(diagnostics, (d GSharp.LanguageServer.Protocol.Diagnostic) -> Assert.Equal("Syntax", d.Code!!.Value))
+        Assert.All(diagnostics, (d GSharp.LanguageServer.Protocol.Diagnostic) -> Assert.Equal("Syntax", d.Data?.Phase))
     }
 
     @Fact
@@ -218,9 +218,9 @@ func Sample() {
     }
 
     @Fact
-    func ComputeDiagnostics_KeepsThePhaseCodesAndTheOrderOfTheirSources() {
-        // ADR-0212 S6: the wire code of a compiler diagnostic names its phase, and one query now supplies all
-        // phases. Pin the code of each phase and the order parse, declaration, body.
+    func ComputeDiagnostics_PublishesTheGsIdsAndThePhasesInTheOrderOfTheirSources() {
+        // ADR-0212 S6 and its #6816 amendment: the wire code of a compiler diagnostic is its GS ID, `data.phase`
+        // names its phase, and one query supplies all phases. Pin both and the order parse, declaration, body.
         const source = "func Loud(cb func(int32) int32) int32 -> cb(1)\n" +
             "func Declared() Undefined {\n" +
             "    return nil\n" +
@@ -230,13 +230,41 @@ func Sample() {
             "}\n"
         let diagnostics = DocumentSyncHandler.ComputeDiagnostics(source, skipBinding: false).Diagnostics
         let codes = diagnostics.Select((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value).ToArray()
-        Assert.Equal("Syntax", codes[0])
-        Assert.Equal("Binding", codes[codes.Length - 1])
-        Assert.Contains("Semantic", codes)
-        let firstBinding = Array.IndexOf(codes, "Binding")
-        let lastSemantic = Array.LastIndexOf(codes, "Semantic")
+        Assert.Equal("GS0303", codes[0])
+        Assert.All(codes, (code string) -> Assert.Matches("^GS[0-9]{4}$", code))
+        let phases = diagnostics.Select((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Data!!.Phase).ToArray()
+        Assert.Equal("Syntax", phases[0])
+        Assert.Equal("Binding", phases[phases.Length - 1])
+        Assert.Contains("Semantic", phases)
+        let firstBinding = Array.IndexOf(phases, "Binding")
+        let lastSemantic = Array.LastIndexOf(phases, "Semantic")
         Assert.True(lastSemantic < firstBinding)
-        Assert.All(codes, (code string) -> Assert.Contains(code, []string{"Syntax", "Semantic", "Binding"}))
+        Assert.All(phases, (phase string) -> Assert.Contains(phase, []string{"Syntax", "Semantic", "Binding"}))
+    }
+
+    @Fact
+    func ComputeDiagnostics_SendsTheGsIdAsCodeAndThePhaseAsData() {
+        // #6816: on the wire, a compiler diagnostic has its GS ID as `code` and its phase in `data`; a
+        // documentation diagnostic has no phase, so `data` is omitted.
+        let deprecated = Assert.Single(
+            DocumentSyncHandler
+                .ComputeDiagnostics("func Loud(cb func(int32) int32) int32 -> cb(1)\n", skipBinding: true)
+                .Diagnostics
+        )
+        let json = System.Text.Json.JsonSerializer.Serialize(deprecated, GSharp.LanguageServer.Protocol.LspJson.Options)
+        Assert.Contains("\"code\":\"GS0303\"", json)
+        Assert.Contains("\"data\":{\"phase\":\"Syntax\"}", json)
+        const documented = "/// Gets a value.\n/// @return the value\nfunc Get() int32 {\n    return 0\n}\n"
+        let documentation = Assert.Single(
+            DocumentSyncHandler.ComputeDiagnostics(documented, skipBinding: false).Diagnostics
+        )
+        let documentationJson = System
+            .Text
+            .Json
+            .JsonSerializer
+            .Serialize(documentation, GSharp.LanguageServer.Protocol.LspJson.Options)
+        Assert.Contains("\"code\":\"GS0231\"", documentationJson)
+        Assert.DoesNotContain("\"data\"", documentationJson)
     }
 
     @Fact
@@ -253,7 +281,7 @@ func Sample() {
         let broken = DocumentSyncHandler
             .ComputeDiagnostics(documented + "func Bad() int32 {\n    return \"x\"\n}\n", skipBinding: false)
             .Diagnostics
-        Assert.Contains(broken, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value == "Binding")
+        Assert.Contains(broken, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Data?.Phase == "Binding")
         Assert.DoesNotContain(broken, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value == "GS0231")
     }
 

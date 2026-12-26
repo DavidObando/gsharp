@@ -4,6 +4,7 @@
 
 package GSharp.Sdk.Tests
 
+import GSharp.Tests
 import Gsharp.NET.Sdk.Tools
 import Microsoft.Build.Framework
 import Microsoft.Build.Utilities
@@ -36,14 +37,7 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     }
 
     func Dispose() {
-        if !Directory.Exists(this.root) {
-            return
-        }
-        // Git writes object files read-only, and Directory.Delete does not remove them on Windows.
-        for file in Directory.EnumerateFiles(this.root, "*", SearchOption.AllDirectories) {
-            File.SetAttributes(file, FileAttributes.Normal)
-        }
-        Directory.Delete(this.root, recursive: true)
+        TestDirectory.Delete(this.root)
     }
 
     @Fact
@@ -444,10 +438,10 @@ class Generated {
         let pdb = File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
         Assert.Contains(destination.Replace(",,", ",") + "Lib.gs", ReadDocumentNames(pdb))
 
-        xml.Root!!.Element("PropertyGroup")!!.SetElementValue(
-            "PathMap",
-            ",,unrelated=/unused/," + escapedDir + "/=" + destination
-        )
+        xml
+            .Root!!
+            .Element("PropertyGroup")!!
+            .SetElementValue("PathMap", ",,unrelated=/unused/," + escapedDir + "/=" + destination)
         xml.Save(project)
         let escapedResult = RunDotnet(
             dir,

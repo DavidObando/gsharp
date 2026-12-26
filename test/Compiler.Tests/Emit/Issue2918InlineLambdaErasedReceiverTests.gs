@@ -456,7 +456,7 @@ func Always(value int32) bool { return true }
 
 Console.WriteLine(Overloads[int32]().Add(` + "$argument" + `))`)
         let diagnostics = CompileExpectingFailure(source)
-        Assert.Contains("GS0266", diagnostics, StringComparison.Ordinal)
+        Assert.Contains("GS0160", diagnostics, StringComparison.Ordinal)
     }
 
     @Theory

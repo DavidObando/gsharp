@@ -85,6 +85,100 @@ internal partial class OverloadResolver {
         inferTypeArguments(target.ReturnType, candidateReturn, substitution)
     }
 
+    /// Issue #6788: the user-generic counterpart of the imported partial lambda
+    /// inference (C# §12.6.3.7 output-type inference). A deferred untyped
+    /// lambda has no type of its own, so a type parameter reachable only
+    /// through the target delegate's return never receives a bound from the
+    /// positional pass. Once the delegate's input types are closed, bind the
+    /// lambda speculatively, infer its return type from the body, and unify it
+    /// with the target return.
+    private func InferFromUserLambdaArgument(
+        parameterType TypeSymbol,
+        argument BoundExpression,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if bindLambdaInferringReturn == nil ||
+            argument.Type != TypeSymbol.Error ||
+            lambdaSyntax == nil ||
+            !IsUntypedArrowLambda(lambdaSyntax) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var target) ||
+            !TypeSymbol.ContainsTypeParameter(target.ReturnType) {
+            return
+        }
+        let closedInputs = ImmutableArray.CreateBuilder[TypeSymbol](target.ParameterTypes.Length)
+        for parameter in target.ParameterTypes {
+            let closedInput TypeSymbol? = substituteType(parameter, substitution)
+            if closedInput == nil || closedInput == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(closedInput) {
+                return
+            }
+            closedInputs.Add(closedInput)
+        }
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = bindLambdaInferringReturn!!(
+                lambdaSyntax,
+                FunctionTypeSymbol.Get(closedInputs.MoveToImmutable(), default(ImmutableArray[bool]), TypeSymbol.Object)
+            )
+            if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound.Type is FunctionTypeSymbol{ReturnType: var inferredReturn} &&
+                inferredReturn != TypeSymbol.Error &&
+                inferredReturn != TypeSymbol.Void {
+                inferTypeArguments(target.ReturnType, inferredReturn, substitution)
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    /// C# §12.6.3 output-type inference: a method-group or untyped-lambda
+    /// argument can bind a type parameter only after the types it reads are
+    /// known, and those may come from a later argument. Repeat the pass until it
+    /// binds nothing new. Each productive pass binds at least one more type
+    /// parameter, so the loop runs at most one pass more than there are type
+    /// parameters.
+    private func InferFromOutputArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        argumentCount int32,
+        parameterTypeAt(int32) -> TypeSymbol,
+        argumentAt(int32) -> BoundExpression?,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        for var pass = 0;
+            pass <= typeParameters.Length && HasUnboundTypeParameter(typeParameters, substitution);
+            pass++ {
+            let boundBefore = CountBound(typeParameters, substitution)
+            for var i = 0; i < argumentCount; i++ {
+                if argumentAt(i) is {} argument {
+                    InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
+                }
+            }
+            if HasUnboundTypeParameter(typeParameters, substitution) {
+                for var i = 0; i < argumentCount; i++ {
+                    if argumentAt(i) is {} argument {
+                        InferFromUserLambdaArgument(parameterTypeAt(i), argument, substitution)
+                    }
+                }
+            }
+            if CountBound(typeParameters, substitution) == boundBefore {
+                return
+            }
+        }
+    }
+
+    private func CountBound(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) int32 {
+        var count = 0
+        for typeParameter in typeParameters {
+            if substitution.ContainsKey(typeParameter) {
+                count++
+            }
+        }
+        return count
+    }
+
     private func TryGetSingleMethodGroupSignature(
         argument BoundExpression,
         delegateArity int32,
@@ -1004,6 +1098,95 @@ internal partial class OverloadResolver {
         return nil
     }
 
+    /// Issue #2403 / ADR-0187 (#4350): whether a non-constructor callable named like the
+    /// callee shadows `T(...)` construction or conversion. Receiver-clause extension
+    /// functions never shadow a constructible source type: C# never considers an
+    /// extension method for `new T(...)`, and cs2gs emits that spelling for it. The
+    /// call binder and the unsafe `*T(expr)` pointer-cast spelling share this decision.
+    /// @param hasSourceConstructibleType The precomputed source-type decision, or `null`.
+    internal func CallableShadowsConstruction(syntax CallExpressionSyntax, hasSourceConstructibleType bool?) bool {
+        if !HasNonConstructorCallableCandidate(syntax) {
+            return false
+        }
+        if !IsExtensionOnlyCallableName(syntax.Identifier.ValueText) {
+            return true
+        }
+        return !(
+            hasSourceConstructibleType ??
+                ClassifySourceConstructorTarget(
+                    syntax,
+                    nil,
+                    syntax.TypeArgumentList?.Arguments.Count ?? -1,
+                    out _,
+                    out _,
+                    out _
+                )
+        )
+    }
+
+    /// Issue #2455 / #3466: whether the call names a constructible SOURCE type, which
+    /// takes precedence over CLR-imported-class construction.
+    private func ClassifySourceConstructorTarget(
+        syntax CallExpressionSyntax,
+        resolvedType TypeSymbol?,
+        ctorPreferredArity int32,
+        out sourceTypeAmbiguous bool,
+        out sourceTypeAmbiguousAtArity bool,
+        out hasSourceConversionTarget bool
+    ) bool {
+        sourceTypeAmbiguous = false
+        let hasImportedType = resolvedType == nil &&
+            Scope.TryLookupImportedClassByArity(
+                syntax.Identifier.ValueText,
+                ctorPreferredArity,
+                declaration: nil,
+                out var importedCtorCandidate
+            )
+        var sourceCtorCandidate TypeSymbol? = resolvedType
+        let foundSourceType = resolvedType != nil ||
+            binderCtx.TryLookupSourceType(
+                Scope,
+                syntax.Identifier.ValueText,
+                ctorPreferredArity,
+                getCurrentFunction(),
+                out sourceCtorCandidate,
+                out sourceTypeAmbiguous
+            )
+        let requestedTypeArity = syntax.TypeArgumentList?.Arguments.Count ?? 0
+        sourceTypeAmbiguousAtArity = resolvedType == nil &&
+            !foundSourceType &&
+            sourceTypeAmbiguous &&
+            Scope.IsImportedSourceTypeAmbiguousAtArity(syntax.Identifier.ValueText, requestedTypeArity)
+        let sourceTypeCandidateArity = switch sourceCtorCandidate {
+            case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
+            case iface is InterfaceSymbol when iface.IsGenericDefinition: iface.TypeParameters.Length
+            case del is DelegateTypeSymbol when del.IsGenericDefinition: del.TypeParameters.Length
+            default: 0
+        }
+        let sourceTypeNotOverriddenByImport = foundSourceType &&
+            sourceCtorCandidate != nil &&
+            !(
+                hasImportedType &&
+                    binderCtx.ImportedTypeOverridesSourceType(
+                        Scope,
+                        syntax.Identifier.ValueText,
+                        sourceCtorCandidate,
+                        ctorPreferredArity,
+                        getCurrentFunction(),
+                        importedCtorCandidate!!.ClassType
+                    )
+            )
+        hasSourceConversionTarget = sourceTypeNotOverriddenByImport &&
+            !(sourceCtorCandidate is ImportedTypeSymbol) &&
+            !(sourceCtorCandidate is StructSymbol) &&
+            sourceTypeCandidateArity == requestedTypeArity &&
+            syntax.Arguments.Count == 1
+        return sourceTypeNotOverriddenByImport &&
+            sourceCtorCandidate is StructSymbol sourceCtorStruct &&
+            (ctorPreferredArity < 0 || sourceTypeCandidateArity == ctorPreferredArity) &&
+            IsConstructibleSourceType(sourceCtorStruct, syntax.Arguments.Count)
+    }
+
     private func IsConstructibleSourceType(
         type TypeSymbol?,
         argumentCount int32
@@ -1058,7 +1241,18 @@ internal partial class OverloadResolver {
             if resolvedType == nil { PrefixCallKind.Name } else { PrefixCallKind.Member }
         )
         try {
-            var bound = BindCallExpressionCore(syntax, resolvedType)
+            // Issue #6805: overload resolution binds a function literal argument against each candidate, so each
+            // literal binds once per target for the whole call and nested literals cost linear work.
+            let startedLiteralCache = syntax.Arguments.Any(
+                (argument ExpressionSyntax) -> GetLambdaArgumentSyntax(UnwrapNamedArgumentValue(argument)) != nil
+            ) &&
+                binderCtx.BeginRetriedBindingCaches()
+            var bound BoundExpression
+            try {
+                bound = BindCallExpressionCore(syntax, resolvedType)
+            } finally {
+                binderCtx.EndRetriedBindingCaches(startedLiteralCache)
+            }
             if verifyCallArgumentsAfterConversions != nil {
                 bound = verifyCallArgumentsAfterConversions(
                     syntax.Arguments,
@@ -1103,7 +1297,7 @@ internal partial class OverloadResolver {
                 compositeConversionType,
                 compositeConversionType.Name
             )
-            return conversions.BindConversion(syntax.Arguments[0], compositeConversionType, allowExplicit: true)
+            return bindExplicitConversionOperand(syntax.Arguments[0], compositeConversionType)
         }
         // Issue #2185: an indirect invocation whose callee is an arbitrary
         // function-typed expression (`(expr)(args)`, `expr!!(args)`, a curried
@@ -1151,16 +1345,6 @@ internal partial class OverloadResolver {
                 return BindConstructorChainingExpression(syntax, owningClass, inCtor)
             }
         }
-        // Issue #2403 / #2549: a resolvable non-constructor callable (same-compilation
-        // free/extension function, or an implicit-`this` instance/static
-        // sibling/inherited CLR method) with this name takes precedence over ALL THREE CLR
-        // constructor/conversion fallback paths below, mirroring how a
-        // same-named source method always shadows a colliding imported CLR
-        // type (e.g. `System.Net.Http.HttpClient`) in call position. Computed
-        // once and reused by all three gates; see HasNonConstructorCallableCandidate's
-        // remarks for why only existence (not full overload applicability) is
-        // checked here.
-        var hasNonConstructorCallable = resolvedType == nil && HasNonConstructorCallableCandidate(syntax)
         // Issue #1263: when the construction carries an explicit type-argument
         // list (`Op[int32](5)`), resolve the constructed type by (name, arity)
         // so a non-generic `Op` and a generic `Op[T]` can coexist. With no type
@@ -1194,71 +1378,26 @@ internal partial class OverloadResolver {
         // Issue #3466: a nested source type keeps that precedence only inside
         // its containing lexical scope; outside it, an explicit alias or
         // same-named top-level import remains the visible constructor target.
-        let hasImportedType = resolvedType == nil &&
-            Scope.TryLookupImportedClassByArity(
-                syntax.Identifier.ValueText,
-                ctorPreferredArity,
-                declaration: nil,
-                out var importedCtorCandidate
-            )
-        var sourceCtorCandidate TypeSymbol? = resolvedType
-        var sourceTypeAmbiguous = false
-        let foundSourceType = resolvedType != nil ||
-            binderCtx.TryLookupSourceType(
-                Scope,
-                syntax.Identifier.ValueText,
-                ctorPreferredArity,
-                getCurrentFunction(),
-                out sourceCtorCandidate,
-                out sourceTypeAmbiguous
-            )
-        let requestedTypeArity = syntax.TypeArgumentList?.Arguments.Count ?? 0
-        let sourceTypeAmbiguousAtArity = resolvedType == nil &&
-            !foundSourceType &&
-            sourceTypeAmbiguous &&
-            Scope.IsImportedSourceTypeAmbiguousAtArity(syntax.Identifier.ValueText, requestedTypeArity)
-        let sourceTypeCandidateArity = switch sourceCtorCandidate {
-            case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
-            case iface is InterfaceSymbol when iface.IsGenericDefinition: iface.TypeParameters.Length
-            case del is DelegateTypeSymbol when del.IsGenericDefinition: del.TypeParameters.Length
-            default: 0
-        }
-        let sourceTypeNotOverriddenByImport = foundSourceType &&
-            sourceCtorCandidate != nil &&
-            !(
-                hasImportedType &&
-                    binderCtx.ImportedTypeOverridesSourceType(
-                        Scope,
-                        syntax.Identifier.ValueText,
-                        sourceCtorCandidate,
-                        ctorPreferredArity,
-                        getCurrentFunction(),
-                        importedCtorCandidate!!.ClassType
-                    )
-            )
-        let hasSourceConstructibleType = sourceTypeNotOverriddenByImport &&
-            sourceCtorCandidate is StructSymbol sourceCtorStruct &&
-            (ctorPreferredArity < 0 || sourceTypeCandidateArity == ctorPreferredArity) &&
-            IsConstructibleSourceType(sourceCtorStruct, syntax.Arguments.Count)
-        let hasSourceConversionTarget = sourceTypeNotOverriddenByImport &&
-            !(sourceCtorCandidate is ImportedTypeSymbol) &&
-            !(sourceCtorCandidate is StructSymbol) &&
-            sourceTypeCandidateArity == requestedTypeArity &&
-            syntax.Arguments.Count == 1
+        let hasSourceConstructibleType = ClassifySourceConstructorTarget(
+            syntax,
+            resolvedType,
+            ctorPreferredArity,
+            out var sourceTypeAmbiguous,
+            out var sourceTypeAmbiguousAtArity,
+            out var hasSourceConversionTarget
+        )
         let sourceTypeTakesPrecedenceOverClr = hasSourceConstructibleType || hasSourceConversionTarget
-        // ADR-0187 / issue #4350: construction syntax that names a constructible
-        // source type is never shadowed by receiver-clause EXTENSION functions
-        // of the same name. C# never considers an extension method for `new
-        // T(...)`, and cs2gs translates `new Slice<T>(owner, …)` inside the
-        // runtime that also declares `Slice(this Slice<T> s, lo, hi, max)` to
-        // exactly this spelling. Extensions stay callable in receiver form
-        // (`s.Slice(1, 2)`); a free function, function-valued local, or member
-        // of the same name still wins as before (#2403 / #3527).
-        if hasNonConstructorCallable &&
-            hasSourceConstructibleType &&
-            IsExtensionOnlyCallableName(syntax.Identifier.ValueText) {
-            hasNonConstructorCallable = false
-        }
+        // Issue #2403 / #2549: a resolvable non-constructor callable (same-compilation
+        // free/extension function, or an implicit-`this` instance/static
+        // sibling/inherited CLR method) with this name takes precedence over ALL THREE CLR
+        // constructor/conversion fallback paths below, mirroring how a
+        // same-named source method always shadows a colliding imported CLR
+        // type (e.g. `System.Net.Http.HttpClient`) in call position. Computed
+        // once and reused by all three gates; see HasNonConstructorCallableCandidate's
+        // remarks for why only existence (not full overload applicability) is
+        // checked here.
+        let hasNonConstructorCallable = resolvedType == nil &&
+            CallableShadowsConstruction(syntax, hasSourceConstructibleType)
         // Issue #6291: an ambiguous imported source type at the call's arity reports GS0496
         // before CLR constructor fallback can resolve a non-generic namesake (e.g. System.Range).
         if !hasNonConstructorCallable && sourceTypeAmbiguousAtArity {
@@ -1344,7 +1483,7 @@ internal partial class OverloadResolver {
                         }
                     )
                 }
-                return conversions.BindConversion(syntax.Arguments[0], explicitConversionType, allowExplicit: true)
+                return bindExplicitConversionOperand(syntax.Arguments[0], explicitConversionType)
             }
             if syntax.NullableQuestionToken != nil ||
                 !IsConstructibleSourceType(conversionType, syntax.Arguments.Count) {
@@ -1355,7 +1494,7 @@ internal partial class OverloadResolver {
                     explicitConversionType,
                     explicitConversionType.Name
                 )
-                return conversions.BindConversion(syntax.Arguments[0], explicitConversionType, allowExplicit: true)
+                return bindExplicitConversionOperand(syntax.Arguments[0], explicitConversionType)
             }
         }
         // Phase 3.B.3 sub-step 2: `ClassName(arg1, arg2, ...)` invokes the
@@ -1843,6 +1982,24 @@ internal partial class OverloadResolver {
                     effThis.Type is StructSymbol
                 ) {
                     return implicitInheritedCall!!
+                }
+                // Issue #6794 / #6795: the inherited method exists but the pre-bound arguments do
+                // not fit it, or an arrow lambda waits for its target. Bind the call as
+                // `this.Name(...)`, which target-types the lambdas from the inherited candidates
+                // and reports an inapplicable argument as GS0154.
+                if bindInheritedClrInstanceCall != nil &&
+                    bindInheritedClrInstanceCall(
+                        implicitReceiverExpr,
+                        syntax,
+                        () -> {
+                            RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
+                            if rollbackPrebind != nil {
+                                Diagnostics.TruncateTo(prebindDiagMark)
+                                rollbackPrebind()
+                            }
+                        }
+                    ) is {} rebound {
+                    return rebound
                 }
             }
             // ADR-0089 / ADR-0090: implicit static-self dispatch inside a
@@ -2465,7 +2622,8 @@ internal partial class OverloadResolver {
                 syntax,
                 out var overloadAmbiguous,
                 out var nullSafetyFailure,
-                syntax.TypeArgumentList?.Arguments.Count ?? 0
+                syntax.TypeArgumentList?.Arguments.Count ?? 0,
+                explicitOverloadTypeArguments
             )
             if selected == nil {
                 if nullSafetyFailure != nil {
@@ -2772,11 +2930,14 @@ internal partial class OverloadResolver {
                 // the resulting return type back in. Per #3756 this runs ONLY
                 // when the first pass left a type parameter unbound, so no
                 // call that already infers can change shape.
-                if HasUnboundTypeParameter(function.TypeParameters, substitution) {
-                    for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
-                        InferFromUserMethodGroupArgument(function.Parameters[i].Type, boundArguments[i], substitution)
-                    }
-                }
+                let outputParameters = function.Parameters
+                InferFromOutputArguments(
+                    function.TypeParameters,
+                    Math.Min(outputParameters.Length, boundArguments.Count),
+                    (i int32) -> outputParameters[i].Type,
+                    (i int32) -> boundArguments[i],
+                    substitution
+                )
                 for tp in function.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(

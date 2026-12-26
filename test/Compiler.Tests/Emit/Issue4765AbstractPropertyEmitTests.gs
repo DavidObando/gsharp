@@ -154,7 +154,8 @@ class Issue4765AbstractPropertyEmitTests {
         Assert.False(itemProperty.SetMethod!!.IsAbstract)
         Assert.Equal(
             record,
-            itemProperty.SetMethod!!
+            itemProperty
+                .SetMethod!!
                 .ReturnParameter
                 .GetRequiredCustomModifiers()
                 .Any((type Type) -> type.FullName == "System.Runtime.CompilerServices.IsExternalInit")
@@ -214,7 +215,8 @@ public class Driver {
             AssertAbstractAccessor(property.SetMethod, newSlot: type == parent)
             Assert.Equal(
                 write == "init",
-                property.SetMethod!!
+                property
+                    .SetMethod!!
                     .ReturnParameter
                     .GetRequiredCustomModifiers()
                     .Any((modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit")
@@ -930,9 +932,9 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
         ) ??
             throw InvalidOperationException("Missing emitted property " + name)
 
-        private func Run(assembly Assembly) object? -> RequiredType(assembly, "AbstractProperties.Driver").GetMethod(
-            "Run"
-        )!!.Invoke(nil, nil)
+        private func Run(assembly Assembly) object? -> RequiredType(assembly, "AbstractProperties.Driver")
+            .GetMethod("Run")!!
+            .Invoke(nil, nil)
 
         private func CompareContract(original Type, actual Type, name string, init bool) {
             let expected = RequiredProperty(original, name)
@@ -951,7 +953,8 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             }
             Assert.Equal(
                 init,
-                property.SetMethod!!
+                property
+                    .SetMethod!!
                     .ReturnParameter
                     .GetRequiredCustomModifiers()
                     .Any((type Type) -> type.FullName == "System.Runtime.CompilerServices.IsExternalInit")

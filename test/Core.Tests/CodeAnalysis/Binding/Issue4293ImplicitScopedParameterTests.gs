@@ -181,12 +181,14 @@ func Good(value UpdatedSource) IUpdatedContract {
     func ImportedAdapter_AcceptsEquivalentEffectiveOutContracts(sourceType string, targetType string) {
         using let contracts = Issue4563RefSafetyRulesContracts()
         let assembly = contracts.LoadEquivalent()
-        let sourceParameter = assembly.GetType("Issue4563.Equivalent.$sourceType")!!.GetMethod(
-            "Pick"
-        )!!.GetParameters()[0]
-        let targetParameter = assembly.GetType("Issue4563.Equivalent.$targetType")!!.GetMethod(
-            "Pick"
-        )!!.GetParameters()[0]
+        let sourceParameter = assembly
+            .GetType("Issue4563.Equivalent.$sourceType")!!
+            .GetMethod("Pick")!!
+            .GetParameters()[0]
+        let targetParameter = assembly
+            .GetType("Issue4563.Equivalent.$targetType")!!
+            .GetMethod("Pick")!!
+            .GetParameters()[0]
         let sourceSymbol = RefCapabilities.CreateParameterSymbol(sourceParameter, TypeSymbol.Int32, "source")
         let targetSymbol = RefCapabilities.CreateParameterSymbol(targetParameter, TypeSymbol.Int32, "target")
         Assert.Equal(RefKind.Out, sourceSymbol.RefKind)
@@ -214,9 +216,11 @@ func Good(value ` + "$sourceType" + `) ` + "$targetType" + ` {
     @Fact
     func LookalikeRefSafetyRulesMarker_DoesNotEnableUpdatedRules() {
         using let contracts = Issue4563RefSafetyRulesContracts()
-        let parameter = contracts.LoadLookalike().GetType("Issue4563.Lookalike.Contract")!!.GetMethod(
-            "Pick"
-        )!!.GetParameters()[0]
+        let parameter = contracts
+            .LoadLookalike()
+            .GetType("Issue4563.Lookalike.Contract")!!
+            .GetMethod("Pick")!!
+            .GetParameters()[0]
         Assert.Contains(
             parameter.Member.Module.GetCustomAttributesData(),
             (attribute CustomAttributeData) -> attribute

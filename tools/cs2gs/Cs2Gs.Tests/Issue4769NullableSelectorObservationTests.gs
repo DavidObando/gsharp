@@ -165,10 +165,12 @@ namespace Issue4769
                 let queryInstance object? = Activator.CreateInstance(queryType!!, context)
                 Assert.Equal(
                     expected,
-                    queryType!!.GetMethod("Run")!!.Invoke(
-                        queryInstance,
-                        []object? {(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
-                    )
+                    queryType!!
+                        .GetMethod("Run")!!
+                        .Invoke(
+                            queryInstance,
+                            []object? {(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
+                        )
                 )
             },
             assertMetadata: (assembly Assembly) -> {

@@ -1494,6 +1494,8 @@ internal class MemberLookup {
 
     private class SymbolicInferenceConflictMarker { }
 
+    private class DeferredDefaultConstructorConflictMarker { }
+
     private class SourceInferenceBounds {
         public var Exact TypeSymbol?
         public var Lower TypeSymbol?
@@ -1565,6 +1567,11 @@ internal class MemberLookup {
 
         private let SymbolicInferenceConflict TypeSymbol = TypeSymbol.FromClrTypeWithoutNullability(
             typeof(SymbolicInferenceConflictMarker),
+            NullabilityFreeReason.TypeLiteral
+        )
+
+        private let DeferredDefaultConstructorConflict TypeSymbol = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(DeferredDefaultConstructorConflictMarker),
             NullabilityFreeReason.TypeLiteral
         )
 
@@ -5306,8 +5313,7 @@ internal class MemberLookup {
             if !IsEventArgsType(eventArgsType, eventArgsClr) {
                 return handlerType
             }
-            if eventArgsClr != nil &&
-                string.Equals(eventArgsClr.FullName, typeof(EventArgs).FullName, StringComparison.Ordinal) {
+            if eventArgsClr != nil && ClrTypeUtilities.AreSame(eventArgsClr, typeof(EventArgs)) {
                 return TypeSymbol.FromClrTypeWithoutNullability(typeof(EventHandler), NullabilityFreeReason.TypeLiteral)
             }
             let closedEventHandler = if eventArgsClr == nil {
@@ -8167,7 +8173,23 @@ internal class MemberLookup {
             receiverType TypeSymbol?,
             closedOrOpenMethod MethodInfo,
             recovered ImmutableArray[TypeSymbol?]
+        ) ImmutableArray[TypeSymbol?] -> ValidateSymbolicMethodConstraintsWithReceiver(
+            receiverType,
+            closedOrOpenMethod,
+            recovered,
+            out _
+        )
+
+        /// Returns [`recovered`](paramref), or the (cref:SymbolicInferenceConflict) marker when the receiver's
+        /// type arguments make the method's constraints fail. [`defaultConstructorFailure`](paramref) names the
+        /// type argument when a `new()` constraint alone fails (#6797).
+        internal func ValidateSymbolicMethodConstraintsWithReceiver(
+            receiverType TypeSymbol?,
+            closedOrOpenMethod MethodInfo,
+            recovered ImmutableArray[TypeSymbol?],
+            out defaultConstructorFailure ClrOverloadResolution.DefaultConstructorConstraintFailure?
         ) ImmutableArray[TypeSymbol?] {
+            defaultConstructorFailure = nil
             if (recovered.IsDefaultOrEmpty && closedOrOpenMethod.IsGenericMethodDefinition) || receiverType == nil {
                 return recovered
             }
@@ -8203,7 +8225,8 @@ internal class MemberLookup {
                 closedOrOpenMethod,
                 recovered,
                 out var missingConstraintMethod,
-                out var missingArgHierarchyType
+                out var missingArgHierarchyType,
+                out defaultConstructorFailure
             ) {
                 if missingConstraintMethod != nil || missingArgHierarchyType != nil {
                     return recovered
@@ -8211,6 +8234,55 @@ internal class MemberLookup {
                 return ImmutableArray.Create[TypeSymbol?](SymbolicInferenceConflict)
             }
             return recovered
+        }
+
+        /// The receiver-aware check for an overload-resolution `recoverTypeArgSymbols` callback (#6797). A failure
+        /// of the `new()` constraint alone keeps [`recovered`](paramref) and appends a deferred marker, so
+        /// (cref:ClrOverloadResolution.Resolve) rejects the candidate normally but accepts it when it re-resolves
+        /// with `new()` relaxed, and reports GS0152 only if the candidate is applicable then.
+        internal func ValidateSymbolicMethodConstraintsWithReceiverForResolution(
+            receiverType TypeSymbol?,
+            closedOrOpenMethod MethodInfo,
+            recovered ImmutableArray[TypeSymbol?]
+        ) ImmutableArray[TypeSymbol?] {
+            let validated = ValidateSymbolicMethodConstraintsWithReceiver(
+                receiverType,
+                closedOrOpenMethod,
+                recovered,
+                out var defaultConstructorFailure
+            )
+            if defaultConstructorFailure == nil || !validated.Any(IsSymbolicInferenceConflict) {
+                return validated
+            }
+            return (if recovered.IsDefault { ImmutableArray[TypeSymbol?].Empty } else { recovered }).Add(
+                DeferredDefaultConstructorConflict
+            )
+        }
+
+        /// Resolves the deferred `new()` marker that
+        /// (cref:ValidateSymbolicMethodConstraintsWithReceiverForResolution) appends to [`typeArgs`](paramref).
+        /// @param relaxDefaultConstructor Whether overload resolution is re-resolving with `new()` relaxed.
+        /// @param deferred Set when the marker was present.
+        /// @returns [`typeArgs`](paramref) without the marker when relaxed, the inference-conflict marker when strict,
+        /// and [`typeArgs`](paramref) unchanged when it has no marker.
+        internal func ResolveDeferredDefaultConstructorConflict(
+            typeArgs ImmutableArray[TypeSymbol?],
+            relaxDefaultConstructor bool,
+            out deferred bool
+        ) ImmutableArray[TypeSymbol?] {
+            deferred = !typeArgs.IsDefaultOrEmpty &&
+                object.ReferenceEquals(typeArgs[typeArgs.Length - 1], DeferredDefaultConstructorConflict)
+            if !deferred {
+                return typeArgs
+            }
+            if !relaxDefaultConstructor {
+                return ImmutableArray.Create[TypeSymbol?](SymbolicInferenceConflict)
+            }
+            return if typeArgs.Length == 1 {
+                default(ImmutableArray[TypeSymbol?])
+            } else {
+                typeArgs.RemoveAt(typeArgs.Length - 1)
+            }
         }
 
         internal func TryMapConstructedTypeArgumentsThroughHierarchy(

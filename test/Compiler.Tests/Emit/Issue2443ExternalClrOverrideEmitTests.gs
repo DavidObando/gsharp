@@ -452,10 +452,9 @@ func Main() {
             Assert.Equal("derived${Environment.NewLine}", Run(result.OutputPath))
             IlVerifier.Verify(result.OutputPath)
             let assembly = EmittedFixture.Load(result.OutputPath)
-            let method = assembly.GetType("Issue2443.Derived")!!.GetMethod(
-                "ToString",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly
-            )!!
+            let method = assembly
+                .GetType("Issue2443.Derived")!!
+                .GetMethod("ToString", BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)!!
             Assert.True(method.IsVirtual)
             Assert.False(method.IsFinal)
             Assert.False((method.Attributes & MethodAttributes.NewSlot) != 0)
