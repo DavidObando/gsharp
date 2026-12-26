@@ -395,11 +395,11 @@ internal partial class ExpressionBinder {
         // Lvalue check.
         if RefCapabilities.IsReadOnlyStorage(operand) ||
             RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, ownReceiver) {
-            Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, syntax.Operand.ToString())
+            Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, syntax.Operand.SpanText)
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         if !IsLvalue(operand) {
-            let exprText = syntax.Operand.ToString()
+            let exprText = syntax.Operand.SpanText
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.OperatorToken.Location, exprText)
             return BoundErrorExpression.WithFailedOperands(operand)
         }

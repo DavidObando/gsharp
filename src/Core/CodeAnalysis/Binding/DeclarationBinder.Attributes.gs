@@ -1847,7 +1847,7 @@ internal partial class DeclarationBinder {
                     default(string?)
                 }
                 if !DiagnosticSuppressionMap.IsWellFormedId(text) {
-                    diagnostics.ReportSuppressDiagnosticInvalidId(argument.Location, text ?? argument.ToString() ?? "?")
+                    diagnostics.ReportSuppressDiagnosticInvalidId(argument.Location, text ?? argument.SpanText)
                 }
             }
         }

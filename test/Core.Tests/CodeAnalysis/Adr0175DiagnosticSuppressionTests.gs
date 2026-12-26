@@ -229,6 +229,27 @@ func NotSuppressed() int32 {
         Assert.Equal("func NotSuppressed() int32 {", LineOfEnclosingFunction(source, hit))
     }
 
+    /// GS9305 quotes an argument that is no string as it is written, not as its printed syntax tree.
+    @Fact
+    func ExpressionArgument_IsQuotedInGS9305() {
+        const source = `package App
+
+@SuppressDiagnostic(1 + 2)
+func Suppressed() int32 {
+    return 1
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "app.gs")))
+        let reported = Assert.Single(
+            compilation
+                .GlobalScope
+                .Diagnostics
+                .Concat(compilation.BoundProgram.Diagnostics)
+                .Where((d Diagnostic) -> d.Id == "GS9305")
+        )
+        Assert.Contains("'1 + 2' is not one.", reported.Message)
+    }
+
     @Fact
     func EmptyArgumentList_ReportsGS9305() {
         const source = `package App
