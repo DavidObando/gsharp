@@ -19,12 +19,16 @@ name: macos-nightly
 # Mirrors windows-nightly's conventions: each suite runs to completion with
 # its exit code captured, results land in the step summary and a trx
 # artifact, and a final gate step turns any failure into a red workflow run.
+# On main, the report job files a P0 issue or comments on the open one.
 
 on:
   schedule:
     # 11:23 UTC — clear of cs2gs-nightly (07:17) and windows-nightly (09:23).
     - cron: '23 11 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   # See build.yml: parallel MSBuild nodes corrupt $GITHUB_ENV via
@@ -147,3 +151,24 @@ jobs:
                 "${{ steps.e2e.outputs.exit_code }}" != "0" ]]; then
             exit 1
           fi
+
+  report:
+    name: Report nightly failure
+    needs: macos
+    if: always() && github.repository == 'DavidObando/gsharp' && github.ref == 'refs/heads/main' && needs.macos.result != 'success'
+    runs-on: ubuntu-latest
+    concurrency: macos-nightly-p0
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: File or update P0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.macos.result }}
+        run: python3 build/cs2gs-apps-gate-issues.py platform-nightly --job macos --result "$RESULT" --timeout-minutes 90

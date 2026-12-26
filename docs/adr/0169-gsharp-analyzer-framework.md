@@ -352,6 +352,10 @@ constructor. No MEF.
 
 ### Testing surface
 
+`e2etests/gsanalyzer-e2e.sh` builds a C# analyzer with a reference to GSharp.Core.
+Use physical project paths so MSBuild can resolve the reference when the
+temporary project is under `/var`, which is a symlink on macOS.
+
 A packable `GSharp.CodeAnalysis.Analyzers.Testing` library provides
 `GSharpAnalyzerVerifier<TAnalyzer>` using the `[|...|]` span-marker convention
 already used by `test/InternalAnalyzers.Tests`, compiling G# source and

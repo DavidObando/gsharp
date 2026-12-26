@@ -52,6 +52,10 @@ class PeLayout:
     clr_entrypoint_offset: int
     import_directory_offset: int
     relocation_directory_offset: int
+    metadata_streams: dict[str, tuple[int, int]]
+    metadata_tables: dict[int, tuple[int, int, int]]
+    method_bodies: dict[int, tuple[int, int]]
+    string_index_size: int
 
 
 def _u16(data: bytes, offset: int) -> int:
@@ -78,7 +82,7 @@ def _range(start: int, size: int, limit: int, label: str) -> tuple[int, int]:
     return start, start + size
 
 
-def inspect_layout(data: bytes) -> PeLayout:
+def inspect_layout(data: bytes, *, describe: bool = False) -> PeLayout:
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise PeError("not a DOS/PE image")
     pe_offset = _u32(data, 0x3C)
@@ -670,6 +674,7 @@ def inspect_layout(data: bytes) -> PeLayout:
 
     method_rows = table_offsets.get(6, 0)
     method_row_size = row_sizes[6]
+    method_bodies: dict[int, tuple[int, int]] = {}
     for row in range(row_counts.get(6, 0)):
         rva = _u32(data, method_rows + row * method_row_size)
         if not rva:
@@ -679,6 +684,8 @@ def inspect_layout(data: bytes) -> PeLayout:
         start, end = method_body_range(rva)
         if max(mvid_offset, start) < min(mvid_end, end):
             raise PeError("Module.Mvid overlaps a method body")
+        if describe:
+            method_bodies[row + 1] = (start, end)
     field_rva_rows = table_offsets.get(29, 0)
     field_rva_row_size = row_sizes[29]
     class_sizes: dict[int, int] = {}
@@ -801,6 +808,13 @@ def inspect_layout(data: bytes) -> PeLayout:
         relocation_directory_offset=(
             rva_to_offset(reloc_rva, reloc_size, "PE relocation directory")
             if reloc_rva and reloc_size else 0),
+        metadata_streams=streams if describe else {},
+        metadata_tables={
+            table: (offset, row_sizes[table], row_counts[table])
+            for table, offset in table_offsets.items()
+        } if describe else {},
+        method_bodies=method_bodies,
+        string_index_size=string_index_size,
     )
 
 
@@ -825,3 +839,63 @@ def compare(first: Path, second: Path) -> tuple[PeFingerprint, PeFingerprint, bo
         left.size == right.size
         and left.normalized_sha256 == right.normalized_sha256
     )
+
+
+def describe_difference(first: Path, second: Path) -> str:
+    """Locate byte differences in validated images without changing the equality check."""
+    raw_left = first.read_bytes()
+    raw_right = second.read_bytes()
+    left = inspect_layout(raw_left, describe=True)
+    right = inspect_layout(raw_right, describe=True)
+
+    def normalized(data: bytes, layout: PeLayout) -> memoryview:
+        start = layout.mvid_offset
+        return memoryview(data[:start] + bytes(16) + data[start + 16:])
+
+    def differing_offset(a: memoryview, b: memoryview) -> int:
+        return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
+    a, b = normalized(raw_left, left), normalized(raw_right, right)
+    details = [f"first differing file offset 0x{differing_offset(a, b):x}"]
+    # Compare by table and method row, even if an earlier change moves the regions.
+    for table in sorted(left.metadata_tables.keys() | right.metadata_tables.keys()):
+        start_a, size_a, count_a = left.metadata_tables.get(table, (0, 0, 0))
+        start_b, size_b, count_b = right.metadata_tables.get(table, (0, 0, 0))
+        if (size_a, count_a) != (size_b, count_b):
+            details.append(f"metadata table 0x{table:02x} layout ({count_a} vs {count_b} rows, "
+                           f"{size_a} vs {size_b} bytes per row)")
+            break
+        rows_a = a[start_a:start_a + size_a * count_a]
+        rows_b = b[start_b:start_b + size_b * count_b]
+        if rows_a != rows_b:
+            offset = differing_offset(rows_a, rows_b)
+            details.append(f"metadata table 0x{table:02x} row {offset // size_a + 1}")
+            break
+
+    def method_name(data: bytes, layout: PeLayout, row: int) -> str | None:
+        if "#Strings" not in layout.metadata_streams:
+            return None
+        start, size = layout.metadata_streams["#Strings"]
+        index = layout.method_def_rows_offset + (row - 1) * layout.method_def_row_size + 8
+        index = int.from_bytes(data[index:index + layout.string_index_size], "little")
+        end = data.find(b"\0", start + index, start + size)
+        return data[start + index:end].decode("utf-8", errors="replace") if end >= 0 else None
+
+    for row in sorted(left.method_bodies.keys() | right.method_bodies.keys()):
+        start_a, end_a = left.method_bodies.get(row, (0, 0))
+        start_b, end_b = right.method_bodies.get(row, (0, 0))
+        if a[start_a:end_a] != b[start_b:end_b]:
+            name_a = (method_name(raw_left, left, row) or "<unknown>") if end_a else "<no body>"
+            name_b = (method_name(raw_right, right, row) or "<unknown>") if end_b else "<no body>"
+            name = name_a if name_a == name_b else f"{name_a} vs {name_b}"
+            details.append(f"method body 0x{0x06000000 + row:08x} ({name})")
+            break
+    streams = (left.metadata_streams.keys() | right.metadata_streams.keys()) - {"#~", "#-"}
+    for stream in sorted(streams):
+        start_a, size_a = left.metadata_streams.get(stream, (0, 0))
+        start_b, size_b = right.metadata_streams.get(stream, (0, 0))
+        stream_a, stream_b = a[start_a:start_a + size_a], b[start_b:start_b + size_b]
+        if stream_a != stream_b:
+            details.append(f"metadata stream {stream} +0x{differing_offset(stream_a, stream_b):x}")
+            break
+    return "; ".join(details)
