@@ -32,7 +32,7 @@ The analyzer does not add unsupported language protocols, such as selecting a cu
 G# reports the following from source-bound and imported symbols:
 
 - `ExperimentalAttribute` uses its `DiagnosticId` as an error. A caller in a matching experimental scope, including assembly and module scope, receives no diagnostic. `UrlFormat`, `NoWarn`, editorconfig severity, and scoped suppression use existing diagnostic paths.
-- `RequiresUnreferencedCodeAttribute` reports IL2026 when `EnableTrimAnalyzer` is enabled.
+- `RequiresUnreferencedCodeAttribute` reports IL2026 when `EnableTrimAnalyzer` is enabled. Direct calls to the intrinsics that replace IL2026 leave the warning to ILLink (ADR-0241). Taking a method group still reports IL2026.
 - `RequiresDynamicCodeAttribute` reports IL3050 when `EnableAotAnalyzer` is enabled.
 - `RequiresAssemblyFilesAttribute` reports IL3002 when `EnableSingleFileAnalyzer` is enabled.
 
