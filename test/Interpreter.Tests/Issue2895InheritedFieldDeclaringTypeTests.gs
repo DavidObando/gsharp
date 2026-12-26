@@ -52,7 +52,7 @@ Console.WriteLine(Run())`, "122\n")
             Console.SetError(previousError)
         }
         Assert.Equal(0, exitCode)
-        Assert.Equal(expected, stdout.ToString().ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, stdout.ToString().ReplaceLineEndings("\n"))
         Assert.Equal(string.Empty, stderr.ToString())
     }
 }
