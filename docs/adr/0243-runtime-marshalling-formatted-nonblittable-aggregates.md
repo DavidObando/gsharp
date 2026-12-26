@@ -14,7 +14,7 @@ ADR-0093 §2 requires a blittable struct in a P/Invoke signature. The current `P
 
 PR #6606 (#6597) now emits `CharSet` flags and `FieldMarshal` rows for struct fields. It also treats a field with a marshalling attribute as non-blittable. The metadata is therefore correct, but the compiler still rejects the signature.
 
-CoreCLR's built-in runtime marshaller supports some formatted (Sequential or Explicit) structs for `[DllImport]`. Field conversions depend on the managed field type and the marshal descriptor; charset matters for character and string fields, not Boolean fields. A formatted layout alone does not establish that a struct can be marshalled. For example, CoreCLR's `int32` marshalling rule rejects `UnmanagedType.U1`, the motivating annotation in #6600. The working candidate below uses a Boolean field instead.
+CoreCLR's built-in runtime marshaller supports some formatted (Sequential or Explicit) structs for `[DllImport]`. Field conversions depend on the managed field type and the marshal descriptor; charset matters for character and string fields, not Boolean fields. A formatted layout alone does not establish that a struct can be marshalled. For example, CoreCLR's `int32` marshalling rule rejects `UnmanagedType.U1`, the motivating annotation in #6600. A .NET 11 macOS probe confirmed that `Marshal.SizeOf` rejects that field but computes a native size for the corresponding Boolean form below.
 
 ### Failing example
 

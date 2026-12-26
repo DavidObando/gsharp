@@ -39,7 +39,7 @@ The program is correct for a Windows-only application and incorrect for a cross-
 
 ### C# comparison
 
-C# can compile this declaration; compilation does not establish that a callback is valid on every OS. Slice 0 records the compiler, analyzer and runtime outcomes for each callback form. G# keeps its compile-time validation (ADR-0093, ADR-0095).
+C# can compile this declaration; compilation does not establish that a callback is valid on every OS. A .NET 11 macOS probe of an unmanaged function pointer to the C# equivalent threw `InvalidProgramException` with runtime marshalling enabled and returned the expected value with it disabled. Slice 0 records the compiler, analyzer and runtime outcomes for each callback form, including Linux and Windows. G# keeps its compile-time validation (ADR-0093, ADR-0095).
 
 ### Constraints
 
