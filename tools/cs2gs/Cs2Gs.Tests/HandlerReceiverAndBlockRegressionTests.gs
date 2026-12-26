@@ -1,0 +1,162 @@
+// <copyright file="HandlerReceiverAndBlockRegressionTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Formatting
+import Xunit
+
+open class HandlerReceiverAndBlockRegressionTests {
+    @Fact
+    func ArrayCreationBeforeBlock_PreservesStatementBoundary() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public sealed class Box { public int Value; }
+public static class Demo {
+    static int Mark() => 3;
+    static int Store(Box? box) {
+        var a = new int[2];
+        box!.Value = Mark();
+        return a.Length;
+    }
+    public static string Run() {
+        var a = new int[2];
+        { var n = a.Length; a[0] = n; }
+        var n2 = Mark();
+        { n2 = n2 + a[0]; }
+        var box = new Box();
+        var len = Store(box);
+        return $"{n2},{len},{box.Value}";
+    }
+}
+`, strictIl: true, expectedOutput: "5,2,3")
+        let formatted = GSharpFormatter.Format(SourceText.From(printed))
+        Assert.NotNull(formatted.Text)
+        let again = GSharpFormatter.Format(formatted.Text!!)
+        Assert.NotNull(again.Text)
+        Assert.Equal(formatted.Text!!.ToString(), again.Text!!.ToString())
+    }
+
+    @Fact
+    func NullableArrayArgument_UsesInferredHandlerType() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+[InterpolatedStringHandler]
+public ref struct HA<T> {
+    public readonly bool Missing;
+    public HA(int literalLength, int formattedCount, T?[] xs) { Missing = xs[0] == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Demo {
+    public static string A<T>(T?[] xs, [InterpolatedStringHandlerArgument("xs")] HA<T> h) => h.Missing.ToString();
+    public static string Run() => A(new string?[] { null }, $"x{1}");
+}
+`, strictIl: true, expectedOutput: "True")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func NullableValueHandlerArgument_BoxesNull(box bool) {
+        let argumentType = if box { "Box<S>?" } else { "S?" }
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Box<S> where S : struct { }
+[InterpolatedStringHandler]
+public ref struct HX<S> where S : struct {
+    public readonly bool Missing;
+    public HX(int literalLength, int formattedCount, object? value) { Missing = value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public static class Demo {
+    public static string Touch<S>(ARGTYPE value, [InterpolatedStringHandlerArgument("value")] HX<S> h)
+        where S : struct => h.Missing.ToString();
+    public static string Run() {
+        CONCRETETYPE value = null;
+        return Touch<int>(value, $"x{1}");
+    }
+}
+`
+            .Replace("ARGTYPE", argumentType)
+            .Replace("CONCRETETYPE", if box { "Box<int>?" } else { "int?" }), strictIl: true, expectedOutput: "True")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ForgivenGenericReceiver_PreservesMutations(awaited bool) {
+        let argument = if awaited { "await MarkAsync()" } else { "Mark()" }
+        let signature = if awaited { "async Task<int>" } else { "int" }
+        let result = if awaited { "Gen(new S()).GetAwaiter().GetResult()" } else { "Gen(new S())" }
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System.Threading.Tasks;
+public interface IBump { void Bump(int by); int Get(); }
+public struct S : IBump {
+    public int V;
+    public void Bump(int by) { V += by; }
+    public int Get() => V;
+}
+public sealed class R : IBump {
+    public void Bump(int by) { }
+    public int Get() => 0;
+}
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "M"; return 1; }
+    static async Task<int> MarkAsync() { await Task.Yield(); return Mark(); }
+    static SIGNATURE Gen<T>(T t) where T : IBump { t!.Bump(ARGUMENT); return t.Get(); }
+    static SIGNATURE Ref<T>(T? t) where T : class, IBump { t!.Bump(ARGUMENT); return t.Get(); }
+    public static string Run() {
+        int value = RESULT;
+        trace = "";
+        try { REFRESULT; }
+        catch (System.NullReferenceException) { trace += "N"; }
+        return $"{value}:{trace}";
+    }
+}
+`
+            .Replace("SIGNATURE", signature)
+            .Replace("ARGUMENT", argument)
+            .Replace("REFRESULT", if awaited { "Ref<R>(null).GetAwaiter().GetResult()" } else { "Ref<R>(null)" })
+            .Replace("RESULT", result), strictIl: true, expectedOutput: "1:MN")
+    }
+
+    @Fact
+    func ConstrainedStaticPropertyDispatch_Verifies() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public interface IW { static abstract int W { get; } }
+public sealed class Impl : IW { public static int W => 7; }
+public static class Demo {
+    static int Get<T>() where T : IW => T.W;
+    public static string Run() => Get<Impl>().ToString();
+}
+`, expectedOutput: "7", usePipelineVerifier: true)
+    }
+
+    @Fact
+    func ConstructedStaticInterfaceDispatch_Verifies() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public interface IW<T> where T : IW<T> {
+    static abstract int W { get; }
+    static abstract int Read();
+}
+public struct Impl : IW<Impl> {
+    public static int W => 7;
+    public static int Read() => 8;
+}
+public static class Demo {
+    static string Get<T>() where T : IW<T> => $"{T.W},{T.Read()}";
+    public static string Run() => Get<Impl>();
+}
+`, expectedOutput: "7,8", usePipelineVerifier: true)
+    }
+}

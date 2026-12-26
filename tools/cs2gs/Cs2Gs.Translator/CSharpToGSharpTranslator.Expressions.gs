@@ -3254,6 +3254,17 @@ partial class CSharpToGSharpTranslator {
             recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translatedValue GExpression? = nil
         ) GExpression? {
+            // A constrained call uses the receiver's storage for a value type.
+            // Do not turn that storage into the value of an assertion.
+            if translatedValue == nil &&
+                !this.state.HoistedExpressionValues.ContainsKey(recv) &&
+                !this.state.HoistedHandlerReceivers.ContainsKey(recv) &&
+                Unparenthesize(recv) is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) &&
+                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
+            is ITypeParameterSymbol{IsReferenceType: false} {
+                return TranslateReceiverWithNullForgiveness(suppression.Operand)
+            }
             var translated GExpression? = translatedValue ?? this.TranslateExpression(recv)
             // Issue #3700: a `?.` / `?[` CONDITIONAL RECEIVER is null-guarded by
             // the seam that produced it, so an assertion there is at best

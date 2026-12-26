@@ -90,6 +90,12 @@ retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
 
+Coordinated interpolated-string handlers use the call's translated type
+arguments for both the handler type and its captured arguments. If an
+unconstrained `T?[]` parameter takes an array of nullable elements, the
+inferred `T` is the nullable element type. Boxing an absent nullable value
+for an `object?` constructor parameter passes nil.
+
 ## Build
 
 ```sh
@@ -443,6 +449,12 @@ body-hoist fallback.
 
 ### ILVerify exception policy
 
+Static interface dispatch through a type parameter emits `constrained. T` before
+`call` for both methods and property getters. ILVerify 11.0.0 and 11.0.1 report
+`CallAbstract` and `Constrained` for this valid IL in both C# and G# assemblies.
+The corpus uses its existing exceptions for these diagnostics until a released
+ILVerify includes [the upstream correction](https://github.com/dotnet/runtime/pull/132944).
+
 Stage 3 does not treat green CI or an application that happens to run as proof
 that invalid non-unsafe IL is acceptable. An exception is method- and
 diagnostic-scoped and requires a matching C#-built baseline. Issue #2671 adds
@@ -675,6 +687,14 @@ and a parameterless constructor that initializes a **property** keeps its explic
 `init()` body (G# has no property member initializer).
 
 ## Conventions
+
+Before a standalone block, the printer parenthesizes a preceding expression
+whose last token can take an initializer. This keeps source blocks and generated
+spill blocks separate from array, object, and collection initializers.
+
+A C# null-forgiving receiver of a type parameter that can be a value type keeps
+its storage for constrained calls. Definite reference receivers keep the same
+argument evaluation order and deferred null check.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

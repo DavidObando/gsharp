@@ -87,6 +87,41 @@ open class GoldenTests {
         AssertGolden(expected, unit)
     }
 
+    @Fact
+    func BlockAfterAllocationAndGeneratedComment() {
+        let unit = CompilationUnit(
+            "Demo",
+            members: Nodes(
+                LocalDeclarationStatement(BindingKind.Var, "total", initializer: LiteralExpression.Int("0")),
+                Block(),
+                LocalDeclarationStatement(
+                    BindingKind.Let,
+                    "a",
+                    initializer: ArrayAllocationExpression(GoldenTests.Type("int32"), LiteralExpression.Int("1"))
+                ),
+                RawStatement("// lifted local"),
+                Block()
+            )
+        )
+        AssertGolden(
+            Lines(
+                "package Demo",
+                "",
+                "var total = 0",
+                "",
+                "{",
+                "}",
+                "",
+                "let a = ([1]int32)",
+                "// lifted local",
+                "",
+                "{",
+                "}"
+            ),
+            unit
+        )
+    }
+
     /// B.4: `data struct` (body form) and `data class`
     /// (primary-constructor form, with a variadic parameter).
     @Fact
