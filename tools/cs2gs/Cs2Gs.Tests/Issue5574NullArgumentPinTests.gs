@@ -1954,6 +1954,64 @@ namespace Demo
         )
     }
 
+    @Theory
+    @InlineData(NullableContextOptions.Disable, "")
+    @InlineData(NullableContextOptions.Warnings, "")
+    @InlineData(NullableContextOptions.Enable, "#nullable disable\n")
+    func PinnedObliviousReadsInQuotedNonNullSlots(mode NullableContextOptions, directive string) {
+        let external = CompileFixedStringSink()
+        let (compilation, _) = Compile(directive + `using System;
+using System.Collections.Generic;
+using System.Linq;
+namespace Demo
+{
+    public interface IRow { string P { get; } string Inh { get; } }
+    public class Row : IRow
+    {
+        public string P { get; set; }
+        public string Inh { get; set; }
+        public void Clear() { P = null; Inh = null; }
+        public bool Pin() => FixedStringSink.Accept(P) && FixedStringSink.Accept(Inh);
+    }
+#nullable enable
+    public class Dto
+    {
+        public string N { get; set; } = "";
+    }
+#nullable disable
+    public static class Probe
+    {
+        private static bool Predicate()
+        {
+            var rows = Queryable.AsQueryable(new Row[] { new Row { P = "a", Inh = "abc" } });
+            var names = new List<string> { "a" };
+            var filtered = from r in rows where names.Contains(r.P) && r.Inh.Contains(r.P) select r;
+            return filtered.Count() == 1;
+        }
+        private static string ProjectionAndCompositeKey()
+        {
+            var rows = Queryable.AsQueryable(new Row[] { new Row { P = "a", Inh = "abc" } });
+            var names = new List<string> { "a" };
+            var filtered = from r in rows where names.Contains(r.P) && r.Inh.Contains(r.P) select r;
+            var anon = filtered.Select(r => new { r.P, r.Inh }).First();
+            var groups = from r in filtered group r by new { r.P, r.Inh } into g select g.Key;
+            return anon.P + ":" + groups.First().Inh;
+        }
+        private static void BindDtoInitializer()
+        {
+            var rows = Queryable.AsQueryable(new Row[0]);
+            var dto = rows.Select(r => new Dto { N = r.P });
+        }
+        public static string Run() => Predicate() + "/" + ProjectionAndCompositeKey();
+    }
+}`, "PinnedQuotedSlots", mode, []MetadataReference{external})
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        Assert.Equal(
+            "True/a:abc" + Environment.NewLine,
+            CompileAndRun([]string{printed, FixedStringSinkStandIn}, "Demo.Probe.Run()", "System.Linq.Queryable.dll")
+        )
+    }
+
     shared {
         private const FixedStringSinkStandIn string = "package Demo\n\nshared class FixedStringSink {\n    func Accept(s string) bool -> object?(s) == nil\n}\n"
 

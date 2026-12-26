@@ -4593,21 +4593,9 @@ partial class CSharpToGSharpTranslator {
             out resultTypeSymbol ITypeSymbol?
         ) GExpression? {
             var current = current
-            var keySelector = this.BuildScopeLambda($scope, group.ByExpression, out var effectiveKeyType)
+            let keySelector = this.BuildScopeLambda($scope, group.ByExpression, out var effectiveKeyType)
             let keyTypeSymbol ITypeSymbol? = effectiveKeyType ??
                 this.context.GetRawCSharpExpressionType(group.ByExpression, RawRoslynTypeReason.SyntaxDispatch)
-            if keyTypeSymbol != nil &&
-                keySelector.ExpressionBody is {} keyBody &&
-                this.IsPinnedObliviousProperty(this.context.GetSymbolInfo(Unparenthesize(group.ByExpression)).Symbol) &&
-                this.context.GetSymbolInfo(group).Symbol is IMethodSymbol groupOperator &&
-                groupOperator.ContainingType?.ToDisplayString() == "System.Linq.Queryable" &&
-                this.IsWithinQuotedQueryClause(group.ByExpression) {
-                // Keep Queryable's key type. A platform result can make G# select Enumerable instead.
-                keySelector = LambdaExpression(
-                    keySelector.Parameters,
-                    expressionBody: this.CastObliviousPropertyValue(group.ByExpression, keyBody, keyTypeSymbol)
-                )
-            }
             let keyType GTypeReference? = if keyTypeSymbol is {} key {
                 this.typeMapper.Map(key, this.context, group.GetLocation())
             } else {

@@ -530,13 +530,147 @@ partial class CSharpToGSharpTranslator {
                 property == nil ||
                 !this.IsPinnedObliviousProperty(property) ||
                 IsWriteTarget(source, includeAddress: true) ||
-                (source.Parent is ArgumentSyntax argument && IsNameOfArgument(argument)) ||
-                this.IsWithinExpressionTreeLambda(source) ||
-                this.IsWithinQuotedQueryClause(source) {
+                (source.Parent is ArgumentSyntax argument && IsNameOfArgument(argument)) {
+                return translated
+            }
+            if (this.IsWithinExpressionTreeLambda(source) || this.IsWithinQuotedQueryClause(source)) &&
+                !this.QuotedPropertyReadNeedsNonNullType(source) {
                 return translated
             }
             let declared = TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
             return this.CastObliviousPropertyValue(source, translated, declared)
+        }
+
+        private func QuotedPropertyReadNeedsNonNullType(
+            source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool {
+            let model = this.context.SemanticModel
+            let Requires = func(type ITypeSymbol?, target ISymbol?) bool {
+                return this.TargetWillRemainNonNullableReference(type, target, source)
+            }
+            var operation IOperation? = model.GetOperation(source)
+            while operation?.Parent is {} parent {
+                switch parent {
+                    case conversion is IConversionOperation {
+                        if conversion.OperatorMethod is {Parameters: {Length: 1} parameters} {
+                            return Requires(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    parameters[0],
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                ),
+                                parameters[0]
+                            )
+                        }
+                    }
+                    case _ is IParenthesizedOperation { }
+                    case conditional is IConditionalOperation when conditional.Condition != operation { }
+                    case arm is ISwitchExpressionArmOperation when arm.Value == operation { }
+                    case _ is ISwitchExpressionOperation { }
+                    case coalesce is ICoalesceOperation when coalesce.WhenNull == operation { }
+                    case argument is IArgumentOperation when argument.Parameter is {} parameter {
+                        if source.Parent is ArgumentSyntax argumentSyntax &&
+                            this.TryGetExpandedParamsElementTarget(argumentSyntax, parameter, out var element, out _) {
+                            return Requires(element, parameter)
+                        }
+                        return Requires(
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                            parameter
+                        )
+                    }
+                    case invocation is IInvocationOperation when invocation.Instance == operation {
+                        return true
+                    }
+                    case member is IMemberReferenceOperation when member.Instance == operation {
+                        return true
+                    }
+                    case access is IArrayElementReferenceOperation when access.ArrayReference == operation {
+                        return true
+                    }
+                    case assignment is ISimpleAssignmentOperation when assignment.Value == operation {
+                        if assignment.IsImplicit &&
+                            assignment.Parent is IAnonymousObjectCreationOperation &&
+                            !source
+                                .Ancestors()
+                                .Any(
+                                    (
+                                        node Microsoft.CodeAnalysis.SyntaxNode
+                                    ) -> node is AnonymousObjectCreationExpressionSyntax
+                                ) {
+                            return false
+                        }
+                        if assignment.Target is IPropertyReferenceOperation property &&
+                            this.IsPinnedObliviousProperty(property.Property) {
+                            return false
+                        }
+                        let target = switch assignment.Target {
+                            case property is IPropertyReferenceOperation: cast[ISymbol](property.Property)
+                            case field is IFieldReferenceOperation: cast[ISymbol](field.Field)
+                            default: default(ISymbol?)
+                        }
+                        return Requires(
+                            ObliviousNullabilityAnalyzer.SymbolValueType(target) ??
+                                TranslationContext.GetRawCSharpOpType(
+                                    assignment.Target,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                ),
+                            target
+                        )
+                    }
+                    case _ is IArrayInitializerOperation or ICollectionExpressionOperation or ITupleOperation {
+                        let (type, target) = this.FindContextualValueTarget(source)
+                        return Requires(
+                            type ??
+                                this.context.GetRawCSharpConvertedType(
+                                    source,
+                                    RawRoslynTypeReason.CSharpConversionClassification
+                                ),
+                            target
+                        )
+                    }
+                    case _ is IReturnOperation {
+                        let value = operation?.Syntax
+                        switch value?.Parent {
+                            case group is GroupClauseSyntax {
+                                return group.ByExpression == value
+                            }
+                            case join is JoinClauseSyntax {
+                                return join.LeftExpression == value || join.RightExpression == value
+                            }
+                            default { }
+                        }
+                        if this.FindResultLambda(source) is {} lambda &&
+                            this.IsExpressionTreeLambda(lambda) &&
+                            this.GetLambdaTargetDelegateType(lambda)?.DelegateInvokeMethod is {} invoke {
+                            // An inferred selector may retain its platform result. Keep an explicit return contract.
+                            let converted = this.context.GetRawCSharpConvertedType(
+                                lambda,
+                                RawRoslynTypeReason.CSharpConversionClassification
+                            )
+                            let argument = lambda.Parent as ArgumentSyntax
+                            let inferred = argument?.Parent?.Parent is InvocationExpressionSyntax call &&
+                                this
+                                    .GetArgumentParameter(argument)
+                                    ?.ContainingSymbol is IMethodSymbol{IsGenericMethod: true} method &&
+                                !this.InvocationEmitsTypeArguments(call, method)
+                            if !inferred && IsExpressionTreeType(converted) {
+                                return Requires(
+                                    TranslationContext.GetRawCSharpReturnType(
+                                        invoke,
+                                        RawRoslynTypeReason.SyntaxDispatch
+                                    ),
+                                    invoke
+                                )
+                            }
+                        }
+                        return false
+                    }
+                    default {
+                        return false
+                    }
+                }
+                operation = parent
+            }
+            return false
         }
 
         private func CastObliviousPropertyValue(

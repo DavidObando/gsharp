@@ -762,10 +762,11 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   A pinned property with an oblivious C# reference type gets `@Oblivious`.
   This preserves the CLR contract for consumers such as EF Core. Ordinary
   reads and setter values convert through `T?` before casting to `T`. This
-  keeps the pinned G# type and forwards CLR null without a check. Leave quoted
-  LINQ property reads unchanged unless `GroupBy` needs the reference cast to
-  keep the `Queryable` overload. EF Core's SQLite provider removes the cast
-  from the SQL.
+  keeps the pinned G# type and forwards CLR null without a check. In an
+  expression tree, use this conversion when the property feeds a non-null
+  argument, receiver, initializer, or result slot. Leave comparisons, ordering,
+  and inferred projections unchanged when they accept the platform value.
+  The same rule keeps the `Queryable` overload for non-null group keys.
 
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define
