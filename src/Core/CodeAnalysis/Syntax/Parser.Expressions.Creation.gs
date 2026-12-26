@@ -1508,13 +1508,8 @@ open partial class Parser {
     // on the call's line; a line break may instead indicate a standalone block
     // or an incomplete object initializer in editor input. Indexed, literal,
     // keyed, and multi-element forms stay unambiguous.
-    // With no target, keep a single ordinary braced expression as a block value.
-    private func LooksLikeCollectionInitializerBrace(target ExpressionSyntax?, braceOffset int32 = 0) bool {
-        let first = braceOffset + 1
-        let k1 = Peek(first).Kind
-        if target == nil && (LooksLikeObjectInitializerBrace(braceOffset) || k1 == SyntaxKind.EllipsisToken) {
-            return true
-        }
+    private func LooksLikeCollectionInitializerBrace(target ExpressionSyntax) bool {
+        let k1 = Peek(1).Kind
         if k1 == SyntaxKind.CloseBraceToken {
             return false
         }
@@ -1523,14 +1518,14 @@ open partial class Parser {
         if k1 == SyntaxKind.DotToken {
             return true
         }
-        if k1 == SyntaxKind.OpenSquareBracketToken && (target != nil || LooksLikeIndexedCollectionElement(first)) {
+        if k1 == SyntaxKind.OpenSquareBracketToken {
             return true
         }
-        if target != nil && IsLiteralStartToken(k1) && Peek(first + 1).Kind == SyntaxKind.CloseBraceToken {
+        if IsLiteralStartToken(k1) && Peek(2).Kind == SyntaxKind.CloseBraceToken {
             return true
         }
         var depth = 0
-        for var i = first; i <= braceOffset + LookaheadMaxScan; i++ {
+        for var i = 1; i <= LookaheadMaxScan; i++ {
             let kind = Peek(i).Kind
             if kind == SyntaxKind.EndOfFileToken {
                 return false
@@ -1557,21 +1552,18 @@ open partial class Parser {
 
     // Issue #479 / ADR-0117: parses the `{ elements }` collection initializer
     // applied to an already-parsed constructor-call target.
-    private func ParseCollectionInitializerExpression(
-        target ExpressionSyntax?,
-        isMemberValue bool = false
-    ) ExpressionSyntax {
+    private func ParseCollectionInitializerExpression(target ExpressionSyntax?) ExpressionSyntax {
         let openBrace = MatchToken(SyntaxKind.OpenBraceToken)
-        let elements = ParseCollectionElements(isMemberValue)
+        let elements = ParseCollectionElements()
         let closeBrace = MatchToken(SyntaxKind.CloseBraceToken)
         return CollectionInitializerExpressionSyntax(syntaxTree, target, openBrace, elements, closeBrace)
     }
 
-    private func ParseCollectionElements(isMemberValue bool) SeparatedSyntaxList[CollectionElementSyntax] {
+    private func ParseCollectionElements() SeparatedSyntaxList[CollectionElementSyntax] {
         let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
         var parseNext = Current.Kind != SyntaxKind.CloseBraceToken
         while parseNext && Current.Kind != SyntaxKind.CloseBraceToken && Current.Kind != SyntaxKind.EndOfFileToken {
-            nodesAndSeparators.Add(ParseCollectionElement(isMemberValue))
+            nodesAndSeparators.Add(ParseCollectionElement())
             if Current.Kind == SyntaxKind.CommaToken {
                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
             } else {
@@ -1581,7 +1573,7 @@ open partial class Parser {
         return SeparatedSyntaxList[CollectionElementSyntax](nodesAndSeparators.ToImmutable())
     }
 
-    private func ParseCollectionElement(isMemberValue bool) CollectionElementSyntax {
+    private func ParseCollectionElement() CollectionElementSyntax {
         // Element values live inside the braces — a fresh expression context
         // where trailing object/collection initializers are again allowed.
         let savedSuppress = suppressTrailingObjectInitializer
@@ -1605,26 +1597,8 @@ open partial class Parser {
                 let key = ParseExpression()
                 let closeBracket = MatchToken(SyntaxKind.CloseSquareBracketToken)
                 let equals = MatchToken(SyntaxKind.EqualsToken)
-                let value = if Current.Kind == SyntaxKind.OpenBraceToken &&
-                    LooksLikeCollectionInitializerBrace(target: nil) {
-                    ParseFieldInitializerValue()
-                } else {
-                    ParseExpression()
-                }
+                let value = ParseExpression()
                 return IndexedCollectionElementSyntax(syntaxTree, openBracket, key, closeBracket, equals, value)
-            }
-            if isMemberValue &&
-                Current.Kind == SyntaxKind.IdentifierToken &&
-                Peek(1).Kind == SyntaxKind.EqualsToken &&
-                Peek(2).Kind == SyntaxKind.OpenBraceToken &&
-                LooksLikeCollectionInitializerBrace(target: nil, braceOffset: 2) {
-                let member = NextToken()
-                let equals = NextToken()
-                let value = ParseFieldInitializerValue()
-                return ExpressionCollectionElementSyntax(
-                    syntaxTree,
-                    AssignmentExpressionSyntax(syntaxTree, member, equals, value)
-                )
             }
             let first = ParseExpression()
             // Key/value entry `key: value`.

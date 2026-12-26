@@ -34,15 +34,15 @@ open class Base { var Leaf Leaf[int32] }
 func MakeOwner[T Base init()]() T -> T{Leaf: { Value = 12 }}
 func MakeMember[T Writable]() Generic[T] -> Generic[T]() { Member = { Number = 13 } }
 class Fields {
-    shared { var Shared Root[int32] = Root[int32]() { Branch = { Leaf = { Value = 5 } } } }
+    shared { var Shared Root[int32] = Root[int32]() { Branch = { .Leaf: { Value = 5 } } } }
     var Own Branch[int32] = Branch[int32]{Leaf: { Value = 6 }}
 }
 func Main() {
-    let root = Root[int32]() { Branch = { Leaf = { Value = 1 } } }
+    let root = Root[int32]() { Branch = { .Leaf: { Value = 1 } } }
     let branch = Branch[int32]{Leaf: { Value = 2 }}
     let box = Box[int32]() { Marker = 3, Cell = { Value = 4, Init = 7 } }
     let original = Record(8) { Cell = { Value = 9 } }
-    let copy = original with { Cell = { Value = 10 } }
+    let copy = original with { Cell = Leaf[int32]{Value: 10} }
     let elements = []Branch[int32]{Branch[int32]{Leaf: { Value = 11 }}}
     let fields = Fields()
     let ready = Ready() { Cell = { Value = 14 } }
@@ -71,11 +71,11 @@ struct Counter {
     }
 }
 class RefSlots {
-    var Cell Cell
-    prop this[i int32] ref Cell {
+    var Value int32
+    prop this[i int32] ref int32 {
         get {
             Console.Write("I")
-            return ref Cell
+            return ref Value
         }
     }
 }
@@ -99,14 +99,61 @@ func Main() {
     let owner = Owner() {
         Counts = { Mark(1), ...[]int32{2}, [Mark(3)] = Mark(4) },
         RefCell = { Value = Mark(5), Other = Mark(8) },
-        Slots = { [Mark(6)] = { Value = Mark(7), Other = Mark(9) } }
+        Slots = { [Mark(6)] = Mark(7) }
     }
-    let direct = RefSlots() { [Mark(0)] = { Value = Mark(2) } }
-    Console.Write(":${owner.Counts.Total}:${owner.Slot.Value}:${owner.Slot.Other}:${owner.Slots.Cell.Value}:${owner.Slots.Cell.Other}:${direct.Cell.Value}")
+    Console.Write(":${owner.Counts.Total}:${owner.Slot.Value}:${owner.Slot.Other}:${owner.Slots.Value}")
 }
 `, "collections6941", true)
         IlVerifier.Verify(dll)
-        Assert.Equal(Encoding.UTF8.GetBytes("C134R586I790I2:1234:5:8:7:9:2"), fixture.RunBytes(dll))
+        Assert.Equal(Encoding.UTF8.GetBytes("C134R586I7:1234:5:8:7"), fixture.RunBytes(dll))
+    }
+
+    @Fact
+    func IndexedInitializerBlockEvaluatesAsAnOrdinaryRightHandSide() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package IndexBlock6941
+import System
+import System.Collections.Generic
+func Main() {
+    var y = 0
+    let numbers = Dictionary[string, int32]{ ["a"] = 1, ["c"] = { y = 3
+        y
+    } }
+    Console.Write("${numbers["a"]} ${numbers["c"]} $y")
+}
+`, "indexed-blocks6941", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal(Encoding.UTF8.GetBytes("1 3 3"), fixture.RunBytes(dll))
+    }
+
+    @Fact
+    func IndexedInitializerBlockAssignsTheOuterVariable() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package IndexAssign6941
+import System
+import System.Collections.Generic
+class Node(Value int32) { var Cur Node? }
+func Main() {
+    var Cur = Node(1)
+    let two = Node(2)
+    let nodes = Dictionary[string, Node]{ ["c"] = Node(1), ["c"] = { Cur = two } }
+    Console.Write("${Cur.Value} ${nodes["c"].Value}")
+}
+`, "indexed-assignment6941", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal(Encoding.UTF8.GetBytes("2 2"), fixture.RunBytes(dll))
+    }
+
+    @Fact
+    func WithDoesNotTreatABracedOverrideAsAnInPlaceUpdate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package Copy6941
+class Inner { var Value int32 }
+data struct Record(Tag int32) { var Member Inner = Inner() }
+func Make(value Record) Record -> value with { Member = { Value = 4 } }
+`, "copy6941", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,57,4,58): error GS0369:", output)
     }
 
     @Fact
@@ -153,12 +200,6 @@ func Main() {
         "prop Member ref readonly Cell { get { return ref Slot } }",
         "Member = { Value = 1 }",
         "9,22,9,28",
-        "GS0499"
-    )
-    @InlineData(
-        "prop this[i int32] Cell { get { return Slot } }",
-        "Self = { [0] = { Value = 1 } }",
-        "9,31,9,32",
         "GS0499"
     )
     @InlineData("func Member() Cell -> Slot", "Member = { Value = 1 }", "9,22,9,28", "GS0582")

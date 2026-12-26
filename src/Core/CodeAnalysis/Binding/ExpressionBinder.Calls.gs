@@ -139,11 +139,7 @@ internal partial class ExpressionBinder {
                 captured
             )
         }
-        let copiedValue = LocalVariableSymbol(
-            tempName + "result",
-            isReadOnly: ReceiverTypeIsReference(receiverType),
-            receiverType
-        )
+        let copiedValue = LocalVariableSymbol(tempName + "result", isReadOnly: true, receiverType)
         $scope.TryDeclareVariable(copiedValue)
         statements.Add(BoundVariableDeclaration(nil, copiedValue, copy))
         ApplySubExpressionNarrowingEffects(copySyntax, receiver)
@@ -153,16 +149,6 @@ internal partial class ExpressionBinder {
             let memberName = initSyntax.FieldIdentifier.ValueText
             if !seen.Add(memberName) {
                 Diagnostics.ReportSymbolAlreadyDeclared(initSyntax.FieldIdentifier.Location, memberName)
-                continue
-            }
-            if initSyntax.Value is CollectionInitializerExpressionSyntax{Target: nil} braced &&
-                TryEmitMemberCollectionInitializer(
-                    BoundVariableExpression(initSyntax, copiedValue),
-                    memberName,
-                    initSyntax.FieldIdentifier,
-                    braced,
-                    statements
-                ) {
                 continue
             }
             if MetadataTypeSymbolQueries.IsImportedAggregate(structType) {
@@ -597,18 +583,6 @@ internal partial class ExpressionBinder {
                     )
                 }
                 case indexed is IndexedCollectionElementSyntax {
-                    if indexed.Value is CollectionInitializerExpressionSyntax{Target: nil} braced {
-                        let read = BindIndexAgainstTarget(
-                            BoundVariableExpression(indexed, collectionLocal),
-                            indexed.Key,
-                            indexed.OpenBracketToken.Location
-                        )
-                        if read is not BoundErrorExpression &&
-                            !TryEmitNestedInitializer(read, "[]", indexed.OpenBracketToken, braced, statements) {
-                            Diagnostics.ReportTypeNotCollectionInitializable(indexed.Location, read.Type)
-                        }
-                        continue
-                    }
                     bound = BindIndexedAssignmentToVariable(
                         collectionLocal,
                         indexed.Key,
@@ -937,27 +911,17 @@ internal partial class ExpressionBinder {
             return false
         }
         ApplySubExpressionNarrowingEffects(nameSyntax, propRead)
-        return TryEmitNestedInitializer(propRead, memberName, anchor, braced, statements)
-    }
-
-    private func TryEmitNestedInitializer(
-        storage BoundExpression,
-        memberName string,
-        anchor SyntaxNode,
-        braced CollectionInitializerExpressionSyntax,
-        statements ImmutableArray[BoundStatement].Builder
-    ) bool {
         // Reference nullability is metadata-only here. Keep the runtime value
         // unchecked so assignment/Add arguments run before callvirt observes a
         // null receiver, matching C# evaluation order.
-        let memberLocalType = if storage.Type.TryGetStatedNullableUnderlying(out var nullableMemberUnderlying) &&
+        let memberLocalType = if propRead.Type.TryGetStatedNullableUnderlying(out var nullableMemberUnderlying) &&
             Conversion.IsReferenceLikeTarget(nullableMemberUnderlying) {
             nullableMemberUnderlying
         } else {
-            storage.Type
+            propRead.Type
         }
         let needsAddress = !ReceiverTypeIsReference(memberLocalType)
-        if needsAddress && !IsWritableStructFieldReceiver(storage) {
+        if needsAddress && !IsWritableStructFieldReceiver(propRead) {
             Diagnostics.ReportFieldAssignmentThroughStructTemporary(anchor.Location, memberName, memberLocalType)
             return true
         }
@@ -985,7 +949,7 @@ internal partial class ExpressionBinder {
         let tempName = "$$collinit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let memberLocal = LocalVariableSymbol(tempName, isReadOnly: false, memberLocalType)
-        var capture = storage
+        var capture = propRead
         if needsAddress {
             memberLocal.RefKind = RefKind.Ref
             while capture is BoundBlockExpression block {
@@ -1010,16 +974,6 @@ internal partial class ExpressionBinder {
                     nonNullAssignment.EqualsToken,
                     nonNullAssignment.Expression
                 )
-                if initializer.Value is CollectionInitializerExpressionSyntax{Target: nil} child &&
-                    TryEmitMemberCollectionInitializer(
-                        BoundVariableExpression(initializer, memberLocal),
-                        initializer.PropertyIdentifier.ValueText,
-                        initializer.PropertyIdentifier,
-                        child,
-                        statements
-                    ) {
-                    continue
-                }
                 let boundAssignment BoundExpression? = BindObjectInitializerAssignment(
                     memberLocal,
                     memberLocalType,
