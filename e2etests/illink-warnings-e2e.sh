@@ -92,8 +92,12 @@ mv App.gsproj.bak App.gsproj
 echo "PASS: AnalysisLevel from Directory.Build.targets (none, 4) and from the project body sets EffectiveAnalysisLevel."
 
 # Opting out in Directory.Build.targets sets ILLink's warning level to 0. The compile-time
-# trim analysis (IL2026 here) is separate and stays on, as for C#.
+# trim analysis (IL2026 and the ADR-0241 IL2067/IL2070/IL2072/IL2075 copies) is gated by
+# EnableTrimAnalyzer, not AnalysisLevel, and stays on, as C#'s Roslyn trim analyzer does. So build
+# first and check only the ILLink output of the publish that follows.
 printf '<Project><PropertyGroup><AnalysisLevel>none</AnalysisLevel></PropertyGroup></Project>\n' > Directory.Build.targets
-publish=$(dotnet publish App.gsproj -c Release -r "$RID" --self-contained -o "$SCRATCH/publish-none" 2>&1) || fail "$publish"
+build=$(dotnet build App.gsproj -c Release -r "$RID" --self-contained --no-incremental 2>&1) || fail "$build"
+grep -Eq "main\\.gs\\(11,.*IL2067" <<<"$build" || fail "$build" "Expected the build-time IL2067 to stay on with AnalysisLevel=none"
+publish=$(dotnet publish App.gsproj -c Release -r "$RID" --self-contained --no-build -o "$SCRATCH/publish-none" 2>&1) || fail "$publish"
 ! grep -Eq "IL20(57|67|70|72|75)" <<<"$publish" || fail "$publish" "Expected no ILLink dataflow warnings with AnalysisLevel=none in Directory.Build.targets"
-echo "PASS: AnalysisLevel=none in Directory.Build.targets turns the ILLink dataflow warnings off."
+echo "PASS: AnalysisLevel=none in Directory.Build.targets turns the ILLink dataflow warnings off; the build-time copies stay."
