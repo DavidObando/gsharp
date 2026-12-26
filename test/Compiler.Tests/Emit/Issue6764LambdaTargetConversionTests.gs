@@ -63,6 +63,28 @@ xs.Add(2)
 Console.WriteLine(Map(xs, x -> x.ToString() + "!"))`, "factory Gate\nfactory String\nfactory Gate\ninstance String\n2!\n")
     }
 
+    /// #6788 review: output inference repeats until it binds nothing new, so an
+    /// earlier lambda can read a type parameter that a later lambda binds, both
+    /// in final binding and in the overload candidate filter. `K` needs the
+    /// candidate filter to infer `U = string` so the `struct` overload fails its
+    /// constraint, as in C#.
+    @Fact
+    func UntypedLambda_InfersFromLaterLambdaFirst() {
+        AssertRuntime(`import System
+
+func M[T, U](g Func[T, U], f Func[int32, T]) U -> g(f(4))
+func O[T, U](g Func[T, U], f Func[int32, T]) string -> "generic " + typeof(T).Name + " " + typeof(U).Name + " " + g(f(5)).ToString()
+func O(a int32) string -> "int"
+func K[T, U struct](g Func[T, U], f Func[int32, T]) string -> "struct " + g(f(5)).ToString()
+func K[T, U class](g Func[T, U], f Func[int64, T]) string -> "class " + g(f(5)).ToString()
+
+Console.WriteLine(M(x -> x.ToString() + "!", n -> n))
+Console.WriteLine(M(n -> n * 2, n -> int64(n)))
+Console.WriteLine(O(x -> x.ToString(), n -> n + 1))
+Console.WriteLine(O(3))
+Console.WriteLine(K(x -> x.ToString(), n -> n + 1))`, "4!\n8\ngeneric Int32 String 6\nint\nclass 6\n")
+    }
+
     private func AssertRuntime(source string, expected string) {
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)

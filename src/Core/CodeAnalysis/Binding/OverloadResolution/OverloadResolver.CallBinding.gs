@@ -131,6 +131,54 @@ internal partial class OverloadResolver {
         }
     }
 
+    /// C# §12.6.3 output-type inference: a method-group or untyped-lambda
+    /// argument can bind a type parameter only after the types it reads are
+    /// known, and those may come from a later argument. Repeat the pass until it
+    /// binds nothing new. Each productive pass binds at least one more type
+    /// parameter, so the loop runs at most one pass more than there are type
+    /// parameters.
+    private func InferFromOutputArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        argumentCount int32,
+        parameterTypeAt(int32) -> TypeSymbol,
+        argumentAt(int32) -> BoundExpression?,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        for var pass = 0;
+            pass <= typeParameters.Length && HasUnboundTypeParameter(typeParameters, substitution);
+            pass++ {
+            let boundBefore = CountBound(typeParameters, substitution)
+            for var i = 0; i < argumentCount; i++ {
+                if argumentAt(i) is {} argument {
+                    InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
+                }
+            }
+            if HasUnboundTypeParameter(typeParameters, substitution) {
+                for var i = 0; i < argumentCount; i++ {
+                    if argumentAt(i) is {} argument {
+                        InferFromUserLambdaArgument(parameterTypeAt(i), argument, substitution)
+                    }
+                }
+            }
+            if CountBound(typeParameters, substitution) == boundBefore {
+                return
+            }
+        }
+    }
+
+    private func CountBound(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) int32 {
+        var count = 0
+        for typeParameter in typeParameters {
+            if substitution.ContainsKey(typeParameter) {
+                count++
+            }
+        }
+        return count
+    }
+
     private func TryGetSingleMethodGroupSignature(
         argument BoundExpression,
         delegateArity int32,
@@ -2864,16 +2912,14 @@ internal partial class OverloadResolver {
                 // the resulting return type back in. Per #3756 this runs ONLY
                 // when the first pass left a type parameter unbound, so no
                 // call that already infers can change shape.
-                if HasUnboundTypeParameter(function.TypeParameters, substitution) {
-                    for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
-                        InferFromUserMethodGroupArgument(function.Parameters[i].Type, boundArguments[i], substitution)
-                    }
-                }
-                if HasUnboundTypeParameter(function.TypeParameters, substitution) {
-                    for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
-                        InferFromUserLambdaArgument(function.Parameters[i].Type, boundArguments[i], substitution)
-                    }
-                }
+                let outputParameters = function.Parameters
+                InferFromOutputArguments(
+                    function.TypeParameters,
+                    Math.Min(outputParameters.Length, boundArguments.Count),
+                    (i int32) -> outputParameters[i].Type,
+                    (i int32) -> boundArguments[i],
+                    substitution
+                )
                 for tp in function.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(
