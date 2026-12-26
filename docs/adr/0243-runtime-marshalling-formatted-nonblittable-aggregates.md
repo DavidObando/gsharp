@@ -50,7 +50,7 @@ The compiler accepts a formatted, non-blittable aggregate in a `@DllImport` sign
    - a primitive with a verified default runtime representation or an explicit field `@MarshalAs` verified for that managed type and layout;
    - a `string` with a verified field representation, starting with inline `ByValTStr` with `SizeConst`; `ByValArray` similarly requires a verified element form and `SizeConst`;
    - a nested aggregate that meets these rules (checked recursively, with cycle detection). Auto layout at any depth stays rejected (ADR-0244).
-3. The assembly does not have `[assembly: DisableRuntimeMarshalling]` (§4).
+3. The assembly does not have `@assembly: DisableRuntimeMarshalling` (§4).
 
 Use ADR-0096 §3 as an inventory, not as a field compatibility table. A descriptor valid on a parameter need not be valid on a field. Admit each type, descriptor, layout and direction combination only after slice 0 verifies it. Keep the existing rejection otherwise, and name the first unsupported field and the reason.
 
@@ -77,7 +77,7 @@ The parity test in the evidence plan checks that the three sources give the same
 
 ### 4. `DisableRuntimeMarshalling`
 
-The compiler detects `[assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling]` on the current compilation. With the attribute, it applies the .NET rules:
+The compiler detects `@assembly: System.Runtime.CompilerServices.DisableRuntimeMarshalling` on the current compilation. With the attribute, it applies the .NET rules:
 
 - An aggregate is accepted under the disabled rules only when it is unmanaged and has no Auto layout at any depth. Field `@MarshalAs` is ignored by the runtime. Warn when its descriptor has no effect.
 - `ref`, `out` and `in` parameters are rejected.

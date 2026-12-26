@@ -121,7 +121,7 @@ Rejected. Emitting `CharSet.Unicode` or `MarshalAs(U2)` that the user did not wr
 
 ### `[SupportedOSPlatform("windows")]` as the only gate
 
-Rejected as the only mechanism. The attribute is advisory, and the platform analyzer reports only warnings. An assembly marked Windows-only can still be loaded on Linux. A later slice can add it as an additional signal on top of `/targetos`.
+Rejected as a deployment guarantee. The attribute is advisory and an assembly with it can still be loaded on Linux.
 
 ### Runtime check
 
