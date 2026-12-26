@@ -754,6 +754,10 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   throw; broad contract widening is rejected because it changes unrelated
   reads and callers.
 
+  An authored `null` assignment to a source property pinned to its non-null
+  contract uses `default(T)`. This stores the CLR null without changing the
+  property's signature or introducing a runtime assertion (#6875).
+
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define
   `e += null` and `e -= null` as no-ops (ADR-0036); cs2gs must never add `!!` at

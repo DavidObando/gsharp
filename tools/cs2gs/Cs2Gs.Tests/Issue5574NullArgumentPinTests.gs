@@ -1709,8 +1709,11 @@ namespace Demo
     /// classified by its consumer, exactly as a read in its own project is. Handing it to an
     /// imported non-null `Accept(string x)` is a fixed sink, so the property hierarchy stays pinned
     /// rather than EF-promoted, and the read gets no `!!` that would throw where C# passes the null.
-    @Fact
-    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer() {
+    @Theory
+    @InlineData("new Demo.Store().Set(conv, default(string));")
+    @InlineData("conv.DownloadFileName = null;")
+    @InlineData("conv.DownloadFileName = (null!);")
+    func ASourceOwnedPropertyReadThroughAnEmittedReference_ClassifiesItsConsumer(store string) {
         let (data, image) = Compile(`namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
 namespace Demo
 {
@@ -1733,7 +1736,7 @@ namespace Demo
         public static bool Run()
         {
             var conv = new Demo.Conversion();
-            new Demo.Store().Set(conv, default(string));
+            ` + store + `
             return Demo.External.Accept(conv.DownloadFileName);
         }
     }
@@ -1744,7 +1747,10 @@ namespace Demo
         Assert.False(corePrinted.Contains("!!", StringComparison.Ordinal), dataPrinted + "\n----\n" + corePrinted)
         Assert.Contains("prop DownloadFileName string\n", dataPrinted.ReplaceLineEndings("\n"))
         let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string?) bool -> x == nil\n    }\n}\n"
-        Assert.Equal("True", CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()").Trim())
+        Assert.Equal(
+            "True" + Environment.NewLine,
+            CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()")
+        )
     }
 
     shared {
