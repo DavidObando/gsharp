@@ -4370,7 +4370,7 @@ internal partial class ExpressionBinder {
             if incrementOperatorText != nil && AssignmentTargetSyntaxFacts.IsCallResult(target) {
                 Diagnostics.ReportInvalidIncrementDecrementTarget(target.Location, incrementOperatorText)
             } else {
-                Diagnostics.ReportCannotTakeAddressOfNonLvalue(target.Location, target.ToString())
+                Diagnostics.ReportCannotTakeAddressOfNonLvalue(target.Location, target.SpanText)
             }
             return BoundErrorExpression(target)
         }
@@ -4380,7 +4380,7 @@ internal partial class ExpressionBinder {
                 AssignmentTargetSyntaxFacts.IsCallResult(target) {
                 Diagnostics.ReportManagedReference(target.Location, "readonly storage cannot be written through")
             } else {
-                Diagnostics.ReportCannotAssign(target.Location, target.ToString())
+                Diagnostics.ReportCannotAssign(target.Location, target.SpanText)
             }
             return BoundErrorExpression(target)
         }
@@ -4530,7 +4530,7 @@ internal partial class ExpressionBinder {
         if !IsLvalue(operand) {
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(
                 syntax.RefKindModifier.Location,
-                syntax.Expression!!.ToString()
+                syntax.Expression!!.SpanText
             )
             return BoundErrorExpression(nil)
         }
@@ -4541,10 +4541,7 @@ internal partial class ExpressionBinder {
                     RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, this.function?.ThisParameter)
             ) &&
             !(operand is BoundFieldAccessExpression && IsWritableStructFieldReceiver(operand)) {
-            Diagnostics.ReportCannotTakeAddressOfConstant(
-                syntax.RefKindModifier.Location,
-                syntax.Expression!!.ToString()
-            )
+            Diagnostics.ReportCannotTakeAddressOfConstant(syntax.RefKindModifier.Location, syntax.Expression!!.SpanText)
             return BoundErrorExpression(nil)
         }
         if syntax.RefKindModifier.Text == "in" && !RefCapabilities.IsDirectlyAddressableForImplicitIn(operand) {

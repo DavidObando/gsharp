@@ -10805,11 +10805,11 @@ internal partial class StatementBinder {
                 RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(refModifierLoc, inParam.Name)
             } else {
-                Diagnostics.ReportCannotTakeAddressOfConstant(refModifierLoc, syntax.Initializer!!.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(refModifierLoc, syntax.Initializer!!.SpanText)
             }
             rhsValid = false
         } else if !isLvalue(initializer) {
-            let exprText = syntax.Initializer!!.ToString()
+            let exprText = syntax.Initializer!!.SpanText
             Diagnostics.ReportRefLocalRhsMustBeLvalue(refModifierLoc, exprText)
             rhsValid = false
         }

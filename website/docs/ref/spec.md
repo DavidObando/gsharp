@@ -312,13 +312,13 @@ G# has `const`, `let`, and `var` declarations. A constant or `let` binding requi
 VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
              | "async" "let" identifier TypeClause? "=" Expression   (* starts a child of the enclosing scope; read with `await name` *)
              | "var" identifier TypeClause
-             | "let" "(" identifier { "," identifier } ")" "=" Expression
+             | ( "let" | "var" ) "(" identifier { "," identifier } ")" "=" Expression
              | "let" "{" identifier "=" identifier { "," identifier "=" identifier } "}" "=" Expression .
 ```
 
 An initializer-less `var` binds the named type's **zero value**: `0`/`false` for numeric and boolean types, `nil` for reference types, `""` for a local `string` (a `string` field, a top-level global and `default(string)` keep `nil`; issue #1714), the all-zero value for structs and enums, and — for the magic collection types — a **sound empty instance** rather than a null reference. `var m map[K,V]` is an empty map, `var s []T` an empty slice, `var a [N]T` a zeroed length-`N` array, and `var q sequence[T]` an empty sequence, so the bare (non-`?`) spelling's non-null promise holds and the slot is immediately usable. This applies to locals, top-level (REPL-hoisted) globals, and struct/class fields alike (fields receive a synthesized field initializer), and recurses into a struct-typed slot's own fields at any nesting depth — a bare `var s S` local/global/field binds a sound empty instance for every magic-collection field reachable through `S`'s own field composition, whether `S` is the slot's direct type or nested inside another struct or class. `chan[T]` is carved out — an auto-created channel has no sensible default, so a global or field channel declaration without an initializer is rejected (`GS0520`); locals require definite assignment before use (`GS0522`). Initialize with `chan[T]()`, `chan[T](capacity)`, or `Chan.Unbounded[T]()`. Array/slice *elements* of collection type keep the CLR default (null) — only declaration slots get empty instances — and the explicit `= default` spelling keeps its literal CLR meaning (null), including for a struct's magic-collection fields; only an *omitted* initializer gets the sound empty instance. A struct's non-magic field explicit initializer (e.g. `var Count int32 = 5`) still does not run for a bare declaration, at any nesting depth — only the sound zero value for a magic-collection field is synthesized.
 
-`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction and named deconstruction use `let` forms. Multi-target assignment is statement syntax over existing writable storage and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
+`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
 ## Types
 
@@ -1034,6 +1034,8 @@ collide with arrow lambdas (`(x int32) -> x + 1`).
 The binder picks a callee in three steps: (1) collect every name- and arity-compatible candidate (instance methods, extension methods with a matching receiver type, and free functions); (2) filter to the **applicable** subset whose parameter types accept the supplied arguments after standard conversions; (3) rank the applicable set and pick the unique most-specific candidate, otherwise report `GS0160` (ambiguous overload).
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
+
+A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
 
 When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` binds through the ordinary call path: a member of a non-generic interface such as `System.Collections.IList.Add(object)` is reachable there only where the argument or the receiver has no CLR identity of its own and the widening is repairing that erasure, so `List[int32]{"x"}` is a compile-time error exactly as `List[int32]().Add("x")` is. A member of a *generic* interface is closed over the receiver's own type arguments and cannot widen, so it is unaffected.
 
@@ -2126,7 +2128,7 @@ Statement = Block | Annotation* VariableDecl | IfStmt | IfLetStmt | GuardLetStmt
 
 ### Assignment and variable statements
 
-Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
+Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts inline `let` or `var` targets, existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
 
 A `let` or `var` may carry a `ref` prefix to declare a **ref-aliasing local** ( follow-up): `let ref m = arr[i]` produces a local whose IL slot is a managed pointer (`T&`) that aliases the right-hand-side storage. The RHS must be an lvalue (`GS0256`); ref locals are illegal at top level, inside `async` / iterator bodies, and as `const` (`GS0258`). Reads and writes through the alias forward to the underlying storage.
 
@@ -2569,6 +2571,8 @@ CheckedExpression ::= ('checked' | 'unchecked') '(' Expression ')'
 
 The function value or receiver and the arguments evaluate eagerly, in that order. The call runs at block exit, in reverse registration order. A value-type storage receiver keeps its location: a field chain captures its reference-type owner, and an array element captures its array and indices, before the arguments. The location is checked eagerly. Locals, parameters, `ref` aliases, globals, and static fields retain their storage. Reference-type receivers and value-type rvalues are captured by value. For a generic receiver, this distinction follows its runtime type. Only the eager operands affect narrowing before block exit.
 
+A deferred suspending call starts at block exit, whether the block exits normally or throws. The cleanup awaits the call in a suspending or async function. Otherwise, the cleanup blocks until the call completes. The compiler reports `GS0558` for a blocking cleanup outside the entry point. The cleanup uses a shielded context during cancellation.
+
 A reference slot narrowed to a boxed value captures the selected box, not the mutable reference slot. Ref-returning receivers retain readonly capability. A user block expression remains a value, including when its last expression returns by reference.
 A pointer dereference captures the pointer eagerly and preserves the selected location. Managed pointer captures obey scoped alias suspension restrictions. Static readonly value fields are captured by value.
 
@@ -2604,6 +2608,8 @@ Guard      = "when" Expression .   (* evaluated once on entry; a false guard kee
 ### Throw, try, catch, and finally
 
 G# uses CLR-style exceptions. A `try` statement must have at least one catch or finally semantically.
+The statement does not yield a value, including when it is the last statement of a lambda body.
+Use `return` inside the `try` or `catch` blocks to return a value from the enclosing function.
 
 ```ebnf
 TryStmt       = "try" Block CatchClause* FinallyClause? .
@@ -3054,10 +3060,11 @@ VariableDecl      ::= 'async' 'let' identifier TypeClause? '=' Expression
                          else to carry one. *)
                     | 'var' 'scoped'? identifier TypeClause                                  (* no initializer; binds the type's zero value — a sound empty
                                                                                                 instance for map/slice/array/sequence, GS0520 for chan *)
-                    | 'let' '(' identifier (',' identifier)* ')' '=' Expression               (* tuple deconstruction *)
+                    | ('let' | 'var') '(' identifier (',' identifier)* ')' '=' Expression     (* tuple deconstruction *)
                     | 'let' '{' identifier '=' identifier (',' identifier '=' identifier)* '}' '=' Expression   (* named deconstruction *)
 MultiAssignmentStmt ::= AssignmentTarget (',' AssignmentTarget)+ '=' Expression (',' Expression)*
 AssignmentTarget    ::= identifier
+                      | ('let' | 'var') identifier         (* declares a variable; its type is inferred *)
                       | Expression '.' identifier
                       | Expression '[' ExpressionList ']'
                       | '*' Expression
@@ -3085,6 +3092,7 @@ GotoStmt          ::= 'goto' identifier                    (* : unconditional ju
 CheckedStmt       ::= ('checked' | 'unchecked') Block       (* : names the overflow-checking context for the block's statements; 'checked'/'unchecked' are contextual, recognised only immediately before '{' *)
 SimpleStmt        ::= ('var' | 'let') 'scoped'? 'ref'? identifier TypeClause? '=' Expression
                     | 'var' 'scoped'? identifier TypeClause
+                    | ('var' | 'let') '(' identifier (',' identifier)* ')' '=' Expression
                     | IncDecStmt
                     | ExpressionStmt                       (* includes Assignment, compound assignment, and '??=' *)
 BreakStmt         ::= 'break' identifier?                  (* an optional label must be on the same source line *)

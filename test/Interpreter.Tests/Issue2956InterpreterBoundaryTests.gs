@@ -172,11 +172,7 @@ unsafe {
                 Console.SetOut(previousOut)
                 Console.SetError(previousError)
             }
-            return (
-                exitCode,
-                stdout.ToString().ReplaceLineEndings(Environment.NewLine),
-                stderr.ToString().ReplaceLineEndings(Environment.NewLine)
-            )
+            return (exitCode, stdout.ToString().ReplaceLineEndings("\n"), stderr.ToString().ReplaceLineEndings("\n"))
         }
     }
 }

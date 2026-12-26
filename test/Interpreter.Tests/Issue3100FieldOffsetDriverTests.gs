@@ -329,7 +329,7 @@ stderr:
         }
 
         private func NormalizeValues(output string) string -> string.Join(
-            "\n",
+            Environment.NewLine,
             output
                 .ReplaceLineEndings(Environment.NewLine)
                 .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)

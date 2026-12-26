@@ -88,6 +88,11 @@ Unknown inputs cause full validation.
 Official builds use full validation.
 See [ADR-0200](docs/adr/0200-component-aware-pr-validation.md).
 
+The macOS and Windows nightlies each report failures and timeouts on `main`
+to one open P0 issue per workflow. Repeat runs comment on that issue, even
+when a different step fails. Green runs do not close it. A confirmed
+cancellation without a failed step or timeout does not file an issue.
+
 For changes to CI selection or test distribution, run these tests:
 
 ```sh
