@@ -1898,7 +1898,7 @@ internal class LambdaBinder {
                     placeholderReturnType
                 }
             }
-        } else if !isExpressionTreeTarget &&
+        } else if (!isExpressionTreeTarget || returnType == TypeSymbol.Null) &&
             placeholderReturnType != TypeSymbol.Error &&
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {

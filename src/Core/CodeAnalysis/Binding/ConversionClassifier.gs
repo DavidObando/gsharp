@@ -1395,6 +1395,9 @@ internal class ConversionClassifier {
             ) {
             return BindUserMethodGroupConversion(diagnosticLocation, userMethodGroup, type!!)
         }
+        if TryGetOpenNilLambda(expression, type, out var nilLambda, out _) {
+            return bindExpressionWithTargetType(nilLambda, type!!)
+        }
         if expression is BoundFunctionLiteralExpression expressionTreeLiteral &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(type, out var expressionTreeDelegateType) {
             if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
@@ -2884,7 +2887,10 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if substituted != nil &&
+                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                        // A nil-only result supplies no bound. Bind it against the selected delegate.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
+                    } else if substituted != nil &&
                         TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                         argument is BoundTupleLiteralExpression &&
                         targetType is TupleTypeSymbol {
@@ -5765,6 +5771,29 @@ internal class ConversionClassifier {
             }
         }
         return BindConversion(diagnosticLocation, call, targetType, allowExplicit, trackNarrowing: false)
+    }
+
+    internal func TryGetOpenNilLambda(
+        expression BoundExpression,
+        targetType TypeSymbol?,
+        @NotNullWhen(true) out syntax LambdaExpressionSyntax?,
+        @NotNullWhen(true) out target FunctionTypeSymbol?
+    ) bool {
+        syntax = nil
+        target = nil
+        if targetType == nil ||
+            !LambdaBinder.TryGetFunctionLiteral(expression, out var literal) ||
+            literal.Function.Type != TypeSymbol.Null ||
+            literal.Syntax is not LambdaExpressionSyntax lambda ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var functionType) ||
+            functionType.ReturnType == TypeSymbol.Error ||
+            ConversionMetadataHelpers.ContainsOpenGenericParameters(functionType) ||
+            TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
+            return false
+        }
+        syntax = lambda
+        target = functionType
+        return true
     }
 
     internal func RequiresRuntimeDelegateReturnValidation(

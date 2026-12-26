@@ -1,0 +1,124 @@
+package GSharp.Compiler.Tests.Emit
+
+import GSharp.Compiler.Tests
+import System
+import System.Linq
+import System.Text
+import Xunit
+
+class Issue6947NilLambdaInferenceTests {
+    @Fact
+    func LinqJoinGetsKeyTypeFromOtherSelector() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq
+
+let values = [2]string{ "System.String", "missing" }
+let q = values.AsQueryable()
+let query IQueryable[string] = q.Join(q, (n) -> Type.GetType(n), (m) -> nil, (x, y) -> x)
+let result IEnumerable[string] = values.Join(values, (n) -> Type.GetType(n), (m) -> nil, (x, y) -> x)
+Console.WriteLine(query.Count())
+Console.WriteLine(result.Count())
+`, "NilJoin", true, references)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("0\n0\n".ReplaceLineEndings(Environment.NewLine)),
+            fixture.RunBytes(program)
+        )
+    }
+
+    @Fact
+    func SourceInferenceUsesOtherReturnsAndKeepsTargetTyping() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+import System.Threading.Tasks
+
+func Both[T](left Func[int32, T], right Func[int32, T]) T -> right(42)
+func Expr[T](left Expression[Func[int32, T]], right Expression[Func[int32, T]]) T -> right.Compile()(42)
+func Async[T](left Func[int32, Task[T]], right Func[int32, Task[T]]) Task[T] -> right(42)
+func Id[T](value T) T -> value
+class Keys {
+    shared {
+        public func Maybe(n int32) string? -> n == 0 ? nil : "text"
+    }
+}
+
+Console.WriteLine(Both((n) -> Keys.Maybe(n), (n) -> nil) == nil)
+Console.WriteLine(Expr((n) -> Keys.Maybe(n), (n) -> n == 0 ? nil : nil) == nil)
+Console.WriteLine(Both((n) -> Keys.Maybe(n), (n) -> default) == nil)
+Console.WriteLine(Id(Both((n) -> Keys.Maybe(n), (n) -> { if n > 0 { return nil } return "no" })) == nil)
+Console.WriteLine(Async(async (n) -> Keys.Maybe(n), async (n) -> nil).GetAwaiter().GetResult() == nil)
+`, "SourceNilSelectors", true)
+        let expected = Encoding.UTF8.GetBytes("True\nTrue\nTrue\nTrue\nTrue\n".ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ImportedCallbacksUseTheFixedReturnType() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+namespace NilCallbacks {
+    public static class Imported {
+        public static T FuncInput<T>(T value, Func<int, T> right) => right(42);
+        public static T Tree<T>(Expression<Func<int, T>> left, Expression<Func<int, T>> right) => right.Compile()(42);
+        public static Task<T> Async<T>(Func<int, Task<T>> left, Func<int, Task<T>> right) => right(42);
+        public static T Callback<T>(this string text, Func<int, T> left, Func<int, T> right) => right(42);
+    }
+}
+`, "NilCallbacks")
+        let program = fixture.Compile(`import System
+import NilCallbacks
+
+class Keys {
+    shared {
+        public func Maybe(n int32) string? -> n == 0 ? nil : "text"
+    }
+}
+
+Console.WriteLine(Imported.FuncInput(Keys.Maybe(42), (n) -> default(string?)) == nil)
+Console.WriteLine(Imported.Tree((n) -> Keys.Maybe(n), (n) -> n == 0 ? nil : nil) == nil)
+Console.WriteLine(Imported.Async(async (n) -> Keys.Maybe(n), async (n) -> nil).GetAwaiter().GetResult() == nil)
+Console.WriteLine("text".Callback((n) -> Keys.Maybe(n), (n) -> nil) == nil)
+`, "ImportedNilSelectors", true, "/r:" + api)
+        let expected = Encoding.UTF8.GetBytes("True\nTrue\nTrue\nTrue\n".ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, fixture.RunBytes(program))
+    }
+
+    @Fact
+    func NilOnlyLambdasDoNotFixUnboundGenericResults() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq
+
+func Both[T](left Func[int32, T], right Func[int32, T]) T -> right(42)
+
+let q = [2]string{ "a", "b" }.AsQueryable()
+Console.WriteLine(Both((n) -> nil, (m) -> nil))
+Console.WriteLine(q.Select((n) -> nil).Count())
+`, "UnboundNilSelectors", true, references)
+        Assert.NotEqual(0, code)
+        Assert.Contains(".gs(7,19,7,23): error GS0151", output)
+        Assert.Contains(".gs(8,21,8,39): error GS0159", output)
+        Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func NonNullExpressionReturnRejectsNil() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+
+let tree Expression[Func[Type]] = () -> nil
+Console.WriteLine(tree.Compile()())
+`, "NonNullTree", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains(".gs(4,41,4,44): error GS0155", output)
+        Assert.DoesNotContain("GS9998", output)
+    }
+}
