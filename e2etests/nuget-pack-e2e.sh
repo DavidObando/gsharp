@@ -486,10 +486,69 @@ if [[ -n "$NET10_SDK" ]]; then
     PACK_SDKS=("$NET10_SDK" "${PACK_SDKS[@]}")
 else
     if [[ "${GSHARP_REQUIRE_NET10_PACK:-}" == "1" ]]; then
-        echo "FAIL: .NET 10 SDK is required for the pack --no-build regression test"
+        echo "FAIL: .NET 10 SDK is required for multi-targeting and pack --no-build"
         exit 1
     fi
-    echo "    .NET 10 SDK not installed; checking pack --no-build on the repository SDK only"
+    echo "    .NET 10 SDK not installed; skipping its multi-target pack case"
+fi
+
+if [[ -n "$NET10_SDK" ]]; then
+    CASE_DIR="$WORKDIR/multitarget-pack-$NET10_SDK"
+    mkdir -p "$CASE_DIR"
+    cp "$RUNTIME_LIB_DIR/Api.gs" "$CASE_DIR/"
+    cp "$WORKDIR/MyLib/$MYLIB_NUPKG" "$WORKDIR/MyLib/packages/"
+    ln -s "$WORKDIR/MyLib/packages" "$CASE_DIR/packages"
+    printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$NET10_SDK" > "$CASE_DIR/global.json"
+    sed '/<\/packageSources>/i\
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+' "$RUNTIME_LIB_DIR/NuGet.config" > "$CASE_DIR/NuGet.config"
+    sed 's|<TargetFramework>net10.0</TargetFramework>|<TargetFrameworks>net9.0;net10.0</TargetFrameworks>|' \
+        "$RUNTIME_LIB_DIR/RuntimeLib.gsproj" > "$CASE_DIR/RuntimeLib.gsproj"
+    cat > "$CASE_DIR/Directory.Build.props" <<'EOF'
+<Project>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="MyLib" Version="1.2.3" />
+  </ItemGroup>
+</Project>
+EOF
+
+    echo "==> Build and pack net9.0;net10.0 on .NET SDK $NET10_SDK"
+    (
+        cd "$CASE_DIR"
+        dotnet build -c Release --nologo -v:q
+        dotnet pack -c Release --no-build --nologo -v:q -o packed
+        python3 - <<'PY'
+from collections import Counter
+from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+frameworks = ("net9.0", "net10.0")
+lib_files = ("RuntimeLib.dll", "Gsharp.Extensions.dll",
+             "Gsharp.Runtime.Channels.dll", "Gsharp.Runtime.Values.dll")
+
+with ZipFile("packed/RuntimeLib.1.0.0.nupkg") as package:
+    expected = {}
+    for tfm in frameworks:
+        for name in lib_files:
+            expected[f"lib/{tfm}/{name}"] = Path("bin/Release") / tfm / name
+        expected[f"ref/{tfm}/RuntimeLib.dll"] = Path("obj/Release") / tfm / "ref/RuntimeLib.dll"
+        expected[f"ref/{tfm}/Gsharp.Runtime.Values.dll"] = Path("bin/Release") / tfm / "Gsharp.Runtime.Values.dll"
+    actual = Counter(name for name in package.namelist()
+                     if name.startswith(("lib/", "ref/")) and name.endswith(".dll"))
+    assert actual == Counter(expected.keys()), actual
+    for name, source in expected.items():
+        assert package.read(name) == source.read_bytes(), name
+
+    nuspec = ElementTree.fromstring(package.read("RuntimeLib.nuspec"))
+    dependencies = nuspec.find(".//{*}dependencies")
+    assert dependencies is not None
+    groups = [(group.attrib["targetFramework"],
+               [(dep.attrib["id"], dep.attrib["version"]) for dep in group])
+              for group in dependencies]
+    assert sorted(groups) == [("net10.0", [("MyLib", "1.2.3")]), ("net9.0", [])], groups
+PY
+    )
 fi
 
 for pack_sdk in "${PACK_SDKS[@]}"; do
