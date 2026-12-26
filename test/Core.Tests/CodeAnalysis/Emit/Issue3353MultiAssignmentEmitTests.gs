@@ -112,7 +112,7 @@ func ThrowingIndex() int32 {
 
 try {
     ThrowingReceiver().Value, box.Value = Value(1), Value(2)
-} catch (e InvalidOperationException) {
+} catch (e InvalidOperationException) { /* This handler leaves the tested state unchanged. */
 }
 
 Console.WriteLine(targetSteps)
@@ -123,7 +123,7 @@ targetSteps = 0
 rhsSteps = 0
 try {
     Target(1).Value, Target(2).Value = Value(3), Boom(4)
-} catch (e InvalidOperationException) {
+} catch (e InvalidOperationException) { /* This handler leaves the tested state unchanged. */
 }
 
 Console.WriteLine(targetSteps)
@@ -135,7 +135,7 @@ rhsSteps = 0
 var values = []int32{0}
 try {
     values[ThrowingIndex()], box.Value = Value(5), Value(6)
-} catch (e InvalidOperationException) {
+} catch (e InvalidOperationException) { /* This handler leaves the tested state unchanged. */
 }
 
 Console.WriteLine(targetSteps)

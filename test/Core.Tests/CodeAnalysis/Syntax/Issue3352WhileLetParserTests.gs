@@ -55,7 +55,7 @@ class Issue3352WhileLetParserTests {
     @Fact
     func MissingInitializerReportsDiagnosticAndRecoversBody() {
         let tree = SyntaxTree.Parse(`func Run() {
-    while let value = { }
+    while let value = { /* The loop condition is under test. */ }
     let after = 1
 }`)
         Assert.NotEmpty(tree.Diagnostics)

@@ -817,7 +817,7 @@ func run() int32 {
             calls = calls + 100
             calls
         }
-    } catch (e InvalidOperationException) {
+    } catch (e InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
 
     return calls

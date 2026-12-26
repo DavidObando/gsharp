@@ -40,7 +40,7 @@ class Derived : Broken {}`)
 import Issue2822.Library
 
 func Consume(value Derived) {
-    for item in value {}
+    for item in value { /* The loop header is under test. */ }
 }`)
             let consumerResult = RunCompiler(
                 []string{

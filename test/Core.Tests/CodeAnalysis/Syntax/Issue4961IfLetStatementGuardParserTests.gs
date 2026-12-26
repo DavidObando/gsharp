@@ -366,6 +366,7 @@ func F(a string?) {
     }
 }`
         let tree = SyntaxTree.Parse(source)
+        Assert.Equal([]string{"GS0702@3:5"}, Ids(tree))
         let stmt = FindFirst[IfLetStatementSyntax](tree)
         let kinds = stmt.GetChildren().Select((n SyntaxNode) -> n.Kind).ToList()
         Assert.Equal(

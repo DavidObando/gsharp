@@ -46,7 +46,7 @@ open class Issue2891SiblingAnalyzerNoDriftTests {
 func F(out value int32) {
     try {
         value = 1
-    } catch (ex Exception) {
+    } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
     }
 }`)
             yield Case("OutTryAndCatchAssigned", "", `import System
@@ -60,7 +60,7 @@ func F(out value int32) {
             yield Case("OutTryCatchFinallyAssigned", "", `import System
 func F(out value int32) {
     try {
-    } catch (ex Exception) {
+    } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
     } finally {
         value = 3
     }
@@ -97,7 +97,7 @@ func F() {
     var value int32
     try {
         value = 1
-    } catch (ex Exception) {
+    } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
     }
     Bump(&value)
 }`)
@@ -145,7 +145,7 @@ async func F(values []int32) Task[int32] {
     var length = 0
     try {
         length = span.Length
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
     await Task.Yield()
     return length

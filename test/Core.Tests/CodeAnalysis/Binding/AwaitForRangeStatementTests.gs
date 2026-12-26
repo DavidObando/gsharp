@@ -64,7 +64,7 @@ total
         // starts.
         let source = `
 let n = 42
-await for v in (n + 1) {
+await for v in (n + 1) { /* The loop header is under test. */
 }
 `
         let result = Evaluate(source)

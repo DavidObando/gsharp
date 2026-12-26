@@ -552,7 +552,7 @@ class Enumerator {
 `
         }
         for (body, anchor) in[](Body string, Anchor string){
-            ("for value in values { }", "for value"),
+            ("for value in values { /* The loop header is under test. */ }", "for value"),
             ("let result = List[int32](){ ...values }", "...values")
         } {
             let source = "import System.Collections.Generic\n" +
@@ -692,7 +692,7 @@ func Run(value Pinned[int32]) { unsafe { fixed p *int32 = value { *p = 1 } } }`,
                 []string{"AWAIT_GET", "AWAIT_READY", "AWAIT_RESULT"}
             ),
             (
-                "async func Run(value Stream) { await for item in value {} }",
+                "async func Run(value Stream) { await for item in value { /* The loop header is under test. */ } }",
                 []string{"STREAM_GET", "STREAM_NEXT", "STREAM_CURRENT", "STREAM_DISPOSE"}
             ),
             (

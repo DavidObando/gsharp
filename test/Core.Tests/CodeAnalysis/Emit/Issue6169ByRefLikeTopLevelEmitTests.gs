@@ -458,7 +458,7 @@ async func run() Task {
     var p = &x
     try {
         mayThrow()
-    } catch when { p = &c.Value; true } { }
+    } catch when { p = &c.Value; true } { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }

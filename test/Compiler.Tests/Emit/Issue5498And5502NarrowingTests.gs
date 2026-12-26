@@ -592,7 +592,7 @@ func Run(callback () -> void) int32 {
     h.Callback = func() { action = func() { x = nil } }
     let o object = EqBox{H: h}
     {
-        if o is (action = callback) { }
+        if o is (action = callback) { /* Only the condition affects the tested path. */ }
     }
     if x == nil { return 0 }
     action()
@@ -622,7 +622,7 @@ func RunCollection(callback () -> void) int32 {
     for item in ({
         action = callback
         items
-    }) {
+    }) { /* The loop header is under test. */
     }
     if x == nil { return 0 }
     action()

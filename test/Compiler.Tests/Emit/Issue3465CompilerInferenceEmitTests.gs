@@ -67,7 +67,7 @@ class Visitor {
 
 func BindNonCompleting() {
     VisitValue((value) -> { throw Exception("stop") })
-    VisitValue((value) -> { for { } })
+    VisitValue((value) -> { for { /* The loop must not complete. */ } })
 }
 
 func Main() {

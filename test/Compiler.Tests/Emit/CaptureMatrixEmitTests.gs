@@ -275,7 +275,7 @@ class AudibleJobExecutor {
         } finally {
             try {
                 await runTask
-            } catch (Exception) {
+            } catch (Exception) { /* This handler leaves the tested state unchanged. */
             }
         }
         iteratorExit:
@@ -300,7 +300,7 @@ class AudibleJobExecutor {
     async func ExecuteAsync() IAsyncEnumerable[int32] {
         try {
             yield 42
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }
@@ -334,7 +334,7 @@ class JsonlHistoryStore {
             try {
                 rec = JobRecord()
                 rec!!.Value = Int32.Parse(line)
-            } catch (Exception) {
+            } catch (Exception) { /* This handler leaves the tested state unchanged. */
             }
             if rec != nil {
                 yield rec!!

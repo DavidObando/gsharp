@@ -86,7 +86,7 @@ async func Run() {
         let diagnostics = CompileForDiagnostics(`import System.Threading.Tasks
 
 async func Run() {
-    await for value in Task.FromResult[int32](1) {
+    await for value in Task.FromResult[int32](1) { /* The loop header is under test. */
     }
 }`)
         Assert.Contains("GS0134", diagnostics)

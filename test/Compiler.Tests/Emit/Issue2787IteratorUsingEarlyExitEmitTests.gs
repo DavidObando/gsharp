@@ -430,7 +430,7 @@ async func run() {
     }
     trace = trace + "|"
     try {
-        await for value in values(1) {
+        await for value in values(1) { /* The loop header is under test. */
         }
     } catch (ex Exception) {
         trace = trace + "!"

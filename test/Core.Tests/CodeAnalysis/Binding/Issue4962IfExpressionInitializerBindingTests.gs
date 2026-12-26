@@ -132,8 +132,8 @@ Console.WriteLine(v)`)
     @Fact
     func SameInitializerNameInSiblingIfs_DoesNotCollide_InBothForms() {
         let statement = Evaluate(`func F() {
-    if var a = 1; a > 5 { }
-    if var a = 2; a > 5 { }
+    if var a = 1; a > 5 { /* Only the condition affects the tested path. */ }
+    if var a = 2; a > 5 { /* Only the condition affects the tested path. */ }
 }`)
         let expression = Evaluate(`func F() int32 {
     let x = if var a = 1; a > 5 { 1 } else { 2 }

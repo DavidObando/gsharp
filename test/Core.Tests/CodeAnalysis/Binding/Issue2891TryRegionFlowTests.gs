@@ -43,7 +43,7 @@ open class Issue2891TryRegionFlowTests {
     for {
         try {
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -64,7 +64,7 @@ func F() int32 {
             break
         } catch (ex Exception) {
             return 1
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -92,7 +92,7 @@ func F() int32 {
         for {
             try {
                 break outer
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }
@@ -123,7 +123,7 @@ func F() int32 {
             yield Case("TryGoto", `func F() int32 {
     try {
         goto done
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
     return 1
 done:
@@ -138,7 +138,7 @@ done:
                 return 1
             }
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -192,9 +192,9 @@ done:
         try {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -206,7 +206,7 @@ func F() int32 {
         } catch (ex Exception) {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }
@@ -218,7 +218,7 @@ func F() int32 {
         } finally {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }
@@ -229,7 +229,7 @@ func F() int32 {
             default {
                 try {
                     break outer
-                } finally {
+                } finally { /* This finally leaves the tested state unchanged. */
                 }
             }
         }
@@ -241,7 +241,7 @@ func F() int32 {
             switch x {
                 default { break outer }
             }
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -251,7 +251,7 @@ func F() int32 {
             default {
                 try {
                     break outer
-                } finally {
+                } finally { /* This finally leaves the tested state unchanged. */
                 }
             }
         }
@@ -263,7 +263,7 @@ func F() int32 {
             select {
                 default { break outer }
             }
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -273,7 +273,7 @@ func F() int32 {
             fixed p *int32 = xs {
                 try {
                     break
-                } finally {
+                } finally { /* This finally leaves the tested state unchanged. */
                 }
             }
         }
@@ -284,7 +284,7 @@ func F() int32 {
         scope {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }
@@ -295,7 +295,7 @@ func F() int32 {
         using let stream = MemoryStream()
         try {
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -309,14 +309,14 @@ func F(flag bool) int32 {
             throw Exception("boom")
         } catch (ex Exception) {
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
             yield Case("NormalTryCompletion", `func F() int32 {
     try {
         var value = 1
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }`)
             yield Case("ExistingLoopBreak", `func F() int32 {
@@ -340,7 +340,7 @@ func F(exit bool) int32 {
         for var i = 0; i < 1; i++ {
             try {
                 var cleaned = i
-            } catch (ex Exception) {
+            } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
             }
         }
     }
@@ -350,7 +350,7 @@ func F(exit bool) int32 {
     try {
         try {
             var initialized = true
-        } catch (ex Exception) {
+        } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
         }
         while true {
             if exit {
@@ -364,7 +364,7 @@ func F(exit bool) int32 {
         for var i = 0; i < 1; i++ {
             try {
                 var cleaned = i
-            } catch (ex Exception) {
+            } catch (ex Exception) { /* This handler leaves the tested state unchanged. */
             }
         }
     }
@@ -373,7 +373,7 @@ func F(exit bool) int32 {
     for {
         try {
             continue
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
         break
     }
@@ -383,7 +383,7 @@ func F(exit bool) int32 {
         for {
             try {
                 continue outer
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
             break outer
         }
@@ -438,7 +438,7 @@ func F() int32 {
             yield Case("TryFinallyReturn", `func F() int32 {
     try {
         return 1
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }`)
             yield Case("FinallyReturn", `func F() int32 {
@@ -547,7 +547,7 @@ func F(flag bool) int32 {
         throw Exception("boom")
     } catch (ex Exception) {
         return 2
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }`)
             yield Case("ConditionalFinallyReturnOverCatchReturn", `import System
@@ -585,7 +585,7 @@ func F() int32 {
     try {
         var value = 1
     } finally {
-        for {
+        for { /* The loop must not complete. */
         }
     }
 }`)
@@ -594,7 +594,7 @@ func F() int32 {
         try {
             break
         } finally {
-            for {
+            for { /* The loop must not complete. */
             }
         }
     }
@@ -603,7 +603,7 @@ func F() int32 {
     for {
         try {
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
     return 7
@@ -622,7 +622,7 @@ func F() int32 {
             yield Case("TryGotoThenReturn", `func F() int32 {
     try {
         goto done
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
     return 1
 done:
@@ -654,7 +654,7 @@ done:
     } finally {
         try {
             var value = 2
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }`)
@@ -665,7 +665,7 @@ done:
         } finally {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }

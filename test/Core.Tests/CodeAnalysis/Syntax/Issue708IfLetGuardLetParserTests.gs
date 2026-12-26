@@ -119,7 +119,7 @@ func F(s string?) {
     func IfLet_RequiresInitializerExpression() {
         const source = `package P
 func F() {
-    if let v = { }
+    if let v = { /* Only the condition affects the tested path. */ }
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.NotEmpty(tree.Diagnostics)

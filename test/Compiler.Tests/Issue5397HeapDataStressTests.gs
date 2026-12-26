@@ -1116,8 +1116,8 @@ func Main() {
                                 throw InvalidOperationException("unexpected span tag")
                             }
                         }
-                    } catch (IndexOutOfRangeException) {
-                    } catch (ArgumentOutOfRangeException) {
+                    } catch (IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
+                    } catch (ArgumentOutOfRangeException) { /* This handler leaves the tested state unchanged. */
                     }
 
                     let ros = shared.ActiveReadOnly
@@ -1134,8 +1134,8 @@ func Main() {
                             }
                             readOnlyReads++
                         }
-                    } catch (IndexOutOfRangeException) {
-                    } catch (ArgumentOutOfRangeException) {
+                    } catch (IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
+                    } catch (ArgumentOutOfRangeException) { /* This handler leaves the tested state unchanged. */
                     }
 
                     let bs = shared.ActiveBytes
@@ -1146,8 +1146,8 @@ func Main() {
                                 throw InvalidOperationException("unexpected byte")
                             }
                         }
-                    } catch (IndexOutOfRangeException) {
-                    } catch (ArgumentException) {
+                    } catch (IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
+                    } catch (ArgumentException) { /* This handler leaves the tested state unchanged. */
                     }
 
                     let m = shared.ActiveRef

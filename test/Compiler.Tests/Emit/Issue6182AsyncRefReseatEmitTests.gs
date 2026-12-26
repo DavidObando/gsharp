@@ -492,7 +492,7 @@ async func caughtFailedProbePreservesPreviousTarget() Task[string] {
         let idx = if i == 0 { 1 } else { 99 }
         try {
             p = &arr[idx]
-        } catch (IndexOutOfRangeException) {
+        } catch (IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
         }
     }
     await Task.Yield()
@@ -537,7 +537,7 @@ async func caughtConditionalFailedProbePreservesPreviousTarget() Task[string] {
         var idx = i
         try {
             p = (idx == 0) ? &arr[1] : &arr[99]
-        } catch (IndexOutOfRangeException) {
+        } catch (IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
         }
     }
     await Task.Yield()
@@ -772,14 +772,14 @@ async func expressionNonCompletingBranches(flag bool, nested bool) Task[string] 
         p = flag ? ({
             throw InvalidOperationException("boom")
         }) : &y
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
     let afterCatch = *p
     try {
         p = nested ? (flag ? ({
             throw InvalidOperationException("nested")
         }) : p) : &z
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
     await Task.Yield()
     return "${afterCatch}:${*p}"

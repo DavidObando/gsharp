@@ -49,6 +49,7 @@ open class LexerTests {
     @InlineData("import", SyntaxKind(91))
     @InlineData("true", SyntaxKind(116))
     @InlineData("false", SyntaxKind(84))
+    @InlineData("_", SyntaxKind.UnderscoreKeyword)
     func Lexes_Keyword(text string, expected SyntaxKind) {
         let tokens = SyntaxTree.ParseTokens(text)
         let token = Assert.Single(tokens)
@@ -63,7 +64,7 @@ open class LexerTests {
     @InlineData("_x")
     @InlineData("x_y")
     @InlineData("var123")
-    @InlineData("_")
+    @InlineData("$$_")
     func Lexes_Identifier(text string) {
         let tokens = SyntaxTree.ParseTokens(text)
         let token = Assert.Single(tokens)

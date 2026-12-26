@@ -321,7 +321,7 @@ func Items() sequence[int32] {
 func Run() int32 {
     let items = Items()
     text = "safe"
-    for item in items {
+    for item in items { /* The loop header is under test. */
     }
     return text.Length
 }

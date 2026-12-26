@@ -349,7 +349,7 @@ rows[0].Frames[ReplaceRows(ref rows, replacementRows), false].Left.Item = 43
 var badRowIdxCalls = 0
 try {
     rows[99].Frames[{ badRowIdxCalls++ 0 }, false].Left.Item = 47
-} catch (error IndexOutOfRangeException) {
+} catch (error IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
 }
 let compoundOldBacking = []Pair{Pair{Left: Cell{Item: 5}}}
 let compoundNewBacking = []Pair{Pair{Left: Cell{Item: 10}}}

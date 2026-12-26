@@ -27,7 +27,7 @@ for (item, _, _) in [1](int32, int32, int32){(7, 8, 9)} {
 
     @Theory
     @InlineData("let (name, name, _) = (1, 2, 3)")
-    @InlineData("for (name, name, _) in [1](int32, int32, int32){(1, 2, 3)} { }")
+    @InlineData("for (name, name, _) in [1](int32, int32, int32){(1, 2, 3)} { /* The loop header is under test. */ }")
     func RepeatedRealNames_StillReportGS0102(statement string) {
         let result = Evaluate(statement)
         Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0102")
