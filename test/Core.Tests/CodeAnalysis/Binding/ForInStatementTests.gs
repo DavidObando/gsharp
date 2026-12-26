@@ -134,6 +134,7 @@ values.Add(42)
 var caught = false
 try {
     for value string in values {
+        // The element conversion is under test.
     }
 } catch (InvalidCastException) {
     caught = true

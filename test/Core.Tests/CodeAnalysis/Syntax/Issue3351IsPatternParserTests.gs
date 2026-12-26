@@ -19,13 +19,13 @@ class Issue3351IsPatternParserTests {
     @InlineData("(0 or 1)", SyntaxKind(201))
     @InlineData("nil", SyntaxKind(189))
     func IsExpression_ParsesFullPatternGrammar(pattern string, expectedKind SyntaxKind) {
-        let expression = ParseIsExpression("if value is $pattern { }")
+        let expression = ParseIsExpression("if value is $pattern { /* Only the pattern is under test. */ }")
         Assert.Equal(expectedKind, expression.Pattern.Kind)
     }
 
     @Fact
     func BareName_PreservesBothTypeAndValueSyntaxInterpretations() {
-        let expression = ParseIsExpression("if value is string { }")
+        let expression = ParseIsExpression("if value is string { /* Only the pattern is under test. */ }")
         let candidate = Assert.IsType[TypeOrConstantPatternSyntax](expression.Pattern)
         Assert.Equal("string", Assert.IsType[NameExpressionSyntax](candidate.Expression).IdentifierToken.Text)
         Assert.Equal("string", candidate.CandidateType.Identifier!!.Text)
@@ -42,7 +42,9 @@ class Issue3351IsPatternParserTests {
 
     @Fact
     func TypePropertyPatternBeforeBody_ComposesOnTypeCandidate() {
-        let expression = ParseIsExpression("if value is string { Length: > 0 } { }")
+        let expression = ParseIsExpression(
+            "if value is string { Length: > 0 } { /* Only the pattern is under test. */ }"
+        )
         let typePattern = Assert.IsType[TypePatternSyntax](expression.Pattern)
         Assert.Null(typePattern.Identifier)
         Assert.NotNull(typePattern.PropertyPattern)
@@ -51,7 +53,7 @@ class Issue3351IsPatternParserTests {
 
     @Fact
     func ExistingTypeTestWithEmptyBody_DoesNotConsumeBodyAsPropertyPattern() {
-        let statement = ParseSingleIf("if value is string { }")
+        let statement = ParseSingleIf("if value is string { /* Only the pattern is under test. */ }")
         let expression = Assert.IsType[IsExpressionSyntax](statement.Condition)
         let candidate = Assert.IsType[TypeOrConstantPatternSyntax](expression.Pattern)
         Assert.Null(candidate.PropertyPattern)
@@ -110,7 +112,7 @@ class Issue3351IsPatternParserTests {
 
     @Fact
     func LoneEmptyBrace_RemainsIfBodyAndReportsMissingPattern() {
-        let tree = SyntaxTree.Parse("if value is { }")
+        let tree = SyntaxTree.Parse("if value is { /* This is the statement body, not a pattern. */ }")
         let diagnostic = Assert.Single(tree.Diagnostics)
         let statement = GetIfStatements(tree).Single()
         let expression = Assert.IsType[IsExpressionSyntax](statement.Condition)
@@ -122,7 +124,7 @@ class Issue3351IsPatternParserTests {
 
     @Fact
     func ParenthesizedEmptyPropertyPattern_IsUnambiguousEscapeHatch() {
-        let expression = ParseIsExpression("if (value is { }) { }")
+        let expression = ParseIsExpression("if (value is { }) { /* Only the pattern is under test. */ }")
         Assert.IsType[PropertyPatternSyntax](expression.Pattern)
     }
 
@@ -136,7 +138,7 @@ class Issue3351IsPatternParserTests {
 
     @Fact
     func MalformedPropertyPattern_CommitsWhenBodyFollowsAndKeepsDiagnosticSpan() {
-        let tree = SyntaxTree.Parse("if value is { Length > 0 } { }")
+        let tree = SyntaxTree.Parse("if value is { Length > 0 } { /* Only the pattern is under test. */ }")
         let diagnostic = Assert.Single(tree.Diagnostics)
         let expression = Assert.IsType[IsExpressionSyntax](GetIfStatements(tree).Single().Condition)
         Assert.Equal("GS0005", diagnostic.Id)
@@ -147,9 +149,9 @@ class Issue3351IsPatternParserTests {
     @Fact
     func StructAndObjectLiteralsNearby_DoNotStealPatternOrBodyBraces() {
         const Source = `let point = Point{X = 1}
-if point is { X: 1 } { }
+if point is { X: 1 } { /* Only the pattern is under test. */ }
 let anonymous = object { let P int32 = 1 }
-if anonymous is { P: 1 } { }`
+if anonymous is { P: 1 } { /* Only the pattern is under test. */ }`
         let tree = SyntaxTree.Parse(Source)
         Assert.Empty(tree.Diagnostics)
         Assert.Equal(2, GetIfStatements(tree).Count())

@@ -3650,7 +3650,9 @@ internal partial class StatementBinder {
                     lists.Add(types)
                 }
             }
-        } catch (ex NotSupportedException) { }
+        } catch (ex NotSupportedException) {
+            /* An unreadable reflected indexer contributes no parameter list. */
+        }
     }
 
     // ADR-0208 R19 (#5593) inside a loop: a constant pattern calls the `Equals` of its input when the shared R19
@@ -13189,7 +13191,9 @@ internal partial class StatementBinder {
                             return if pType is ByRefTypeSymbol byRefP { byRefP.PointeeType } else { pType }
                         }
                     }
-                } catch (ex NotSupportedException) { }
+                } catch (ex NotSupportedException) {
+                    /* Unresolved reflected parameters do not supply a type to the flow analysis. */
+                }
             }
         }
         let scopeFns = $scope.TryLookupFunctions(methodName)
@@ -16766,7 +16770,9 @@ internal partial class StatementBinder {
                     return if pType is ByRefTypeSymbol byRefProp { byRefProp.PointeeType } else { pType }
                 }
             }
-        } catch (ex NotSupportedException) { }
+        } catch (ex NotSupportedException) {
+            /* Unresolved reflected members do not supply a type to the flow analysis. */
+        }
         return nil
     }
 
@@ -16845,7 +16851,9 @@ internal partial class StatementBinder {
                     return if retType is ByRefTypeSymbol byRefRet { byRefRet.PointeeType } else { retType }
                 }
             }
-        } catch (ex NotSupportedException) { }
+        } catch (ex NotSupportedException) {
+            /* An unresolved reflected method does not supply a return type to the analysis. */
+        }
         return nil
     }
 
@@ -16997,7 +17005,9 @@ internal partial class StatementBinder {
                     return if pType is ByRefTypeSymbol byRefProp { byRefProp.PointeeType } else { pType }
                 }
             }
-        } catch (ex NotSupportedException) { }
+        } catch (ex NotSupportedException) {
+            /* An unreadable reflected indexer does not supply an element type. */
+        }
         if StatementBinderHandleQueries.TryGetLegacyEnumerableElementType(targetType, out var legacyEnumElem) {
             return legacyEnumElem
         }

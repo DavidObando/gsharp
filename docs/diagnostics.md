@@ -2,6 +2,12 @@
 
 Every diagnostic emitted by `gsc` carries a stable `GS####` identifier, a severity level, a human-readable message, and a source location (file, line, column). This document enumerates all identifiers so that project files can suppress or promote them using standard MSBuild properties.
 
+## Empty control-statement blocks
+
+| ID | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
+
 ## Imported attribute support gaps
 
 Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. Imported symbols do not populate the source-bound `Symbol.Attributes` collection, so separate metadata readers provide selected attribute support. G# now enforces source and imported `Obsolete`, `Experimental`, `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles` use sites through that shared query path.

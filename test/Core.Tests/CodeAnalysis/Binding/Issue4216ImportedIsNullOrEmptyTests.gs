@@ -127,7 +127,9 @@ func Count(values IEnumerable[int32]?) int32 {
         GC.SuppressFinalize(this)
         try {
             Directory.Delete(this.directory, recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     private func EmitCSharpLibrary(source string) string {

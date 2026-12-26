@@ -146,7 +146,9 @@ async func Run() {
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -174,7 +176,9 @@ async func Run() {
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

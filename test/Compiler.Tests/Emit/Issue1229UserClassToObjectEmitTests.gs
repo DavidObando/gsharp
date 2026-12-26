@@ -214,7 +214,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -224,7 +226,9 @@ stderr:
                 if dir != nil {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 }

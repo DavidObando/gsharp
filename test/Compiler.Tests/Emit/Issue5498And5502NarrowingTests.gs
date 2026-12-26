@@ -795,7 +795,9 @@ Console.WriteLine(Run(func() { }))`, "GS0158@23:14", "reject", ""}
             if !process.WaitForExit(RunTimeout) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 return (-1, "", "timed out after ${RunTimeout / 1000}s.")
             }
             return (process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult())

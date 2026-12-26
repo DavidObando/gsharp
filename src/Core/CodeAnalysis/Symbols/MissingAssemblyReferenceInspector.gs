@@ -258,7 +258,9 @@ internal shared class MissingAssemblyReferenceInspector {
                         info = missingInProp
                         return true
                     }
-                } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+                } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                    /* Continue looking for a missing reference without this indexer signature. */
+                }
             }
         }
         return false
@@ -325,7 +327,9 @@ internal shared class MissingAssemblyReferenceInspector {
                 info = candidateInfo
                 return true
             }
-        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            /* Continue looking for missing references in the remaining extension candidates. */
+        }
         return false
     }
 
@@ -681,7 +685,9 @@ internal shared class MissingAssemblyReferenceInspector {
                         if (callArgCount < 0 || sig.ParameterTypes.Length == 0) && TryFirstMissing(sig, out info) {
                             return true
                         }
-                    } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+                    } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                        /* An unreadable method signature does not identify a missing assembly. */
+                    }
                 }
                 for fieldHandle in typeDef.GetFields() {
                     let fieldDef = reader.GetFieldDefinition(fieldHandle)
@@ -698,7 +704,9 @@ internal shared class MissingAssemblyReferenceInspector {
                             info = missingField
                             return true
                         }
-                    } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+                    } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                        /* An unreadable field signature does not identify a missing assembly. */
+                    }
                 }
             }
             for methodHandle in typeDef.GetMethods() {
@@ -742,7 +750,9 @@ internal shared class MissingAssemblyReferenceInspector {
                     }
                 }
             }
-        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            /* Continue looking for missing references in other members of the type. */
+        }
         return false
     }
 
@@ -1168,7 +1178,9 @@ internal shared class MissingAssemblyReferenceInspector {
             if !string.IsNullOrEmpty(fullName) {
                 try {
                     resolved = owningAssembly.GetType(fullName)
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                    /* Continue type resolution without this assembly's reflection result. */
+                }
             }
             return resolved != nil
         }
@@ -1202,7 +1214,9 @@ internal shared class MissingAssemblyReferenceInspector {
                         out resolved
                     )
                 }
-            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                /* An unreadable type specification does not resolve to an imported type. */
+            }
         }
         return false
     }
@@ -1409,7 +1423,9 @@ internal shared class MissingAssemblyReferenceInspector {
                     info = found
                     return true
                 }
-            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                /* An unreadable type specification does not identify a missing reference. */
+            }
         }
         return false
     }

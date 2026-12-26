@@ -15,7 +15,7 @@ open class Issue708IfLetGuardLetParserTests {
     func Parses_BareIfLet() {
         const source = `package P
 func F(s string?) {
-    if let v = s { }
+    if let v = s { /* Only the bindings are under test. */ }
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -33,7 +33,7 @@ func F(s string?) {
     func Parses_IfLet_WithElse() {
         const source = `package P
 func F(s string?) {
-    if let v = s { } else { }
+    if let v = s { /* Only the bindings are under test. */ } else { /* Only the bindings are under test. */ }
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -46,7 +46,7 @@ func F(s string?) {
     func Parses_IfLet_WithTypeClause() {
         const source = `package P
 func F(s string?) {
-    if let v string = s { }
+    if let v string = s { /* Only the bindings are under test. */ }
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -60,7 +60,7 @@ func F(s string?) {
     func Parses_IfLet_MultipleBindings() {
         const source = `package P
 func F(a string?, b string?) {
-    if let x = a, let y = b { } else { }
+    if let x = a, let y = b { /* Only the bindings are under test. */ } else { /* Only the bindings are under test. */ }
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)

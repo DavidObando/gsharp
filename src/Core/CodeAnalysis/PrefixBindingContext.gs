@@ -505,7 +505,9 @@ internal sealed class PrefixCut {
                 if next is FunctionLiteralExpressionSyntax {
                     return true
                 }
-                if next is LambdaExpressionSyntax { } else if node is LambdaExpressionSyntax &&
+                if next is LambdaExpressionSyntax {
+                    /* A nested lambda starts a separate region. */
+                } else if node is LambdaExpressionSyntax &&
                     (next is BlockExpressionSyntax || next is BlockStatementSyntax) {
                     if inSiblingLambdaBlock && !inSiblingReturn {
                         return true

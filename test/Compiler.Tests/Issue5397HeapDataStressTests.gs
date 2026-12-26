@@ -1641,13 +1641,21 @@ func Main() {
         private func RunAllowingSliceBoundsExceptions(action() -> void) {
             try {
                 action()
-            } catch (IndexOutOfRangeException) { } catch (ArgumentOutOfRangeException) { }
+            } catch (IndexOutOfRangeException) {
+                /* An out-of-bounds access is expected. */
+            } catch (ArgumentOutOfRangeException) {
+                /* An out-of-bounds access is expected. */
+            }
         }
 
         private func RunAllowingByteStringBoundsExceptions(action() -> void) {
             try {
                 action()
-            } catch (IndexOutOfRangeException) { } catch (ArgumentException) { }
+            } catch (IndexOutOfRangeException) {
+                /* An out-of-bounds access is expected. */
+            } catch (ArgumentException) {
+                /* An invalid slice range is expected. */
+            }
         }
 
         private func CreateTornSlice[T](owner []?T, offset int32, length int32, capacity int32) Slice[T] {

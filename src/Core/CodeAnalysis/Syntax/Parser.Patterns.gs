@@ -749,6 +749,7 @@ open partial class Parser {
         if Current.Kind == SyntaxKind.FinallyKeyword {
             let finallyKeyword = NextToken()
             let body = ParseBlockStatement()
+            ReportEmptyStatementBlock(finallyKeyword, body)
             finallyClause = FinallyClauseSyntax(syntaxTree, finallyKeyword, body)
         }
         return TryStatementSyntax(syntaxTree, tryKeyword, tryBlock, catchClauses.ToImmutable(), finallyClause)
@@ -787,6 +788,7 @@ open partial class Parser {
         // an object-creation brace — the same rule switch arms use (issue #991).
         let (whenKeyword, filter) = ParseOptionalWhenGuard(bodyFollows: true)
         let body = ParseBlockStatement()
+        ReportEmptyStatementBlock(catchKeyword, body)
         return CatchClauseSyntax(
             syntaxTree,
             catchKeyword,
@@ -934,6 +936,7 @@ open partial class Parser {
         }
         let stream = ParseExpressionInBodyHeader()
         let body = ParseBlockStatement()
+        ReportEmptyStatementBlock(forKeyword, body)
         return AwaitForRangeStatementSyntax(
             syntaxTree,
             awaitKeyword,

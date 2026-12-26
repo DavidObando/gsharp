@@ -958,7 +958,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if File.Exists(analyzerPath) {
                     return AssemblyDependencyResolver(analyzerPath)
                 }
-            } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) { }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                /* Analyzer loading can continue without a dependency resolver. */
+            }
             return nil
         }
 
@@ -1158,7 +1160,9 @@ class AnalyzerAssemblyLoader : IDisposable {
         private func TryUnload(context AnalyzerLoadContext) {
             try {
                 context.Unload()
-            } catch (InvalidOperationException) { }
+            } catch (InvalidOperationException) {
+                /* There is no additional unload action after the context rejects the request. */
+            }
         }
 
         private func DescribeZeroDiscovery(assembly Assembly, fullPath string, exportedTypes []Type) string {

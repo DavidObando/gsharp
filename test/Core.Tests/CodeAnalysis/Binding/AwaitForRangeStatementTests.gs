@@ -77,6 +77,7 @@ await for v in (n + 1) {
 import GSharp.Core.Tests.CodeAnalysis.Binding
 
 await for v in AsyncStreamFixture.Empty() {
+    // An empty stream cannot reach the body.
 }
 `
         let result = Evaluate(source)

@@ -140,7 +140,7 @@ open class Adr0212ScopeQueryTests {
     } else {
         return 0 // PElseExitElse
     }
-    if x == nil {
+    if x == nil { /* Only the scope of the later pattern variable is under test. */
     } else if !(x is string elseIfNoLeak) {
         return 0
     }

@@ -1316,7 +1316,7 @@ Run()`)
     var x object = "safe"
     if x is string {
     Again: {
-            for ch in x {
+            for ch in x { /* This loop has no body assignments. */
             }
             x = 42
             goto Again
@@ -4097,7 +4097,7 @@ Console.WriteLine(Run(false))`, "4")
     x = "safe"
 Again:
     let length = x.Length
-    for {
+    for { /* Only the nonterminating edge is under test. */
     }
     x = nil
     goto Again
@@ -4217,7 +4217,7 @@ Console.WriteLine(Run())`)
     var helper = func() int32 {
         try {
             return 1
-        } finally {
+        } finally { /* This finally does not change flow facts. */
         }
     }
     x = "again"
@@ -4727,7 +4727,7 @@ Outer()`)
     text = "safe"
     let clear = func() { text = nil }
     var action = clear
-    if keepClear {
+    if keepClear { /* Only evaluation of the condition affects flow facts. */
     }
     else {
         action = callback
@@ -4970,7 +4970,7 @@ func Run(callback (() -> void)) int32 {
         throw Exception()
         action = callback
     }
-    catch {
+    catch { /* The handler adds no assignments to the tested flow path. */
     }
     finally {
         text = "safe"
@@ -5169,7 +5169,7 @@ Run(func() { }, 3)`)
                 action = clear
                 break
             }
-            finally {
+            finally { /* This finally does not change flow facts. */
             }
         }
         default {
@@ -5268,7 +5268,7 @@ func Run(takeInfinitePath bool) int32 {
             goto Done
         }
         finally {
-            for {
+            for { /* Only the nonterminating edge is under test. */
             }
         }
     }
@@ -6450,7 +6450,7 @@ func Run(callback (() -> void), fail bool) int32 {
             throw failure
         }
     }
-    finally {
+    finally { /* This finally does not change flow facts. */
     }
     try {
         goto Done
@@ -6484,7 +6484,7 @@ func Run(callback (() -> void), fail bool) int32 {
         action = clear
         return 0
     }
-    finally {
+    finally { /* This finally does not change flow facts. */
     }
     try {
         goto Done
@@ -6511,7 +6511,7 @@ Console.WriteLine(Run(func() { }, false))`, "4")
             action = clear
         }
     }
-    finally {
+    finally { /* This finally does not change flow facts. */
     }
     try {
         goto Done
@@ -6536,7 +6536,7 @@ Run(func() { }, true)`)
     try {
         goto Done
     } finally {
-        if x != nil && (x = nil) == nil {
+        if x != nil && (x = nil) == nil { /* Only evaluation of the condition affects flow facts. */
         } else {
             x = "safe"
         }
@@ -6562,7 +6562,7 @@ Run()`)
     try {
         goto Done
     } finally {
-        if x != nil && clear() {
+        if x != nil && clear() { /* Only evaluation of the condition affects flow facts. */
         } else {
             x = "safe"
         }
@@ -6654,7 +6654,7 @@ func Run(callback (() -> void), fail bool) int32 {
             } finally {
                 action()
             }
-        } catch {
+        } catch { /* The handler adds no assignments to the tested flow path. */
         }
     }
 Done:
@@ -6693,7 +6693,7 @@ func Run(callback (() -> void), invoke ((() -> void) -> void), fail bool) int32 
             } finally {
                 invoke(action)
             }
-        } catch {
+        } catch { /* The handler adds no assignments to the tested flow path. */
         }
     }
 Done:
@@ -6787,7 +6787,7 @@ Run(func() bool { return true })`)
     try {
     } finally {
         action = clear
-        if text is action() {
+        if text is action() { /* Only evaluation of the condition affects flow facts. */
         } else {
             text = "safe"
         }
@@ -6819,7 +6819,7 @@ func Run(callback (() -> void), fail bool) int32 {
         }
     } finally {
         try {
-        } catch {
+        } catch { /* The handler adds no assignments to the tested flow path. */
         }
     }
     try {

@@ -11874,7 +11874,9 @@ internal partial class StatementBinder {
                             typeArguments[i]
                     }
                     closedCandidates.Add(candidate.MakeGenericMethod(typeArguments))
-                } catch (ArgumentException) { }
+                } catch (ArgumentException) {
+                    /* An invalid construction is not a Deconstruct candidate. */
+                }
             }
             candidates = closedCandidates
             if candidates.Count == 0 {

@@ -170,7 +170,9 @@ unsafe func ReadGeneric(value *GenericPair[string]) int32 -> 0`
         func Dispose() {
             try {
                 Directory.Delete(Directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

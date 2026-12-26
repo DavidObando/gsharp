@@ -13538,7 +13538,9 @@ partial class Binder {
                     if allClr {
                         try {
                             closed = definition.MakeGenericType(clrArguments)
-                        } catch (ArgumentException) { }
+                        } catch (ArgumentException) {
+                            /* Use the symbolic type if reflection cannot construct the closed type. */
+                        }
                     }
                 }
                 return ImportedTypeSymbol.GetConstructed(closed, definition, arguments)
@@ -13704,7 +13706,9 @@ partial class Binder {
                 } else {
                     ClrNullability.GetGenericParameterConstraintTypeSymbols(openParameter)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Use the CLR constraints when their nullable annotations cannot be read. */
+            }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawConstraints.Length)
             for var c = 0; c < rawConstraints.Length; c++ {
                 let constraint = rawConstraints[c]
@@ -16176,7 +16180,9 @@ partial class Binder {
             var parameterNullability = ReferenceNullabilityKind.Platform
             try {
                 parameterNullability = ClrNullability.GetGenericParameterTypeSymbol(typeParameter).ReferenceNullability
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Keep platform nullability when the nullable metadata cannot be read. */
+            }
             if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                 return "struct"
             }
@@ -16186,7 +16192,9 @@ partial class Binder {
             var hasNotNull = false
             try {
                 hasNotNull = ClrNullability.HasNotNullConstraint(typeParameter)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Omit the notnull annotation when its metadata cannot be read. */
+            }
             if hasNotNull {
                 return "notnull"
             }

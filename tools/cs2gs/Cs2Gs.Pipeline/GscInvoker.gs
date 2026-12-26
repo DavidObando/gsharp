@@ -352,7 +352,9 @@ class GscInvoker {
                     if Directory.Exists(scratchDir) {
                         Directory.Delete(scratchDir, recursive: true)
                     }
-                } catch { }
+                } catch {
+                    /* The compiler result does not depend on removing the scratch directory. */
+                }
             }
         }
 

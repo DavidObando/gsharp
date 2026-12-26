@@ -2210,7 +2210,9 @@ internal class ImportedMemberRefFactory {
                     var parametersMatch = true
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length
-                    } catch (NotSupportedException) { }
+                    } catch (NotSupportedException) {
+                        /* A candidate with unreadable parameters does not match by parameter count. */
+                    }
                     if parametersMatch {
                         if fallback != nil {
                             ambiguousFallback = true
@@ -2562,7 +2564,9 @@ internal class ImportedMemberRefFactory {
                     var parametersMatch = true
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length
-                    } catch (NotSupportedException) { }
+                    } catch (NotSupportedException) {
+                        /* A candidate with unreadable parameters does not match by parameter count. */
+                    }
                     if parametersMatch {
                         if fallback != nil {
                             ambiguousFallback = true

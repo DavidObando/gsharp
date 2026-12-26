@@ -98,6 +98,15 @@ Printed:
         Assert.Contains("} else {", body)
     }
 
+    @Fact
+    func EmptyControlBody_DocumentsTranslatedNoOp() {
+        let body = GetMethodBody(`try { Use(n); } catch { } finally {
+            // cleanup is unnecessary
+        }`)
+        Assert.Contains("catch { /* No statements after translation. */ }", body)
+        Assert.Contains("// cleanup is unnecessary", body)
+    }
+
     /// C# `while (cond)` maps to the canonical G# `while` form
     /// (spec §For loops and while-style loops).
     @Fact

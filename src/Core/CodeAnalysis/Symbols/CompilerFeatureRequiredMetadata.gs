@@ -188,7 +188,9 @@ internal shared class CompilerFeatureRequiredMetadata {
             if TryGetUnsupportedTypeFeature(method.ReturnType, out unsupported) {
                 return true
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* An unresolved return type cannot establish a required compiler feature. */
+        }
         return TryCheckMethodParameters(method, out unsupported)
     }
 
@@ -213,7 +215,9 @@ internal shared class CompilerFeatureRequiredMetadata {
             if TryGetUnsupportedTypeFeature(field.FieldType, out unsupported) {
                 return true
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* An unresolved field type cannot establish a required compiler feature. */
+        }
         return false
     }
 
@@ -257,7 +261,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                     return true
                 }
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Unresolved property signature types cannot establish a required feature. */
+        }
         return false
     }
 
@@ -296,7 +302,9 @@ internal shared class CompilerFeatureRequiredMetadata {
             if TryGetUnsupportedTypeFeature(eventInfo.EventHandlerType, out unsupported) {
                 return true
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* An unresolved handler type cannot establish a required compiler feature. */
+        }
         return false
     }
 
@@ -692,7 +700,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                         return CachedResult(true, fnParamUnsupported)
                     }
                 }
-            } catch (exception Exception) when IsMetadataException(exception) { }
+            } catch (exception Exception) when IsMetadataException(exception) {
+                /* Unresolved function-pointer signature types cannot establish a required feature. */
+            }
             return CachedResult(false, default(UnsupportedCompilerFeature))
         }
         if TryGetUnsupportedTypeDefinitionFeature(current, out var unsupported) {
@@ -705,7 +715,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                         return CachedResult(true, unsupported)
                     }
                 }
-            } catch (exception Exception) when IsMetadataException(exception) { }
+            } catch (exception Exception) when IsMetadataException(exception) {
+                /* Unresolved type arguments cannot establish a required compiler feature. */
+            }
         }
         return CachedResult(false, default(UnsupportedCompilerFeature))
     }
@@ -742,12 +754,16 @@ internal shared class CompilerFeatureRequiredMetadata {
             if definition.DeclaringType is {} enclosing && TryWalkTypeDefinition(enclosing, visited, out unsupported) {
                 return true
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Continue inspecting the type without an unresolved declaring type. */
+        }
         try {
             if definition.BaseType is {} baseType && TryWalkTypeHierarchyTarget(baseType, visited, out unsupported) {
                 return true
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Continue inspecting the type without an unresolved base type. */
+        }
         try {
             var interfaces = ClrTypeUtilities.SafeGetInterfaces(definition)
             if interfaces.Length > 1 {
@@ -768,7 +784,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                     return true
                 }
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Continue inspecting the type if its interface list is unavailable. */
+        }
         return false
     }
 
@@ -800,7 +818,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                         return true
                     }
                 }
-            } catch (exception Exception) when IsMetadataException(exception) { }
+            } catch (exception Exception) when IsMetadataException(exception) {
+                /* Unresolved function-pointer signature types cannot identify a hierarchy feature. */
+            }
             return false
         }
         if TryWalkTypeDefinition(current, visited, out unsupported) {
@@ -813,7 +833,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                         return true
                     }
                 }
-            } catch (exception Exception) when IsMetadataException(exception) { }
+            } catch (exception Exception) when IsMetadataException(exception) {
+                /* Unresolved type arguments cannot identify a hierarchy feature. */
+            }
         }
         return false
     }
@@ -874,7 +896,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                     return true
                 }
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Unresolved parameter types cannot establish a required compiler feature. */
+        }
         return false
     }
 
@@ -945,7 +969,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                     return CachedString(featureName)
                 }
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* An unreadable attribute cannot identify a required compiler feature. */
+        }
         return CachedString(nil)
     }
 

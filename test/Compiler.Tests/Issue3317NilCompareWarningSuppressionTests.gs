@@ -67,10 +67,14 @@ func Dead(m map[string, int32]) bool {
                 Console.SetError(prevErr)
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
                 try {
                     File.Delete(sample)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its source file. */
+                }
             }
         }
     }

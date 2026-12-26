@@ -46,7 +46,9 @@ open class CrossAssemblySourceSearchTests {
         } finally {
             try {
                 Directory.Delete(Path.GetDirectoryName(projectDir)!!, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 
@@ -96,7 +98,9 @@ open class CrossAssemblySourceSearchTests {
         } finally {
             try {
                 Directory.Delete(Path.GetDirectoryName(projectDir)!!, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 

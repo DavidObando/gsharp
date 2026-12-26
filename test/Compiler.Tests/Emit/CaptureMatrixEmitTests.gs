@@ -416,7 +416,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(testDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

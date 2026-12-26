@@ -607,7 +607,7 @@ Outer(Box{Pet: Dog{Name: "Rex"}})
         let result = Evaluate(`
 func Run(cond bool, value object) int32 {
     if cond { goto Skip }
-    if value is string s {} else { return 0 }
+    if value is string s { /* The matching path preserves the pattern variable. */ } else { return 0 }
     Skip:
     return s.Length
 }
@@ -649,7 +649,7 @@ Read(Child(), true) * 10 + Read(Child(), false)
         // today's ADR-0166 pattern-variable leak exactly as before.
         let result = Evaluate(`
 func Use(value object) int32 {
-    if value is string s {} else { return 0 }
+    if value is string s { /* The matching path preserves the pattern variable. */ } else { return 0 }
     return s.Length
 }
 Console.WriteLine(Use("hi"))

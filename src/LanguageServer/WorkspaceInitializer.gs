@@ -178,7 +178,9 @@ shared class WorkspaceInitializer {
                             } else {
                                 runWarmUp()
                             }
-                        } catch { }
+                        } catch {
+                            /* Failed warm-up does not prevent the workspace from initializing. */
+                        }
                     }
                 }
             )

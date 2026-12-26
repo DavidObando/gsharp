@@ -70,6 +70,7 @@ if !String.IsNullOrWhiteSpace(asin) {
 var asin string? = "abc"
 
 if String.IsNullOrWhiteSpace(asin) {
+    // The narrowing assertion checks the other branch.
 } else {
     var len = asin.Length
 }

@@ -151,7 +151,9 @@ import Issue2543.Contracts
         func Dispose() {
             try {
                 Directory.Delete(Directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

@@ -223,7 +223,9 @@ Thread.Sleep(Timeout.Infinite)`.Replace("PAYLOAD_NEWLINE", outputNewLine.Replace
         try {
             using let child = Process.GetProcessById(pid)
             Assert.True(child.HasExited, "Timed-out child $pid is still running.")
-        } catch (ArgumentException) { }
+        } catch (ArgumentException) {
+            /* An absent timed-out child is already stopped. */
+        }
     }
 
     @Fact
@@ -745,7 +747,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -808,7 +812,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

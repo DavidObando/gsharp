@@ -731,7 +731,9 @@ ref struct SourceRefOnly {
                 if Directory.Exists(sharedDir) {
                     Directory.Delete(sharedDir, recursive: true)
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 
@@ -1088,13 +1090,19 @@ public struct SourceInlineLong3Pack1AfterByte {
             if chmodApplied {
                 try {
                     File.SetUnixFileMode(badCopy, UnixFileMode.UserRead | UnixFileMode.UserWrite)
-                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                } catch (IOException) {
+                    /* Failure to restore the fixture permissions must not replace the test result. */
+                } catch (UnauthorizedAccessException) {
+                    /* Failure to restore the fixture permissions must not replace the test result. */
+                }
             }
             try {
                 if Directory.Exists(sharedDir) {
                     Directory.Delete(sharedDir, recursive: true)
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 
@@ -1974,7 +1982,9 @@ func Main() {
                 if Directory.Exists(directory) {
                     Directory.Delete(directory, recursive: true)
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

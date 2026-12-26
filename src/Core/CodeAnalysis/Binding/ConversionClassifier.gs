@@ -9270,7 +9270,9 @@ internal class ConversionClassifier {
             var raw object? = nil
             try {
                 raw = parameter.RawDefaultValue
-            } catch { }
+            } catch {
+                /* An unreadable raw default does not prevent checking constant attributes. */
+            }
             if raw == nil || raw is DBNull || raw is Missing || raw.GetType().FullName == "System.Reflection.Missing" {
                 try {
                     if ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
@@ -9280,7 +9282,9 @@ internal class ConversionClassifier {
                         value = decimalValue
                         return true
                     }
-                } catch { }
+                } catch {
+                    /* There is no usable decimal constant when its attribute cannot be read. */
+                }
                 return false
             }
             // Only primitive/string constants flow through BoundLiteralExpression's
@@ -9376,7 +9380,9 @@ internal class ConversionClassifier {
                     value = DateTime(attributeTicks)
                     return true
                 }
-            } catch { }
+            } catch {
+                /* An unreadable date constant is not a usable parameter default. */
+            }
             value = default(DateTime)
             return false
         }

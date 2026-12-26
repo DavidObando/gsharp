@@ -37,6 +37,31 @@ open partial class Parser {
         return GlobalStatementSyntax(syntaxTree, statement)
     }
 
+    private func ParseControlStatementBody(keyword SyntaxToken) StatementSyntax {
+        let statement = ParseStatement()
+        if statement is BlockStatementSyntax block {
+            ReportEmptyStatementBlock(keyword, block)
+        }
+        return statement
+    }
+
+    private func ReportEmptyStatementBlock(keyword SyntaxToken, block BlockStatementSyntax) {
+        if skimBraceBodies > 0 ||
+            !block.Statements.IsEmpty ||
+            block.OpenBraceToken.IsMissing ||
+            block.CloseBraceToken.IsMissing {
+            return
+        }
+        // The parser omits comment tokens. Check the source between the braces.
+        let text = syntaxTree.Text
+        for var offset = block.OpenBraceToken.Span.End; offset < block.CloseBraceToken.Span.Start; offset++ {
+            if !char.IsWhiteSpace(text[offset]) {
+                return
+            }
+        }
+        Diagnostics.ReportEmptyStatementBlock(keyword.Location, keyword.Text)
+    }
+
     // Issue #1602: depth-guarded wrapper — statements self-nest through blocks
     // (`{{{{…`), if/for/while bodies, switch cases, etc.
     private func ParseStatement() StatementSyntax {
@@ -575,7 +600,10 @@ open partial class Parser {
         return declaration
     }
 
-    private func ParseVariableDeclaration(accessibilityModifier SyntaxToken?, allowDiscard bool = true) StatementSyntax {
+    private func ParseVariableDeclaration(
+        accessibilityModifier SyntaxToken?,
+        allowDiscard bool = true
+    ) StatementSyntax {
         var expected SyntaxKind
         switch Current.Kind {
             case SyntaxKind.ConstKeyword {
@@ -636,9 +664,7 @@ open partial class Parser {
         // keyword and the identifier. Disambiguate: `scoped` is only a modifier when
         // followed by another identifier (the variable name).
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "scoped" &&
-            IsBindingName(Peek(1)) {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && IsBindingName(Peek(1)) {
             scopedModifier = NextToken()
         }
         // Issue #491 (ADR-0060 follow-up): optional `ref` contextual modifier on
@@ -731,7 +757,7 @@ open partial class Parser {
     private func ParseIfStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.IfKeyword)
         let (initializer, semicolon, condition) = ParseIfHeader()
-        let statement = ParseStatement()
+        let statement = ParseControlStatementBody(keyword)
         let elseClause = ParseElseClause()
         return IfStatementSyntax(syntaxTree, keyword, initializer, semicolon, condition, statement, elseClause)
     }
@@ -791,7 +817,7 @@ open partial class Parser {
             return nil
         }
         let keyword = NextToken()
-        let statement = ParseStatement()
+        let statement = ParseControlStatementBody(keyword)
         return ElseClauseSyntax(syntaxTree, keyword, statement)
     }
 
@@ -803,7 +829,7 @@ open partial class Parser {
         // Issue #4961 / ADR-0201: the same header routine as the expression
         // form, so a top-level `&&` after the final binding starts the guard.
         let (bindings, guardOperator, guard_) = ParseIfLetHeader()
-        let thenStatement = ParseStatement()
+        let thenStatement = ParseControlStatementBody(ifKeyword)
         let elseClause = ParseElseClause()
         return IfLetStatementSyntax(syntaxTree, ifKeyword, bindings, guardOperator, guard_, thenStatement, elseClause)
     }
@@ -883,7 +909,7 @@ open partial class Parser {
         let closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
         let inToken = MatchToken(SyntaxKind.IdentifierToken) // contextual `in`, guarded by LooksLikeForTupleRange
         let collection = ParseExpressionInBodyHeader(allowEmptyStructLiteralCollection: true)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForTupleRangeStatementSyntax(
             syntaxTree,
             keyword,
@@ -1047,7 +1073,7 @@ open partial class Parser {
     private func ParseForConditionStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
         let condition = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForConditionStatementSyntax(syntaxTree, keyword, condition, body)
     }
 
@@ -1101,7 +1127,7 @@ open partial class Parser {
                 suppressStructLiteral--
             }
         }
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForClauseStatementSyntax(
             syntaxTree,
             keyword,
@@ -1136,7 +1162,7 @@ open partial class Parser {
 
     private func ParseForInfiniteStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForInfiniteStatementSyntax(syntaxTree, keyword, body)
     }
 
@@ -1177,7 +1203,7 @@ open partial class Parser {
             rangeKeyword = nil
         }
         let collection = ParseExpressionInBodyHeader(allowEmptyStructLiteralCollection: true)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForRangeStatementSyntax(
             syntaxTree,
             keyword,
@@ -1211,7 +1237,7 @@ open partial class Parser {
         let lowerBound = ParseExpressionInBodyHeader()
         let toKeyword = MatchToken(SyntaxKind.EllipsisToken)
         let upperBound = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForEllipsisStatementSyntax(
             syntaxTree,
             keyword,
@@ -1272,7 +1298,7 @@ open partial class Parser {
         // ADR-0070: `while cond { body }` — same lowering as `for cond { body }`.
         let keyword = MatchToken(SyntaxKind.WhileKeyword)
         let condition = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return WhileStatementSyntax(syntaxTree, keyword, condition, body)
     }
 
@@ -1282,7 +1308,7 @@ open partial class Parser {
         // stay identical across if/guard/while let.
         let keyword = MatchToken(SyntaxKind.WhileKeyword)
         let (bindings, guardOperator, guard_) = ParseIfLetHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return WhileLetStatementSyntax(syntaxTree, keyword, bindings, guardOperator, guard_, body)
     }
 
