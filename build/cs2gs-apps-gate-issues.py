@@ -184,7 +184,7 @@ def report_platform_nightly(gh: Gh, *, workflow: str, job_name: str, timeout_min
     if result == "success":
         return 0
     if not is_main(ref) or repository.lower() != "davidobando/gsharp":
-        return 1
+        return 0
     jobs_url = f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs"
     job = None
     try:
@@ -201,14 +201,14 @@ def report_platform_nightly(gh: Gh, *, workflow: str, job_name: str, timeout_min
              (timed_out and s.get("conclusion") == "cancelled")]
     if not timed_out and not steps and job and result in ("cancelled", "skipped"):
         print(f"{job_name}: {result}, no issue filed.")
-        return 1
+        return 0
     outcome = f"timed out after {minutes}m" if timed_out else result
     tail = ""
     if job and "id" in job:
         try:
             tail = platform_log_tail(gh.run("api", "--allow-escape-sequences",
                                             f"repos/{repository}/actions/jobs/{job['id']}/logs", read=True))
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, ValueError):
             print(f"Could not read job logs for {workflow}.", file=sys.stderr)
     # Use a stable key per workflow so a changed failure updates the open issue.
     fp = fingerprint({"gate": workflow, "app": job_name, "fingerprint": "platform-nightly"})
@@ -222,7 +222,7 @@ def report_platform_nightly(gh: Gh, *, workflow: str, job_name: str, timeout_min
                 f"Failed steps:\n\n{failed_steps}\n\nJob log excerpt:\n\n{details}\n")
 
     report_issue(gh, fp, "P0", f"{workflow} is red", "bug", body)
-    return 1
+    return 0
 
 
 def process(results: list[dict], banked: set[str], ref: str, gh: Gh) -> int:

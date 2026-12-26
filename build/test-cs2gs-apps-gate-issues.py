@@ -3,6 +3,7 @@
 malformed input, the summary table, and that branch runs file no issues."""
 import importlib.util
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def test_platform_nightly():
         )
 
     g = PlatformGh()
-    assert report(g) == 1
+    assert report(g) == 0
     create, = g.writes
     assert create[:2] == ["issue", "create"] and "macos-nightly is red" in create
     assert "P0" in create and "bug" in create
@@ -72,7 +73,7 @@ def test_platform_nightly():
     existing = {"number": 7, "body": body, "labels": [{"name": "P0"}, {"name": "bug"}]}
     for step in ("Build", "Setup .NET SDK"):
         g = PlatformGh(step=step, existing=[unrelated, existing])
-        assert report(g) == 1
+        assert report(g) == 0
         comment, = g.writes
         assert comment[:3] == ["issue", "comment", "7"], comment
         assert comment[-1].startswith("Still failing.") and step in comment[-1], comment
@@ -81,17 +82,41 @@ def test_platform_nightly():
                                     ("failure", "refs/heads/branch", repo),
                                     ("failure", "refs/heads/main", "fork/gsharp")):
         g = PlatformGh(existing=[existing])
-        assert report(g, result, ref, repository) == (result != "success")
+        assert report(g, result, ref, repository) == 0
         assert not g.writes and not g.reads, (g.writes, g.reads)
 
     g = PlatformGh(conclusion="cancelled")
-    assert report(g, "cancelled") == 1 and "timed out" in g.writes[0][-1], g.writes
+    assert report(g, "cancelled") == 0 and "timed out" in g.writes[0][-1], g.writes
     g = PlatformGh(conclusion="cancelled")
     g.job["completed_at"] = "2026-01-01T00:15:00Z"
-    assert report(g, "cancelled") == 1 and not g.writes, g.writes
+    assert report(g, "cancelled") == 0 and not g.writes, g.writes
     g = PlatformGh()
     g.job = {}
-    assert report(g) == 1 and "No failed step reported." in g.writes[0][-1], g.writes
+    assert report(g) == 0 and "No failed step reported." in g.writes[0][-1], g.writes
+
+    class UndecodableLogGh(PlatformGh):
+        def run(self, *args, read=False):
+            if args[-1].endswith("/logs"):
+                return b"\xff".decode()
+            return super().run(*args, read=read)
+
+    g = UndecodableLogGh()
+    assert report(g) == 0
+    create, = g.writes
+    assert create[:2] == ["issue", "create"] and "Job log unavailable." in create[-1], create
+
+    class BrokenIssueGh(PlatformGh):
+        def run(self, *args, read=False):
+            if args[:2] == ("issue", "create"):
+                raise subprocess.CalledProcessError(7, args)
+            return super().run(*args, read=read)
+
+    try:
+        report(BrokenIssueGh())
+    except subprocess.CalledProcessError as exc:
+        assert exc.returncode == 7
+    else:
+        raise AssertionError("issue creation failure was swallowed")
 
 
 def main():
