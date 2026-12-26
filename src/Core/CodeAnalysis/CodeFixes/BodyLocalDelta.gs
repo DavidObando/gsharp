@@ -35,6 +35,7 @@ import System.Threading
 /// - the member is not a top-level function or a struct or class method, is generic in a way that gives
 ///   it two symbols, is a P/Invoke stub, or is specialized for nullable sequences;
 /// - the compilation is a prefix bind, a submission, or has no published declarations or bodies;
+/// - the compilation declares an interceptor, whose GS0650 validation depends on file-wide source keys;
 /// - the declared body, bound again in a speculative pass, does not report exactly the diagnostics that
 ///   the compilation's bind reported for it, so the pass is not the compilation's pass;
 /// - the body can change another body's analysis or the declarations (see
@@ -82,6 +83,15 @@ internal shared class BodyLocalDelta {
             declarations.Previous != nil ||
             declarations.HasNativeProtocols {
             return BodyLocalResult("the compilation has no published body pass")
+        }
+        // #6696: GS0650 depends on file-wide interception keys that a body edit can change.
+        // A fork copy leaves the field default, which means the interceptor set is unknown, so the
+        // body-local path must not be taken on that evidence either.
+        if declarations.InterceptorFunctions.IsDefault {
+            return BodyLocalResult("the compilation's interceptor set is unknown")
+        }
+        if !declarations.InterceptorFunctions.IsEmpty {
+            return BodyLocalResult("the compilation declares interceptors")
         }
         // Issue #6183: no analyzer code runs while this thread holds the build gate. An analyzer can
         // query a semantic model, whose index takes the same gate, and the gate is not reentrant.

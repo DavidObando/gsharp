@@ -5615,10 +5615,9 @@ internal partial class StatementBinder {
     private func CallMayWrite(callNode BoundExpression, root VariableSymbol?) bool {
         let services = binderCtx.Services
         services.EnsureInterceptorDiscovery()
-        if services.InterceptorLocationKeys != nil &&
+        if services.InterceptorIndex is {} index &&
             callNode is BoundCallOperationExpression call &&
-            CallMayWrite(InvocationInterception.CallSyntax(call.Syntax)) &&
-            InvocationInterceptorLowerer.SelectedTarget(call, services.AttributeUseSiteInterceptors) != nil {
+            InvocationInterceptorLowerer.SelectedTarget(call, index) != nil {
             return true
         }
         return root != nil && CallEffectsMayOverwriteRoot(callNode, root.Type)
