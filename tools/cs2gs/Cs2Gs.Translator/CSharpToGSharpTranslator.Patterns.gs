@@ -56,7 +56,10 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateLiteral(literal)
                 }
                 case identifier is IdentifierNameSyntax {
-                    return this.PreservePinnedEfPropertyRead(identifier, this.TranslateIdentifierName(identifier))
+                    return this.PreservePinnedObliviousPropertyRead(
+                        identifier,
+                        this.TranslateIdentifierName(identifier)
+                    )
                 }
                 case qualified is QualifiedNameSyntax when this.context.GetSymbolInfo(qualified).Symbol is
                 IFieldSymbol{IsConst: true} constantField {
@@ -122,7 +125,7 @@ partial class CSharpToGSharpTranslator {
                     return IdentifierExpression("base")
                 }
                 case member is MemberAccessExpressionSyntax {
-                    return this.PreservePinnedEfPropertyRead(member, this.TranslateMemberAccess(member))
+                    return this.PreservePinnedObliviousPropertyRead(member, this.TranslateMemberAccess(member))
                 }
                 case invocation is InvocationExpressionSyntax {
                     return this.TranslateInvocation(invocation)

@@ -757,10 +757,11 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   An authored `null` assignment to a source property pinned to its non-null
   contract uses `default(T)`. This stores the CLR null without changing the
   property's signature or introducing a runtime assertion (#6875).
-  A pinned reference property on an oblivious EF Core entity also gets
-  `@Oblivious` when its C# declaration is oblivious. EF keeps the column
-  optional. Ordinary reads keep the pinned type with `?? default(T)`, which
-  forwards CLR null instead of adding a runtime check.
+  A pinned property with an oblivious C# reference type gets `@Oblivious`.
+  This preserves the CLR contract for consumers such as EF Core. Ordinary
+  reads and setter values convert through `T?` before casting to `T`. This
+  keeps the pinned G# type and forwards CLR null without a check. Quoted LINQ
+  selectors keep their original expression shape.
 
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define

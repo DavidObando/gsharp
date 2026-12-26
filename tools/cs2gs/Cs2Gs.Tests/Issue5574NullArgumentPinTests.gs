@@ -1756,6 +1756,116 @@ namespace Demo.App
         )
     }
 
+    @Theory
+    @InlineData("get { return p; } set { p = value; }", "enabled")
+    @InlineData("get => p; set => p = value;", "warnings")
+    @InlineData("get { return p; } set { p = value; }", "disabled")
+    @InlineData("get => p; set => p = value;", "disabled")
+    func PinnedObliviousPropertyPreservesStorageAndMetadata(accessors string, mode string) {
+        let context = switch mode {
+            case "enabled": NullableContextOptions.Enable
+            case "warnings": NullableContextOptions.Warnings
+            default: NullableContextOptions.Disable
+        }
+        let directives = if mode == "enabled" { "#nullable disable\n" } else { "" }
+        let mappedEntity = if mode == "disabled" { "EntityBase" } else { "Entity" }
+        let (compilation, _) = Compile(directives + `using System;
+using System.Reflection;
+using System.ComponentModel.DataAnnotations;
+namespace Microsoft.EntityFrameworkCore
+{
+    public class DbSet<T> { }
+    public interface IC { string P { get; } }
+    public class EntityBase : IC
+    {
+        private string p;
+        [Required]
+        public virtual string P { ` + accessors + ` }
+        public EntityBase(string initial) { P = initial; }
+    }
+    public class Entity : EntityBase { public Entity(string initial) : base(initial) { } }
+    public class Override : EntityBase
+    {
+        public Override(string initial) : base(initial) { }
+        public override string P { get => base.P; set => base.P = value; }
+    }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<` + mappedEntity + `> Items { get; set; } }
+    public static class Probe
+    {
+#nullable enable
+        private static bool Accept(string text) => text is null;
+#nullable restore
+        private static T Forward<T>(T value) => value;
+        public static string Run()
+        {
+            var entity = new Entity("before");
+            var fromConstructor = entity.P;
+            entity.P = null;
+            var overridden = new Override("initial");
+            overridden.P = null;
+            var property = typeof(Entity).GetProperty(nameof(EntityBase.P));
+            var required = property.IsDefined(typeof(RequiredAttribute), true);
+            var state = new NullabilityInfoContext().Create(property).ReadState;
+            return $"{fromConstructor}/{Accept(Forward<string>(entity.P))}/{Accept(overridden.P)}/{required}/{state}";
+        }
+    }
+}`, "InheritedEntity", context, Array.Empty[MetadataReference]())
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        Assert.Equal(
+            "before/True/True/True/Unknown" + Environment.NewLine,
+            CompileAndRun(
+                []string{printed},
+                "Microsoft.EntityFrameworkCore.Probe.Run()",
+                "System.ComponentModel.Annotations.dll"
+            )
+        )
+    }
+
+    @Fact
+    func PinnedObliviousPropertyDoesNotRewriteQuotedQueryMembers() {
+        let (compilation, _) = Compile(`using System;
+using System.Linq;
+namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
+namespace Demo
+{
+    public interface IRow { string P { get; } }
+    public class Row : IRow { public string P { get; set; } }
+    public class Context { public Microsoft.EntityFrameworkCore.DbSet<Row> Rows { get; set; } }
+    public interface IStore { void Set(Row row, string v); }
+    public class Store : IStore { public void Set(Row row, string v) { row.P = v; } }
+    public static class Probe
+    {
+#nullable enable
+        private static bool Accept(string text) => text is null;
+#nullable restore
+        public static bool Pin()
+        {
+            var row = new Row();
+            new Store().Set(row, default(string));
+            return Accept(row.P);
+        }
+        public static string Run()
+        {
+            var rows = Enumerable.Empty<Row>().AsQueryable();
+            var query = from r in rows
+                        let property = r.P
+                        where r.P == "a"
+                        orderby r.P
+                        select r.P;
+            var grouped = from r in rows
+                          join s in rows on r.P equals s.P
+                          group r.P by s.P;
+            return query.Expression.ToString() + grouped.Expression.ToString();
+        }
+    }
+}`, "QuotedQuery", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        let query = printed[printed.IndexOf("func Run()", StringComparison.Ordinal) ..]
+        Assert.Contains("-> r.P == ", query, StringComparison.Ordinal)
+        Assert.DoesNotContain("??", query, StringComparison.Ordinal)
+        Assert.DoesNotContain("cast[string]", query, StringComparison.Ordinal)
+    }
+
     shared {
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)
@@ -1863,7 +1973,11 @@ namespace Demo.App
             return (compilation, MetadataReference.CreateFromStream(peStream))
         }
 
-        private func CompileAndRun(printedFiles IReadOnlyList[string], callExpression string) string {
+        private func CompileAndRun(
+            printedFiles IReadOnlyList[string],
+            callExpression string,
+            referenceFileName string? = nil
+        ) string {
             let compiler string? = FindCompiler()
             Assert.True(compiler != nil, "gsc.dll must be built before running this test.")
             let workDir = Path.Combine(AppContext.BaseDirectory, "issue-5574-e2e", Guid.NewGuid().ToString("N"))
@@ -1871,6 +1985,12 @@ namespace Demo.App
             try {
                 let dllPath = Path.Combine(workDir, "Snippet.dll")
                 let arguments = List[string]{compiler!!, "/target:exe", "/out:$dllPath"}
+                if referenceFileName != nil {
+                    arguments.Add(
+                        "/reference:" +
+                            Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, referenceFileName)
+                    )
+                }
                 for var i = 0; i < printedFiles.Count; i++ {
                     let gsPath = Path.Combine(workDir, "Unit$i.gs")
                     File.WriteAllText(gsPath, printedFiles[i])

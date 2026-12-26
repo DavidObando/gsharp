@@ -196,7 +196,7 @@ partial class CSharpToGSharpTranslator {
                 contractOnly: true
             )
 
-        private func IsPinnedObliviousEfProperty(symbol ISymbol?) bool {
+        private func IsPinnedObliviousProperty(symbol ISymbol?) bool {
             if symbol is not IPropertySymbol{IsStatic: false, IsIndexer: false} property {
                 return false
             }
@@ -207,14 +207,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             return owner != nil &&
-                owner.Options.NullableContextOptions == NullableContextOptions.Disable &&
                 source is IPropertySymbol sourceProperty &&
                 ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(
                     TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
                 ) &&
-                ObliviousNullabilityAnalyzer
-                    .CollectEfEntityTypes(owner)
-                    .Contains(sourceProperty.ContainingType.OriginalDefinition) &&
                 this.DeclaringMemberIsPinned(owner, sourceProperty) &&
                 !ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty)
         }

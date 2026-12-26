@@ -2641,8 +2641,8 @@ partial class CSharpToGSharpTranslator {
                 usesExplicitInterfacePropertyClause,
                 reportEnvelope: true
             )
-            // EF uses CLR nullability to decide whether a column is optional.
-            if type is {IsNullable: false} && this.IsPinnedObliviousEfProperty(symbol) {
+            // Keep the C# declaration's CLR nullability for consumers such as EF.
+            if type is {IsNullable: false} && this.IsPinnedObliviousProperty(symbol) {
                 attributes.Add(AttributeUse("Oblivious"))
             }
             // Issue #1907: register a synthesized backing field BEFORE mapping the

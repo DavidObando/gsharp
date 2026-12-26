@@ -512,22 +512,57 @@ partial class CSharpToGSharpTranslator {
             return LiteralExpression.Null()
         }
 
-        private func PreservePinnedEfPropertyRead(
+        private func PreservePinnedObliviousPropertyRead(
             source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?
         ) GExpression? {
+            let property = switch this.context.GetSymbolInfo(source).Symbol {
+                case p is IPropertySymbol: p
+                case p is IParameterSymbol when p.ContainingSymbol is IMethodSymbol{
+                    MethodKind: MethodKind.PropertySet,
+                    AssociatedSymbol: IPropertySymbol setter
+                }: setter
+                default: default(IPropertySymbol?)
+            }
             if translated == nil ||
-                this.context.GetSymbolInfo(source).Symbol is not IPropertySymbol property ||
-                IsWriteTarget(source) ||
+                property == nil ||
+                !this.IsPinnedObliviousProperty(property) ||
+                IsWriteTarget(source, includeAddress: true) ||
                 (source.Parent is ArgumentSyntax argument && IsNameOfArgument(argument)) ||
                 this.IsWithinExpressionTreeLambda(source) ||
-                !this.IsPinnedObliviousEfProperty(property) {
+                this.IsWithinQuotedQueryClause(source) {
                 return translated
             }
             let declared = TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
             let mapped = this.typeMapper.Map(declared, this.context, source.GetLocation())
-            // Keep the pinned read type without inserting a check on its platform value.
-            return ParenthesizedExpression(BinaryExpression(translated, "??", DefaultValueExpression(mapped)))
+            // Convert to T? before casting to T. A direct cast from T! adds a nil check.
+            return ConversionExpression(
+                mapped,
+                ConversionExpression(MakeNullable(mapped), translated),
+                isCheckedReferenceCast: true
+            )
+        }
+
+        private func IsWithinQuotedQueryClause(node Microsoft.CodeAnalysis.SyntaxNode) bool {
+            if !node.Ancestors().Any((parent Microsoft.CodeAnalysis.SyntaxNode) -> parent is QueryExpressionSyntax) {
+                return false
+            }
+            // Roslyn represents quoted query selectors as implicit anonymous functions.
+            for var operation = this.context.SemanticModel.GetOperation(node);
+                operation != nil;
+                operation = operation?.Parent {
+                if operation is IAnonymousFunctionOperation &&
+                    operation.Parent is IConversionOperation conversion &&
+                    IsExpressionTreeType(
+                        TranslationContext.GetRawCSharpOpType(
+                            conversion,
+                            RawRoslynTypeReason.CSharpConversionClassification
+                        )
+                    ) {
+                    return true
+                }
+            }
+            return false
         }
 
         // ADR-0224: a source slot originally declared `T?` over an unknown-kind
@@ -29535,12 +29570,11 @@ partial class CSharpToGSharpTranslator {
             .OfType[AnonymousFunctionExpressionSyntax]()
             .Any((lambda AnonymousFunctionExpressionSyntax) -> this.IsExpressionTreeLambda(lambda))
 
-        private func IsExpressionTreeLambda(lambda AnonymousFunctionExpressionSyntax) bool -> this
-            .context
-            .GetRawCSharpConvertedType(
-                lambda,
-                RawRoslynTypeReason.CSharpConversionClassification
-            ) is INamedTypeSymbol converted &&
+        private func IsExpressionTreeLambda(lambda AnonymousFunctionExpressionSyntax) bool -> IsExpressionTreeType(
+            this.context.GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
+        )
+
+        private func IsExpressionTreeType(type ITypeSymbol?) bool -> type is INamedTypeSymbol converted &&
             converted.IsGenericType &&
             converted.OriginalDefinition.MetadataName == "Expression`1" &&
             converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
