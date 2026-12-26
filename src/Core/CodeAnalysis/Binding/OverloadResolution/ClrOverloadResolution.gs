@@ -9311,7 +9311,8 @@ internal shared class ClrOverloadResolution {
     } else {
         source == nil &&
             !isAnonymousFunction &&
-            kind is ImplicitConversionKind.Reference or ImplicitConversionKind.NullableWrap
+            kind is ImplicitConversionKind.Reference or
+            ImplicitConversionKind.NullableWrap
     }
 
     private func IsBetterOmittedByRefPassingMode(
