@@ -30,6 +30,19 @@ import Xunit
 @Collection("IlVerifyPipeline")
 open class Issue6368UnsupportedOperatorDeclarationTests {
     @Fact
+    func StaticAbstractInterfaceOperator_ReportsUnsupportedDeclaration() {
+        let (_, context) = Translate("Contract.cs", `interface IAdd<T> where T : IAdd<T> {
+    static abstract T operator +(T a, T b);
+}`)
+        let diagnostic = Assert.Single(context.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported))
+        Assert.Equal(ExpectedDiagnosticId, diagnostic.DiagnosticId)
+        let location = diagnostic.Location!!.GetLineSpan()
+        Assert.Equal("Contract.cs", location.Path)
+        Assert.Equal(1, location.StartLinePosition.Line)
+        Assert.Equal(4, location.StartLinePosition.Character)
+    }
+
+    @Fact
     func Issue6368Repro_ReportsSpecificDiagnosticsForCheckedAndTrueFalse_AndKeepsUncheckedSibling() {
         const source = `public struct CheckedValue
 {
@@ -196,7 +209,7 @@ namespace Demo
 `
         let (printed, context) = Translate("CheckedNum.cs", source)
         let unsupported = context.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported).ToList()
-        Assert.Equal(9, unsupported.Count)
+        Assert.Equal(13, unsupported.Count)
         Assert.All(
             unsupported,
             (d TranslationDiagnostic) -> {
@@ -217,19 +230,23 @@ namespace Demo
             )
             .ToList()
         Assert.Equal(
-            []int32{8, 10, 18, 20, 22, 24, 26, 36, 38},
+            []int32{7, 8, 9, 10, 18, 20, 22, 24, 26, 35, 36, 37, 38},
             actual.Select((item(Line int32, Column int32, Message string)) -> item.Line).ToArray()
         )
         Assert.All(actual, (item(Line int32, Column int32, Message string)) -> Assert.Equal(9, item.Column))
-        Assert.Contains("operator checked -", actual[0].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked +", actual[1].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked -", actual[2].Message, StringComparison.Ordinal)
+        Assert.Contains("static interface 'operator -'", actual[0].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked -", actual[1].Message, StringComparison.Ordinal)
+        Assert.Contains("static interface 'operator +'", actual[2].Message, StringComparison.Ordinal)
         Assert.Contains("operator checked +", actual[3].Message, StringComparison.Ordinal)
         Assert.Contains("operator checked -", actual[4].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked *", actual[5].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked /", actual[6].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked -", actual[7].Message, StringComparison.Ordinal)
-        Assert.Contains("operator checked +", actual[8].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked +", actual[5].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked -", actual[6].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked *", actual[7].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked /", actual[8].Message, StringComparison.Ordinal)
+        Assert.Contains("static interface 'operator -'", actual[9].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked -", actual[10].Message, StringComparison.Ordinal)
+        Assert.Contains("static interface 'operator +'", actual[11].Message, StringComparison.Ordinal)
+        Assert.Contains("operator checked +", actual[12].Message, StringComparison.Ordinal)
 
         // Each unchecked CheckedNum sibling is emitted once without checked collision.
         Assert.Equal(1, CountOccurrences(printed, "func (v CheckedNum) operator -("))

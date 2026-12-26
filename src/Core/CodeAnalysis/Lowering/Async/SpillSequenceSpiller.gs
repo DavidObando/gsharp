@@ -1644,7 +1644,8 @@ shared class SpillSequenceSpiller {
                     call.TypeParameter,
                     call.InterfaceMethod,
                     args.ToImmutable(),
-                    call.ReturnType
+                    call.ReturnType,
+                    call.ConstrainedInterfaceType
                 )
             } else {
                 BoundConstrainedStaticCallExpression(

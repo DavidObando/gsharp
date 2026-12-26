@@ -1308,6 +1308,41 @@ internal partial class ExpressionBinder {
                 )
             )
         }
+        if binderCtx.CurrentTypeParameters is {} parameters &&
+            parameters.TryGetValue(receiverName, out var typeParameter) &&
+            $scope.TryLookupSymbol(receiverName) is not VariableSymbol {
+            let name = syntax.FieldIdentifier.ValueText
+            let (property, owner) = FindTypeParameterStaticProperty(typeParameter, name)
+            if property == nil || owner == nil {
+                Diagnostics.ReportStaticVirtualMemberNotFoundOnTypeParameter(
+                    syntax.FieldIdentifier.Location,
+                    receiverName,
+                    name
+                )
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+            }
+            if property.SetterSymbol is not{} setter || property.IsInitOnly {
+                Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+            }
+            let substitutions = DeclarationBinder.BuildInterfaceTypeParameterMap(owner) ??
+                Dictionary[TypeParameterSymbol, TypeSymbol]()
+            let type = DeclarationBinder.GetInterfacePropertyExpectedType(property.Type, substitutions)
+            let value = conversions.BindConversion(syntax.Value.Location, BindAssignmentRhs(syntax.Value, type), type)
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let local = DeclareRangeTemp("staticWrite", type, value, statements)
+            let read = BoundVariableExpression(nil, local)
+            let call = BoundConstrainedStaticCallExpression(
+                syntax,
+                typeParameter,
+                setter,
+                ImmutableArray.Create[BoundExpression](read),
+                TypeSymbol.Void,
+                owner
+            )
+            statements.Add(BoundExpressionStatement(nil, call))
+            return BoundBlockExpression(syntax, statements.ToImmutable(), read)
+        }
         let variable VariableSymbol? = BindVariableReference(receiverName, syntax.Receiver.Location)
         if variable == nil {
             return BindExpression(syntax.Value)

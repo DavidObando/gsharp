@@ -372,4 +372,16 @@ public static class Demo {
 }
 `, expectedOutput: "7,8")
     }
+    @Fact
+    func ConstrainedStaticPropertyWrite_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public interface IW<T> where T : IW<T> { static abstract int W { get; set; } }
+public struct Impl : IW<Impl> { public static int W { get; set; } }
+public static class Demo {
+    static int Set<T>() where T : IW<T> { T.W = 9; return T.W; }
+    public static string Run() => Set<Impl>().ToString();
+}
+`, expectedOutput: "9")
+    }
+
 }
