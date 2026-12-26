@@ -10,6 +10,7 @@ import Cs2Gs.Translator.Loading
 import GSharp.Tests
 import System
 import System.Collections.Generic
+import System.Linq
 import Xunit
 
 /// Issue #6855: C# runs every instance initializer (fields, get-only auto-properties and
@@ -112,6 +113,80 @@ class Issue6855InitializerOrderTests {
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
         Assert.Contains("The initializer(s) of 'A' are dropped.", dropped.Message)
+    }
+
+    /// Issue #6839: a part outside the retained files (generator output) is not
+    /// translated, so its constructor can't carry the prologue; the retained part
+    /// synthesizes `init()` and keeps its initializer.
+    @Fact
+    func PartialParts_ExcludedConstructorPart_RetainedPartSynthesizesInit() {
+        let (text, diagnostics) = TranslateParts(List[string]{"Probe.cs"}, ("Probe.cs", LogSource + `public partial class Probe {
+    public int A { get; } = Log.Add("a", 1);
+    public static string Run() { var p = new Probe(); return Log.Text + p.A; }
+}`), ("Probe.g.cs", `public partial class Probe { public Probe() { } }`))
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        let result = EmittedOracle.Evaluate(text + "\nProbe.Run()")
+        Assert.True(result.Diagnostics.IsEmpty, string.Join(Environment.NewLine, result.Diagnostics) + "\n" + text)
+        Assert.Null(result.UnhandledException)
+        Assert.True("a1" == cast[string?](result.Value), "${result.Value}\n" + text)
+    }
+
+    /// Issue #6839: a C# 12 primary-constructor parameter read only by moved
+    /// initializers moves onto the synthesized `init(...)` also when the type has
+    /// other partial parts; the parts run in declaration order.
+    @Fact
+    func PartialParts_PrimaryParameterReadOnlyByMovedInitializers_Moves() {
+        let (text, diagnostics) = TranslateParts(
+            nil,
+            ("Probe.cs", LogSource + `public partial class Probe(int x) { public int A { get; } = Log.Add("a", x); }`),
+            ("Other.cs", `public partial class Probe {
+    public int B { get; } = Log.Add("b", 2);
+    public static string Run() { var p = new Probe(1); return Log.Text + p.A + p.B; }
+}`)
+        )
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        let result = EmittedOracle.Evaluate(text + "\nProbe.Run()")
+        Assert.True(result.Diagnostics.IsEmpty, string.Join(Environment.NewLine, result.Diagnostics) + "\n" + text)
+        Assert.Null(result.UnhandledException)
+        Assert.True("ab12" == cast[string?](result.Value), "${result.Value}\n" + text)
+    }
+
+    /// Issue #6839: when another part captures the primary-constructor parameter,
+    /// it stays on the primary constructor and the dropped initializers are reported.
+    @Fact
+    func PartialParts_PrimaryParameterCapturedInAnotherPart_IsReported() {
+        let (_, diagnostics) = TranslateParts(
+            nil,
+            ("Probe.cs", LogSource + `public partial class Probe(int x) { public int A { get; } = Log.Add("a", x); }`),
+            ("Other.cs", `public partial class Probe { public int X() => x; }`)
+        )
+        let dropped = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("The initializer(s) of 'A' are dropped.", dropped.Message)
+    }
+
+    // Translates the retained files (all when [`retained`](paramref) is null)
+    // with one translator, as a project migration does, and joins the units.
+    private func TranslateParts(retained IReadOnlyCollection[string]?, files ...(FileName string, Source string))(
+        string,
+        IReadOnlyList[TranslationDiagnostic]
+    ) {
+        let project = CSharpProjectLoader.LoadInMemory(files)
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let translator = CSharpToGSharpTranslator(retainedFilePaths: retained)
+        let texts = List[string]()
+        let diagnostics = List[TranslationDiagnostic]()
+        for document in project.Documents {
+            if retained != nil && !retained.Contains(document.FilePath) {
+                continue
+            }
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            texts.Add(GSharpPrinter.Print(translator.TranslateDocument(document, context)))
+            diagnostics.AddRange(context.Diagnostics)
+        }
+        return (string.Join("\n", texts), diagnostics)
     }
 
     private func Translate(source string)(string, IReadOnlyList[TranslationDiagnostic]) {
