@@ -133,6 +133,7 @@ open class GoldenTests {
             (call, "F()"),
             (array, "[2]int32")
         }
+
         let right = [](GStatement, string, bool, bool){
             (ExpressionStatement(call), "F()", false, false),
             (ExpressionStatement(ParenthesizedExpression(call)), "(F())", false, true),
@@ -162,6 +163,52 @@ open class GoldenTests {
                 Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
             }
         }
+    }
+
+    @Fact
+    func ArrowMember_DoesNotConsumeFollowingStatement() {
+        let intType = GoldenTests.Type("int32")
+        let pairs = [](GExpression, GStatement, string){
+            (
+                LiteralExpression.Int("2"),
+                ExpressionStatement(ParenthesizedExpression(InvocationExpression(IdentifierExpression("Other")))),
+                "2"
+            ),
+            (
+                InvocationExpression(IdentifierExpression("F")),
+                Block(LocalDeclarationStatement(BindingKind.Let, "k", initializer: LiteralExpression.Int("1"))),
+                "F()"
+            )
+        }
+        for (length, following, spelling) in pairs {
+            let get = MethodDeclaration(
+                "Get",
+                returnType: ArrayTypeReference(intType, 1),
+                expressionBody: ReturnStatement(ArrayAllocationExpression(intType, length))
+            )
+            let printed = GSharpPrinter.Print(CompilationUnit("Demo", members: Nodes(get, following)))
+            Assert.Contains("func Get() []int32 -> ([$spelling]int32)\n", printed, StringComparison.Ordinal)
+            let roundTrip = GSharpRoundTrip.Validate(printed)
+            Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func FunctionLiteral_DoesNotBecomeTrailingArgument(asyncLiteral bool) {
+        let call = ExpressionStatement(InvocationExpression(IdentifierExpression("F")))
+        let literal = LambdaExpression(
+            []Parameter{},
+            blockBody: Block(),
+            isAsync: asyncLiteral,
+            isFunctionLiteral: true
+        )
+        let method = MethodDeclaration("Run", body: Block(call, ExpressionStatement(literal)))
+        let printed = GSharpPrinter.Print(CompilationUnit("Demo", members: Nodes(method)))
+        Assert.Contains("    (F())\n", printed, StringComparison.Ordinal)
+        let roundTrip = GSharpRoundTrip.Validate(printed)
+        Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
     }
 
     /// B.4: `data struct` (body form) and `data class`

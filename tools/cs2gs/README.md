@@ -688,10 +688,10 @@ and a parameterless constructor that initializes a **property** keeps its explic
 
 ## Conventions
 
-The printer checks adjacent statements against the G# parser when a leading
-block or parenthesis could complete an initializer or conversion. It adds
-parentheses only if the parser would consume part of the following statement.
-The same rule applies to source blocks and generated spill blocks.
+The printer checks adjacent statements and member bodies against the G# parser.
+It adds parentheses only if the parser would consume part of the next item as
+an initializer, conversion, or trailing function literal. The same rule applies
+to source blocks and generated spill blocks.
 
 A constrained call or setter uses writable receiver storage when its type
 parameter can be a value type. A mutating call uses a separate copy when C#

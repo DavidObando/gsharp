@@ -1520,7 +1520,7 @@ shared class GSharpPrinter {
             let core = if node is GStatement statement {
                 RenderStatementCore(statement, indent, nextStatement)
             } else {
-                RenderMemberCore(cast[GMember](node), indent)
+                RenderMemberCore(cast[GMember](node), indent, nextStatement)
             }
             let start = core.TrimStart()
             if start.Length > 0 &&
@@ -1550,7 +1550,13 @@ shared class GSharpPrinter {
     // A newline does not end every initializer or conversion. Parse the boundary
     // to see whether the next statement contributes tokens to this expression.
     private func SeparateFromNextStatement(text string, nextStatement string) string {
-        if text.Length == 0 || nextStatement.Length == 0 || !(nextStatement[0] is '{' or '(') {
+        if text.Length == 0 ||
+            nextStatement.Length == 0 ||
+            !(
+                (nextStatement[0] is '{' or '(') ||
+                    nextStatement.StartsWith("func", StringComparison.Ordinal) ||
+                    nextStatement.StartsWith("async", StringComparison.Ordinal)
+            ) {
             return text
         }
         let prefix = "func __boundary() {\nvar __value = " + text + "\n"
@@ -2041,8 +2047,7 @@ shared class GSharpPrinter {
     private func RenderMemberList(members IReadOnlyList[GMember], indent int32) string {
         let sb = StringBuilder()
         var previousText string? = nil
-        for member in members {
-            let text = RenderMember(member, indent)
+        for text in RenderStatementList(members, indent) {
             if previousText != nil {
                 sb.Append(
                     if NeedsBlankBetween(previousText, text) {
@@ -2060,11 +2065,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderMember(member GMember, indent int32) string {
-        return PrependAttachedComments(member, RenderMemberCore(member, indent), indent)
-    }
-
-    private func RenderMemberCore(member GMember?, indent int32) string {
+    private func RenderMemberCore(member GMember?, indent int32, nextStatement string) string {
         switch member {
             case typeDeclaration is TypeDeclaration {
                 return RenderTypeDeclaration(typeDeclaration, indent)
@@ -2076,13 +2077,13 @@ shared class GSharpPrinter {
                 return RenderNamedDelegate(namedDelegate, indent)
             }
             case field is FieldDeclaration {
-                return RenderField(field, indent)
+                return RenderField(field, indent, nextStatement)
             }
             case property is PropertyDeclaration {
-                return RenderProperty(property, indent)
+                return RenderProperty(property, indent, nextStatement)
             }
             case method is MethodDeclaration {
-                return RenderMethod(method, indent)
+                return RenderMethod(method, indent, nextStatement)
             }
             case constructor is ConstructorDeclaration {
                 return RenderConstructor(constructor, indent)
@@ -2294,7 +2295,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderField(field FieldDeclaration, indent int32) string {
+    private func RenderField(field FieldDeclaration, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         // ADR-0122 §10: a fixed-size buffer field has no `var`/`let`
         // binding keyword and no initializer — its "type" clause is the
@@ -2314,7 +2315,7 @@ shared class GSharpPrinter {
         let initClause = if field.Initializer == nil {
             string.Empty
         } else {
-            " = ${RenderExpression(field.Initializer, indent)}"
+            " = ${SeparateFromNextStatement(RenderExpression(field.Initializer, indent), nextStatement)}"
         }
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(field.Attributes, indent))
@@ -2324,7 +2325,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderProperty(property PropertyDeclaration, indent int32) string {
+    private func RenderProperty(property PropertyDeclaration, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(property.Attributes, indent))
@@ -2379,16 +2380,21 @@ shared class GSharpPrinter {
                 return sb.ToString()
             }
             // Issue #1278 / ADR-0131: expression-bodied read-only property/indexer.
-            sb.Append(" -> ${RenderArrowInline(property.ExpressionBody, indent)}")
+            sb.Append(" -> ${RenderArrowInline(property.ExpressionBody, indent, nextStatement)}")
             return sb.ToString()
         }
         if property.Accessors.Count == 0 {
             return sb.ToString()
         }
         sb.Append(" {")
-        for accessor in property.Accessors {
-            sb.Append('\n')
-            sb.Append(RenderAccessor(accessor, indent + 1))
+        let accessors = [property.Accessors.Count]string
+        var nextAccessor = string.Empty
+        for var i = property.Accessors.Count - 1; i >= 0; i-- {
+            accessors[i] = RenderAccessor(property.Accessors[i], indent + 1, nextAccessor)
+            nextAccessor = accessors[i].TrimStart()
+        }
+        for text in accessors {
+            sb.Append('\n').Append(text)
         }
         sb.Append('\n')
         sb.Append(pad)
@@ -2407,7 +2413,7 @@ shared class GSharpPrinter {
         (if property.IsRefReturn { "ref " } else { string.Empty })
     }
 
-    private func RenderAccessor(accessor PropertyAccessor, indent int32) string {
+    private func RenderAccessor(accessor PropertyAccessor, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         let visibility = RenderVisibility(accessor.Visibility)
         var head string
@@ -2428,7 +2434,7 @@ shared class GSharpPrinter {
         }
         if accessor.ExpressionBody != nil {
             // Issue #1278 / ADR-0131: expression-bodied accessor `get -> e` / `set -> e`.
-            return "$pad$visibility$head -> ${RenderArrowInline(accessor.ExpressionBody, indent)}"
+            return "$pad$visibility$head -> ${RenderArrowInline(accessor.ExpressionBody, indent, nextStatement)}"
         }
         if accessor.Body == nil {
             return "$pad$visibility$head;"
@@ -2436,7 +2442,7 @@ shared class GSharpPrinter {
         return "$pad$visibility$head ${RenderBlock(accessor.Body, indent)}"
     }
 
-    private func RenderMethod(method MethodDeclaration, indent int32) string {
+    private func RenderMethod(method MethodDeclaration, indent int32, nextStatement string = "") string {
         let pad = Indent(indent)
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(method.Attributes, indent))
@@ -2525,7 +2531,7 @@ shared class GSharpPrinter {
                 return sb.ToString()
             }
             // Issue #1278 / ADR-0131: expression-bodied method/function.
-            sb.Append(" -> ${RenderArrowInline(method.ExpressionBody, indent)}")
+            sb.Append(" -> ${RenderArrowInline(method.ExpressionBody, indent, nextStatement)}")
             return sb.ToString()
         }
         if method.Body == nil {
@@ -2563,7 +2569,7 @@ shared class GSharpPrinter {
     // value-returning member's body is a `return expr` whose `return` keyword is
     // dropped; a void member's body is an expression or assignment statement
     // rendered as-is.
-    private func RenderArrowInline(statement GStatement?, indent int32) string {
+    private func RenderArrowInline(statement GStatement?, indent int32, nextStatement string = "") string {
         switch statement {
             case ret is ReturnStatement {
                 // Issue #3501 B2: arrow bodies participate in the wrap pass —
@@ -2572,17 +2578,23 @@ shared class GSharpPrinter {
                 return if ret.Expression == nil {
                     string.Empty
                 } else {
-                    RenderWrappable(ret.Expression, indent, Indent(indent).Length + 8)
+                    SeparateFromNextStatement(
+                        RenderWrappable(ret.Expression, indent, Indent(indent).Length + 8),
+                        nextStatement
+                    )
                 }
             }
             case expr is ExpressionStatement {
-                return RenderWrappable(expr.Expression, indent, Indent(indent).Length + 8)
+                return SeparateFromNextStatement(
+                    RenderWrappable(expr.Expression, indent, Indent(indent).Length + 8),
+                    nextStatement
+                )
             }
             case assignment is AssignmentStatement {
-                return "${RenderExpression(assignment.Target, indent)} ${assignment.Operator} ${RenderExpression(assignment.Value, indent)}"
+                return "${RenderExpression(assignment.Target, indent)} ${assignment.Operator} ${SeparateFromNextStatement(RenderExpression(assignment.Value, indent), nextStatement)}"
             }
             default {
-                return RenderStatementCore(statement, 0).TrimStart()
+                return RenderStatementCore(statement, 0, nextStatement).TrimStart()
             }
         }
     }
