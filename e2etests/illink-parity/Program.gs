@@ -5,3 +5,5 @@ package Parity
 import System
 
 Console.WriteLine("parity")
+
+let picked = Activator.CreateInstance(Pick()) // illink: IL2072 build: IL2072
