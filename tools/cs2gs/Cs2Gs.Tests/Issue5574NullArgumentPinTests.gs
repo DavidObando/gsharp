@@ -544,9 +544,8 @@ public static class Use {
         let printed = TranslateFile(compilation, "Enumeration.cs", []CSharpCompilation{compilation})
         Assert.DoesNotContain("List[Node?]", printed)
         Assert.DoesNotContain("!!", printed)
-        if !literal {
-            Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
-        }
+        // Issue #6746: the pinned `null!` element is a typed default, so it compiles too.
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
     }
 
     @Theory
