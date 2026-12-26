@@ -23,36 +23,51 @@ open class Issue6921ClosureScanScalingTests {
     }
 
     @Theory
-    @InlineData(false, false)
-    @InlineData(false, true)
-    @InlineData(true, false)
-    @InlineData(true, true)
-    func NestedCalls_ScopeAndWriteVisitsScaleLinearly(nullableEnabled bool, staticCall bool) {
+    @InlineData(false, "instance")
+    @InlineData(false, "static")
+    @InlineData(true, "instance")
+    @InlineData(true, "static")
+    @InlineData(false, "extension")
+    @InlineData(false, "indexer")
+    @InlineData(false, "closure-assigned")
+    func NestedCallsAndIndexers_ScopeAndWriteVisitsScaleLinearly(nullableEnabled bool, shape string) {
         let n = 32
-        let small = Measure(n, nullableEnabled, staticCall)
-        let large = Measure(n * 2, nullableEnabled, staticCall)
+        let small = Measure(n, nullableEnabled, shape)
+        let large = Measure(n * 2, nullableEnabled, shape)
         this.output.WriteLine(
             "N=$n to ${n * 2}: boundary ${small.Boundary} to ${large.Boundary}; write ${small.Write} to ${large.Write}"
         )
         Assert.True(small.Write > 0, "Write visits were not counted.")
-        Assert.True(staticCall || small.Boundary > 0, "Boundary visits were not counted.")
+        Assert.True(small.Boundary > 0, "Boundary visits were not counted.")
         Assert.True(large.Boundary <= 2 * small.Boundary + 64, "Scope boundary visits must scale linearly.")
         Assert.True(large.Write <= 2 * small.Write + 64, "Write visits must scale linearly.")
     }
 
-    private func Measure(n int32, nullableEnabled bool, staticCall bool)(Boundary int64, Write int64) {
-        let head = if staticCall { "F(" } else { "o.G(" }
+    private func Measure(n int32, nullableEnabled bool, shape string)(Boundary int64, Write int64) {
+        let head = switch shape {
+            case "static": "F("
+            case "extension": "o.Ext("
+            case "indexer": "o["
+            default: "o.G("
+        }
         let expression = StringBuilder()
         for var i = 0; i < n; i++ {
             expression.Append(head)
         }
-        expression.Append("x").Append(')', n)
+        expression.Append("x").Append(if shape == "indexer" { ']' } else { ')' }, n)
+        let body = if shape == "closure-assigned" {
+            "{ void Assign() { o = new Chain(); } Assign(); return $expression; }"
+        } else {
+            "=> $expression;"
+        }
         let tree = CSharpSyntaxTree.ParseText(
             "class Chain {\n" +
                 "    int G(int x) => x;\n" +
                 "    static int F(int x) => x;\n" +
-                "    static int Run(Chain o, int x) => $expression;\n" +
-                "}",
+                "    int this[int x] => x;\n" +
+                "    static int Run(Chain o, int x) $body\n" +
+                "}\n" +
+                "static class Extensions { public static int Ext(this Chain o, int x) => x; }",
             path: "Chain.cs"
         )
         let nullable = if nullableEnabled { NullableContextOptions.Enable } else { NullableContextOptions.Disable }
