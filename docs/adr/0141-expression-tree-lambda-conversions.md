@@ -122,10 +122,10 @@ methods. The lowered shape is equivalent to:
    `Expression[TDelegate]`
 
 The lowerer runs after closure boxing so captured locals reuse the existing
-capture analysis. A captured variable is represented by building the runtime
-capture access first, then embedding that value into the tree through
-`Expression.Constant(...)` and normal member-access factories. This matches the
-existing closure representation instead of inventing a second capture model.
+capture analysis. The tree reads a captured local from its box field, and
+reads a mutable top-level variable from its static field. These reads observe
+the current value on each invocation. The tree can embed a read-only top-level
+variable as a constant.
 
 Compiler-generated copy/initializer captures use the existing
 `Expression.Parameter`, `Expression.Assign`, and `Expression.Block` factories.
