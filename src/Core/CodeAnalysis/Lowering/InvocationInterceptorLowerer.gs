@@ -284,6 +284,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             report bool
         ) InvocationInterceptorLowerer {
             let rewriter = InvocationInterceptorLowerer()
+            rewriter.prefixBind = prefixBind
             let declared = HashSet[FunctionSymbol](globalFunctions)
             // #6696: diagnostics queries run this too, so collection must not force the ordered function view.
             declared.UnionWith(program.Functions.Keys)

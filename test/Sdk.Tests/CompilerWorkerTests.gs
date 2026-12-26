@@ -541,7 +541,7 @@ open class CompilerWorkerTests : IDisposable {
         }
         start.ArgumentList.Add(CompilerPath())
         start.ArgumentList.Add("--compiler-worker")
-        let name = WorkerProcessClient.CreateProtocolPipeName()
+        let name = WorkerProcessClient.CreateProtocolPipeName(ProjectState().PipeFolder)
         using let protocol = NamedPipeServerStream(name, PipeDirection.In)
         start.ArgumentList.Add(name)
         Assert.Throws[TimeoutException](

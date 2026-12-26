@@ -3140,7 +3140,7 @@ partial class CSharpToGSharpTranslator {
                             return type.GetMembers().OfType[IPropertySymbol]()
                         }
                     )
-                    .Where(this.IsBackingFieldLoweredGetOnlyAutoProperty)
+                    .Where((property IPropertySymbol) -> this.IsBackingFieldLoweredGetOnlyAutoProperty(property))
                     .Select(
                         (property IPropertySymbol) -> {
                             let name = property.Name

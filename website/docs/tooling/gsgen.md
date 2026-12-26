@@ -71,7 +71,7 @@ In a `.gsproj` project, `Gsharp.NET.Sdk` runs `gsgen` automatically before `Core
 
 - `<GsharpRunSourceGenerators>false</GsharpRunSourceGenerators>` disables the `gsgen` pass.
 - `<GsgenToolFullPath>` overrides the path to `gsgen.dll` (when invoking `gsc` directly, use `/gsgentool:<path>`, `GSHARP_GSGEN_TOOL`, or `/sdktoolsdir:<dir>`).
-- `<GSharpUseSharedCompilation>true</GSharpUseSharedCompilation>` (the default) reuses one serial persistent worker per MSBuild node with bounded content-hashed metadata reuse. Set `<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` to opt out to one-shot execution.
+- `<GSharpUseSharedCompilation>true</GSharpUseSharedCompilation>` (the default) reuses one serial persistent worker per MSBuild node with bounded content-hashed metadata reuse. A request that finds the worker busy runs one-shot instead. Set `<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` to opt out to one-shot execution.
 - `GSHARP_MEASURE_PHASES=/path/to/phases-{pid}-{id}.json` records opt-in JSON phase timings (`discovery`, metadata setup, projection, execution, translation, and output) without altering diagnostic output.
 
 See [SDK and project files](sdk-projects.md#gsgen-source-generator-host) for full worker retirement rules, staging/manifest publication guarantees, and partial-method examples such as `@GeneratedRegex`.

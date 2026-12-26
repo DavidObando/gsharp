@@ -94,7 +94,7 @@ func Run(repo Repo[Book]) {
             assemblyName: "Issue2142.Mismatch.Consumer"
         )
         Assert.False(result.Success)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0267")
     }
 
     shared {

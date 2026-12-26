@@ -130,6 +130,7 @@ internal partial class OverloadResolver {
         ) -> BoundExpression
     )?
     private let bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)?
+    private let bindInheritedClrInstanceCall((BoundExpression, CallExpressionSyntax, () -> void) -> BoundExpression?)?
     private let applySubExpressionEffects((SyntaxNode?, BoundExpression?) -> void)?
     private let captureNarrowingSnapshot(() -> StatementBinder.NarrowingBindSnapshot)?
     private let restoreNarrowingSnapshot((StatementBinder.NarrowingBindSnapshot) -> void)?
@@ -249,6 +250,11 @@ internal partial class OverloadResolver {
     /// finalizes an unqualified call as a qualified static call against a
     /// referenced-assembly CLR type brought into scope by a type import
     /// (C# `using static System.Math`). May be `null`.
+    /// @param bindInheritedClrInstanceCall Issue #6794: callback that binds an
+    /// unqualified call as `this.Name(...)` when the enclosing class inherits an
+    /// instance method of that name from an imported base, after it calls its
+    /// last argument to undo the pre-bound arguments, or returns `null`.
+    /// May be `null`.
     init(
         binderCtx BinderContext,
         memberLookup MemberLookup,
@@ -309,6 +315,7 @@ internal partial class OverloadResolver {
             ) -> BoundExpression
         )? = nil,
         bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)? = nil,
+        bindInheritedClrInstanceCall((BoundExpression, CallExpressionSyntax, () -> void) -> BoundExpression?)? = nil,
         applySubExpressionEffects((SyntaxNode?, BoundExpression?) -> void)? = nil,
         captureNarrowingSnapshot(() -> StatementBinder.NarrowingBindSnapshot)? = nil,
         restoreNarrowingSnapshot((StatementBinder.NarrowingBindSnapshot) -> void)? = nil,
@@ -368,6 +375,7 @@ internal partial class OverloadResolver {
         this.reportExplicitLambdaParameterMismatches = reportExplicitLambdaParameterMismatches
         this.bindUserTypeStaticCall = bindUserTypeStaticCall
         this.bindImportedClrStaticCall = bindImportedClrStaticCall
+        this.bindInheritedClrInstanceCall = bindInheritedClrInstanceCall
         this.applySubExpressionEffects = applySubExpressionEffects
         this.captureNarrowingSnapshot = captureNarrowingSnapshot
         this.restoreNarrowingSnapshot = restoreNarrowingSnapshot

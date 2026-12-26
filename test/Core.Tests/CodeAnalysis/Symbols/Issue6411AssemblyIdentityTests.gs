@@ -45,14 +45,14 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
         )
 
     @Theory
-    @InlineData("FB.Take(FA.Make())", "GS0159", false)
-    @InlineData("FB.Take(FA.Make())", "GS0159", true)
+    @InlineData("FB.Take(FA.Make())", "GS0154", false)
+    @InlineData("FB.Take(FA.Make())", "GS0154", true)
     @InlineData("func Same[T](a T, b T) T -> a\nSame(FA.Make(), FB.Make()).Who", "GS0154", false)
     @InlineData("func Same[T](a T, b T) T -> a\nSame(FA.Make(), FB.Make()).Who", "GS0154", true)
     @InlineData("var x = FA.Make()\nx = FB.Make()\nx.Who", "GS0155", false)
     @InlineData("var x = FA.Make()\nx = FB.Make()\nx.Who", "GS0155", true)
-    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0159", false)
-    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0159", true)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0154", false)
+    @InlineData("func wrap[T](x T) []T -> []T{x}\nFB.TakeArr(wrap(FA.Make()))", "GS0154", true)
     @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FB.Make())\nx[0].Who", "GS0155", false)
     @InlineData("func wrap[T](x T) []T -> []T{x}\nlet x []N.Item = wrap(FB.Make())\nx[0].Who", "GS0155", true)
     @InlineData(
@@ -65,8 +65,8 @@ namespace Lib` + letter + ` { public static class F` + letter + ` {
         "GS0154",
         true
     )
-    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0159", false)
-    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0159", true)
+    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0154", false)
+    @InlineData("FA.TakeArr(FB.MakeList().ToArray())", "GS0154", true)
     @InlineData("let t []N.Item = FB.MakeList().ToArray()\nt[0].Who", "GS0155", false)
     @InlineData("let t []N.Item = FB.MakeList().ToArray()\nt[0].Who", "GS0155", true)
     func HomonymTypesFromDistinctAssemblies_DoNotUnify(body string, expectedId string, runtime bool) {

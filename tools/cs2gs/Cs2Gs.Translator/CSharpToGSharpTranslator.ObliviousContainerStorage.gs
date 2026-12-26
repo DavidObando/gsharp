@@ -1335,7 +1335,14 @@ partial class CSharpToGSharpTranslator {
                 effectiveSinkPositions.UnionWith(sinkPositions)
             }
             let resolvedSinkType ITypeSymbol? = if sink is IParameterSymbol paramSink {
-                TranslationContext.GetRawCSharpParameterType(paramSink, RawRoslynTypeReason.PrePassAnalysis)
+                if prefix == "" &&
+                    whole.Parent is ArgumentSyntax sinkArgument &&
+                    activeModel.GetOperation(sinkArgument) is IArgumentOperation{Parameter: {} bound} sinkOperation &&
+                    SymbolEqualityComparer.Default.Equals(bound, paramSink) {
+                    this.ProjectedArgumentParameterType(sinkOperation)
+                } else {
+                    TranslationContext.GetRawCSharpParameterType(paramSink, RawRoslynTypeReason.PrePassAnalysis)
+                }
             } else {
                 sinkType
             }
