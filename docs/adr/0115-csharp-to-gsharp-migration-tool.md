@@ -764,7 +764,7 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   A concrete substitution cannot restore its open CLR nullability contract.
   A pinned property with an oblivious C# reference type gets `@Oblivious`.
   This preserves the CLR contract for consumers such as EF Core. Ordinary
-  reads and setter values convert through `T?` before casting to `T`. This
+  reads, setter values, and nullable getter results convert through `T?` before casting to `T`. This
   keeps the pinned G# type and forwards CLR null without a check. Leave quoted
   LINQ property reads unchanged unless `GroupBy` needs the reference cast to
   keep the `Queryable` overload. EF Core's SQLite provider removes the cast

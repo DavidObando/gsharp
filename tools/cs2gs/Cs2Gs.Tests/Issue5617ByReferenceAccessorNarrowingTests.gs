@@ -5828,7 +5828,8 @@ public class Demo
             rejectedWarning string? = nil,
             preprocessorSymbols IEnumerable[string]? = nil,
             conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject,
-            referenceQueryable bool = false
+            referenceQueryable bool = false,
+            nullableContext NullableContextOptions = NullableContextOptions.Enable
         ) string {
             let libraryImage = if library == nil {
                 Array.Empty[byte]()
@@ -5849,7 +5850,7 @@ public class Demo
                 []SyntaxTree{tree},
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-                    .WithNullableContextOptions(NullableContextOptions.Enable)
+                    .WithNullableContextOptions(nullableContext)
                     .WithAllowUnsafe(true)
             )
             using let peStream = MemoryStream()

@@ -553,6 +553,34 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func PreservePinnedObliviousGetterResult(
+            source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            translated GExpression?,
+            target ISymbol?
+        ) GExpression? {
+            if source == nil || translated == nil {
+                return nil
+            }
+            let property = switch target {
+                case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p}: p
+                case p is IPropertySymbol when source
+                    .Ancestors()
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is ArrowExpressionClauseSyntax arrow &&
+                            SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p)
+                    ): p
+                default: default(IPropertySymbol?)
+            }
+            if property == nil || !this.IsPinnedObliviousProperty(property) {
+                return nil
+            }
+            return this.CastObliviousPropertyValue(
+                source,
+                translated,
+                TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+            )
+        }
+
         private func IsWithinQuotedQueryClause(node Microsoft.CodeAnalysis.SyntaxNode) bool {
             if !node.Ancestors().Any((parent Microsoft.CodeAnalysis.SyntaxNode) -> parent is QueryExpressionSyntax) {
                 return false
@@ -4443,6 +4471,9 @@ partial class CSharpToGSharpTranslator {
                 !this.IsNilableOnlyInEmittedGSharp(value) &&
                 !this.TryGetEmittedNonNullGenericSlotType(targetSymbol, value?.GetLocation(), out _, value) &&
                 this.ReceiverNeedsNullForgiveness(value) {
+                if this.PreservePinnedObliviousGetterResult(value, translated, targetSymbol) is {} getterResult {
+                    return getterResult
+                }
                 return this.BridgeWidenedImplicitArrayConsumer(
                     value,
                     this.ReportStoreBridge(value, translated, EnsureNonNullAssertion(translated), targetSymbol),
@@ -13758,6 +13789,10 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?,
             operatorInput bool
         ) GExpression? {
+            if !operatorInput &&
+                this.PreservePinnedObliviousGetterResult(value, operand, targetSymbol) is {} getterResult {
+                return getterResult
+            }
             let asserted = EnsureNonNullAssertion(operand)
             if value != nil && !object.ReferenceEquals(asserted, operand) {
                 this.ReportInsertedNullAssertion(

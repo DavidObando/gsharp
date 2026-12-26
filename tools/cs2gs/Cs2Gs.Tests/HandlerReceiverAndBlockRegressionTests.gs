@@ -6,6 +6,7 @@ package Cs2Gs.Tests
 
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Formatting
+import Microsoft.CodeAnalysis
 import System.Collections.Generic
 import Xunit
 
@@ -382,6 +383,34 @@ public static class Demo {
     public static string Run() => Set<Impl>().ToString();
 }
 `, expectedOutput: "9")
+    }
+
+    @Theory
+    @InlineData("get { return v; }")
+    @InlineData("get => v;")
+    func ObliviousPropertyWithNullTestingSetter_RunsLikeCSharp(getter string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using External;
+public class Box : IBox {
+    string v;
+    public Box() { v = null; }
+    public bool SawNull { get; private set; }
+    public string P {
+        GETTER
+        set { SawNull = value == null; v = value; }
+    }
+}
+public static class Demo {
+    public static string Run() {
+        var b = new Box();
+        b.P = null;
+        return $"{b.SawNull}:{b.P is null}";
+    }
+}
+`.Replace(
+            "GETTER",
+            getter
+        ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: "True:True", nullableContext: NullableContextOptions.Disable)
     }
 
 }
