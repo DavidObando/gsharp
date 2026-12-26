@@ -489,6 +489,8 @@ partial class CSharpToGSharpTranslator {
             }
             let isPinnedPropertyWrite = !slot.IsReturn &&
                 !slot.IsTupleElement &&
+                // A substituted reference type cannot restore the open property's CLR nullability.
+            this.TryResolveOriginalDeclarationType(slot.Symbol) is not ITypeParameterSymbol &&
                 (
                     this.DeclaringRepositoryMemberIsPinned(slot.Symbol) ||
                         this.DeclaringMemberIsPinned(this.context.Compilation, slot.Symbol)
@@ -534,6 +536,14 @@ partial class CSharpToGSharpTranslator {
                 return translated
             }
             let declared = TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+            return this.CastObliviousPropertyValue(source, translated, declared)
+        }
+
+        private func CastObliviousPropertyValue(
+            source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression,
+            declared ITypeSymbol
+        ) GExpression {
             let mapped = this.typeMapper.Map(declared, this.context, source.GetLocation())
             // Convert to T? before casting to T. A direct cast from T! adds a nil check.
             return ConversionExpression(

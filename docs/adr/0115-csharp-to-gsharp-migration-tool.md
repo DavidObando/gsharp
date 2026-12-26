@@ -757,11 +757,15 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   An authored `null` assignment to a source property pinned to its non-null
   contract uses `default(T)`. This stores the CLR null without changing the
   property's signature or introducing a runtime assertion (#6875).
+  A property declared with a bare type parameter keeps the original diagnostic.
+  A concrete substitution cannot restore its open CLR nullability contract.
   A pinned property with an oblivious C# reference type gets `@Oblivious`.
   This preserves the CLR contract for consumers such as EF Core. Ordinary
   reads and setter values convert through `T?` before casting to `T`. This
-  keeps the pinned G# type and forwards CLR null without a check. Quoted LINQ
-  selectors keep their original expression shape.
+  keeps the pinned G# type and forwards CLR null without a check. Leave quoted
+  LINQ property reads unchanged unless `GroupBy` needs the reference cast to
+  keep the `Queryable` overload. EF Core's SQLite provider removes the cast
+  from the SQL.
 
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define

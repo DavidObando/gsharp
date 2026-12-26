@@ -12,6 +12,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
 import System.Linq
@@ -1844,6 +1845,7 @@ namespace Demo
             new Store().Set(row, default(string));
             return Accept(row.P);
         }
+
         public static string Run()
         {
             var rows = Enumerable.Empty<Row>().AsQueryable();
@@ -1863,10 +1865,108 @@ namespace Demo
         let query = printed[printed.IndexOf("func Run()", StringComparison.Ordinal) ..]
         Assert.Contains("-> r.P == ", query, StringComparison.Ordinal)
         Assert.DoesNotContain("??", query, StringComparison.Ordinal)
-        Assert.DoesNotContain("cast[string]", query, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            "cast[string]",
+            query[.. query.IndexOf("let grouped", StringComparison.Ordinal)],
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func PinnedGenericPropertyWithoutObliviousMetadataRejectsNilWrite() {
+        let external = CompileFixedStringSink()
+        let (compilation, _) = Compile(`namespace Demo
+{
+    public interface IHas<T> where T : class { T P { get; } }
+    public class Box<T> : IHas<T> where T : class { public T P { get; set; } }
+    public static class Probe
+    {
+        public static bool Run()
+        {
+            var box = new Box<string>();
+            box.P = null;
+            return FixedStringSink.Accept(box.P);
+        }
+    }
+}`, "PinnedGeneric", NullableContextOptions.Disable, []MetadataReference{external})
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        let tree = GSharp
+            .Core
+            .CodeAnalysis
+            .Syntax
+            .SyntaxTree
+            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+        let sink = GSharp
+            .Core
+            .CodeAnalysis
+            .Syntax
+            .SyntaxTree
+            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(FixedStringSinkStandIn))
+        let scope_ = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .BindGlobalScope(previous: nil, ImmutableArray.Create(tree, sink))
+        let diagnostic = Assert.Single(
+            scope_
+                .Diagnostics
+                .Concat(GSharp.Core.CodeAnalysis.Binding.Binder.BindProgram(scope_).Diagnostics)
+                .Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.IsError)
+        )
+        let store = printed.IndexOf("box.P = nil", StringComparison.Ordinal)
+        Assert.True(store >= 0, printed)
+        Assert.Equal("GS0155", diagnostic.Id)
+        Assert.Equal(store + "box.P = ".Length, diagnostic.Location.Span.Start)
+        Assert.Equal(3, diagnostic.Location.Span.Length)
+    }
+
+    @Fact
+    func PinnedObliviousGroupKeyRetainsTheQueryProvider() {
+        let external = CompileFixedStringSink()
+        let (compilation, _) = Compile(`using System;
+using System.Linq;
+namespace Demo
+{
+    public interface IRow { string P { get; } }
+    public class Row : IRow { public string P { get; set; } }
+    public static class Probe
+    {
+        public static bool Pin()
+        {
+            var row = new Row();
+            row.P = null;
+            return FixedStringSink.Accept(row.P);
+        }
+        public static bool Run()
+        {
+            var rows = Queryable.AsQueryable(new Row[0]);
+            var grouped = from r in rows group r by r.P into g select g.Key;
+            return grouped.Expression.ToString().Contains(".GroupBy(") && grouped.Count() == 0;
+        }
+    }
+}`, "PinnedGrouping", NullableContextOptions.Disable, []MetadataReference{external})
+        let printed = Translate(compilation, []CSharpCompilation{compilation})
+        Assert.Contains("-> cast[string](string?(r.P))", printed, StringComparison.Ordinal)
+        Assert.Equal(
+            "True" + Environment.NewLine,
+            CompileAndRun([]string{printed, FixedStringSinkStandIn}, "Demo.Probe.Run()", "System.Linq.Queryable.dll")
+        )
     }
 
     shared {
+        private const FixedStringSinkStandIn string = "package Demo\n\nshared class FixedStringSink {\n    func Accept(s string) bool -> object?(s) == nil\n}\n"
+
+        private func CompileFixedStringSink() MetadataReference {
+            let (_, image) = Compile(
+                "namespace Demo { public static class FixedStringSink { public static bool Accept(string s) => s == null; } }",
+                "FixedStrings",
+                NullableContextOptions.Enable,
+                Array.Empty[MetadataReference]()
+            )
+            return image
+        }
+
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)
             let printed = TranslateFile(compilation, source.Path, []CSharpCompilation{compilation})
