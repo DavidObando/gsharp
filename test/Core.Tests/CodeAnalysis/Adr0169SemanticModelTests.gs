@@ -23,7 +23,7 @@ import Xunit
 /// and (cref:GSharpSyntaxWalker).
 open class Adr0169SemanticModelTests {
     @Fact
-    func DeferCompletion_CapturedOperand_PublishesAwaitInInferredCaller() {
+    func DeferCompletion_PublishesSelectedCallUnderFinallyInInferredCaller() {
         const source = `package Query
 suspend func Cleanup() {}
 func Run() {
@@ -35,20 +35,15 @@ func Run() {
         let run = compilation.GlobalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Run")
         Assert.Equal("Inferred", run.SuspendingKind.ToString())
         let body = compilation.BoundProgram.Functions[run]
-        let capture = body
+        let selected = body
             .DescendantsAndSelf()
-            .OfType[BoundVariableDeclaration]()
-            .Single(
-                (d BoundVariableDeclaration) -> d.Initializer is BoundCallExpression call &&
-                    call.Function.Name == "Cleanup"
-            )
-        let selected = Assert.IsType[BoundCallExpression](capture.Initializer)
+            .OfType[BoundCallExpression]()
+            .Single((call BoundCallExpression) -> call.Function.Name == "Cleanup")
         let syntax = tree.Root.DescendantNodes().OfType[DeferStatementSyntax]().First().Expression
         Assert.Same(syntax, selected.Syntax)
         let completed = Assert.Single(body.DescendantsAndSelf().OfType[BoundAwaitExpression]())
-        let read = Assert.IsType[BoundVariableExpression](completed.Expression)
-        Assert.Same(capture.Variable, read.Variable)
-        Assert.Same(read, completed.LogicalCompletionOperand)
+        Assert.Same(selected, completed.Expression)
+        Assert.Same(selected, completed.LogicalCompletionOperand)
         Assert.Same(syntax, completed.Syntax)
         Assert.Contains(
             body.DescendantsAndSelf().OfType[BoundTryStatement](),
@@ -64,7 +59,7 @@ func Run() {
                 )
         )
         Assert.Null(authored.LogicalCompletionOperand)
-        Assert.NotSame(read.Variable, Assert.IsType[BoundVariableExpression](authored.Arguments[0]).Variable)
+        Assert.IsType[BoundVariableExpression](authored.Arguments[0])
     }
 
     @Theory

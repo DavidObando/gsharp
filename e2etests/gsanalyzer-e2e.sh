@@ -6,7 +6,7 @@
 # BuildTask's stdout relogging, and NoWarn silences it.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT"
 
 if [[ "${GSHARP_E2E_SDK_PACKED:-}" != "1" ]]; then
@@ -22,6 +22,8 @@ VER="${VER%.nupkg}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/gsanalyzer-e2e.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# Use physical paths for MSBuild's relative project reference.
+WORK="$(cd "$WORK" && pwd -P)"
 
 echo "==> Building the sample analyzer assembly (references GSharp.Core)"
 mkdir -p "$WORK/analyzer"

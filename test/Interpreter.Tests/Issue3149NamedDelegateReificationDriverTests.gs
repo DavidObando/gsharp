@@ -427,7 +427,7 @@ Probe.Run()`)
             result Issue3149NamedDelegateReificationDriverTests.DriverResult,
             expectedOutput string,
             failures List[string]
-        ) -> CheckDriver("gsc", result, expectedOutput + "Success.\n", failures)
+        ) -> CheckDriver("gsc", result, expectedOutput + "Success." + Environment.NewLine, failures)
 
         // Issue #4130: bare `gsc` and `gsi` both document that a *successful*
         // run may still print diagnostics — bare `gsc`'s ExecuteInMemory
