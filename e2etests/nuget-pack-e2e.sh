@@ -524,16 +524,17 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 frameworks = ("net9.0", "net10.0")
-lib_files = ("RuntimeLib.dll", "Gsharp.Extensions.dll",
-             "Gsharp.Runtime.Channels.dll", "Gsharp.Runtime.Values.dll")
+assemblies = ("RuntimeLib.dll", "Gsharp.Extensions.dll",
+              "Gsharp.Runtime.Channels.dll", "Gsharp.Runtime.Values.dll")
 
 with ZipFile("packed/RuntimeLib.1.0.0.nupkg") as package:
     expected = {}
     for tfm in frameworks:
-        for name in lib_files:
-            expected[f"lib/{tfm}/{name}"] = Path("bin/Release") / tfm / name
-        expected[f"ref/{tfm}/RuntimeLib.dll"] = Path("obj/Release") / tfm / "ref/RuntimeLib.dll"
-        expected[f"ref/{tfm}/Gsharp.Runtime.Values.dll"] = Path("bin/Release") / tfm / "Gsharp.Runtime.Values.dll"
+        for name in assemblies:
+            implementation = Path("bin/Release") / tfm / name
+            expected[f"lib/{tfm}/{name}"] = implementation
+            expected[f"ref/{tfm}/{name}"] = (Path("obj/Release") / tfm / "ref" / name
+                                            if name == "RuntimeLib.dll" else implementation)
     actual = Counter(name for name in package.namelist()
                      if name.startswith(("lib/", "ref/")) and name.endswith(".dll"))
     assert actual == Counter(expected.keys()), actual
@@ -548,6 +549,7 @@ with ZipFile("packed/RuntimeLib.1.0.0.nupkg") as package:
               for group in dependencies]
     assert sorted(groups) == [("net10.0", [("MyLib", "1.2.3")]), ("net9.0", [])], groups
 PY
+        echo "    Multi-target lib/ref assemblies and dependency groups verified"
     )
 fi
 
