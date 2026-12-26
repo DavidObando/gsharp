@@ -43,10 +43,12 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 | --- | --- | --- | --- |
 | Attribute `DiagnosticId` | Error | Use of a source or imported declaration marked `ExperimentalAttribute`. | Replace the experimental API, or use it only from a declaration with the same experimental `DiagnosticId`; `NoWarn`, editorconfig, and scoped suppression also apply. |
 | IL2026 | Warning | A `RequiresUnreferencedCodeAttribute` member was used while trim analysis is enabled. | Avoid the member or place the call in a similarly annotated or `UnconditionalSuppressMessage`-suppressed scope. |
+| IL2067 | Warning | A parameter of the current function is passed to a `DynamicallyAccessedMembers`-annotated parameter whose requirements its own annotation does not cover, while trim analysis is enabled. | Annotate the source parameter with at least the target's member types, or suppress with `UnconditionalSuppressMessage`. |
+| IL2070 | Warning | A parameter of the current function is the receiver of a `DynamicallyAccessedMembers`-annotated method (for example `Type.GetMethods`) and its annotation does not cover the requirements. | Annotate the source parameter with at least the required member types, or suppress with `UnconditionalSuppressMessage`. |
 | IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 | IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 
-The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`.
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067 and IL2070 are advisory: the build reports them only when the source is a bare parameter of the current function, so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
 
 ## Unmanaged callbacks
 
@@ -2456,6 +2458,7 @@ above retain their longer explanations and examples.
 | GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
+| GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |

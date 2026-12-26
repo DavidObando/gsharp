@@ -35,10 +35,12 @@ Implementation boundaries: [`KnownAttributes.TryGetUseSiteAttribute`](../src/Cor
 | --- | --- | --- | --- |
 | Attribute `DiagnosticId` | Error | Use of a source or imported declaration marked `ExperimentalAttribute`. | Replace the experimental API, or use it only from a declaration with the same experimental `DiagnosticId`; `NoWarn`, editorconfig, and scoped suppression also apply. |
 | IL2026 | Warning | A `RequiresUnreferencedCodeAttribute` member was used while trim analysis is enabled. | Avoid the member or place the call in a similarly annotated or `UnconditionalSuppressMessage`-suppressed scope. |
+| IL2067 | Warning | A parameter of the current function is passed to a `DynamicallyAccessedMembers`-annotated parameter whose requirements its own annotation does not cover, while trim analysis is enabled. | Annotate the source parameter with at least the target's member types, or suppress with `UnconditionalSuppressMessage`. |
+| IL2070 | Warning | A parameter of the current function is the receiver of a `DynamicallyAccessedMembers`-annotated method (for example `Type.GetMethods`) and its annotation does not cover the requirements. | Annotate the source parameter with at least the required member types, or suppress with `UnconditionalSuppressMessage`. |
 | IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 | IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 
-The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`.
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067 and IL2070 are advisory (ADR-0241): the build reports them only when the source is a bare parameter of the current function, so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
 
 ## Fixed-array ABI imports (ADR-0210 F1)
 
@@ -1605,6 +1607,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
+| GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

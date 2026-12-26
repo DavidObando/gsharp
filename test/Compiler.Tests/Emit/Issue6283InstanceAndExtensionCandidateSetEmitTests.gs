@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -381,6 +382,7 @@ func Main() {
             }
         }
 
+        @RawProgramOutput
         private func CompileWithLibraryAndRun(libSource string, appSource string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6283_lib_").FullName
             try {

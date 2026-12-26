@@ -3237,19 +3237,15 @@ internal partial class OverloadResolver {
                 substitution
             )
         }
-        // Retry unbound method type parameters through method-group arguments, matching
-        // BindUserInstanceCall (#3760, #6283).
-        if HasUnboundTypeParameter(candidate.TypeParameters, substitution) {
-            for var i = 0; i < fixedArguments.Length; i++ {
-                if fixedArguments[i] is {} methodGroupArg {
-                    InferFromUserMethodGroupArgument(
-                        candidate.Parameters[i + parameterOffset].Type,
-                        methodGroupArg,
-                        substitution
-                    )
-                }
-            }
-        }
+        // Retry unbound method type parameters through method-group and lambda
+        // arguments, matching BindUserInstanceCall (#3760, #6283, #6788).
+        InferFromOutputArguments(
+            candidate.TypeParameters,
+            fixedArguments.Length,
+            (i int32) -> candidate.Parameters[i + parameterOffset].Type,
+            (i int32) -> fixedArguments[i],
+            substitution
+        )
         if requireAllBound {
             for tp in candidate.TypeParameters {
                 if !substitution.ContainsKey(tp) {

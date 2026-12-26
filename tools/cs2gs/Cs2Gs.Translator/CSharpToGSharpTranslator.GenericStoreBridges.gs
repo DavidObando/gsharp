@@ -398,6 +398,90 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // Issue #6746: the emitted non-null type of the `Add` parameter that `element` binds
+        // to in its collection-initializer element, or nil. `element` may sit inside
+        // parentheses, suppressions or conditional branches of its argument. The argument's
+        // ordinal is its position in a complex element initializer (`{ k, v }`), else 0. The
+        // `Add` Roslyn selected is constructed for the collection type, so its parameter type
+        // is already substituted (concrete, inherited, composed and generic `Add` alike) and
+        // maps through the normal parameter translation; an argument in the expanded tail of
+        // a `params` parameter maps the params element type (TryGetCollectionInitializerArgumentTarget).
+        private func PinnedCollectionElementType(element ExpressionSyntax) GTypeReference? {
+            var top = element
+            while true {
+                if top.Parent is ParenthesizedExpressionSyntax parenthesized {
+                    top = parenthesized
+                } else if top.Parent is PostfixUnaryExpressionSyntax suppression &&
+                    suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                    top = suppression
+                } else if top.Parent is ConditionalExpressionSyntax conditional && conditional.Condition != top {
+                    top = conditional
+                } else {
+                    break
+                }
+            }
+            if top.Parent is not InitializerExpressionSyntax initializer {
+                return nil
+            }
+            let complex = initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression)
+            let elementInitializer ExpressionSyntax = if complex { initializer } else { top }
+            let ordinal = if complex { initializer.Expressions.IndexOf(top) } else { 0 }
+            if this.context.SemanticModel.GetCollectionInitializerSymbolInfo(elementInitializer).Symbol is not
+            IMethodSymbol selected {
+                return nil
+            }
+            // An extension `Add` binds its receiver to the collection, so the element
+            // arguments start at its second parameter; the reduced form lines them up.
+            let add = if selected.IsExtensionMethod && selected.ReducedFrom == nil {
+                let collectionInitializer = if complex { initializer.Parent } else { initializer }
+                let receiverType = (
+                    if collectionInitializer?.Parent is ExpressionSyntax creation {
+                        this.context.GetRawCSharpExpressionType(creation, RawRoslynTypeReason.OverloadResolution)
+                    } else {
+                        default(ITypeSymbol?)
+                    }
+                ) ??
+                    TranslationContext.GetRawCSharpParameterType(
+                        selected.Parameters[0],
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                if receiverType != nil {
+                    selected.ReduceExtensionMethod(receiverType)
+                } else {
+                    default(IMethodSymbol?)
+                }
+            } else {
+                selected
+            }
+            if add == nil || add.Parameters.IsEmpty {
+                return nil
+            }
+            if ordinal < 0 ||
+                !this.TryGetCollectionInitializerArgumentTarget(
+                    top,
+                    ordinal,
+                    add,
+                    add,
+                    out var targetType,
+                    out var parameter
+                ) ||
+                parameter == nil {
+                return nil
+            }
+            let slotType GTypeReference? = if !parameter.IsParams {
+                this.MapParameter(parameter, top).Type
+            } else if targetType != nil &&
+                !SymbolEqualityComparer.Default.Equals(
+                    targetType,
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                ) {
+                this.typeMapper.Map(targetType, this.context, top.GetLocation())
+            } else {
+                default(GTypeReference?)
+            }
+            return if slotType == nil || slotType.IsNullable { nil } else { slotType }
+        }
+
         /// Called by the translation of a user-written C# `expr!`, which C#
         /// erases and G# checks at run time. Reports when the translation added
         /// a `!!` and either the operand's type is a type parameter (the

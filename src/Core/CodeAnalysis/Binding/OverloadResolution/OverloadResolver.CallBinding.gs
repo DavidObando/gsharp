@@ -85,6 +85,100 @@ internal partial class OverloadResolver {
         inferTypeArguments(target.ReturnType, candidateReturn, substitution)
     }
 
+    /// Issue #6788: the user-generic counterpart of the imported partial lambda
+    /// inference (C# §12.6.3.7 output-type inference). A deferred untyped
+    /// lambda has no type of its own, so a type parameter reachable only
+    /// through the target delegate's return never receives a bound from the
+    /// positional pass. Once the delegate's input types are closed, bind the
+    /// lambda speculatively, infer its return type from the body, and unify it
+    /// with the target return.
+    private func InferFromUserLambdaArgument(
+        parameterType TypeSymbol,
+        argument BoundExpression,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if bindLambdaInferringReturn == nil ||
+            argument.Type != TypeSymbol.Error ||
+            lambdaSyntax == nil ||
+            !IsUntypedArrowLambda(lambdaSyntax) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var target) ||
+            !TypeSymbol.ContainsTypeParameter(target.ReturnType) {
+            return
+        }
+        let closedInputs = ImmutableArray.CreateBuilder[TypeSymbol](target.ParameterTypes.Length)
+        for parameter in target.ParameterTypes {
+            let closedInput TypeSymbol? = substituteType(parameter, substitution)
+            if closedInput == nil || closedInput == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(closedInput) {
+                return
+            }
+            closedInputs.Add(closedInput)
+        }
+        let diagnosticMark = Diagnostics.Count
+        try {
+            let bound = bindLambdaInferringReturn!!(
+                lambdaSyntax,
+                FunctionTypeSymbol.Get(closedInputs.MoveToImmutable(), default(ImmutableArray[bool]), TypeSymbol.Object)
+            )
+            if !Diagnostics.HasErrorSince(diagnosticMark) &&
+                bound.Type is FunctionTypeSymbol{ReturnType: var inferredReturn} &&
+                inferredReturn != TypeSymbol.Error &&
+                inferredReturn != TypeSymbol.Void {
+                inferTypeArguments(target.ReturnType, inferredReturn, substitution)
+            }
+        } finally {
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    /// C# §12.6.3 output-type inference: a method-group or untyped-lambda
+    /// argument can bind a type parameter only after the types it reads are
+    /// known, and those may come from a later argument. Repeat the pass until it
+    /// binds nothing new. Each productive pass binds at least one more type
+    /// parameter, so the loop runs at most one pass more than there are type
+    /// parameters.
+    private func InferFromOutputArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        argumentCount int32,
+        parameterTypeAt(int32) -> TypeSymbol,
+        argumentAt(int32) -> BoundExpression?,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        for var pass = 0;
+            pass <= typeParameters.Length && HasUnboundTypeParameter(typeParameters, substitution);
+            pass++ {
+            let boundBefore = CountBound(typeParameters, substitution)
+            for var i = 0; i < argumentCount; i++ {
+                if argumentAt(i) is {} argument {
+                    InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
+                }
+            }
+            if HasUnboundTypeParameter(typeParameters, substitution) {
+                for var i = 0; i < argumentCount; i++ {
+                    if argumentAt(i) is {} argument {
+                        InferFromUserLambdaArgument(parameterTypeAt(i), argument, substitution)
+                    }
+                }
+            }
+            if CountBound(typeParameters, substitution) == boundBefore {
+                return
+            }
+        }
+    }
+
+    private func CountBound(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) int32 {
+        var count = 0
+        for typeParameter in typeParameters {
+            if substitution.ContainsKey(typeParameter) {
+                count++
+            }
+        }
+        return count
+    }
+
     private func TryGetSingleMethodGroupSignature(
         argument BoundExpression,
         delegateArity int32,
@@ -1889,6 +1983,24 @@ internal partial class OverloadResolver {
                 ) {
                     return implicitInheritedCall!!
                 }
+                // Issue #6794 / #6795: the inherited method exists but the pre-bound arguments do
+                // not fit it, or an arrow lambda waits for its target. Bind the call as
+                // `this.Name(...)`, which target-types the lambdas from the inherited candidates
+                // and reports an inapplicable argument as GS0154.
+                if bindInheritedClrInstanceCall != nil &&
+                    bindInheritedClrInstanceCall(
+                        implicitReceiverExpr,
+                        syntax,
+                        () -> {
+                            RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
+                            if rollbackPrebind != nil {
+                                Diagnostics.TruncateTo(prebindDiagMark)
+                                rollbackPrebind()
+                            }
+                        }
+                    ) is {} rebound {
+                    return rebound
+                }
             }
             // ADR-0089 / ADR-0090: implicit static-self dispatch inside a
             // static-virtual or private-static interface helper body. The
@@ -2818,11 +2930,14 @@ internal partial class OverloadResolver {
                 // the resulting return type back in. Per #3756 this runs ONLY
                 // when the first pass left a type parameter unbound, so no
                 // call that already infers can change shape.
-                if HasUnboundTypeParameter(function.TypeParameters, substitution) {
-                    for var i = 0; i < function.Parameters.Length && i < boundArguments.Count; i++ {
-                        InferFromUserMethodGroupArgument(function.Parameters[i].Type, boundArguments[i], substitution)
-                    }
-                }
+                let outputParameters = function.Parameters
+                InferFromOutputArguments(
+                    function.TypeParameters,
+                    Math.Min(outputParameters.Length, boundArguments.Count),
+                    (i int32) -> outputParameters[i].Type,
+                    (i int32) -> boundArguments[i],
+                    substitution
+                )
                 for tp in function.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(

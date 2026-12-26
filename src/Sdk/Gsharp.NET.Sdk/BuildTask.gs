@@ -469,6 +469,20 @@ open class BuildTask : Task, ICancelableTask {
             }
             File.WriteAllLines(this.ResponseFilePath, args, Encoding.UTF8)
         }
+        let state = ProjectState()
+        let directory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, this.BasePath ?? ""))
+        let toolPath = Path.GetFullPath(gsharpCompilerFullPath)
+        let psi = ProcessStartInfo(state.Host, "\"$gsharpCompilerFullPath\" @\"${this.ResponseFilePath}\""){
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = directory
+        }
+        psi.EnvironmentVariables["GSHARP_WORKER_GRANT"] = coreLease.Grant.ToString(
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+        // From here on, MSBuild can build another project here, with another current directory and environment.
+        using let yielded = NodeYield(this.BuildEngine, coreLease)
         if this.UseSharedCompilation && this.References.Length == 0 {
             this.Log.LogMessage(
                 MessageImportance.High,
@@ -483,9 +497,9 @@ open class BuildTask : Task, ICancelableTask {
                 try {
                     let client = WorkerProcessClient.Get(engine, "GSharp.CompilerWorker")
                     if client.TryRun(
-                        Path.GetFullPath(gsharpCompilerFullPath),
+                        toolPath,
                         "--compiler-worker",
-                        Path.GetFullPath(this.BasePath ?? Environment.CurrentDirectory),
+                        directory,
                         []string{"@" + this.ResponseFilePath},
                         this.WorkerGrant,
                         this.cts.Token,
@@ -505,7 +519,8 @@ open class BuildTask : Task, ICancelableTask {
                             },
                             message
                         ),
-                        out var exitCode
+                        out var exitCode,
+                        state
                     ) {
                         if exitCode != 0 && !this.Log.HasLoggedErrors {
                             this.LogFailure(
@@ -527,15 +542,6 @@ open class BuildTask : Task, ICancelableTask {
                 )
             }
         }
-        let psi = ProcessStartInfo(DotnetHost.Path(), "\"$gsharpCompilerFullPath\" @\"${this.ResponseFilePath}\""){
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = this.BasePath ?? Environment.CurrentDirectory
-        }
-        psi.EnvironmentVariables["GSHARP_WORKER_GRANT"] = coreLease.Grant.ToString(
-            System.Globalization.CultureInfo.InvariantCulture
-        )
         using let proc = Process.Start(psi)
         // Issue #1667: Cancel() only requests cancellation via cts; without
         // this registration the child gsc process is never signaled and

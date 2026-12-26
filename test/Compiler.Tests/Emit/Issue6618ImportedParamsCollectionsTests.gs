@@ -183,6 +183,126 @@ Console.WriteLine(obj.Last)
 `, "span:3\n")
     }
 
+    /// Issue #6625: an imported params collection that is built through a
+    /// parameterless constructor plus `Add`.
+    @Fact
+    func AddBasedCarrierBuildsInSourceOrder() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddItems())
+Console.WriteLine(Contracts.AddItems(1, 2, 3))
+Console.WriteLine(Contracts.AddItems(Contracts.GetAddBag()))
+Console.WriteLine(Contracts.AddStrings("a", "b"))
+Console.WriteLine(Contracts.AddGeneric(Local(), Local()))
+class Local { }
+`, "0:\n3:1,2,3\n2:8,9\na,b\n2\n")
+    }
+
+    /// Issue #6625: the selected `Add` may widen the element, and a struct
+    /// carrier is built from its implicit parameterless constructor.
+    @Fact
+    func AddBasedCarrierWidensAndSupportsStructs() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddWiden(1, 2))
+Console.WriteLine(Contracts.AddStruct())
+Console.WriteLine(Contracts.AddStruct(3, 4))
+`, "1,2\n0\n7\n")
+    }
+
+    /// Issue #6625: Add-based carriers participate in overload resolution and
+    /// in constructor and indexer calls like any other params collection.
+    @Fact
+    func AddBasedCarrierInConsumers() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.AddOrArray(1, 2))
+Console.WriteLine(Contracts.AddOrArray("a", "b"))
+Console.WriteLine(AddBase(1, 2, 3).Value)
+Console.WriteLine(AddIndexed()[1, 2, 3])
+`, "array\nadd\n1,2,3\n3\n")
+    }
+
+    /// Issue #6625: arguments are evaluated in source order, including when
+    /// named arguments reorder the fixed parameters.
+    @Fact
+    func AddBasedCarrierEvaluatesArgumentsInSourceOrder() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.OrderAdd(Contracts.Trace(1), Contracts.Trace(2), Contracts.Trace(3), Contracts.Trace(4)))
+Console.WriteLine(Contracts.OrderAdd(b: Contracts.Trace(5), a: Contracts.Trace(6)))
+`, "1\n2\n3\n4\n12\n5\n6\n65\n")
+    }
+
+    /// PR #6879 review: as in C#, the carrier is constructed before the first
+    /// element is evaluated, and each element is evaluated and then added.
+    @Fact
+    func AddBasedCarrierInterleavesConstructionAndAdds() {
+        AssertRuntime(`import System
+import Probe
+Contracts.TraceAdd(Contracts.Arg(3), Contracts.Arg(4), Contracts.Arg(5), Contracts.Arg(6))
+Contracts.TraceAdd(a: Contracts.Arg(3), b: Contracts.Arg(4), Contracts.Arg(5), Contracts.Arg(6))
+Contracts.TraceAdd(b: Contracts.Arg(4), a: Contracts.Arg(3), Contracts.Arg(5), Contracts.Arg(6))
+`, "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n" +
+            "arg3\narg4\nctor\narg5\nadd5\narg6\nadd6\ncall\n" +
+            "arg4\narg3\nctor\narg5\nadd5\narg6\nadd6\ncall\n")
+    }
+
+    /// PR #6879 review: `Add` is chosen by C# overload resolution over the
+    /// accessible candidates, and a non-generic carrier keeps its element type
+    /// for overload ranking.
+    @Fact
+    func AddBasedCarrierSelectsTheBestAccessibleAdd() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.PickPrivate(1))
+Console.WriteLine(Contracts.PickWidest(1))
+Console.WriteLine(Contracts.PickBag(1, 2))
+Console.WriteLine(Contracts.AddGenericMethod(1, 2))
+Console.WriteLine(Contracts.Mismatched(3, 4))
+Console.WriteLine(Contracts.RankMismatched(3, 4))
+Console.WriteLine(Contracts.MismatchedGeneric[string](5, 6))
+Console.WriteLine(Contracts.PickNonGeneric("a"))
+`, "object\nlong\nbag\n1,2\n3,4\nbag\nString:5,6\nstring\n")
+    }
+
+    /// PR #6879 review: a carrier with several type arguments takes its element
+    /// from its iteration type, so it ranks like C# against `IEnumerable<string>`,
+    /// in the expanded and the empty call.
+    @Fact
+    func AddBasedCarrierWithSeveralTypeArgumentsRanksByItsElement() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.RankMulti("a", "b"))
+Console.WriteLine(Contracts.RankMulti())
+`, "bag\nbag\n")
+    }
+
+    /// PR #6879 review: the element of `Multi<T, U> : IEnumerable<U>` is the
+    /// annotated argument at `U`'s position, even when both arguments erase to
+    /// the same CLR type. A nil element is accepted for `Multi<string, string?>`
+    /// without a warning. Its counterpart `Multi<string?, string>` has a non-null
+    /// element, and G# rejects nil for a non-null `string` (GS0155) where C# warns.
+    @Fact
+    func AddBasedCarrierElementKeepsTheAnnotationOfItsPosition() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.NullableSecond(nil, "ok"))
+`, "second\n")
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (acceptedExit, acceptedLog) = fixture.Compile(
+                "import System\nimport Probe\nConsole.WriteLine(Contracts.NullableSecond(nil, \"ok\"))\n"
+            )
+            Assert.True(acceptedExit == 0 && !acceptedLog.Contains("warning"), "$mode: $acceptedLog")
+            let (rejectedExit, rejectedLog) = fixture.Compile(
+                "import System\nimport Probe\nConsole.WriteLine(Contracts.NullableFirst(nil, \"ok\"))\n"
+            )
+            Assert.True(rejectedExit != 0 && rejectedLog.Contains("error GS0155"), "$mode: $rejectedLog")
+        }
+    }
+
     private func AssertRuntime(source string, expected string) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -975,6 +1095,57 @@ func f() int32 -> Contracts.Required(nil)
         }
     }
 
+    /// Roslyn C# 13 picks `List<int>` for an empty call against `IEnumerable<int>` (#6672),
+    /// `List<T>[]` against `IEnumerable<T>[]` (#6708), and `string[][]` against `object[][]`. The array rule follows CLR array covariance
+    /// and is used for ranking only; G# still has no array covariance conversion.
+    @Fact
+    func EmptyCallsPreferTheMoreSpecificCarrier() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(Carriers.Empty())
+Console.WriteLine(Carriers.Empty(1))
+Console.WriteLine(Carriers.Arrays[int32]())
+Console.WriteLine(Carriers.Arrays[int32](List[int32]()))
+Console.WriteLine(Carriers.Strings())
+Console.WriteLine(Carriers.Nested())
+`, "list\nlist\nlist[]\nlist[]\nlist[]\nstring[][]\n")
+    }
+
+    /// Roslyn C# 13 reports CS0121: neither carrier converts to the other,
+    /// value-type element arrays are not covariant, and a non-reference element
+    /// conversion (the `Channel<T>` reader projection) does not relate the arrays.
+    @Theory
+    @InlineData("Carriers.Unrelated()")
+    @InlineData("Carriers.Cells()")
+    @InlineData("Carriers.Chans()")
+    func EmptyCallsWithUnrelatedCarriersRemainAmbiguous(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile("import Probe\nfunc f() string -> " + call + "\n", library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(2,", log, StringComparison.Ordinal)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    /// Roslyn C# 13 binds the normal form (with nullability warning CS8620) and does not
+    /// fall back to the expanded form. G# reports the nullability mismatch as GS0154.
+    @Fact
+    func ContainerNullabilityMismatchKeepsTheNormalForm() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System.Collections.Generic
+import Probe
+func f() string -> Carriers.Normal(List[object?]())
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(3,36,3,51): error GS0154", log, StringComparison.Ordinal)
+        }
+    }
+
     private class Fixture : IDisposable {
         private let root string
         prop ContractPath string
@@ -1221,8 +1392,103 @@ namespace Probe {
  public class RequiredBase { public RequiredBase(params List<string> xs) { } }
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
+ public class AddBag<T> : IEnumerable<T> {
+  readonly List<T> values = new();
+  public void Add(T value) { values.Add(value); }
+  public IEnumerator<T> GetEnumerator() => values.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+  public int Count => values.Count;
+ }
+ public class AddWide : IEnumerable<int> {
+  public readonly List<string> Items = new();
+  public void Add(object value) { Items.Add(value == null ? "null" : value.ToString()); }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public struct AddCounter : IEnumerable<int> {
+  public int Total;
+  public void Add(int value) { Total += value; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class AddBase { public string Value; public AddBase(params AddBag<int> xs) { Value = string.Join(",", xs); } }
+ public class AddIndexed { public int this[int first, params AddBag<int> xs] => first + xs.Count; }
+ public class TraceBag : IEnumerable<int> {
+  public TraceBag() { Console.WriteLine("ctor"); }
+  public void Add(int value) { Console.WriteLine("add" + value); }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class PrivateAdd : IEnumerable<int> {
+  public string Last = "";
+  private void Add(int value) { Last = "int"; }
+  public void Add(object value) { Last = "object"; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class WidestAdd : IEnumerable<int> {
+  public string Last = "";
+  public void Add(long value) { Last = "long"; }
+  public void Add(object value) { Last = "object"; }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class GenericAdd : IEnumerable<int> {
+  public readonly List<int> Items = new();
+  public void Add<T>(T value) { Items.Add(Convert.ToInt32(value)); }
+  public IEnumerator<int> GetEnumerator() => Items.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class MismatchBag<T> : IEnumerable<int> {
+  public readonly List<int> Items = new();
+  public void Add(int value) { Items.Add(value); }
+  public IEnumerator<int> GetEnumerator() => Items.GetEnumerator();
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class GenericOrString : IEnumerable<string> {
+  public string Last = "";
+  public void Add(string value) { Last = "string"; }
+  public void Add<T>(T value) { Last = "generic"; }
+  public IEnumerator<string> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class Multi<T, U> : IEnumerable<U> {
+  public void Add(U value) { }
+  public IEnumerator<U> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class SpecificBag : IEnumerable<int> {
+  public void Add(int value) { }
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  public static class Contracts {
   public static string RequiredFixed(object x) => "object";
+  public static string AddItems(params AddBag<int> xs) => xs.Count + ":" + string.Join(",", xs);
+  public static string AddStrings(params AddBag<string> xs) => string.Join(",", xs);
+  public static string AddWiden(params AddWide xs) => string.Join(",", xs.Items);
+  public static int AddStruct(params AddCounter xs) => xs.Total;
+  public static int OrderAdd(int a, int b, params AddBag<int> xs) => a * 10 + b;
+  public static int Arg(int x) { Console.WriteLine("arg" + x); return x; }
+  public static void TraceAdd(int a, int b, params TraceBag xs) { Console.WriteLine("call"); }
+  public static string PickPrivate(params PrivateAdd xs) => xs.Last;
+  public static string PickNonGeneric(params GenericOrString xs) => xs.Last;
+  public static string RankMulti(params Multi<int, string> xs) => "bag";
+  public static string RankMulti(params IEnumerable<string> xs) => "enumerable";
+  public static string NullableSecond(params Multi<string, string?> xs) => "second";
+  public static string NullableFirst(params Multi<string?, string> xs) => "first";
+  public static string AddGenericMethod(params GenericAdd xs) => string.Join(",", xs.Items);
+  public static string Mismatched(params MismatchBag<string> xs) => string.Join(",", xs.Items);
+  public static string MismatchedGeneric<T>(params MismatchBag<T> xs) => typeof(T).Name + ":" + string.Join(",", xs.Items);
+  public static string RankMismatched(params MismatchBag<string> xs) => "bag";
+  public static string RankMismatched(params long[] xs) => "array";
+  public static string PickWidest(params WidestAdd xs) => xs.Last;
+  public static string PickBag(params SpecificBag xs) => "bag";
+  public static string PickBag(params IEnumerable<int> xs) => "enumerable";
+  public static AddBag<int> GetAddBag() { var bag = new AddBag<int>(); bag.Add(8); bag.Add(9); return bag; }
+  public static int AddGeneric<T>(params AddBag<T> xs) => xs.Count;
+  public static string AddOrArray(params int[] xs) => "array";
+  public static string AddOrArray(params AddBag<string> xs) => "add";
   public static string RequiredFixed(int x, int y, params int[] tail) => "wrong";
   public static string RequiredOptional(int x, int y = 0, params int[] tail) => "optional";
   public static int RequiredSpan(int x, params ReadOnlySpan<int> tail) => x;
@@ -1354,6 +1620,24 @@ namespace Probe {
  public class DefaultFixedRank { public string Kind; public DefaultFixedRank(string? a, params int[] xs) => Kind = "string"; public DefaultFixedRank(object? a, params int[] xs) => Kind = "object"; }
  public class DefaultListBase { public string Kind; public DefaultListBase(List<int>? xs) => Kind = xs == null ? "null" : "list"; }
  public class DefaultValueBase { public string Kind; public DefaultValueBase(int x, string? s) => Kind = x + ":" + (s ?? "null"); }
+ public static class Carriers {
+  public static string Normal(params List<object> xs) => "normal:" + xs.Count;
+  public static string Empty(params List<int> xs) => "list";
+  public static string Empty(params IEnumerable<int> xs) => "enumerable";
+  public static string Arrays<T>(params IEnumerable<T>[] xs) => "enumerable[]";
+  public static string Arrays<T>(params List<T>[] xs) => "list[]";
+  public static string Strings(params IEnumerable<string>[] xs) => "enumerable[]";
+  public static string Strings(params List<string>[] xs) => "list[]";
+  public static string Unrelated(params List<string>[] xs) => "list[]";
+  public static string Unrelated(params HashSet<string>[] xs) => "set[]";
+  public static string Cells(params Cell[] xs) => "cell[]";
+  public static string Cells(params IComparable[] xs) => "comparable[]";
+  public static string Chans(params System.Threading.Channels.Channel<int>[] xs) => "channel[]";
+  public static string Chans(params System.Threading.Channels.ChannelReader<int>[] xs) => "reader[]";
+  public static string Nested(params string[][] xs) => "string[][]";
+  public static string Nested(params object[][] xs) => "object[][]";
+ }
+ public struct Cell : IComparable { public int CompareTo(object? other) => 0; }
 }`
     }
 }
