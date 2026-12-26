@@ -314,7 +314,10 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             if current is TypeParameterSymbol parameter {
                 return parameter.Name
             }
-            if current is SliceTypeSymbol || current is MetadataArrayTypeSymbol {
+            if current is SliceTypeSymbol ||
+                current is MetadataArrayTypeSymbol ||
+                current is RectangularArrayTypeSymbol ||
+                current is ArrayTypeSymbol {
                 return MetadataName(current)
             }
             if current is StructSymbol || current is InterfaceSymbol {
@@ -410,6 +413,12 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 }
                 case array is MetadataArrayTypeSymbol {
                     return "${MetadataName(array.ElementType)}[]"
+                }
+                case fixedArray is ArrayTypeSymbol {
+                    return "${MetadataName(fixedArray.ElementType)}[]"
+                }
+                case rectangular is RectangularArrayTypeSymbol {
+                    return "${MetadataName(rectangular.ElementType)}[${string.Empty.PadLeft(rectangular.Rank - 1, ',')}]"
                 }
                 case parameter is TypeParameterSymbol {
                     return parameter.Name

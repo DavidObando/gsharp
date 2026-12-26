@@ -323,4 +323,25 @@ func FromMetadata() object? -> Activator.CreateInstance(Source.PickFromArray([]L
             diagnostics.Where((d Diagnostic) -> d.Id == "IL2072").Select((d Diagnostic) -> d.Message).ToArray()
         )
     }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func RectangularGenericArrayParameterTypes_KeepTheirRank(mode MetadataModelMode) {
+        let source = `package DamReturn
+import System
+import System.Collections.Generic
+func Pick(names [,]List[string]) Type -> typeof(Object)
+func FromSource(names [,]List[string]) object? -> Activator.CreateInstance(Pick(names))
+`
+        let diagnostics = Compile(source, mode, trim: true)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        Assert.Equal(
+            "'type' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicParameterlessConstructor' in call " +
+                "to 'System.Activator.CreateInstance(Type)'. The return value of method " +
+                "'DamReturn.<Program>.Pick(List`1[,])' does not have matching annotations. The source value must " +
+                "declare at least the same requirements as those declared on the target location it is assigned to.",
+            Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "IL2072").Message
+        )
+    }
 }
