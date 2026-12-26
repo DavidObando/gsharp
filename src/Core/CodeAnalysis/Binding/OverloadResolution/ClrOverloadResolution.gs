@@ -8145,8 +8145,7 @@ internal shared class ClrOverloadResolution {
                         otherDefaults > 0,
                         IsGenericMethod(candidate.Method),
                         candidate.IsExpanded,
-                        candidateDefaults > 0,
-                        candidateDefaults == otherDefaults
+                        candidateDefaults > 0
                     ) > 0 {
                         dominated = true
                         break
@@ -8158,47 +8157,6 @@ internal shared class ClrOverloadResolution {
             }
             if tiedPreferred.Count > 0 && tiedPreferred.Count < pool.Count {
                 pool = tiedPreferred
-            }
-            // C# applies the remaining tie-breaks only when both candidates have
-            // the same number of parameters. Two survivors with identical
-            // argument targets that default different numbers of parameters
-            // stay ambiguous (#6852).
-            for candidate in pool {
-                for other in pool {
-                    if !object.ReferenceEquals(candidate.Method, other.Method) &&
-                        HaveIdenticalSymbolicTargets(
-                            ArgumentTargets(
-                                candidate.Method,
-                                candidate.Mapping,
-                                candidate.IsExpanded,
-                                candidate.ParamTypes.Length
-                            ),
-                            ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
-                        ) &&
-                        DefaultedParameterCount(
-                            candidate.Method,
-                            candidate.Mapping,
-                            candidate.IsExpanded,
-                            argTypes.Count
-                        ) !=
-                    DefaultedParameterCount(other.Method, other.Mapping, other.IsExpanded, argTypes.Count) {
-                        return Result[T].AmbiguousResult(
-                            pool
-                                .Select(
-                                    (
-                                        item(
-                                            Method T,
-                                            Conversions[]ImplicitConversionKind,
-                                            ParamTypes[]Type,
-                                            Mapping[]?int32,
-                                            IsExpanded bool
-                                        )
-                                    ) -> item.Method
-                                )
-                                .ToImmutableArray()
-                        )
-                    }
-                }
             }
             if pool.Count == 1 {
                 return Result[T].Single(
@@ -9229,10 +9187,7 @@ internal shared class ClrOverloadResolution {
     /// resolution (#6852).
     /// - A candidate that needs no default argument beats one that does. A
     ///   normal form still beats an expanded form first.
-    /// - A non-generic candidate beats a generic one only when both have the
-    ///   same number of parameters (both default the same number of them).
-    ///   Otherwise the generic rule doesn't apply and the call can stay
-    ///   ambiguous.
+    /// - A non-generic candidate beats a generic one.
     /// - A normal form beats an expanded form.
     /// @returns Positive when [`aGeneric`](paramref)'s candidate is better,
     /// negative when the other is, zero when neither rule decides.
@@ -9242,8 +9197,7 @@ internal shared class ClrOverloadResolution {
         aUsesDefaults bool,
         bGeneric bool,
         bExpanded bool,
-        bUsesDefaults bool,
-        sameParameterCount bool
+        bUsesDefaults bool
     ) int32 {
         if aUsesDefaults != bUsesDefaults {
             if aExpanded != bExpanded {
@@ -9251,7 +9205,7 @@ internal shared class ClrOverloadResolution {
             }
             return if !aUsesDefaults { 1 } else { -1 }
         }
-        if sameParameterCount && aGeneric != bGeneric {
+        if aGeneric != bGeneric {
             return if !aGeneric { 1 } else { -1 }
         }
         if aExpanded != bExpanded {

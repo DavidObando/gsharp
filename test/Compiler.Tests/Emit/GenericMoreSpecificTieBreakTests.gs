@@ -165,15 +165,11 @@ func FX[T](f func(T) T) string -> "fx-T"
         }
     }
 
-    /// Issue #6854: ADR-0088's constraint tie-break still ranks candidates with the
-    /// same open signature, such as same-named extensions from two classes that
-    /// differ only in `where T : struct`.
     /// Issue #6852: candidates with identical argument targets break the tie in
     /// Roslyn's order. One that needs no default argument beats one that does,
     /// even when it is generic (`O2`). A normal form beats an expanded form
-    /// first (`E`, `F`). The non-generic rule applies only when both default the
-    /// same number of parameters (`X`, `V`). Each expected line is the C# (Roslyn,
-    /// net10.0) output for the same calls.
+    /// first (`E`, `F`). Then the non-generic rule applies (`X`, `V`). Each
+    /// expected line is the C# (Roslyn, net10.0) output for the same calls.
     @Fact
     func TiedTargets_RankDefaultArgumentsInCSharpOrder() {
         using let fixture = Fixture()
@@ -217,32 +213,9 @@ func V(a int32, b int32 = 0) string -> "V int"
         }
     }
 
-    /// Issue #6852: when both candidates use default arguments but default a
-    /// different number of parameters, C# applies no further tie-break
-    /// (CS0121), so the call stays ambiguous instead of picking the non-generic
-    /// or the one with fewer defaults.
-    @Theory
-    @InlineData("import Probe", "Defaults.W(1)")
-    @InlineData("import Probe", "Defaults.M(1)")
-    @InlineData("", "W(1)")
-    @InlineData("", "M(1)")
-    func TiedTargets_DifferentDefaultedParameters_StayAmbiguous(header string, call string) {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import System
-` + header + `
-Console.WriteLine(` + call + `)
-func W[T](a T, b int32 = 0) string -> "W generic"
-func W(a int32, b int32 = 0, c int32 = 0) string -> "W int"
-func M(a int32, b int32 = 0) string -> "M one"
-func M(a int32, b int32 = 0, c int32 = 0) string -> "M two"
-`)
-            Assert.True(exit != 0, "$mode: expected ambiguity for $call")
-            Assert.Contains("GS0160", log)
-        }
-    }
-
+    /// Issue #6854: ADR-0088's constraint tie-break still ranks candidates with the
+    /// same open signature, such as same-named extensions from two classes that
+    /// differ only in `where T : struct`.
     @Fact
     func SameOpenSignature_StillRanksByConstraint() {
         using let fixture = Fixture()
@@ -447,10 +420,6 @@ namespace Probe {
   public static string Z(int a, params int[] r) => "Z params";
   public static string V<T>(T a, int b = 0) => "V generic";
   public static string V(int a, int b = 0) => "V int";
-  public static string W<T>(T a, int b = 0) => "W generic";
-  public static string W(int a, int b = 0, int c = 0) => "W int";
-  public static string M(int a, int b = 0) => "M one";
-  public static string M(int a, int b = 0, int c = 0) => "M two";
 }
 public static class Spec {
    public static string A<T, U>(System.Collections.Generic.List<T>? a, System.Collections.Generic.List<U> b) => "a1";

@@ -3472,19 +3472,15 @@ internal partial class OverloadResolver {
                 wHasDef,
                 o.Candidate.IsGeneric,
                 o.IsExpanded,
-                o.DefaultsUsed > 0,
-                w.DefaultsUsed == o.DefaultsUsed
+                o.DefaultsUsed > 0
             )
             if forms != 0 {
                 return forms
             }
-            // C# applies the remaining tie-breaks only when both candidates have
-            // the same number of parameters; candidates that default different
-            // numbers of parameters stay tied.
-            if w.DefaultsUsed != o.DefaultsUsed {
-                return 0
-            }
             if !w.IsExpanded {
+                if w.DefaultsUsed != o.DefaultsUsed {
+                    return if w.DefaultsUsed < o.DefaultsUsed { 1 } else { -1 }
+                }
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }
