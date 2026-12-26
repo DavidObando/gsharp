@@ -4423,7 +4423,7 @@ internal shared class PrefixBindingContext {
     private func AddDeclaredBindingToken(token SyntaxToken?, names HashSet[string]) {
         if token is {} tok && !tok.IsMissing {
             let text = tok.ValueText
-            if !string.IsNullOrEmpty(text) && text != "_" {
+            if !string.IsNullOrEmpty(text) && tok.Kind != SyntaxKind.UnderscoreKeyword {
                 names.Add(text)
             }
         }

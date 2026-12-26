@@ -291,5 +291,6 @@ enum SyntaxKind {
     ByteStringToken,
     Utf8StringToken,
     YieldKeyword,
-    DefinedExpression
+    DefinedExpression,
+    UnderscoreKeyword
 }

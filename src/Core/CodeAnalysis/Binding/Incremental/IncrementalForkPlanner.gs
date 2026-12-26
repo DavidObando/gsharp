@@ -3924,7 +3924,7 @@ internal shared class IncrementalForkPlanner {
                 continue
             }
             let name = identifier.ValueText
-            if name != "_" && !seenNames.Add(name) {
+            if identifier.Kind != SyntaxKind.UnderscoreKeyword && !seenNames.Add(name) {
                 continue
             }
             if index < parameters.Length {

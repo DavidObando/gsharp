@@ -23,6 +23,12 @@ internal enum ParameterValueScope {
 
 /// Represents a function declaration parameter symbol in the language.
 class ParameterSymbol : LocalVariableSymbol {
+    internal prop IsDiscard bool -> switch RawDeclaringSyntax {
+        case token is SyntaxToken: token.Kind == SyntaxKind.UnderscoreKeyword
+        case parameter is ParameterSyntax: parameter.Identifier?.Kind == SyntaxKind.UnderscoreKeyword
+        default: false
+    }
+
     private var hasUnscopedRef bool
     private var usesUpdatedEscapeRules bool = true
     private var callerInfo CallerInfoAttributes
@@ -317,7 +323,7 @@ class ParameterSymbol : LocalVariableSymbol {
                     continue
                 }
                 let name = identifier.ValueText
-                if name != "_" && !seenNames.Add(name) {
+                if identifier.Kind != SyntaxKind.UnderscoreKeyword && !seenNames.Add(name) {
                     continue
                 }
                 if index < parameters.Length {

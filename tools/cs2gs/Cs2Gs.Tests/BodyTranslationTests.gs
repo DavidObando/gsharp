@@ -115,12 +115,12 @@ Printed:
         Assert.Contains("for var i = 1; i <= 3; i++ {", body)
     }
 
-    /// C# statement-level discard `_ = expr;` has no G# assignment
-    /// target. Effectful RHS values use G#'s native discard declaration.
+    /// The G# discard assignment retains the effectful C# initializer.
     @Fact
-    func DiscardAssignment_UsesNativeDiscardDeclaration() {
+    func DiscardAssignment_UsesNativeDiscardAssignment() {
         let body = GetMethodBody("_ = n.ToString();")
-        Assert.Contains("let _ = n.ToString()", body)
+        Assert.Contains("\n        _ = n.ToString()", body.Replace("\r\n", "\n"))
+        Assert.DoesNotContain("let _ = n.ToString()", body)
     }
 
     /// A C-style `for` with multiple declarators/initializers or

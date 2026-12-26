@@ -1116,8 +1116,8 @@ func Main() {
                                 throw InvalidOperationException("unexpected span tag")
                             }
                         }
-                    } catch (_ IndexOutOfRangeException) {
-                    } catch (_ ArgumentOutOfRangeException) {
+                    } catch (IndexOutOfRangeException) {
+                    } catch (ArgumentOutOfRangeException) {
                     }
 
                     let ros = shared.ActiveReadOnly
@@ -1134,8 +1134,8 @@ func Main() {
                             }
                             readOnlyReads++
                         }
-                    } catch (_ IndexOutOfRangeException) {
-                    } catch (_ ArgumentOutOfRangeException) {
+                    } catch (IndexOutOfRangeException) {
+                    } catch (ArgumentOutOfRangeException) {
                     }
 
                     let bs = shared.ActiveBytes
@@ -1146,8 +1146,8 @@ func Main() {
                                 throw InvalidOperationException("unexpected byte")
                             }
                         }
-                    } catch (_ IndexOutOfRangeException) {
-                    } catch (_ ArgumentException) {
+                    } catch (IndexOutOfRangeException) {
+                    } catch (ArgumentException) {
                     }
 
                     let m = shared.ActiveRef
@@ -1641,13 +1641,13 @@ func Main() {
         private func RunAllowingSliceBoundsExceptions(action() -> void) {
             try {
                 action()
-            } catch (_ IndexOutOfRangeException) { } catch (_ ArgumentOutOfRangeException) { }
+            } catch (IndexOutOfRangeException) { } catch (ArgumentOutOfRangeException) { }
         }
 
         private func RunAllowingByteStringBoundsExceptions(action() -> void) {
             try {
                 action()
-            } catch (_ IndexOutOfRangeException) { } catch (_ ArgumentException) { }
+            } catch (IndexOutOfRangeException) { } catch (ArgumentException) { }
         }
 
         private func CreateTornSlice[T](owner []?T, offset int32, length int32, capacity int32) Slice[T] {

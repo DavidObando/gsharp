@@ -1043,7 +1043,7 @@ partial class Binder {
                 // it occupies a positional slot in the signature but is not
                 // added to the body's lookup scope, so `_` does not resolve to
                 // a parameter and repeated `_` parameters never collide.
-                if p.Name == "_" {
+                if p.IsDiscard {
                     continue
                 }
                 $scope.TryDeclareVariable(p)
@@ -5068,6 +5068,10 @@ partial class Binder {
 
     private func BindTypeClause(syntax TypeClauseSyntax?) TypeSymbol? {
         if syntax == nil {
+            return nil
+        }
+        if syntax.Identifier is {Kind: SyntaxKind.UnderscoreKeyword} placeholder {
+            Diagnostics.ReportUnexpectedToken(placeholder.Location, placeholder.Kind, SyntaxKind.IdentifierToken)
             return nil
         }
         // Issue #3336: merged partial type clauses retain the declaring part's tree.

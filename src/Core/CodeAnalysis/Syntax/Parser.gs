@@ -751,6 +751,15 @@ open partial class Parser {
         return currentLine > previousLine
     }
 
+    private func IsBindingName(token SyntaxToken) bool ->
+    (token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.UnderscoreKeyword)
+
+    private func MatchBindingName() SyntaxToken -> if Current.Kind == SyntaxKind.UnderscoreKeyword {
+        NextToken()
+    } else {
+        MatchToken(SyntaxKind.IdentifierToken)
+    }
+
     private func MatchToken(kind SyntaxKind) SyntaxToken {
         if Current.Kind == kind {
             return NextToken()

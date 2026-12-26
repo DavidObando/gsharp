@@ -11077,7 +11077,7 @@ internal shared class ClrOverloadResolution {
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 return true
-            } catch (_ NotSupportedException) { }
+            } catch (NotSupportedException) { }
         }
         // Expand each open definition's base/interface closure at most once so
         // CRTP (`class SelfBag : List<SelfBag>`) and expansive recursive generics
@@ -11099,7 +11099,7 @@ internal shared class ClrOverloadResolution {
             return false
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
-        } catch (_ NotSupportedException) {
+        } catch (NotSupportedException) {
             return false
         }
     }

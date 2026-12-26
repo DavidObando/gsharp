@@ -36,7 +36,33 @@ for (item, _, _) in [1](int32, int32, int32){(7, 8, 9)} {
     @Fact
     func TupleDiscard_DoesNotEnterLookupScope() {
         let result = Evaluate("let (value, _, _) = (1, 2, 3)\n_")
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0125")
+        Assert.Contains(
+            result.Diagnostics,
+            (diagnostic Diagnostic) ->
+            diagnostic.Id == "GS0005" && diagnostic.Location.Span.Start == 30
+        )
+    }
+
+    @Fact
+    func DiscardAssignment_EvaluatesOnceAndDoesNotAssignEscapedField() {
+        let result = Evaluate(`import System
+class Holder {
+    var $_ int32 = 5
+
+    func Run() {
+        _ = Next()
+        _ = nil
+        Console.WriteLine(this.$_)
+    }
+}
+func Next() int32 {
+    Console.WriteLine("once")
+    return 7
+}
+Holder{}.Run()
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("once\n5\n", result.Output.Replace("\r\n", "\n"))
     }
 
     @Fact

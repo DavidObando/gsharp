@@ -627,7 +627,7 @@ internal partial class ExpressionBinder {
             }
             if args.Count == 0 ||
                 args.Any(
-                    (arg TypeClauseSyntax) -> arg.Identifier?.Text != "_" ||
+                    (arg TypeClauseSyntax) -> arg.Identifier?.Kind != SyntaxKind.UnderscoreKeyword ||
                         arg.HasQualifier ||
                         arg.HasTypeArguments ||
                         arg.IsArray ||
@@ -699,19 +699,6 @@ internal partial class ExpressionBinder {
     /// qualifier, nested type arguments, array shape, or nullable suffix) —
     /// any real type argument is an ordinary bound generic and is left to
     /// (cref:bindTypeClause).
-    ///
-    /// Issue #2012 (N1): `_` is an ordinary identifier in G#'s grammar
-    /// (it is only special-cased in pattern/discard positions, never
-    /// reserved as a type-name token), so user code CAN legally declare a
-    /// real type literally named `_` (`class _ {}`, `type _ =
-    /// ...`, or a type parameter named `_`). If such a type is in
-    /// scope, treating every `_` type argument as the unbound-generic
-    /// placeholder would silently ignore it and flip `Func[_]` from
-    /// "bound to the real type `_`" to "unbound `Func`1`" — a
-    /// genuine (if contrived) silent semantic change. So a real type named
-    /// `_` in scope always wins: this method only claims the
-    /// placeholder reading when no such type is resolvable, deferring to
-    /// (cref:bindTypeClause) otherwise.
     private func TryGetUnboundGenericArity(typeClause TypeClauseSyntax, out arity int32) bool {
         arity = 0
         let args = Invariant.Required(
@@ -722,15 +709,8 @@ internal partial class ExpressionBinder {
         if args.Count == 0 {
             return false
         }
-        if lookupType("_") != nil {
-            // A real type named `_` is in scope (respecting normal
-            // shadowing/scoping rules via `lookupType`) — every `_` type
-            // argument binds to it as an ordinary type, never the
-            // open-generic placeholder.
-            return false
-        }
         for arg in args {
-            if arg.Identifier?.Text != "_" ||
+            if arg.Identifier?.Kind != SyntaxKind.UnderscoreKeyword ||
                 arg.HasQualifier ||
                 arg.HasTypeArguments ||
                 arg.IsArray ||

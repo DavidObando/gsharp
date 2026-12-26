@@ -2002,7 +2002,7 @@ shared class SemanticLookup {
         for syntaxParam in syntaxParameters {
             if syntaxParam.Identifier is {} identifier && !identifier.IsMissing {
                 let name = identifier.ValueText
-                if name == "_" || seenNames.Add(name) {
+                if identifier.Kind == SyntaxKind.UnderscoreKeyword || seenNames.Add(name) {
                     survivingSyntax.Add(identifier)
                 }
             }

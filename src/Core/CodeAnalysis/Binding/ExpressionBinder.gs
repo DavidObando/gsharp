@@ -1969,6 +1969,15 @@ internal partial class ExpressionBinder {
         out isResolvedVariable bool
     ) BoundExpression {
         let name = syntax.IdentifierToken.ValueText
+        if syntax.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword {
+            Diagnostics.ReportUnexpectedToken(
+                syntax.IdentifierToken.Location,
+                syntax.IdentifierToken.Kind,
+                SyntaxKind.IdentifierToken
+            )
+            isResolvedVariable = false
+            return BoundErrorExpression(syntax)
+        }
         if syntax.IdentifierToken.IsMissing {
             // This means the token was inserted by the parser. We already
             // reported error so we can just return an error expression.

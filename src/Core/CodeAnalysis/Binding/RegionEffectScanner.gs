@@ -1329,7 +1329,7 @@ internal sealed class RegionEffectScanner {
                     let whenTrue = Dictionary[string, string]()
                     if typePattern.BindingIdentifier is {} identifier &&
                         identifier.ValueText != "" &&
-                        identifier.ValueText != "_" {
+                        identifier.Kind != SyntaxKind.UnderscoreKeyword {
                         let type = typePattern.Type
                         whenTrue[identifier.ValueText] = if type.Identifier == nil ||
                             type.IsArray ||

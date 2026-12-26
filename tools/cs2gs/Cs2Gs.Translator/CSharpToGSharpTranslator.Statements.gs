@@ -11078,11 +11078,7 @@ partial class CSharpToGSharpTranslator {
                 assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                 if assignment.Left is IdentifierNameSyntax{Identifier: {ValueText: "_"}} discardCandidate &&
                     this.IsTrueDiscard(discardCandidate) {
-                    // C# statement-level discard `_ = e` (Roslyn parses the `_`
-                    // target as an IdentifierNameSyntax). G# has no discard target
-                    // (`_ = e` → GS0125). Drop only reads that cannot run code or
-                    // throw; otherwise G#'s native discard declaration evaluates
-                    // the RHS exactly once while keeping its value unbound.
+                    // Drop only reads that cannot run code or throw.
                     if this.CanDropDiscardedExpression(assignment.Right) {
                         return Array.Empty[GStatement]()
                     }
@@ -11108,11 +11104,7 @@ partial class CSharpToGSharpTranslator {
                         assignment.Right,
                         includeSelf: true,
                         () -> List[GStatement]{
-                            LocalDeclarationStatement(
-                                BindingKind.Let,
-                                "_",
-                                initializer: this.TranslateExpression(assignment.Right)
-                            )
+                            AssignmentStatement(IdentifierExpression("_"), this.TranslateExpression(assignment.Right))
                         }
                     )
                 }

@@ -53,7 +53,8 @@ shared class SyntaxFacts {
         // Pattern designations and contextual type trials are also
         // same-line constructs. Conservatively keep adjacent identifiers on
         // the same line; the layout engine has no useful wrap point here.
-        return left.Kind != SyntaxKind.IdentifierToken || right.Kind != SyntaxKind.IdentifierToken
+        return !(left.Kind is SyntaxKind.IdentifierToken or SyntaxKind.UnderscoreKeyword) ||
+            !(right.Kind is SyntaxKind.IdentifierToken or SyntaxKind.UnderscoreKeyword)
     }
 
     /// Determines whether canonical layout requires a line break between two
@@ -141,6 +142,9 @@ shared class SyntaxFacts {
     /// @returns The syntax kind associated to the text.
     func GetKeywordKind(text string) SyntaxKind {
         switch text {
+            case "_" {
+                return SyntaxKind.UnderscoreKeyword
+            }
             case "as" {
                 return SyntaxKind.AsKeyword
             }
@@ -603,6 +607,9 @@ shared class SyntaxFacts {
             }
             case SyntaxKind.AtToken {
                 return "@"
+            }
+            case SyntaxKind.UnderscoreKeyword {
+                return "_"
             }
             case SyntaxKind.AsKeyword {
                 return "as"

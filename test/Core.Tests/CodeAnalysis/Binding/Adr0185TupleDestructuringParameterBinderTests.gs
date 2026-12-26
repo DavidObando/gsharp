@@ -96,7 +96,7 @@ class Adr0185TupleDestructuringParameterBinderTests {
     let f = ((x int32, _ int32)) -> x + _
     return f((1, 2))
 }`)
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0005")
     }
 
     @Fact

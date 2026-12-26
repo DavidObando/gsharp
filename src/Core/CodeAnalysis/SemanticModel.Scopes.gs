@@ -426,7 +426,8 @@ partial class SemanticModel {
         seen HashSet[string]
     ) {
         for parameter in owner.PrimaryConstructorParameters {
-            if IsListable(parameter.Name) &&
+            if !parameter.IsDiscard &&
+                IsListable(parameter.Name) &&
                 (name == nil || string.Equals(parameter.Name, name, StringComparison.Ordinal)) &&
                 seen.Add(parameter.Name) {
                 result.Add(parameter)
@@ -1282,7 +1283,7 @@ partial class SemanticModel {
 
         /// Whether a name is one a user wrote, as opposed to a synthesized one.
         private func IsListable(name string?) bool {
-            return !string.IsNullOrEmpty(name) && name[0] != '<' && name[0] != '$' && name != "_"
+            return !string.IsNullOrEmpty(name) && name[0] != '<' && name[0] != '$'
         }
 
         /// Whether [`symbol`](paramref) is a local function declared in a statement block.
@@ -1297,7 +1298,9 @@ partial class SemanticModel {
             let locals = List[(Anchor SyntaxNode, Local Symbol)]()
             for pair in declaredBySyntax {
                 let isLocal = IsLocalFunction(pair.Value) || pair.Value is VariableSymbol and not GlobalVariableSymbol
-                if isLocal && IsListable(pair.Value.Name) {
+                if isLocal &&
+                    !(pair.Value is ParameterSymbol parameter && parameter.IsDiscard) &&
+                    IsListable(pair.Value.Name) {
                     locals.Add((pair.Key, pair.Value))
                 }
             }
@@ -1544,10 +1547,11 @@ partial class SemanticModel {
                 if syntaxParameter.Identifier is not{} parameterIdentifier {
                     continue
                 }
-                let isDiscard = parameterIdentifier.ValueText == "_"
+                let isDiscard = parameterIdentifier.Kind == SyntaxKind.UnderscoreKeyword
                 var seenDiscards = 0
                 for parameter in parameters {
-                    if !string.Equals(parameter.Name, parameterIdentifier.ValueText, StringComparison.Ordinal) {
+                    if parameter.IsDiscard != isDiscard ||
+                        !string.Equals(parameter.Name, parameterIdentifier.ValueText, StringComparison.Ordinal) {
                         continue
                     }
                     if isDiscard && seenDiscards++ != discard {

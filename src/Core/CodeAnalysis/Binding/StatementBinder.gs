@@ -1506,7 +1506,7 @@ internal partial class StatementBinder {
     }
 
     shared {
-        private func IsDiscard(token SyntaxToken) bool -> token.Text == "_"
+        private func IsDiscard(token SyntaxToken) bool -> token.Kind == SyntaxKind.UnderscoreKeyword
 
         private func IsGenericLocalFunctionDeclaration(syntax StatementSyntax) bool -> (
             syntax is VariableDeclarationSyntax and

@@ -345,7 +345,23 @@ open partial class Parser {
         close = MatchToken(SyntaxKind.CloseSquareBracketToken)
     }
 
+    private var allowOpenGenericTypeArgument bool
+
     private func ParseGenericTypeArgument() TypeClauseSyntax {
+        if allowOpenGenericTypeArgument && Current.Kind == SyntaxKind.UnderscoreKeyword {
+            return TypeClauseSyntax(
+                syntaxTree,
+                nil,
+                nil,
+                nil,
+                NextToken(),
+                nil,
+                nil,
+                nil,
+                nil,
+                default(ImmutableArray[SyntaxToken])
+            )
+        }
         let typeArgument = ParseTypeClause()
         ReportIfPointerGenericTypeArgument(typeArgument)
         return typeArgument

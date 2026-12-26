@@ -1826,7 +1826,8 @@ internal partial class DeclarationBinder {
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
                         // permitted on named functions/methods. Each `_` occupies a positional slot
                         // but is not added to the body scope, so non-`_` duplicates still error.
-                        if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                        if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                            !seenParameterNames.Add(parameterName) {
                             Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                         } else {
                             let classMethodParam = ParameterSymbol(
@@ -3561,7 +3562,8 @@ internal partial class DeclarationBinder {
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
                         // permitted on named functions/methods. Each `_` occupies a positional slot
                         // but is not added to the body scope, so non-`_` duplicates still error.
-                        if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                        if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                            !seenParameterNames.Add(parameterName) {
                             Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                         } else {
                             let staticMethodParam = ParameterSymbol(

@@ -9008,7 +9008,7 @@ internal partial class DeclarationBinder {
                 case propertyPattern is PropertyPatternSyntax when propertyPattern.Designation != nil {
                     captures.Add(propertyPattern.Designation.Text)
                 }
-                case varPattern is VarPatternSyntax when varPattern.Designation.Text != "_" {
+                case varPattern is VarPatternSyntax when varPattern.Designation.Kind != SyntaxKind.UnderscoreKeyword {
                     captures.Add(varPattern.Designation.Text)
                 }
                 case slicePattern is SlicePatternSyntax when slicePattern.CaptureIdentifier != nil {

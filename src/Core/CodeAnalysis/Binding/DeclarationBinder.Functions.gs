@@ -656,7 +656,8 @@ internal partial class DeclarationBinder {
             // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
             // permitted on named functions/methods. Each `_` occupies a positional slot
             // but is not added to the body scope, so non-`_` duplicates still error.
-            if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+            if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                !seenParameterNames.Add(parameterName) {
                 Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
             } else {
                 // Phase 4.8: a `...T` parameter has type `[]T` for the body
@@ -2086,7 +2087,7 @@ internal partial class DeclarationBinder {
         accessibility Accessibility
     ) VariableSymbol {
         var name = identifier.ValueText ?? "?"
-        if name == "_" {
+        if identifier.Kind == SyntaxKind.UnderscoreKeyword {
             // `_` is a discard declaration, not a lookup-visible binding.
             // Give every occurrence private storage so repeated `let _` and
             // `using let _` declarations can coexist in one scope.

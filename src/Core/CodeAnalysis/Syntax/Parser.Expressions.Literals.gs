@@ -250,7 +250,14 @@ open partial class Parser {
         // Issue #143: `typeof(T)` — the argument is a type clause, not an expression.
         let typeOfIdentifier = MatchToken(SyntaxKind.IdentifierToken)
         let openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-        let typeClause = ParseTypeClause()
+        let saved = allowOpenGenericTypeArgument
+        allowOpenGenericTypeArgument = true
+        var typeClause TypeClauseSyntax
+        try {
+            typeClause = ParseTypeClause()
+        } finally {
+            allowOpenGenericTypeArgument = saved
+        }
         let closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
         return TypeOfExpressionSyntax(syntaxTree, typeOfIdentifier, openParen, typeClause, closeParen)
     }
@@ -568,14 +575,13 @@ open partial class Parser {
             return false
         }
         let nextKind = Peek(1).Kind
-        let nextText = Peek(1).Text
         if text == "out" {
             // `out var <ident>`, `out let <ident>`, `out _`, `out <ident>`,
             // or `out (`. Reject the `out` if the next token isn't a legal
             // payload start (so a parameter actually named `out` still binds).
             let payloadIsDecl = (nextKind == SyntaxKind.VarKeyword || nextKind == SyntaxKind.LetKeyword) &&
-                Peek(2).Kind == SyntaxKind.IdentifierToken
-            let payloadIsDiscard = nextKind == SyntaxKind.IdentifierToken && nextText == "_"
+                IsBindingName(Peek(2))
+            let payloadIsDiscard = nextKind == SyntaxKind.UnderscoreKeyword
             let payloadIsLvalueStart = nextKind == SyntaxKind.IdentifierToken ||
                 nextKind == SyntaxKind.OpenParenthesisToken
             // ADR-0061: `out` may also be followed by a conditional-ref
@@ -601,7 +607,7 @@ open partial class Parser {
             let outToken = NextToken()
             if payloadIsDecl {
                 let keyword = NextToken()
-                let ident = MatchToken(SyntaxKind.IdentifierToken)
+                let ident = MatchBindingName()
                 var declType TypeClauseSyntax? = nil
                 if CanStartTypeClause(Current) {
                     declType = ParseTypeClause()
@@ -802,7 +808,12 @@ open partial class Parser {
         let closeBraceToken = MatchToken(SyntaxKind.CloseBraceToken)
         // If the last statement is an expression statement, treat its
         // expression as the block's trailing value-producing expression.
-        if statements.Count > 0 && statements[^1] is ExpressionStatementSyntax exprStmt {
+        if statements.Count > 0 &&
+            statements[^1] is ExpressionStatementSyntax exprStmt &&
+            !(
+                exprStmt.Expression is AssignmentExpressionSyntax assignment &&
+                    assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword
+            ) {
             statements.RemoveAt(statements.Count - 1)
             trailingExpression = exprStmt.Expression
         }

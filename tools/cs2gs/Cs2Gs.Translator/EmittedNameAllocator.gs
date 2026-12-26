@@ -237,11 +237,7 @@ internal class EmittedNameAllocator {
                 }
                 return this.emittedNames[symbol!!]
             }
-            if contract.Any(IsMetadataVisible) &&
-                (
-                    GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) ||
-                        (sourceName == "_" && contract.Any((member ISymbol) -> member is IPropertySymbol))
-                ) {
+            if contract.Any(IsMetadataVisible) && GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) {
                 let escaped = "$$" + sourceName
                 for member in contract {
                     this.emittedNames[member] = escaped
