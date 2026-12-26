@@ -707,6 +707,7 @@ partial class TypeClauseSyntax : SyntaxNode {
             if Identifier == nil {
                 return string.Empty
             }
+
             let identifier = Identifier
             if QualifierIdentifierTokens.IsDefaultOrEmpty {
                 return identifier.Text
@@ -717,6 +718,13 @@ partial class TypeClauseSyntax : SyntaxNode {
             }
             return builder.ToString()
         }
+    }
+
+    internal func CreateBaseTypeIdentifier() SyntaxToken? {
+        if Identifier is {} identifier {
+            return SyntaxToken(SyntaxTree, SyntaxKind.IdentifierToken, identifier.Position, DottedName, nil)
+        }
+        return nil
     }
 
     /// Gets a value indicating whether this clause denotes an array-shaped type (fixed-length array or

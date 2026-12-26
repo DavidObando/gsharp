@@ -9024,6 +9024,9 @@ internal partial class DeclarationBinder {
             if typeClause == nil {
                 return string.Empty
             }
+            if typeClause.Identifier == nil {
+                return typeClause.SpanText
+            }
             let dotted = typeClause.DottedName
             if !typeClause.HasTypeArguments {
                 return dotted

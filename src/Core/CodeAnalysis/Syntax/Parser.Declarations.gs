@@ -1115,13 +1115,6 @@ open partial class Parser {
         return SyntaxToken(syntaxTree, SyntaxKind.IdentifierToken, first.Position, text, nil)
     }
 
-    private func GetBaseTypeIdentifier(type TypeClauseSyntax) SyntaxToken? {
-        if type.Identifier is {} identifier {
-            return SyntaxToken(syntaxTree, SyntaxKind.IdentifierToken, identifier.Position, type.DottedName, nil)
-        }
-        return nil
-    }
-
     private func ParseStructDeclaration(
         accessibilityModifier SyntaxToken?,
         typeKeyword SyntaxToken?,
@@ -1177,7 +1170,7 @@ open partial class Parser {
             baseColon = MatchToken(SyntaxKind.ColonToken)
             let firstBaseType = ParseTypeClause()
             baseTypeClauseNodesAndSeparators.Add(firstBaseType)
-            baseTypeIdentifier = GetBaseTypeIdentifier(firstBaseType)
+            baseTypeIdentifier = firstBaseType.CreateBaseTypeIdentifier()
             // Issue #306: optional base-constructor argument list immediately
             // after the base-class name, e.g. `: Exception(message)`. Only the
             // base class (the first identifier) may carry constructor arguments;
@@ -1193,7 +1186,7 @@ open partial class Parser {
                 baseTypeClauseNodesAndSeparators.Add(comma)
                 let nextType = ParseTypeClause()
                 baseTypeClauseNodesAndSeparators.Add(nextType)
-                additionalBaseIdentifiers.Add(GetBaseTypeIdentifier(nextType))
+                additionalBaseIdentifiers.Add(nextType.CreateBaseTypeIdentifier())
             }
             baseTypeClauses = SeparatedSyntaxList[TypeClauseSyntax](baseTypeClauseNodesAndSeparators.ToImmutable())
         }

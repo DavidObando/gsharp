@@ -1143,7 +1143,7 @@ internal partial class DeclarationBinder {
                 for var i = 0; i < allBaseTypes.Count; i++ {
                     let baseTypeSyntax = allBaseTypes[i]
                     let baseName = GetBaseClauseTypeDisplayName(baseTypeSyntax)
-                    let baseLocation = baseTypeSyntax.Identifier?.Location ?? syntax.Identifier.Location
+                    let baseLocation = baseTypeSyntax.Identifier?.Location ?? baseTypeSyntax.Location
                     // Phase 4 of #141: tolerate an explicit `: Attribute` on an
                     // @Attribute-marked class (redundant restatement). The
                     // System.Attribute base is supplied by the emitter.
