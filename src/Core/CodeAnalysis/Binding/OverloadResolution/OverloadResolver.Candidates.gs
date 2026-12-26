@@ -3466,18 +3466,16 @@ internal partial class OverloadResolver {
 
         private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
             let wHasDef = w.DefaultsUsed > 0
-            let oHasDef = o.DefaultsUsed > 0
-            if wHasDef != oHasDef {
-                if w.IsExpanded != o.IsExpanded {
-                    return if !w.IsExpanded { 1 } else { -1 }
-                }
-                return if !wHasDef { 1 } else { -1 }
-            }
-            if w.Candidate.IsGeneric != o.Candidate.IsGeneric {
-                return if !w.Candidate.IsGeneric { 1 } else { -1 }
-            }
-            if w.IsExpanded != o.IsExpanded {
-                return if !w.IsExpanded { 1 } else { -1 }
+            let forms = ClrOverloadResolution.CompareTiedFunctionForms(
+                w.Candidate.IsGeneric,
+                w.IsExpanded,
+                wHasDef,
+                o.Candidate.IsGeneric,
+                o.IsExpanded,
+                o.DefaultsUsed > 0
+            )
+            if forms != 0 {
+                return forms
             }
             if !w.IsExpanded {
                 if w.DefaultsUsed != o.DefaultsUsed {

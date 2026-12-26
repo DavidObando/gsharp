@@ -8105,8 +8105,9 @@ internal shared class ClrOverloadResolution {
             )
         }
         var pool = if nonDominated.Count > 0 { nonDominated } else { applicable }
-        // When argument target types are identical, the non-generic rule precedes
-        // the normal-form rule; neither rule can override better conversions.
+        // When argument target types are identical, the C# tie-breaks run in
+        // Roslyn's order (CompareTiedFunctionForms); none can override better
+        // conversions.
         if pool.Count > 1 {
             let tiedPreferred = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -8126,13 +8127,26 @@ internal shared class ClrOverloadResolution {
                         ) {
                         continue
                     }
-                    let candidateGeneric = IsGenericMethod(candidate.Method)
-                    let otherGeneric = IsGenericMethod(other.Method)
-                    if candidateGeneric &&
-                        !otherGeneric ||
-                        candidateGeneric == otherGeneric &&
-                        candidate.IsExpanded &&
-                        !other.IsExpanded {
+                    let candidateDefaults = DefaultedParameterCount(
+                        candidate.Method,
+                        candidate.Mapping,
+                        candidate.IsExpanded,
+                        argTypes.Count
+                    )
+                    let otherDefaults = DefaultedParameterCount(
+                        other.Method,
+                        other.Mapping,
+                        other.IsExpanded,
+                        argTypes.Count
+                    )
+                    if CompareTiedFunctionForms(
+                        IsGenericMethod(other.Method),
+                        other.IsExpanded,
+                        otherDefaults > 0,
+                        IsGenericMethod(candidate.Method),
+                        candidate.IsExpanded,
+                        candidateDefaults > 0
+                    ) > 0 {
                         dominated = true
                         break
                     }
@@ -8141,7 +8155,28 @@ internal shared class ClrOverloadResolution {
                     tiedPreferred.Add(candidate)
                 }
             }
-            if tiedPreferred.Count > 0 && tiedPreferred.Count < pool.Count {
+            // The tied-form rules aren't transitive across different parameter
+            // counts (M<T>(T) > M<T>(T, int = 0) > M(int, ...int) > M<T>(T)).
+            // When every candidate is beaten, C# reports CS0121; never let a
+            // later phase pick one of them (#6852).
+            if tiedPreferred.Count == 0 {
+                return Result[T].AmbiguousResult(
+                    pool
+                        .Select(
+                            (
+                                item(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> item.Method
+                        )
+                        .ToImmutableArray()
+                )
+            }
+            if tiedPreferred.Count < pool.Count {
                 pool = tiedPreferred
             }
             if pool.Count == 1 {
@@ -9167,6 +9202,63 @@ internal shared class ClrOverloadResolution {
             string.Equals(name, "Task`1", StringComparison.Ordinal) ||
             string.Equals(name, "ValueTask", StringComparison.Ordinal) ||
             string.Equals(name, "ValueTask`1", StringComparison.Ordinal)
+    }
+
+    /// C# §12.6.4.3 tie-breaks, in Roslyn's order, for two candidates whose
+    /// argument targets are identical. Shared by imported and source overload
+    /// resolution (#6852).
+    /// - A candidate that needs no default argument beats one that does. A
+    ///   normal form still beats an expanded form first.
+    /// - A non-generic candidate beats a generic one.
+    /// - A normal form beats an expanded form.
+    /// @returns Positive when [`aGeneric`](paramref)'s candidate is better,
+    /// negative when the other is, zero when neither rule decides.
+    internal func CompareTiedFunctionForms(
+        aGeneric bool,
+        aExpanded bool,
+        aUsesDefaults bool,
+        bGeneric bool,
+        bExpanded bool,
+        bUsesDefaults bool
+    ) int32 {
+        if aUsesDefaults != bUsesDefaults {
+            if aExpanded != bExpanded {
+                return if !aExpanded { 1 } else { -1 }
+            }
+            return if !aUsesDefaults { 1 } else { -1 }
+        }
+        if aGeneric != bGeneric {
+            return if !aGeneric { 1 } else { -1 }
+        }
+        if aExpanded != bExpanded {
+            return if !aExpanded { 1 } else { -1 }
+        }
+        return 0
+    }
+
+    /// The number of fixed parameters that no argument supplies: the
+    /// parameters a call fills with default values.
+    private func DefaultedParameterCount(
+        method MethodBase,
+        mapping []?int32,
+        isExpanded bool,
+        argumentCount int32
+    ) int32 {
+        let parameters = method.GetParameters()
+        let fixedCount = if isExpanded { parameters.Length - 1 } else { parameters.Length }
+        if fixedCount <= 0 {
+            return 0
+        }
+        let supplied = [fixedCount]bool
+        var count = fixedCount
+        for var i = 0; i < argumentCount; i++ {
+            let slot = if mapping != nil && i < mapping.Length { mapping[i] } else { i }
+            if slot >= 0 && slot < fixedCount && !supplied[slot] {
+                supplied[slot] = true
+                count--
+            }
+        }
+        return count
     }
 
     private func IsGenericMethod(method MethodBase) bool -> method is MethodInfo mi && mi.IsGenericMethod
