@@ -108,7 +108,7 @@ Keep existing ADR-0061 diagnostics where applicable (notably branch type mismatc
 2. Add `BoundConditionalExpression` + common-type binding and conversion insertion.
 3. Route ref/out/in and `&` contexts to existing `BoundConditionalAddressExpression` when conditional operands are lvalue-compatible.
 4. Keep legacy ADR-0061 parser form temporarily; emit a deprecation diagnostic if desired; remove after one release window.
-5. Update tests: parser precedence/associativity, value-typed ternaries, ref/out/in/byref ternaries, diagnostics (`GS0263`, retirement of GS0259).
+5. Update tests: parser precedence/associativity, value-typed ternaries, ref/out/in/byref ternaries, and diagnostics (`GS0263` and `GS0259` for inner modifiers outside a reference position).
 
 ## References
 
