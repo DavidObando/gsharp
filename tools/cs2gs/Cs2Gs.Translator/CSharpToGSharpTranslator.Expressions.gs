@@ -3254,16 +3254,39 @@ partial class CSharpToGSharpTranslator {
             recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translatedValue GExpression? = nil
         ) GExpression? {
-            // A constrained call uses the receiver's storage for a value type.
-            // Do not turn that storage into the value of an assertion.
             if translatedValue == nil &&
                 !this.state.HoistedExpressionValues.ContainsKey(recv) &&
                 !this.state.HoistedHandlerReceivers.ContainsKey(recv) &&
-                Unparenthesize(recv) is PostfixUnaryExpressionSyntax suppression &&
-                suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) &&
                 this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
-            is ITypeParameterSymbol{IsReferenceType: false} {
-                return TranslateReceiverWithNullForgiveness(suppression.Operand)
+            is ITypeParameterSymbol{IsReferenceType: false} &&
+                recv.Parent is MemberAccessExpressionSyntax member &&
+                member.Parent is InvocationExpressionSyntax invocation &&
+                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation call &&
+                !call.TargetMethod.IsStatic &&
+                !call.TargetMethod.IsExtensionMethod {
+                var storage = Unparenthesize(recv) ?? recv
+                while storage is PostfixUnaryExpressionSyntax suppression &&
+                    suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                    storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
+                }
+                let translatedReceiver = this.TranslateExpression(storage)
+                let operation = this.context.SemanticModel.GetOperation(storage)
+                if translatedReceiver != nil &&
+                    !call.TargetMethod.IsReadOnly &&
+                    (
+                        this.IsReadOnlyAddressableStorageOperation(operation) ||
+                            operation is IPropertyReferenceOperation{Property: {IsIndexer: false}} or
+                            IFieldReferenceOperation
+                    ) &&
+                    !this.IsWritableConstrainedReceiver(operation, recv.SpanStart) {
+                    // Copy readonly storage and property values before evaluating call arguments.
+                    let temp = this.NewHandlerTempName()
+                    return BlockExpression(
+                        []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: translatedReceiver)},
+                        IdentifierExpression(temp)
+                    )
+                }
+                return translatedReceiver
             }
             var translated GExpression? = translatedValue ?? this.TranslateExpression(recv)
             // Issue #3700: a `?.` / `?[` CONDITIONAL RECEIVER is null-guarded by
@@ -3285,6 +3308,45 @@ partial class CSharpToGSharpTranslator {
             }
             return ParenthesizeIfBareNumericLiteral(translated)
         }
+
+        private func IsWritableConstrainedReceiver(storage IOperation?, position int32) bool -> switch storage {
+            case local is ILocalReferenceOperation:
+            !local.Local.IsConst && local.Local.RefKind is not(RefKind.In or RefKind.RefReadOnly)
+            case parameter is IParameterReferenceOperation:
+            parameter.Parameter.RefKind is not(RefKind.In or RefKind.RefReadOnlyParameter)
+            case field is IFieldReferenceOperation:
+            !field.Field.IsConst &&
+                (!field.Field.IsReadOnly || this.CanWriteReadOnlyReceiverField(field, position)) &&
+                (
+                    field.Instance == nil ||
+                        TranslationContext.GetRawCSharpOpType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
+                    is {IsReferenceType: true} or
+                        IPointerTypeSymbol ||
+                        this.IsWritableConstrainedReceiver(field.Instance, position)
+                )
+            case instance is IInstanceReferenceOperation:
+            (this.context.SemanticModel.GetEnclosingSymbol(position) as IMethodSymbol)?.IsReadOnly != true
+            case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
+            case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
+            case conditional is IConditionalOperation: conditional.IsRef &&
+                this.IsWritableConstrainedReceiver(conditional.WhenTrue, position) &&
+                this.IsWritableConstrainedReceiver(conditional.WhenFalse, position)
+            default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
+        }
+
+        private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
+        this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
+            (
+                if field.Field.IsStatic {
+                    method.MethodKind == MethodKind.StaticConstructor
+                } else {
+                    method.MethodKind == MethodKind.Constructor &&
+                        field.Instance is IInstanceReferenceOperation{
+                            ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
+                        }
+                }
+            )
 
         private func ReceiverRequiresNonNullAssertion(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
             // Issue #5935: Nullable<T> members consume the nullable value itself.

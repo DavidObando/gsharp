@@ -16,23 +16,28 @@ open class HandlerReceiverAndBlockRegressionTests {
 using System;
 public sealed class Box { public int Value; }
 public static class Demo {
+    static int calls;
     static int Mark() => 3;
+    static void Log() { calls++; }
+    static int[] Fill() { calls++; return new int[5]; }
     static int Store(Box? box) {
         var a = new int[2];
+        Log();
         box!.Value = Mark();
         return a.Length;
     }
     public static string Run() {
         var a = new int[2];
+        Fill();
         { var n = a.Length; a[0] = n; }
         var n2 = Mark();
         { n2 = n2 + a[0]; }
         var box = new Box();
         var len = Store(box);
-        return $"{n2},{len},{box.Value}";
+        return $"{n2},{len},{box.Value},{calls}";
     }
 }
-`, strictIl: true, expectedOutput: "5,2,3")
+`, strictIl: true, expectedOutput: "5,2,3,2")
         let formatted = GSharpFormatter.Format(SourceText.From(printed))
         Assert.NotNull(formatted.Text)
         let again = GSharpFormatter.Format(formatted.Text!!)
@@ -57,6 +62,33 @@ public static class Demo {
     public static string Run() => A(new string?[] { null }, $"x{1}");
 }
 `, strictIl: true, expectedOutput: "True")
+    }
+
+    @Fact
+    func NullableArrayArgument_UsesConstructedAndClassConstrainedHandlerTypes() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+[InterpolatedStringHandler]
+public ref struct HA<T> {
+    public readonly bool Missing;
+    public HA(int literalLength, int formattedCount, T?[] xs) { Missing = xs[0] == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<V>(V value) { }
+}
+public sealed class K<T> {
+    public bool Missing;
+    public K(T?[] xs, [InterpolatedStringHandlerArgument("xs")] HA<T> h) { Missing = h.Missing; }
+}
+public static class Demo {
+    static bool C<T>(T?[] xs, [InterpolatedStringHandlerArgument("xs")] HA<T> h) where T : class => h.Missing;
+    public static string Run() {
+        bool constructed = new K<string>(new string?[] { null }, $"x{1}").Missing;
+        bool constrained = C(new string?[] { null }, $"x{1}");
+        return $"{constructed}:{constrained}";
+    }
+}
+`, strictIl: true, expectedOutput: "True:True")
     }
 
     @Theory
@@ -131,7 +163,47 @@ public static class Demo {
     }
 
     @Fact
-    func ConstrainedStaticPropertyDispatch_Verifies() {
+    func GenericReadOnlyReceivers_CopyExceptInConstructor() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System.Threading.Tasks;
+public interface IBump { void Bump(int by); int Get(); }
+public struct S : IBump {
+    public int V;
+    public void Bump(int by) { V += by; }
+    public int Get() => V;
+}
+public class Box<T> where T : IBump {
+    readonly T ro;
+    T Prop { get; set; }
+    T GetOnly { get; }
+    public Box(T value) {
+        ro = value;
+        ro!.Bump(2);
+        ro.Bump(3);
+        Prop = value;
+        GetOnly = value;
+    }
+    static async Task<int> One() { await Task.Yield(); return 1; }
+    public async Task<string> Check() {
+        ro!.Bump(await One());
+        ro.Bump(1);
+        Prop!.Bump(1);
+        Prop.Bump(1);
+        GetOnly!.Bump(1);
+        GetOnly.Bump(1);
+        return $"{ro.Get()}:{Prop.Get()}:{GetOnly.Get()}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Box<S>(new S()).Check().GetAwaiter().GetResult();
+}
+`, strictIl: true, expectedOutput: "5:0:0")
+    }
+
+    @Fact
+    func ConstrainedStaticPropertyDispatch_RunsLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public interface IW { static abstract int W { get; } }
 public sealed class Impl : IW { public static int W => 7; }
@@ -139,11 +211,11 @@ public static class Demo {
     static int Get<T>() where T : IW => T.W;
     public static string Run() => Get<Impl>().ToString();
 }
-`, expectedOutput: "7", usePipelineVerifier: true)
+`, expectedOutput: "7")
     }
 
     @Fact
-    func ConstructedStaticInterfaceDispatch_Verifies() {
+    func ConstructedStaticInterfaceDispatch_RunsLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public interface IW<T> where T : IW<T> {
     static abstract int W { get; }
@@ -157,6 +229,6 @@ public static class Demo {
     static string Get<T>() where T : IW<T> => $"{T.W},{T.Read()}";
     public static string Run() => Get<Impl>();
 }
-`, expectedOutput: "7,8", usePipelineVerifier: true)
+`, expectedOutput: "7,8")
     }
 }

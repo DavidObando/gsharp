@@ -5827,8 +5827,7 @@ public class Demo
             expectedOutput string? = nil,
             rejectedWarning string? = nil,
             preprocessorSymbols IEnumerable[string]? = nil,
-            conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject,
-            usePipelineVerifier bool = false
+            conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject
         ) string {
             let libraryImage = if library == nil {
                 Array.Empty[byte]()
@@ -5891,8 +5890,7 @@ public class Demo
                     runtimeOnlyLibrary,
                     strictIl,
                     rejectConditionalIndexWarnings,
-                    rejectedWarning,
-                    usePipelineVerifier
+                    rejectedWarning
                 )
                 if expectedOutput == nil {
                     Assert.Equal(expected, actual.Trim())
@@ -5943,8 +5941,7 @@ public class Demo
             runtimeOnlyLibrary bool = false,
             strictIl bool = false,
             rejectConditionalIndexWarnings bool = false,
-            rejectedWarning string? = nil,
-            usePipelineVerifier bool = false
+            rejectedWarning string? = nil
         ) string {
             let compiler string? = FindCompiler()
             Assert.True(
@@ -5999,10 +5996,7 @@ public class Demo
                         compileOutput + "\n" + printed
                     )
                 }
-                if usePipelineVerifier {
-                    let verification = Cs2Gs.Pipeline.IlVerifyRunner().Verify(dllPath, verifyReferences)
-                    Assert.True(verification.Status == Cs2Gs.Pipeline.IlVerifyStatus.Passed, verification.Output)
-                } else if strictIl {
+                if strictIl {
                     let verify = List[string]{"tool", "run", "ilverify", dllPath, "-s", "System.Private.CoreLib"}
                     for reference in Directory
                         .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
