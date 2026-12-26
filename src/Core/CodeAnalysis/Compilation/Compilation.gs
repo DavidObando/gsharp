@@ -2498,25 +2498,28 @@ open class Compilation : IDisposable {
     /// (cref:EmitResult) this compilation produces is already filtered;
     /// a host that assembles diagnostics from (cref:GlobalScope) and
     /// (cref:BoundProgram) itself (the language server) calls this so it
-    /// reports exactly what gsc does. Ordinary compiler errors are never suppressed.
+    /// reports exactly what gsc does. A scope never suppresses an ordinary compiler error.
+    /// The binder's reports on a name that the source lacks are left out too, because
+    /// the parser already reports the missing name.
     /// @param diagnostics Diagnostics produced for this compilation.
     /// @returns The diagnostics that remain visible.
     func ApplySourceSuppressions(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
         if diagnostics.IsDefaultOrEmpty {
             return diagnostics
         }
+        let written = WithoutMissingNameReports(diagnostics)
         var hasNonError = false
-        for diagnostic in diagnostics {
+        for diagnostic in written {
             if !diagnostic.IsError || diagnostic.Descriptor?.Category == "AttributeUseSite" {
                 hasNonError = true
                 break
             }
         }
         if !hasNonError {
-            return diagnostics
+            return written
         }
         let configured = ImmutableArray.CreateBuilder[Diagnostic]()
-        for diagnostic in diagnostics {
+        for diagnostic in written {
             if diagnostic.Descriptor?.Category == "AttributeUseSite" && SeverityOptions is {} options {
                 if options.Apply(diagnostic) is {} effective {
                     configured.Add(effective)
@@ -2526,6 +2529,29 @@ open class Compilation : IDisposable {
             }
         }
         return DiagnosticSuppressions.FilterCompilerDiagnostics(configured.ToImmutable())
+    }
+
+    // Removes the binder's reports located at a name or literal that the source lacks. The place already has a syntax
+    // error (GS0005 in most cases), and the parser supplies a missing token, whose empty text the binder looks up:
+    // "Cannot find type .". A report on the declaration of a missing name, such as a missing `return`, waits until
+    // the name is written.
+    // A missing token with a fixed text (`)`, `}`) is not a name, so the reports there stay, unless a name is
+    // missing at the same place, as in `f(1 + }`.
+    // The parser's own reports stay as well: at the end of a file, the span of GS0005 is empty too.
+    // The rule is here and not in the bag, because the binder counts its reports to choose between two bindings.
+    // O(n + t) time and O(s) space for n diagnostics, s syntax diagnostics and missing names, and t nodes of the
+    // files with a syntax diagnostic.
+    private func WithoutMissingNameReports(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
+        let syntax = HashSet[Diagnostic](SyntaxTrees.SelectMany((tree SyntaxTree) -> tree.Diagnostics.AsEnumerable()))
+        let missingNames = SyntaxTrees
+            .Where((tree SyntaxTree) -> !tree.Diagnostics.IsEmpty)
+            .SelectMany((tree SyntaxTree) -> tree.Root.DescendantTokens())
+            .Where((token SyntaxToken) -> token.IsMissing && SyntaxFacts.GetText(token.Kind) == nil)
+            .Select((token SyntaxToken) -> (token.Location.Text, token.Location.Span))
+            .ToHashSet()
+        return diagnostics.RemoveAll(
+            (d Diagnostic) -> missingNames.Contains((d.Location.Text, d.Location.Span)) && !syntax.Contains(d)
+        )
     }
 
     /// Returns a (cref:SemanticModel) answering semantic queries for

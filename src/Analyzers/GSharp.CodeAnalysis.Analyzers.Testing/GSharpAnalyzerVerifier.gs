@@ -101,16 +101,7 @@ shared class GSharpAnalyzerVerifier {
             )
         }
         let compilation = Compilation(trees.ToArray())
-        let compileErrors = trees
-            .SelectMany(
-                func(t SyntaxTree) IEnumerable[Diagnostic] {
-                    return t.Diagnostics
-                }
-            )
-            .Concat(compilation.GlobalScope.Diagnostics)
-            .Concat(compilation.BoundProgram.Diagnostics)
-            .Where((d Diagnostic) -> d.IsError)
-            .ToList()
+        let compileErrors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToList()
         if compileErrors.Count > 0 {
             throw GSharpAnalyzerVerificationException(
                 "The test source does not compile:\n" + string.Join("\n", compileErrors.Select(Format))

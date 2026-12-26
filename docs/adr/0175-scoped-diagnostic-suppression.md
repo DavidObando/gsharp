@@ -228,6 +228,12 @@ suppression.
   choice, not a language rule.) The severity tested is the descriptor's own,
   before `/gsdiag` or `/warnaserror` promotion, so a suppressed warning stays
   suppressed under warnings-as-errors.
+- **Missing names.** The same method leaves out what the binder reports at the
+  place of a name or literal that the source lacks. That place already has a
+  syntax error, GS0005 in most cases, and a second error would quote an empty
+  name ("Cannot find type ."). This is not a
+  suppression: no annotation asks for it. A report at another place stays, such
+  as GS0187 on a class whose interface has a method without a name.
 - **cs2gs.** When cs2gs drops a C# `!` from a `ref`/`out`/`in` argument, and
   Roslyn shows the storage and parameter types differ (including
   nullability), it emits `@SuppressDiagnostic("GS0612")` with the scope of
