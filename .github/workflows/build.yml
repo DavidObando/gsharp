@@ -228,6 +228,7 @@ jobs:
         with:
           name: fixpoint-failure
           path: out/fixpoint/run-*
+          retention-days: 14
           if-no-files-found: warn
 
   discover-tests:

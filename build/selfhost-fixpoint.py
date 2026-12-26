@@ -175,7 +175,7 @@ def run_fixpoint(repo: Path = REPO, config: str = "Release", work_dir: Path | No
         for number in (1, 2, 3):
             stage = scratch / f"stage{number}"
             stage.mkdir()
-            # Do not use stage 3 from an earlier run as stage 1.
+            # Existing outputs can come from different source.
             for path in outputs:
                 if path.exists():
                     shutil.rmtree(path)
