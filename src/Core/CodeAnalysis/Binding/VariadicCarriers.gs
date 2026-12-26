@@ -111,7 +111,8 @@ internal shared class VariadicCarriers {
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
         let stripped = StripReferenceNullability(carrierType)
-        if TryGetReflectedAddCarrierElement(stripped, out var reflectedElement) {
+        // The unstripped carrier keeps its type arguments' nullability annotations.
+        if TryGetReflectedAddCarrierElement(carrierType, out var reflectedElement) {
             return reflectedElement
         }
         return switch stripped {
@@ -133,7 +134,7 @@ internal shared class VariadicCarriers {
     /// has `int` elements). Only that mismatch is read from metadata here; when the
     /// iteration type is the type argument, the symbolic argument keeps its
     /// nullability and generic substitution.
-    private func TryGetReflectedAddCarrierElement(carrier TypeSymbol, out element TypeSymbol) bool {
+    internal func TryGetReflectedAddCarrierElement(carrier TypeSymbol, out element TypeSymbol) bool {
         element = TypeSymbol.Error
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(carrier, out var carrierClr) ||
             !carrierClr.IsGenericType ||
@@ -142,17 +143,18 @@ internal shared class VariadicCarriers {
             iteration == nil {
             return false
         }
-        let arguments = carrierClr.GetGenericArguments()
-        for var index = 0; index < arguments.Length; index++ {
-            if ClrTypeUtilities.AreSame(iteration, arguments[index]) {
-                // A single matching argument is what the symbolic paths already read.
-                if arguments.Length == 1 {
-                    return false
-                }
-                if TryGetSymbolicTypeArgument(carrier, index, arguments.Length, out element) {
-                    return true
-                }
-                break
+        // PR #6879 review: identity on the closed type cannot tell `string` from
+        // `string?`, so the position comes from the open definition's iteration type.
+        let arity = carrierClr.GetGenericArguments().Length
+        if GetIterationElementType(carrierClr.GetGenericTypeDefinition()) is {} openElement &&
+            openElement.IsGenericParameter &&
+            openElement.DeclaringMethod == nil {
+            // A single matching argument is what the symbolic paths already read.
+            if arity == 1 {
+                return false
+            }
+            if TryGetSymbolicTypeArgument(carrier, openElement.GenericParameterPosition, arity, out element) {
+                return true
             }
         }
         element = TypeSymbol.FromClrTypeWithoutNullability(iteration, NullabilityFreeReason.TypeStructure)

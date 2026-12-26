@@ -278,6 +278,31 @@ Console.WriteLine(Contracts.RankMulti())
 `, "bag\nbag\n")
     }
 
+    /// PR #6879 review: the element of `Multi<T, U> : IEnumerable<U>` is the
+    /// annotated argument at `U`'s position, even when both arguments erase to
+    /// the same CLR type. A nil element is accepted for `Multi<string, string?>`
+    /// without a warning. Its counterpart `Multi<string?, string>` has a non-null
+    /// element, and G# rejects nil for a non-null `string` (GS0155) where C# warns.
+    @Fact
+    func AddBasedCarrierElementKeepsTheAnnotationOfItsPosition() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.NullableSecond(nil, "ok"))
+`, "second\n")
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (acceptedExit, acceptedLog) = fixture.Compile(
+                "import System\nimport Probe\nConsole.WriteLine(Contracts.NullableSecond(nil, \"ok\"))\n"
+            )
+            Assert.True(acceptedExit == 0 && !acceptedLog.Contains("warning"), "$mode: $acceptedLog")
+            let (rejectedExit, rejectedLog) = fixture.Compile(
+                "import System\nimport Probe\nConsole.WriteLine(Contracts.NullableFirst(nil, \"ok\"))\n"
+            )
+            Assert.True(rejectedExit != 0 && rejectedLog.Contains("error GS0155"), "$mode: $rejectedLog")
+        }
+    }
+
     private func AssertRuntime(source string, expected string) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1315,6 +1340,8 @@ namespace Probe {
   public static string PickNonGeneric(params GenericOrString xs) => xs.Last;
   public static string RankMulti(params Multi<int, string> xs) => "bag";
   public static string RankMulti(params IEnumerable<string> xs) => "enumerable";
+  public static string NullableSecond(params Multi<string, string?> xs) => "second";
+  public static string NullableFirst(params Multi<string?, string> xs) => "first";
   public static string AddGenericMethod(params GenericAdd xs) => string.Join(",", xs.Items);
   public static string Mismatched(params MismatchBag<string> xs) => string.Join(",", xs.Items);
   public static string MismatchedGeneric<T>(params MismatchBag<T> xs) => typeof(T).Name + ":" + string.Join(",", xs.Items);

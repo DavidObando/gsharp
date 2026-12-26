@@ -1425,6 +1425,12 @@ internal partial class OverloadResolver {
             // substituted argument's own nullability, issue #4361 — so this peel
             // exposes whatever `ClrNullability`'s projection decided for it.)
             let parameterType = ClrNullability.GetParameterTypeSymbol(parameter).UnwrapAnyNullability()
+            // PR #6879 review: a custom `Add` carrier's element is the argument at its
+            // iteration type's position, which CLR identity cannot pick when two
+            // arguments erase alike (`Multi<string, string?>`).
+            if VariadicCarriers.TryGetReflectedAddCarrierElement(parameterType, out var carrierElement) {
+                return carrierElement
+            }
             // A parameter that states nothing about its element positions (no
             // annotation wrapper) has an element type with no nullability to
             // read, which is the element CLR type as it stands.
