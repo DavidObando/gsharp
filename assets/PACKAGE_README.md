@@ -24,6 +24,11 @@ The MSBuild Project SDK for the [GSharp programming language](https://github.com
 - The `gsc` compiler, bundled inside the package under `tools/compiler/`.
 - SDK props/targets that wire everything together automatically.
 
+## Pack a built library
+
+Run `dotnet build -c Release` before `dotnet pack -c Release --no-build`.
+Pack uses the existing build outputs, including those of project references, and still includes any SDK-bundled G# runtimes that the package needs.
+
 ## Requirements
 
 - .NET 10.0 SDK or later.
