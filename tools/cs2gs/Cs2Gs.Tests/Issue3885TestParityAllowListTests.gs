@@ -554,7 +554,7 @@ Failed!  - Failed:     1, Passed:     3, Skipped:     0, Total:     4, Duration:
                 runJson +
                 "'\n"
         )
-        let (exit, output) = RunProcess("bash", script)
+        let (exit, output) = RunProcess(GitBash.FileName, script)
         Assert.True(exit == 0, output)
         Assert.Contains("Self-migration gate PASSED.", output, StringComparison.Ordinal)
         Assert.Contains("allow-listed test-parity failures", output, StringComparison.Ordinal)
