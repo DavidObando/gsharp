@@ -122,6 +122,48 @@ open class GoldenTests {
         )
     }
 
+    @Fact
+    func StatementBoundaries_OnlyGroupWhenTheParserJoins() {
+        let call = InvocationExpression(IdentifierExpression("F"))
+        let array = ArrayAllocationExpression(GoldenTests.Type("int32"), LiteralExpression.Int("2"))
+        let left = [](GExpression, string){
+            (IdentifierExpression("value"), "value"),
+            (LiteralExpression.Bool(false), "false"),
+            (LiteralExpression.Int("1"), "1"),
+            (call, "F()"),
+            (array, "[2]int32")
+        }
+        let right = [](GStatement, string, bool, bool){
+            (ExpressionStatement(call), "F()", false, false),
+            (ExpressionStatement(ParenthesizedExpression(call)), "(F())", false, true),
+            (
+                Block(LocalDeclarationStatement(BindingKind.Let, "n", initializer: LiteralExpression.Int("1"))),
+                "{",
+                false,
+                true
+            ),
+            (Block(AssignmentStatement(IdentifierExpression("n"), LiteralExpression.Int("1"))), "{", true, true)
+        }
+        for (expression, spelling) in left {
+            for (following, start, joinsCall, joinsArray) in right {
+                let unit = CompilationUnit(
+                    "Demo",
+                    members: Nodes(
+                        LocalDeclarationStatement(BindingKind.Var, "result", initializer: expression),
+                        following
+                    )
+                )
+                let printed = GSharpPrinter.Print(unit)
+                let parentheses = (joinsCall && expression == call) || (joinsArray && expression == array)
+                let expected = if parentheses { "($spelling)" } else { spelling }
+                Assert.Contains("var result = $expected\n", printed, StringComparison.Ordinal)
+                Assert.Contains("\n$start", printed, StringComparison.Ordinal)
+                let roundTrip = GSharpRoundTrip.Validate(printed)
+                Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
+            }
+        }
+    }
+
     /// B.4: `data struct` (body form) and `data class`
     /// (primary-constructor form, with a variadic parameter).
     @Fact
