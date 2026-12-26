@@ -14,7 +14,7 @@ ADR-0093 §2 requires a blittable struct in a P/Invoke signature. The current `P
 
 PR #6606 (#6597) now emits `CharSet` flags and `FieldMarshal` rows for struct fields. It also treats a field with a marshalling attribute as non-blittable. The metadata is therefore correct, but the compiler still rejects the signature.
 
-CoreCLR's built-in runtime marshaller supports some formatted (Sequential or Explicit) structs for `[DllImport]`. Field conversions depend on the managed field type and the marshal descriptor; charset matters for character and string fields, not Boolean fields. A formatted layout alone does not establish that a struct can be marshalled.
+CoreCLR's built-in runtime marshaller supports some formatted (Sequential or Explicit) structs for `[DllImport]`. Field conversions depend on the managed field type and the marshal descriptor; charset matters for character and string fields, not Boolean fields. A formatted layout alone does not establish that a struct can be marshalled. For example, CoreCLR's `int32` marshalling rule rejects `UnmanagedType.U1`, the motivating annotation in #6600. The working candidate below uses a Boolean field instead.
 
 ### Failing example
 
@@ -136,7 +136,7 @@ Deferred. It works with NativeAOT and `DisableRuntimeMarshalling`, but it needs 
 
 ### Treat fields with `@MarshalAs` as blittable
 
-Rejected. Equal field size does not establish blittability. For example, a field such as `int32` with `MarshalAs(U1)` requires narrowing to one byte and can change native offsets; `bool` with `MarshalAs(U1)` is already one byte in managed storage, but still follows the runtime's Boolean conversion rules when marshalling is enabled.
+Rejected. Equal field size does not establish blittability. A `bool` field with `MarshalAs(U1)` is already one byte in managed storage but still follows the runtime's Boolean conversion rules when marshalling is enabled.
 
 ### Keep the rejection
 
