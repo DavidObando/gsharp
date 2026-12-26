@@ -18303,11 +18303,7 @@ partial class Binder {
         /// independent construction paths (e.g. a struct's declared interface vs a
         /// self-substituted constraint) can differ by identity while denoting the
         /// same closed type.
-        private func SameConstructedInterface(
-            a InterfaceSymbol?,
-            b InterfaceSymbol?,
-            matchObliviousBound bool = false
-        ) bool {
+        private func SameConstructedInterface(a InterfaceSymbol?, b InterfaceSymbol?) bool {
             if a == nil || b == nil {
                 return false
             }
@@ -18318,12 +18314,11 @@ partial class Binder {
             }
             return SameConstraintTypeArguments(
                 Conversion.GetEffectiveInterfaceTypeArguments(a),
-                Conversion.GetEffectiveInterfaceTypeArguments(b),
-                matchObliviousBound
+                Conversion.GetEffectiveInterfaceTypeArguments(b)
             )
         }
 
-        private func SameConstructedStruct(a StructSymbol?, b StructSymbol?, matchObliviousBound bool = false) bool {
+        private func SameConstructedStruct(a StructSymbol?, b StructSymbol?) bool {
             if a == nil || b == nil {
                 return false
             }
@@ -18334,21 +18329,16 @@ partial class Binder {
             }
             return SameConstraintTypeArguments(
                 Conversion.GetEffectiveStructTypeArguments(a),
-                Conversion.GetEffectiveStructTypeArguments(b),
-                matchObliviousBound
+                Conversion.GetEffectiveStructTypeArguments(b)
             )
         }
 
-        private func SameConstraintTypeArguments(
-            a ImmutableArray[TypeSymbol],
-            b ImmutableArray[TypeSymbol],
-            matchObliviousBound bool = false
-        ) bool {
+        private func SameConstraintTypeArguments(a ImmutableArray[TypeSymbol], b ImmutableArray[TypeSymbol]) bool {
             if a.IsDefaultOrEmpty || b.IsDefaultOrEmpty || a.Length != b.Length {
                 return false
             }
             for var k = 0; k < a.Length; k++ {
-                if !SameConstraintType(a[k], b[k], matchObliviousBound) {
+                if !SameConstraintType(a[k], b[k]) {
                     return false
                 }
             }
@@ -18360,7 +18350,7 @@ partial class Binder {
             expectedArg TypeSymbol,
             variance GenericParameterAttributes
         ) bool {
-            if SameConstraintType(actualArg, expectedArg, matchObliviousBound: true) {
+            if SameConstraintType(actualArg, expectedArg) {
                 return true
             }
             return switch variance & GenericParameterAttributes.VarianceMask {
@@ -18380,7 +18370,7 @@ partial class Binder {
 
         // Issue #4744: compares constraint type arguments while preserving
         // reference, platform, and value nullability contracts (`T?` vs `T!` vs `T`).
-        internal func SameConstraintType(left TypeSymbol?, right TypeSymbol?, matchObliviousBound bool = false) bool {
+        internal func SameConstraintType(left TypeSymbol?, right TypeSymbol?) bool {
             if left == right || object.ReferenceEquals(left, right) {
                 return true
             }
@@ -18390,53 +18380,48 @@ partial class Binder {
             let leftIsPlatform = left.TryGetPlatformUnderlying(out var leftPlatform)
             let rightIsPlatform = right.TryGetPlatformUnderlying(out var rightPlatform)
             if leftIsPlatform || rightIsPlatform {
-                // An oblivious bound does not require a platform annotation. Keep stated nullable positions.
-                return rightIsPlatform &&
-                    (leftIsPlatform || (matchObliviousBound && !left.IsStatedNullable)) &&
-                    SameConstraintType(leftPlatform ?? left, rightPlatform, matchObliviousBound)
+                return leftIsPlatform && rightIsPlatform && SameConstraintType(leftPlatform, rightPlatform)
             }
             let leftIsNullable = left.TryGetStatedNullableUnderlying(out var leftNullable)
             let rightIsNullable = right.TryGetStatedNullableUnderlying(out var rightNullable)
             if leftIsNullable || rightIsNullable {
-                return leftIsNullable &&
-                    rightIsNullable &&
-                    SameConstraintType(leftNullable, rightNullable, matchObliviousBound)
+                return leftIsNullable && rightIsNullable && SameConstraintType(leftNullable, rightNullable)
             }
             if left is InterfaceSymbol leftIface && right is InterfaceSymbol rightIface {
-                return SameConstructedInterface(leftIface, rightIface, matchObliviousBound)
+                return SameConstructedInterface(leftIface, rightIface)
             }
             if left is StructSymbol leftStruct && right is StructSymbol rightStruct {
-                return SameConstructedStruct(leftStruct, rightStruct, matchObliviousBound)
+                return SameConstructedStruct(leftStruct, rightStruct)
             }
             if left is DelegateTypeSymbol leftDel && right is DelegateTypeSymbol rightDel {
                 let defLeft = leftDel.Definition ?? leftDel
                 let defRight = rightDel.Definition ?? rightDel
                 return object.ReferenceEquals(defLeft, defRight) &&
-                    SameConstraintTypeArguments(leftDel.TypeArguments, rightDel.TypeArguments, matchObliviousBound)
+                    SameConstraintTypeArguments(leftDel.TypeArguments, rightDel.TypeArguments)
             }
             if left is SliceTypeSymbol leftSlice && right is SliceTypeSymbol rightSlice {
-                return SameConstraintType(leftSlice.ElementType, rightSlice.ElementType, matchObliviousBound)
+                return SameConstraintType(leftSlice.ElementType, rightSlice.ElementType)
             }
             if left is ArrayTypeSymbol leftArray && right is ArrayTypeSymbol rightArray {
                 return leftArray.Length == rightArray.Length &&
-                    SameConstraintType(leftArray.ElementType, rightArray.ElementType, matchObliviousBound)
+                    SameConstraintType(leftArray.ElementType, rightArray.ElementType)
             }
             if left is RectangularArrayTypeSymbol leftRect && right is RectangularArrayTypeSymbol rightRect {
                 return leftRect.Rank == rightRect.Rank &&
-                    SameConstraintType(leftRect.ElementType, rightRect.ElementType, matchObliviousBound)
+                    SameConstraintType(leftRect.ElementType, rightRect.ElementType)
             }
             if (left is SliceTypeSymbol || left is ArrayTypeSymbol || left is RectangularArrayTypeSymbol) &&
                 (right is SliceTypeSymbol || right is ArrayTypeSymbol || right is RectangularArrayTypeSymbol) {
                 return false
             }
             if left is TupleTypeSymbol leftTuple && right is TupleTypeSymbol rightTuple {
-                return SameConstraintTypeArguments(leftTuple.ElementTypes, rightTuple.ElementTypes, matchObliviousBound)
+                return SameConstraintTypeArguments(leftTuple.ElementTypes, rightTuple.ElementTypes)
             }
             if IsValueTupleSymbol(left) && IsValueTupleSymbol(right) {
                 let leftElems = MemberLookupHandleQueries.GetValueTupleElementTypes(left)
                 let rightElems = MemberLookupHandleQueries.GetValueTupleElementTypes(right)
                 if !leftElems.IsDefaultOrEmpty && !rightElems.IsDefaultOrEmpty {
-                    return SameConstraintTypeArguments(leftElems, rightElems, matchObliviousBound)
+                    return SameConstraintTypeArguments(leftElems, rightElems)
                 }
             }
             if MemberLookupHandleQueries.TryGetImportedArrayShape(
@@ -18455,7 +18440,7 @@ partial class Binder {
                     leftRank == rightRank &&
                     leftElem != nil &&
                     rightElem != nil &&
-                    SameConstraintType(leftElem, rightElem, matchObliviousBound)
+                    SameConstraintType(leftElem, rightElem)
             }
             if MemberLookupHandleQueries.TryMatchCrossRepresentationConstructedGenerics(
                 left,
@@ -18463,12 +18448,11 @@ partial class Binder {
                 out var crossLeftArgs,
                 out var crossRightArgs
             ) {
-                return SameConstraintTypeArguments(crossLeftArgs, crossRightArgs, matchObliviousBound)
+                return SameConstraintTypeArguments(crossLeftArgs, crossRightArgs)
             }
             if TryGetImportedGenericDefinitionAndArguments(left, out var leftOpen, out var leftArgs) &&
                 TryGetImportedGenericDefinitionAndArguments(right, out var rightOpen, out var rightArgs) {
-                return ClrTypeUtilities.AreSame(leftOpen, rightOpen) &&
-                    SameConstraintTypeArguments(leftArgs, rightArgs, matchObliviousBound)
+                return ClrTypeUtilities.AreSame(leftOpen, rightOpen) && SameConstraintTypeArguments(leftArgs, rightArgs)
             }
             if ConversionMetadataHelpers.GetElementPositions(left).IsDefaultOrEmpty &&
                 ConversionMetadataHelpers.GetElementPositions(right).IsDefaultOrEmpty {

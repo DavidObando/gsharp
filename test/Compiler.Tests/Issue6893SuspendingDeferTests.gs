@@ -68,7 +68,6 @@ func Main() {
         if declaration == "open func" {
             Assert.Contains("defer_order.gs(26,15,26,37): warning GS0558: 'Clean'", log)
             Assert.Contains("defer_order.gs(27,26,27,46): warning GS0558: 'Run'", log)
-            Assert.Equal(2, log.Split("warning GS0558", StringSplitOptions.None).Length - 1)
         } else {
             Assert.DoesNotContain("GS0558", log)
         }

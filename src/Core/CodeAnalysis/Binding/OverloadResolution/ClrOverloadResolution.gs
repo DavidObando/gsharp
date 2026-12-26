@@ -10523,13 +10523,7 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType ||
-                    argIsUserValueType ||
-                    argIsOpenValueTuple ||
-                    (
-                        unwrappedArgSymbol is TypeParameterSymbol parameter &&
-                            !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(parameter)
-                    ) {
+                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -12040,7 +12034,11 @@ internal shared class ClrOverloadResolution {
     /// preferring its symbol when the CLR type is an erasure or the symbol is handle-backed.
     /// @remarks A metadata-load failure cannot disprove the constraint, so the candidate stays alive.
     private func SatisfiesClrDefaultConstructorConstraint(arg Type, argSymbol TypeSymbol?) bool {
-        let unwrapped = argSymbol?.StripTopLevelReferenceNullability()
+        let unwrapped = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(out var underlying) {
+            underlying
+        } else {
+            argSymbol
+        }
         if unwrapped is StructSymbol{IsClass: true} userClass &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) ||
             unwrapped is TypeParameterSymbol ||
@@ -12614,12 +12612,7 @@ internal shared class ClrOverloadResolution {
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actualArg, expectedArg) &&
                 Conversion.HaveIdenticalTypeArgumentContracts(actualArg, expectedArg)
         }
-        return GSharp
-            .Core
-            .CodeAnalysis
-            .Binding
-            .Binder
-            .SameConstraintType(actualArg, expectedArg, matchObliviousBound: true)
+        return GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedArg)
     }
 
     /// Issue #4041 / #4063: answers a BARE dependent bound (`where TDerived : TBase`)
