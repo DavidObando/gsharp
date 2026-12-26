@@ -373,6 +373,7 @@ public static class Demo {
 }
 `, expectedOutput: "7,8")
     }
+
     @Fact
     func ConstrainedStaticPropertyWrite_RunsLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -413,4 +414,68 @@ public static class Demo {
         ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: "True:True", nullableContext: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ConstrainedEventSubscription_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public interface IEvent { event Action Changed; void Raise(); }
+public struct Signal : IEvent {
+    public event Action? Changed;
+    public void Raise() => Changed?.Invoke();
+}
+public static class Demo {
+    static int Listen<T>(T t) where T : IEvent {
+        int calls = 0;
+        Action handler = () => { calls++; };
+        t.Changed += handler;
+        t.Raise();
+        t.Changed -= handler;
+        t.Raise();
+        return calls;
+    }
+    public static string Run() => Listen(new Signal()).ToString();
+}
+`, expectedOutput: "1", strictIl: true)
+    }
+
+    @Fact
+    func ConstrainedFormattableNullProvider_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public interface ICustom : IFormattable { int Read(); }
+public struct Value : ICustom {
+    int calls;
+    public string ToString(string? format, IFormatProvider? provider) =>
+        provider is null ? $"{format}:{++calls}" : "provider";
+    public int Read() => calls;
+}
+public static class Demo {
+    static string Format<T>(T t, string format) where T : struct, ICustom =>
+        $"{t.ToString(format, null)}:{t.Read()}";
+    public static string Run() => Format(new Value(), "probe");
+}
+`, expectedOutput: "probe:1:1", strictIl: true)
+    }
+
+    @Fact
+    func GenericEqualsInExpressionTree_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Linq.Expressions;
+public class Entity<K> {
+    public K Id { get; }
+    public Entity(K id) { Id = id; }
+}
+public static class Demo {
+    static Expression<Func<Entity<K>, bool>> Matches<K>(K id) where K : IEquatable<K> =>
+        e => e.Id.Equals(id);
+    public static string Run() {
+        var match = Matches("a").Compile();
+        var number = Matches(5).Compile();
+        return $"{match(new Entity<string>("a"))}:{match(new Entity<string>("b"))}:{number(new Entity<int>(5))}";
+    }
+}
+`, expectedOutput: "True:False:True")
+    }
 }

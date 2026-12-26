@@ -5526,16 +5526,47 @@ internal partial class ExpressionBinder {
         if hasUnresolvedTypeArguments || (ce.TypeArgumentList != nil && explicitTypeArgs == nil) {
             return false
         }
-        let constraintType TypeSymbol? = tp.ClrInterfaceConstraint ?? tp.ClassConstraint
+        let directConstraint = tp.ClrInterfaceConstraint ?? tp.ClassConstraint
         let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
-            constraintType,
+            directConstraint,
             $scope.References,
             allowSymbolicErasure: true
         )
-        if constraintType == nil || clrType == nil {
-            return false
+        let candidates = List[MethodInfo]()
+        let importedOwners = Dictionary[MethodInfo, TypeSymbol]()
+        if directConstraint != nil && clrType != nil {
+            candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(clrType, methodName))
+            CallCandidateRecorder.RecordMethods(candidates, directConstraint)
+        } else if tp.InterfaceConstraint is {} sourceConstraint {
+            for iface in sourceConstraint.SelfAndAllBaseInterfaces() {
+                for importedBase in iface.BaseClrInterfaces {
+                    let importedClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        importedBase,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    )
+                    if importedClr == nil {
+                        continue
+                    }
+                    for method in MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedClr, methodName) {
+                        let owner = MemberLookup.GetClrMemberDeclaringTypeSymbol(importedBase, method)
+                        if importedOwners.TryAdd(method, owner) {
+                            candidates.Add(method)
+                            CallCandidateRecorder.RecordMethods([]MethodInfo{method}, owner)
+                        } else if !object.ReferenceEquals(importedOwners[method], owner) {
+                            Diagnostics.ReportAmbiguousOverload(
+                                ce.Location,
+                                methodName,
+                                2,
+                                []string{importedOwners[method].Name + "." + methodName, owner.Name + "." + methodName}
+                            )
+                            result = BoundErrorExpression(ce)
+                            return true
+                        }
+                    }
+                }
+            }
         }
-        let candidates = List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(clrType, methodName))
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
@@ -5551,7 +5582,13 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        CallCandidateRecorder.RecordMethods(candidates, constraintType)
+        let GetConstraintOwner = func(method MethodInfo) TypeSymbol {
+            return if clrType != nil {
+                directConstraint!!
+            } else {
+                importedOwners[if method.IsGenericMethod { method.GetGenericMethodDefinition() } else { method }]
+            }
+        }
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
             if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
@@ -5585,6 +5622,7 @@ internal partial class ExpressionBinder {
             if recoveredTypeArgsCache.TryGetValue((closed, isExpanded), out var cached) {
                 return cached
             }
+            let constraintType = GetConstraintOwner(closed)
             let refinedArgs = RefineSymbolicArgsForMethodGroups(
                 closed,
                 arguments,
@@ -5642,11 +5680,11 @@ internal partial class ExpressionBinder {
             recoverTypeArgSymbols: recoverTypeArgSymbols,
             symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
                 .GetClrMethodParameterTypeSymbol(
-                    constraintType ?? TypeSymbol.Error,
+                    if method is MethodInfo info { GetConstraintOwner(info) } else { TypeSymbol.Error },
                     method,
                     index,
-                    if method is MethodInfo info {
-                        recoverTypeArgSymbols(info, isExpanded)
+                    if method is MethodInfo genericCandidate {
+                        recoverTypeArgSymbols(genericCandidate, isExpanded)
                     } else {
                         default(ImmutableArray[TypeSymbol?])
                     }
@@ -5666,7 +5704,7 @@ internal partial class ExpressionBinder {
             symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
                 arguments,
                 nativeConversions: conversions,
-                receiverType: constraintType,
+                receiverType: directConstraint,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
@@ -5736,6 +5774,7 @@ internal partial class ExpressionBinder {
         if resolution.Best is not{} method {
             return false
         }
+        let constraintType = GetConstraintOwner(method)
         if TryReportMissingAssemblyReferenceForMember(
             ce.Location,
             clrType,

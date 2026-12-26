@@ -750,6 +750,14 @@ internal partial class MethodBodyEmitter {
                     .GetMethodEntityHandle(method, impCall.TypeArgumentSymbols, declaringOwner ?? container)
                 this.EmitMethodInfoLiteral(method, declaringOwner, methodRef)
             }
+            case constrained is BoundImportedInstanceCallExpression when constrained.ConstrainedInterfaceType is {} constraint {
+                let owner = constraint.StripToBareShape()
+                let methodRef = this
+                    .outer
+                    .memberRefs
+                    .GetMethodEntityHandle(constrained.Method, constrained.TypeArgumentSymbols, owner)
+                this.EmitMethodInfoLiteral(constrained.Method, owner, methodRef)
+            }
             case member is BoundClrPropertyAccessExpression {
                 let receiverType = member.ConstrainedInterfaceType ??
                     member.StaticContainerType ??
