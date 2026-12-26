@@ -67,7 +67,13 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
 
-    internal func IsAccessibleBuilder(method MethodInfo) bool {
+    /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
+    /// @param prefix The name prefix.
+    /// @returns The synthetic local name.
+    internal func NextSyntheticLocalName(prefix string) string ->
+    "<${prefix}${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+
+    internal func IsAccessibleBuilder(method MethodBase) bool {
         let owner = method.DeclaringType
         if owner == nil {
             return false
