@@ -458,6 +458,8 @@ class FunctionSymbol : Symbol {
 
     internal prop LexicalEnclosingFunction FunctionSymbol?
 
+    internal prop IsExpressionTreeBody bool
+
     /// Gets or sets a value indicating whether this function should be emitted with
     /// `MethodAttributes.SpecialName` (e.g., event accessor methods).
     prop IsSpecialName bool

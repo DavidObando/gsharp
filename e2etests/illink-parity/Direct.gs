@@ -1,5 +1,5 @@
 // ADR-0241 experiment program: the four direct dataflow cases, an annotated
-// source that satisfies its target, and the IL2057 intrinsic.
+// source that satisfies its target.
 package Parity
 
 import System
@@ -25,5 +25,3 @@ func CreateAnnotated(
 ) object? -> Activator.CreateInstance(t)
 
 func CreateKnown() object? -> Activator.CreateInstance(typeof(Widget))
-
-func ByName(name string) Type? -> Type.GetType(name) // illink: IL2057 build-only: IL2026 #6866

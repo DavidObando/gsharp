@@ -39,9 +39,10 @@ import System.Reflection.Metadata.Ecma335
 /// which pops one and pushes two), and verifiable IL has a single, path-
 /// independent stack height at each offset, the height at any reachable
 /// offset equals the sum of net deltas along a simple (acyclic) path to it,
-/// which never exceeds the total number of pushes in the body. The bound is
-/// therefore guaranteed to be ≥ the true peak and is never an
-/// under-estimate, so the emitted `.maxstack` is always valid.
+/// which never exceeds the total number of pushes in the body.
+/// A catch or filter starts with an exception object. The emitted entry
+/// instruction consumes it before any other value is pushed. Include this
+/// initial stack depth when computing the bound for a method body.
 /// `varpop` call instructions are counted as pushing one value (their
 /// maximum), which keeps the bound conservative without needing the callee
 /// argument count.
@@ -87,7 +88,9 @@ internal shared class MaxStackTracker {
     /// (cref:ushort) range permitted by the metadata format.
     func ComputeMaxStack(il InstructionEncoder) int32 {
         CompilationMeasurements.Count("emit.maxstack.streamed")
-        return ComputeMaxStack(il.CodeBuilder)
+        let pushes = ComputeMaxStack(il.CodeBuilder)
+        // A control-flow builder can contain a catch that only pops the exception.
+        return if il.ControlFlowBuilder != nil { Math.Max(1, pushes) } else { pushes }
     }
 
     // Decoder states for the chunk-by-chunk scan. An instruction can straddle

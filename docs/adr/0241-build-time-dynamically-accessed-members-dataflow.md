@@ -100,9 +100,20 @@ Classify only **direct operands**: the argument or receiver is a parameter refer
 ## Consequences
 
 - G# users get the early DAM feedback that C# users get for the most common shapes. The feedback is advisory: a clean build does not mean a clean publish, and documentation must say so.
-- The analysis keeps no API table, so new annotated BCL APIs need no maintenance. ILLink intrinsics (`Type.GetType(string)`, `MakeGenericType`, `Activator.CreateInstance<T>`) stay publish-only.
+- DAM analysis keeps no API table, so new annotated BCL APIs need no maintenance. Intrinsic dataflow diagnostics stay publish-only. The separate ADR-0234 use-site check skips IL2026 on direct calls to intrinsics that replace it. It keeps IL2026 for method groups and for `Assembly.GetType`, which can report IL2026 even when ILLink treats it as an intrinsic.
 - Each warning shows twice, once at build and once at publish, as in C#.
 - Without #6818, none of this helps: publish shows nothing. #6818 has the highest value per line of code in this area.
+
+The use-site exception list matches the RUC-annotated signatures in ILLink's
+[`Intrinsics.cs`](https://github.com/dotnet/runtime/blob/v11.0.0/src/tools/illink/src/ILLink.Shared/TrimAnalysis/Intrinsics.cs)
+and [`HandleCallAction.cs`](https://github.com/dotnet/runtime/blob/v11.0.0/src/tools/illink/src/ILLink.Shared/TrimAnalysis/HandleCallAction.cs)
+for the pinned SDK's .NET 11 linker. The parity corpus targets .NET 10 and uses
+[`Intrinsics.cs`](https://github.com/dotnet/runtime/blob/v10.0.16/src/tools/illink/src/ILLink.Shared/TrimAnalysis/Intrinsics.cs)
+and [`HandleCallAction.cs`](https://github.com/dotnet/runtime/blob/v10.0.16/src/tools/illink/src/ILLink.Shared/TrimAnalysis/HandleCallAction.cs)
+from the .NET 10.0.16 linker selected by the .NET 11.0.101 SDK.
+On `net11.0`, `Assembly.GetType` with a statically known assembly and type name
+can still produce a build-only IL2026. ILLink 10.0.16 reports IL2026 for this
+case, but 11.0.1 can resolve the call without a warning (#6942).
 
 ## Alternatives considered
 
