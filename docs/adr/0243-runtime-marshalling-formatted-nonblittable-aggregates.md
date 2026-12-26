@@ -63,9 +63,9 @@ One function classifies an aggregate as blittable, runtime-marshallable or rejec
 | MetadataLoadContext imports | `StructLayoutAttribute` | `FieldAttributes.HasFieldMarshal` and the marshal blob | `StructLayoutAttribute.CharSet` |
 | Handle-backed imports (ADR-0209) | `TypeAttributes.LayoutMask` and `ClassLayout` if present | `FieldMarshal` row | `TypeAttributes.StringFormatMask` |
 
-Import parity alone is not enough. If a reference assembly has an instance field named `_dummyPrimitive`, `_dummy`, or `_dummyIntPtr`, treat that struct's layout as unknown, and reject it for these layout-dependent rules, including when nested. Do not infer layout from the placeholder's field type. Detect reference assemblies by `ReferenceAssemblyAttribute`, not by path. This rule intentionally errs on the side of rejection rather than maintaining a list of BCL names that can change with the target pack. Test both readers with .NET 10 reference-pack `DateTime` and `DateTimeOffset` (Sequential with a placeholder) and their CoreLib implementations (Auto): both must reject for the correct reason.
+Import parity alone is not enough. For newly admitted aggregates and the new managed pointer rule in ADR-0244, an instance field named `_dummyPrimitive`, `_dummy`, or `_dummyIntPtr` in a reference assembly makes the layout unknown, including when nested. Reject the new shape rather than infer layout from the placeholder. Detect reference assemblies by `ReferenceAssemblyAttribute`, not by path.
 
-`BlittableDetector.IsBlittable` keeps its meaning. Apply the unknown-layout gate before making an interop layout decision, including on the existing blittable path; otherwise nominally blittable placeholders could bypass the new classifier.
+Keep the existing blittable path unchanged except for `System.DateTime` and `System.DateTimeOffset` from the framework, which are explicitly rejected, including when nested. Identify the framework types by symbol identity, not by name alone. The .NET 10 reference pack marks them Sequential, but their CoreLib implementations are Auto. Both import readers must reject both representations. Keep `Guid` and `CLong` as positive controls: their reference shapes also contain placeholders, but their existing blittable signatures continue to work.
 
 ### 3. By-value and by-reference
 
@@ -89,11 +89,12 @@ The compiler detects `@assembly: System.Runtime.CompilerServices.DisableRuntimeM
 | Shape with runtime marshalling disabled | Decision |
 | --- | --- |
 | Supported unmanaged scalar or pointer, without an interop rejection in ADR-0244 | Allow by value or return under the documented no-conversion ABI; `bool` is one byte and `char` is two bytes. |
+| A type already accepted as blittable | Keep accepting the type by value or return, subject to the existing position rules and the explicit framework `DateTime`/`DateTimeOffset` rejection in §2. Other disabled-signature restrictions below still apply. |
 | Non-generic, non-by-ref-like unmanaged struct with verified Sequential or Explicit layout, recursively including its inline fields | Allow by value or return in `@DllImport`; field `MarshalAs` and charset no longer select the field ABI. Warn at the signature use when a field descriptor is ignored (proposed GS0710), including for an imported struct; retain the metadata for consumers that use runtime marshalling. |
 | Aggregate with a managed field, Auto/unknown layout, or otherwise ineligible under the preceding row | GS0349; keep GS0351 for class returns. |
 | `string`, arrays/slices, delegates, handle wrappers, or another managed non-aggregate parameter/return | GS0323. For `@LibraryImport`, reject at the declaration even if the generated wrapper could otherwise pass a pointer; do not add wrapper exceptions in this proposal. |
 | Any `ref`, `out` or `in`, even for `int32` | GS0352 with a disabled-marshalling-specific message. |
-| `SetLastError: true`, `PreserveSig: false`, `BestFitMapping: true`, `ThrowOnUnmappableChar: true`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. |
+| `SetLastError: true`, `PreserveSig: false`, `BestFitMapping: true`, `ThrowOnUnmappableChar: true`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. Also reject `BestFitMapping: true` and `ThrowOnUnmappableChar: true` conservatively rather than silently ignoring the user's request: both ran normally on macOS with an integer signature. |
 | Parameter or return `MarshalAs` requiring a conversion | GS0360 at the descriptor. |
 | `@LibraryImport` with an aggregate accepted only by this ADR | GS0349. Existing supported, non-converting signatures may continue, but both the declaration and the actual generated inner P/Invoke must pass the disabled-branch validation. |
 
@@ -113,7 +114,7 @@ When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the de
 ### Decisions to confirm at acceptance
 
 - Restrict launch support to verified table rows, with no pointer-backed string fields, inline arrays, or unverified return or direction overrides.
-- Fail closed on reference-assembly placeholder layouts rather than maintaining a BCL type-name list.
+- Fail closed on placeholder layouts only for newly admitted shapes. Breaking change: reject the framework's `DateTime` and `DateTimeOffset` where the current reference-assembly blittable path can accept them.
 - Under disabled marshalling, validate `@LibraryImport` conservatively at both the declaration and inner stub. Do not add new generated conversions.
 
 ## Slice plan
@@ -121,7 +122,7 @@ When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the de
 | Slice | Content | Acceptance criteria |
 | --- | --- | --- |
 | 0 | Runtime evidence | Probe CoreCLR on Linux, Windows and macOS with and without `DisableRuntimeMarshalling`. Update the §3 table in this ADR with a final accept/reject disposition per field, layout, position and platform before slice 1. Reject unverified cases; do not infer support from import parity or another platform. |
-| 1 | Shared classifier | The classifier returns the same result for each type in the matrix from source, MetadataLoadContext and handle-backed imports. No existing GS0349 test changes result for a blittable or rejected shape. |
+| 1 | Shared classifier | Verify source and both import paths. Preserve existing results except for the explicit framework `DateTime`/`DateTimeOffset` rejection. Test `Guid` by value and `ref` with runtime marshalling enabled, `Guid` by value under both modes, and `CLong` parameter and return under both modes. |
 | 2 | By-value `@DllImport` | The failing example's `configure` compiles. A native round-trip test shows the native function receives `Verbose` as one byte and `Level` at the C offset. The emitted `FieldMarshal` and `ClassLayout` rows match Roslyn's. |
 | 3 | `ref`, `out`, `in` | `read_options` compiles. Native round-trip tests show copy-in and copy-out behavior for each mode. |
 | 4 | `char`, `string` and nested aggregates | Round-trip tests for `CharSet.Ansi` and `Unicode`, `ByValTStr` and nested structs. |

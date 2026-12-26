@@ -49,7 +49,7 @@ An unmanaged Auto-layout struct with a fixed-size buffer compiled and ran on mac
 3. On a class, explicit Auto preserves the default layout kind. Explicit `CharSet`, `Pack` and `Size` are separate metadata inputs; do not infer from `AutoLayout` that those inputs can be discarded. Slice 0 verifies their metadata and runtime behavior.
 4. `@FieldOffset` on a field of an Auto-layout type keeps GS0348.
 5. Reflection reports `LayoutKind.Auto`, and the G# metadata reader reads the layout back from both MetadataLoadContext and handle-backed imports.
-6. A reference-assembly layout with placeholder fields does not prove the implementation layout. Apply [ADR-0243 §2](0243-runtime-marshalling-formatted-nonblittable-aggregates.md#2-one-shared-classifier). Do not infer Auto or admit the type through the new pointer rule from such metadata.
+6. A reference-assembly layout with placeholder fields does not prove the implementation layout. Apply [ADR-0243 §2](0243-runtime-marshalling-formatted-nonblittable-aggregates.md#2-one-shared-classifier) to newly admitted shapes only; do not infer Auto or admit the type through the new pointer rule from such metadata. Preserve existing blittable behavior except for the explicit framework `DateTime`/`DateTimeOffset` rejection in that section.
 
 ### 2. Layout-sensitive operations
 
@@ -97,7 +97,7 @@ When accepted, this ADR amends ADR-0093 §1 and ADR-0122 §4. Both get a pointer
 | 0 | C# evidence | C# probes record the diagnostics and runtime results for `sizeof`, pointers, fixed buffers, `unmanaged`, `Pack`/`Size` with Auto, and P/Invoke use. Rows in §2 that differ from the probes are corrected before slice 1. |
 | 1 | Binder and emit | The failing example compiles. `typeof(Entry).StructLayoutAttribute.Value` is `Auto` at run time. The `TypeDef` flags and `ClassLayout` rows match Roslyn's for the same declaration. |
 | 2 | Layout-sensitive operations | `sizeof`, pointer and `stackalloc` tests for unmanaged Auto show the `sizeof` opcode and run. Assert GS0398 for an Auto struct with managed fields and for Sequential structs with non-blittable `bool` or `char` fields, and the existing GS0399 for ineligible `stackalloc` elements. |
-| 3 | Interop rejection | Check each position in §3 for direct, nested and pointer-wrapped Auto-layout structs from source and both import paths. Test `DateTime` from the .NET 10 reference pack and its implementation assembly. |
+| 3 | Interop rejection | Check each position in §3 for direct, nested and pointer-wrapped Auto-layout structs from source and both import paths. Reject framework `DateTime` and `DateTimeOffset` from the .NET 10 reference pack and their implementation assembly; keep existing blittable `Guid` and `CLong` signatures accepted. |
 | 4 | cs2gs | A corpus test translates a C# struct with `LayoutKind.Auto` and the G# output keeps the attribute and compiles. |
 
 ## Evidence plan

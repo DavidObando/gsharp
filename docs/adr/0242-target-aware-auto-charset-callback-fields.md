@@ -61,7 +61,7 @@ Validate the signature under the runtime-marshalling mode of the assembly that d
 
 ### 2. Assembly-wide `DisableRuntimeMarshalling`
 
-Under disabled runtime marshalling, this proposal accepts any non-generic, non-by-ref-like unmanaged struct with verified Sequential or Explicit layout and no Auto or unknown inline layout at any depth. This includes plain `bool` (one byte) and `char` (two bytes), not only the motivating `Auto` char. The runtime ignores field `MarshalAs` and charset; native callers must match the managed layout. The relevant assembly is the one declaring the callback, not an imported struct's assembly. Reject raw pointers to Auto-layout structs as specified by ADR-0244, even in disabled mode.
+Under disabled runtime marshalling, keep accepting previously blittable types except for the explicit framework `DateTime`/`DateTimeOffset` rejection in ADR-0243 §2. This proposal also accepts non-generic, non-by-ref-like unmanaged structs with verified Sequential or Explicit layout and no Auto or unknown inline layout at any depth. This includes plain `bool` (one byte) and `char` (two bytes), not only the motivating `Auto` char. The runtime ignores field `MarshalAs` and charset; native callers must match the managed layout. For `&Method` on an imported `@UnmanagedCallersOnly` method, read the attribute from the assembly that declares that method, not the consumer or the assembly defining an imported struct. Reject raw pointers to Auto-layout structs as specified by ADR-0244, even in disabled mode.
 
 This part depends on the `DisableRuntimeMarshalling` detection that [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) adds. Slice 0 must verify this branch before implementation.
 
@@ -75,7 +75,7 @@ For otherwise valid single-field structs, the table specifies every combination 
 | `char` | any | I2 or U2 | Accept | Accept | Accept |
 | `char` | any | U1 | Reject | Reject | Accept (descriptor ignored) |
 | `bool` | any | none | Reject | Reject | Accept |
-| Managed field, Auto layout, unknown layout | any | any | Reject | Reject | Reject |
+| Managed field, Auto layout, or unknown layout on a newly admitted shape | any | any | Reject | Reject | Reject |
 
 For a multi-field struct, all fields and the complete signature must qualify. Other field forms keep the existing enabled-mode rules; the disabled branch checks `IsUnmanaged` and layout, not the enabled-mode field descriptor table.
 
@@ -116,6 +116,7 @@ Evidence uses counts and parity, not timing:
 - Test all cases in the §2 table, including grouped charset and descriptor values. Count accepted and rejected cells and verify the declared ABI for accepted cases.
 - Every accepted cell runs on the CI OSes where the target allows it.
 - A determinism test builds the same input with the same options twice and compares the output bytes.
+- Test an existing `Guid` callback parameter in both marshalling modes and an imported callback in each direction of declaring-assembly versus consuming-assembly attribute mismatch.
 - Each new test has an ADR-0154 red/green witness: it fails when the classifier ignores the target OS.
 
 ## Consequences
