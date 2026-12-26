@@ -651,7 +651,16 @@ partial class CSharpToGSharpTranslator {
                         suppressNullable.Operand
                     ) ||
                         this.IsPlatformTypeParameterDefault(suppressNullable.Operand) {
-                        return this.TranslateExpression(suppressNullable.Operand)
+                        let authoredNil = this.TranslateExpression(suppressNullable.Operand)
+                        // Issue #6746: a pinned non-null element slot cannot hold an untyped nil, so
+                        // `null!` lowers like the authored `default(T)!` already does: a typed default
+                        // of the slot, which stores null as C# does.
+                        return if authoredNil is LiteralExpression{Kind: LiteralKind.Null} &&
+                            this.PinnedCollectionElementType(suppressNullable) is {} pinnedSlot {
+                            DefaultValueExpression(pinnedSlot)
+                        } else {
+                            authoredNil
+                        }
                     }
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
@@ -5354,10 +5363,7 @@ partial class CSharpToGSharpTranslator {
             while operation is IConversionOperation {
                 operation = operation.Parent
             }
-            return TranslationContext.GetRawCSharpSymbolType(
-                (operation as IArgumentOperation)?.Parameter,
-                RawRoslynTypeReason.SyntaxDispatch
-            ) as IArrayTypeSymbol
+            return this.ProjectedArgumentParameterType(operation as IArgumentOperation) as IArrayTypeSymbol
         }
 
         private func TranslateInitializerExpression(initializer InitializerExpressionSyntax) GExpression {

@@ -83,7 +83,7 @@ open class Issue4014SameGenericStructuralProjectionTests {
     /// argument check), and the row records a diagnostic-id change rather than
     /// a soundness fix: on the parent the planner admitted the candidate and
     /// the conversion then refused it with `GS0155`; now the candidate is
-    /// never applicable, so the call reports `GS0159`. Both reject. The
+    /// never applicable, so the call reports `GS0154` (`GS0159` before #6795). Both reject. The
     /// row exists so that change is visible rather than discovered.
     @Fact
     func TheSamePairAtAnImportedParameter_IsStillRejected() {
@@ -102,7 +102,7 @@ Console.WriteLine(Probes.TakeStringList(xs))`
             let appLog = Compile(tempDir, "App.gs", Source, appPath, "/target:exe", "/reference:" + libPath)
             Assert.False(File.Exists(appPath), (`the pair must not reach an imported parameter. Log:
 ` + "$appLog"))
-            Assert.Contains("GS0159", appLog, StringComparison.Ordinal)
+            Assert.Contains("GS0154", appLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

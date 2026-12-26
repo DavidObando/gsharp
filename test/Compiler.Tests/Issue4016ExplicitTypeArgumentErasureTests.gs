@@ -331,7 +331,7 @@ class Derived : ImportedBase {
 }
 
 let entries = map[string, Derived]{}
-Console.WriteLine(Probes.TakeBaseMap(entries))`, "GS0159"}
+Console.WriteLine(Probes.TakeBaseMap(entries))`, "GS0154"}
             yield []object{"a-derived-list-still-does-not-satisfy-a-genuine-base-list", `package P
 import System
 import System.Collections.Generic
@@ -341,7 +341,7 @@ class Derived : ImportedBase {
 }
 
 let items = List[Derived]()
-Console.WriteLine(Probes.TakeBaseList(items))`, "GS0159"}
+Console.WriteLine(Probes.TakeBaseList(items))`, "GS0154"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {

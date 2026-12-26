@@ -801,11 +801,11 @@ unsafe func Bad() {
         Assert.NotEqual(0, rejected.Code)
         Assert.False(File.Exists(rejected.Path))
         let error = Assert.Single(Regex.Matches(rejected.Diagnostics, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`))
-        Assert.Equal("GS0159", error.Groups[5].Value)
+        Assert.Equal("GS0154", error.Groups[5].Value)
         Assert.Equal("4", error.Groups[1].Value)
-        Assert.Equal("17", error.Groups[2].Value)
+        Assert.Equal("22", error.Groups[2].Value)
         Assert.Equal("4", error.Groups[3].Value)
-        Assert.Equal("28", error.Groups[4].Value)
+        Assert.Equal("27", error.Groups[4].Value)
 
         let rejectedNullability = Compile(fixture.DirectoryPath, "RejectedNullability5381", `import Gap
 class Box5381[T] {}
@@ -829,17 +829,10 @@ unsafe func BadNullability(api Api, seq sequence[[]*func() string?]) {
         Assert.NotEqual(0, rejectedNullability.Code)
         Assert.False(File.Exists(rejectedNullability.Path))
         let nullErrors = Regex.Matches(rejectedNullability.Diagnostics, `error (GS\d+):`)
-        Assert.Equal(10, nullErrors.Count)
-        Assert.Equal("GS0156", nullErrors[0].Groups[1].Value)
-        Assert.Equal("GS0159", nullErrors[1].Groups[1].Value)
-        Assert.Equal("GS0155", nullErrors[2].Groups[1].Value)
-        Assert.Equal("GS0154", nullErrors[3].Groups[1].Value)
-        Assert.Equal("GS0154", nullErrors[4].Groups[1].Value)
-        Assert.Equal("GS0159", nullErrors[5].Groups[1].Value)
-        Assert.Equal("GS0472", nullErrors[6].Groups[1].Value)
-        Assert.Equal("GS0154", nullErrors[7].Groups[1].Value)
-        Assert.Equal("GS0159", nullErrors[8].Groups[1].Value)
-        Assert.Equal("GS0159", nullErrors[9].Groups[1].Value)
+        Assert.Equal(
+            "GS0156,GS0154,GS0155,GS0154,GS0154,GS0159,GS0472,GS0154,GS0154,GS0159",
+            string.Join(",", nullErrors.Select((m Match) -> m.Groups[1].Value))
+        )
     }
 
     shared {

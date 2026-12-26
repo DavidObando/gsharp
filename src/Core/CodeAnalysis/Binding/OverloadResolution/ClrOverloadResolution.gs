@@ -8368,6 +8368,9 @@ internal shared class ClrOverloadResolution {
         // and `Map<T>(T?, …) where T : struct` co-exist on the same name —
         // mirroring C# §11.6.4.6 which uses constraints as the final ranking
         // axis after parameter shape and arity.
+        // Issue #6854: constraints rank only candidates with the same open
+        // signature, the pairs ADR-0088 is about. C# never ranks overloads by
+        // constraints, so for any other pair a tie stays ambiguous (CS0121).
         if pool.Count > 1 {
             let mostConstrained = pool
                 .Where(
@@ -8390,7 +8393,8 @@ internal shared class ClrOverloadResolution {
                                     IsExpanded bool
                                 )
                             ) -> object.ReferenceEquals(w.Method, o.Method) ||
-                                CompareConstraintSpecificity(w.Method, o.Method) >= 0
+                                CompareConstraintSpecificity(w.Method, o.Method) >= 0 ||
+                                !HaveSameOpenSignature(w.Method, o.Method)
                         )
                 )
                 .ToList()
@@ -8786,6 +8790,18 @@ internal shared class ClrOverloadResolution {
         return true
     }
 
+    private func IsReferenceElementArray(carrier Type) bool {
+        if !carrier.IsSZArray {
+            return false
+        }
+        let element = carrier.GetElementType()
+        return element != nil &&
+            !element.IsValueType &&
+            !element.IsGenericParameter &&
+            !element.IsPointer &&
+            !element.IsByRef
+    }
+
     internal func PreferExpandedCarrier(
         betterCarrier Type,
         worseCarrier Type,
@@ -8817,6 +8833,20 @@ internal shared class ClrOverloadResolution {
         let betterIsSpan = betterName is "System.ReadOnlySpan`1" or "System.Span`1"
         let worseIsSpan = worseName is "System.ReadOnlySpan`1" or "System.Span`1"
         if !betterIsSpan && !worseIsSpan {
+            // C# ranks reference-element array carriers by CLR array covariance
+            // (`List<T>[]` over `IEnumerable<T>[]`, `string[][]` over `object[][]`).
+            // Only a nominal reference relation between the elements counts, never a
+            // projection or user-defined conversion.
+            if IsReferenceElementArray(betterCarrier) && IsReferenceElementArray(worseCarrier) {
+                let betterElement = VariadicCarriers.GetElementType(betterSymbol)
+                let worseElement = VariadicCarriers.GetElementType(worseSymbol)
+                return Conversion.IsVarianceArgumentCompatible(
+                    betterElement,
+                    worseElement,
+                    allowPlatformNilCheck: true
+                ) &&
+                    !Conversion.IsVarianceArgumentCompatible(worseElement, betterElement, allowPlatformNilCheck: true)
+            }
             return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
                 !Conversion.ClassifyNonStructural(worseSymbol, betterSymbol).IsImplicit
         }

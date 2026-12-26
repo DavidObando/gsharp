@@ -2,6 +2,7 @@ package GSharp.Core.CodeAnalysis.Lowering
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -18,8 +19,19 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     private let ambiguous HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private let diagnostics ImmutableArray[Diagnostic].Builder = ImmutableArray.CreateBuilder[Diagnostic]()
 
-    private func Error(attribute BoundAttribute, message string) {
-        diagnostics.Add(Diagnostic(attribute.Syntax.Location, "GS0650", DiagnosticSeverity.Error, message))
+    // ADR-0225: a prefix bind sees only the text before the cut, so a call that the prefix pruned
+    // cannot make a missing target final.
+    private var prefixBind bool = false
+
+    private func Error(attribute BoundAttribute, message string, futureDependentInPrefix bool = false) {
+        let diagnostic = Diagnostic(attribute.Syntax.Location, "GS0650", DiagnosticSeverity.Error, message)
+        diagnostics.Add(
+            if futureDependentInPrefix && prefixBind {
+                diagnostic.WithPrefixFinality(DiagnosticFinality.FutureDependent, "rest-of-program")
+            } else {
+                diagnostic
+            }
+        )
     }
 
     override func RewriteExpression(node BoundExpression) BoundExpression {
@@ -195,53 +207,43 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             .Distinct()
             .ToImmutableArray()
 
-        internal func TargetKeys(functions IEnumerable[FunctionSymbol]) HashSet[string] {
-            let keys = HashSet[string](StringComparer.Ordinal)
+        /// #6675: maps each interceptor location to its one interceptor, read once per binding pass.
+        /// A location that more than one attribute names maps to no interceptor.
+        internal func TargetIndex(functions IEnumerable[FunctionSymbol]) Dictionary[string, InterceptorMapping] {
+            CompilerEventSource.Log.Count("interceptor.target-index-builds")
+            let index = Dictionary[string, InterceptorMapping](StringComparer.Ordinal)
             for function in CandidateFunctions(functions) {
                 for attribute in function.Attributes {
+                    CompilerEventSource.Log.Count("interceptor.attributes-indexed")
                     let args = attribute.PositionalArguments
                     if IsInterceptorAttribute(attribute) &&
                         args.Length == 2 &&
                         args[0].Value is int32 version &&
                         version == 1 &&
                         args[1].Value is string key {
-                        keys.Add(key)
+                        index[key] = if index.ContainsKey(key) {
+                            InterceptorMapping(nil, nil)
+                        } else {
+                            InterceptorMapping(function, attribute)
+                        }
                     }
                 }
             }
-            return keys
+            return index
         }
 
         internal func SelectedTarget(
             call BoundCallOperationExpression,
-            functions IEnumerable[FunctionSymbol]
+            index IReadOnlyDictionary[string, InterceptorMapping]?
         ) FunctionSymbol? {
-            if InvocationInterception.Key(call.Syntax) is not{} key {
+            if index == nil ||
+                InvocationInterception.Key(call.Syntax) is not{} key ||
+                !index.TryGetValue(key, out var mapping) ||
+                mapping.Function is not{} target ||
+                mapping.Attribute is not{} selectedAttribute {
                 return nil
             }
-            var target FunctionSymbol?
-            var selectedAttribute BoundAttribute?
-            for function in functions.Distinct() {
-                for attribute in function.Attributes {
-                    let args = attribute.PositionalArguments
-                    if !IsInterceptorAttribute(attribute) ||
-                        args.Length != 2 ||
-                        args[0].Value is not int32 version ||
-                        version != 1 ||
-                        args[1].Value is not string location ||
-                        location != key {
-                        continue
-                    }
-                    if target != nil {
-                        return nil
-                    }
-                    target = function
-                    selectedAttribute = attribute
-                }
-            }
-            if target == nil || selectedAttribute == nil {
-                return nil
-            }
+            CompilerEventSource.Log.Count("interceptor.targets-validated")
             let rewriter = InvocationInterceptorLowerer()
             rewriter.targets.Add(key, target)
             rewriter.attributes.Add(key, selectedAttribute)
@@ -254,12 +256,16 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             return nil
         }
 
-        func Lower(program BoundProgram, globalFunctions ImmutableArray[FunctionSymbol]) BoundProgram {
+        func Lower(
+            program BoundProgram,
+            globalFunctions ImmutableArray[FunctionSymbol],
+            prefixBind bool = false
+        ) BoundProgram {
             let rewriter = InvocationInterceptorLowerer()
+            rewriter.prefixBind = prefixBind
             let declared = HashSet[FunctionSymbol](globalFunctions)
-            for pair in BoundProgramOrder.Functions(program) {
-                declared.Add(pair.Key)
-            }
+            // #6696: diagnostics queries run this too, so collection must not force the ordered function view.
+            declared.UnionWith(program.Functions.Keys)
             for type in program.Structs {
                 declared.UnionWith(type.Methods)
                 declared.UnionWith(type.StaticMethods)
@@ -270,7 +276,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 declared.UnionWith(type.PrivateMethods)
                 declared.UnionWith(type.StaticPrivateMethods)
             }
-            for function in declared.OrderBy(
+            for function in CandidateFunctions(declared).OrderBy(
                 (function FunctionSymbol) -> function,
                 SymbolSourceOrderComparer.Instance
             ) {
@@ -316,7 +322,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 if !rewriter.used.ContainsKey(pair.Key) {
                     rewriter.Error(
                         rewriter.attributes[pair.Key],
-                        "The intercepted source location is stale or unsupported. Run gsgen again for the current inputs."
+                        "The intercepted source location is stale or unsupported. Run gsgen again for the current inputs.",
+                        futureDependentInPrefix: true
                     )
                 }
             }
