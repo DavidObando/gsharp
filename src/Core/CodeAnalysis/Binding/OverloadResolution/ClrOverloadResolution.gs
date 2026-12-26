@@ -10488,12 +10488,8 @@ internal shared class ClrOverloadResolution {
                 return false
             }
             let special = attrs & GenericParameterAttributes.SpecialConstraintMask
-            let unwrappedArgSymbol = if argSymbol != nil &&
-                argSymbol.TryGetReferenceNullableUnderlying(out var refNullableArg) {
-                refNullableArg
-            } else {
-                argSymbol
-            }
+            // Keep nullability for annotation checks. Use the underlying symbol for CLR type bounds (#6894).
+            let unwrappedArgSymbol = argSymbol?.StripTopLevelReferenceNullability()
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
             let argIsOpenValueTuple = argSymbol != nil &&
                 CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(argSymbol) &&
@@ -10691,7 +10687,7 @@ internal shared class ClrOverloadResolution {
                 if (
                     (rawConstraint.IsGenericType && !deferGenericAnnotatedCheck) ||
                         annotatedCandidate.IsStatedNullable ||
-                        annotatedCandidate is TypeParameterSymbol
+                        unwrappedArgSymbol is TypeParameterSymbol
                 ) &&
                     !SatisfiesAnnotatedClrTypeConstraint(
                         param,
