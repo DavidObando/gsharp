@@ -7654,14 +7654,15 @@ partial class Binder {
     }
 
     // ADR-0241 slice 2: IL2067/IL2070 for bare parameter operands, with the ADR-0234 suppression policy.
-    private func ReportDynamicallyAccessedMembersUses(body BoundNode) {
+    private func ReportDynamicallyAccessedMembersUses(body BoundNode, context FunctionSymbol? = nil) {
         if !binderCtx.Services.AttributeUseSiteOptions.EnableTrimAnalyzer {
             return
         }
         let sites = DynamicallyAccessedMembersDataflow.Collect(
             body,
-            function,
-            binderCtx.Services.DynamicallyAccessedMembersCache
+            context ?? function,
+            binderCtx.Services.DynamicallyAccessedMembersCache,
+            binderCtx.Services.DynamicallyAccessedMembersReturnCache
         )
         let previousFunction = function
         try {
@@ -9171,7 +9172,8 @@ partial class Binder {
             // Issue #4453: top-level statements do not pass through
             // AnalyzeFunctionBody either; check their member accesses too.
             ProtectedReceiverDiagnostics.Report(topLevelBlock, synthesizedEntryPoint, binder.Diagnostics)
-            binder.ReportDynamicallyAccessedMembersUses(topLevelBlock)
+            // Top-level statements belong to the synthesized entry point, which is also their suppression context.
+            binder.ReportDynamicallyAccessedMembersUses(topLevelBlock, synthesizedEntryPoint)
             binder.binderCtx.CompleteSourceNullableConstraints()
             binder.useSiteAssemblyAttributes = boundAssemblyAttributes
             binder.useSiteModuleAttributes = boundModuleAttributes

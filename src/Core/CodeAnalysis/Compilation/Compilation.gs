@@ -1380,8 +1380,19 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
+                // PR #6864 review: a call-site key hashes the whole file text, so an
+                // edited file that contains an interceptor target must take the same
+                // decision here as in the fork planner. Reusing it in place would keep
+                // the initializer trees of its type symbols pointing at the old text,
+                // where a stale `@InterceptsLocation` still matches.
+                let editedTreeHasInterceptorTarget = declarations is {} scopeForInterceptors &&
+                    IncrementalForkPlanner.TreesHaveInterceptorTarget(
+                        scopeForInterceptors,
+                        []SyntaxTree{oldTree, newTree}
+                    )
                 if !isForkCompilation &&
                     !sharedWithForks &&
+                    !editedTreeHasInterceptorTarget &&
                     CanReuseBoundStateFor(successor) &&
                     IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                         declarations,
@@ -2834,6 +2845,10 @@ open class Compilation : IDisposable {
         // Issue #5767: fold each conversion of a constant floating operand to its literal before
         // capture boxing and the async and iterator rewriters replace a `const` local read with a
         // box-cell or state-machine field read that is no longer constant.
+        // #6631: the type symbols hold the initializer trees the emitter reads, so the interceptor
+        // replacement for them happens here, on the emit path, next to the other pass that rewrites
+        // the same trees. The validation above already reported these call sites.
+        InvocationInterceptorLowerer.LowerSymbolInitializers(program, GlobalScope.Functions)
         using let constantConversionPhase = CompilationMeasurements.BeginPhase("lowering.constant-conversions")
         program = ConstantConversionFolder.Lower(program)
         constantConversionPhase?.Dispose()
