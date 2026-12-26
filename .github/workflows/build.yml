@@ -219,7 +219,17 @@ jobs:
         run: python3 build/test-selfhost-fixpoint.py
 
       - name: Verify stage-2/stage-3 compiler PE fixpoint
-        run: python3 build/selfhost-fixpoint.py
+        id: verify-fixpoint
+        run: python3 build/selfhost-fixpoint.py --work-dir out/fixpoint
+
+      - name: Upload fixpoint failure evidence
+        if: failure() && steps.verify-fixpoint.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: fixpoint-failure
+          path: out/fixpoint/run-*
+          retention-days: 14
+          if-no-files-found: warn
 
   discover-tests:
     needs: select
