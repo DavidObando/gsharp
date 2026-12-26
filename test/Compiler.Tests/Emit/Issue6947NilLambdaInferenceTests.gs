@@ -7,6 +7,102 @@ import System.Text
 import Xunit
 
 class Issue6947NilLambdaInferenceTests {
+    const ReviewApi = `#nullable enable
+using System;
+using System.Threading.Tasks;
+namespace NilReview {
+    public delegate string? Named();
+    public static class Api {
+        public static string Block(Action f) => "action";
+        public static string Block(Func<string?> f) => f() == null ? "func" : "wrong";
+        public static Task<string?> Async(Func<Task<string?>> f) => f();
+        public static string Broad(Delegate f) => "delegate";
+        public static string Broad(Func<string?> f) => f() == null ? "func" : "wrong";
+        public static string Multi(MulticastDelegate f) => "multicast";
+        public static string Multi(Func<string?> f) => f() == null ? "func" : "wrong";
+        public static string Input(string value, Delegate f) => "delegate";
+        public static string Input(string value, Func<string, string?> f) => f(value) == null ? "func" : "wrong";
+        public static string Optional(Delegate f) => "delegate";
+        public static string Optional(Func<string?> f, int i = 0) => f() == null ? "func" : "wrong";
+        public static string Nominal(Named f) => f() == null ? "named" : "wrong";
+        public static string Nominal(Func<object?> f) => f() == null ? "func" : "wrong";
+    }
+    public class Box<T> {
+        public string M(Action f) => "action";
+        public string M(Func<T> f) => f() == null ? "func" : "wrong";
+    }
+}
+`
+
+    @Fact
+    func VoidOverloadTrialsDoNotChangeApplicableBlockLambdas() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(ReviewApi, "NilReview")
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+import NilReview
+
+Console.WriteLine(Api.Block(() -> { return nil }))
+Console.WriteLine(Box[string?]().M(() -> { return nil }))
+Console.WriteLine(Api.Async(async () -> { return nil }).GetAwaiter().GetResult() == nil)
+let first = Task.Run(async () -> {
+    await Task.Yield()
+    return nil
+})
+first.GetAwaiter().GetResult()
+Console.WriteLine("ran")
+var stop = true
+let second = Task.Run(async () -> {
+    if stop { return nil }
+    await Task.Yield()
+    return nil
+})
+second.GetAwaiter().GetResult()
+let discarded Func[Task] = async () -> nil
+discarded().GetAwaiter().GetResult()
+Console.WriteLine("done")
+`, "VoidOverloadTrials", true, "/r:" + api)
+        let expected = Encoding.UTF8.GetBytes("func\nfunc\nTrue\nran\ndone\n".ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, fixture.RunBytes(program))
+    }
+
+    @Fact
+    func NilApplicabilityProbeDoesNotOverrideOverloadRanking() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(ReviewApi, "NilReview")
+        let program = fixture.Compile(`import System
+import NilReview
+
+Console.WriteLine(Api.Broad(() -> nil))
+Console.WriteLine(Api.Multi(() -> nil))
+Console.WriteLine(Api.Input("s", (x string) -> nil))
+Console.WriteLine(Api.Optional(() -> nil))
+Console.WriteLine(Api.Nominal(() -> nil))
+`, "NilOverloadRanking", true, "/r:" + api)
+        let expected = Encoding.UTF8.GetBytes("func\nfunc\nfunc\nfunc\nfunc\n".ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, fixture.RunBytes(program))
+    }
+
+    @Theory
+    @InlineData(`let f Action = () -> { return nil }`, "GS0122", "(4,31,4,34)")
+    @InlineData(`let f Func[Task] = async () -> { await Task.Yield()
+ return nil }`, "GS0122", "(5,9,5,12)")
+    @InlineData(`func G() Action -> () -> { return nil }
+G()()`, "GS0122", "(4,35,4,38)")
+    @InlineData(`Task.CompletedTask.ContinueWith((x) -> { return nil })`, "GS0159", "(4,20,4,55)")
+    @InlineData(`Parallel.ForEach([1]int32{1}, (x) -> { return nil })`, "GS0122", "(4,47,4,50)")
+    func VoidTargetsStillRejectExplicitNilReturns(statement string, diagnostic string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport System.Threading.Tasks\n\n" + statement,
+            "VoidNilReturn",
+            true
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains(".gs$span: error $diagnostic", output)
+        Assert.DoesNotContain("GS9998", output)
+    }
+
     @Fact
     func LinqJoinGetsKeyTypeFromOtherSelector() {
         using let fixture = NativeSliceLanguageTests.Fixture()

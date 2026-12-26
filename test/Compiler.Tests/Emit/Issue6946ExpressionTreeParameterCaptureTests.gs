@@ -36,8 +36,8 @@ func F(q IQueryable[List[string]]) {
     @Fact
     func AssignedTreeAndQueryablePreserveHostCaptures() {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
         let program = fixture.Compile(`import System
-import System.Collections.Generic
 import System.Linq
 import System.Linq.Expressions
 
@@ -60,7 +60,7 @@ func Main() {
         Console.WriteLine(row)
     }
 }
-`, "HostCaptures", true)
+`, "HostCaptures", true, references)
         let csharp = fixture.CompileCSharpExecutable(`using System;
 using System.Linq;
 using System.Linq.Expressions;

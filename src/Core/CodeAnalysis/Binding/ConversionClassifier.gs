@@ -140,6 +140,7 @@ internal class ConversionClassifier {
         )
     )?
     private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
+    private var nilLambdaRebinds HashSet[LambdaExpressionSyntax]?
 
     /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
     /// creates after this classifier.
@@ -1396,7 +1397,17 @@ internal class ConversionClassifier {
             return BindUserMethodGroupConversion(diagnosticLocation, userMethodGroup, type!!)
         }
         if TryGetOpenNilLambda(expression, type, out var nilLambda, out _) {
-            return bindExpressionWithTargetType(nilLambda, type!!)
+            let active = nilLambdaRebinds ?? HashSet[LambdaExpressionSyntax]()
+            nilLambdaRebinds = active
+            if !active.Add(nilLambda) {
+                Diagnostics.ReportCannotConvert(nilLambda.Location, expression.Type, type!!)
+                return BoundErrorExpression(nilLambda)
+            }
+            try {
+                return bindExpressionWithTargetType(nilLambda, type!!)
+            } finally {
+                active.Remove(nilLambda)
+            }
         }
         if expression is BoundFunctionLiteralExpression expressionTreeLiteral &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(type, out var expressionTreeDelegateType) {
@@ -5789,6 +5800,15 @@ internal class ConversionClassifier {
             functionType.ReturnType == TypeSymbol.Error ||
             ConversionMetadataHelpers.ContainsOpenGenericParameters(functionType) ||
             TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
+            return false
+        }
+        let effectiveReturn = if literal.Function.IsAsync &&
+            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited) {
+            awaited
+        } else {
+            functionType.ReturnType
+        }
+        if effectiveReturn == TypeSymbol.Void {
             return false
         }
         syntax = lambda

@@ -5127,20 +5127,6 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
-                if !clrParameterType.IsByRef &&
-                    nativeConversions != nil &&
-                    nativeConversions.TryGetOpenNilLambda(
-                        boundArguments[argIndex],
-                        nativeTarget,
-                        out var nilLambda,
-                        out var nilTarget
-                    ) {
-                    return if nativeConversions.IsLambdaApplicableToTarget(nilLambda, nilTarget, nativeTarget) {
-                        ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
-                    } else {
-                        ClrOverloadResolution.ImplicitConversionKind.None
-                    }
-                }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
                 // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
                 // candidate whenever that return differs from the natural one.
@@ -5160,6 +5146,20 @@ internal partial class ExpressionBinder {
                     nativeConversions != nil {
                     return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
+                if !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    nativeConversions.TryGetOpenNilLambda(
+                        boundArguments[argIndex],
+                        nativeTarget,
+                        out var nilLambda,
+                        out var nilTarget
+                    ) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(nilLambda, nilTarget, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.ContextualLambdaApplicability
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None
                     }
