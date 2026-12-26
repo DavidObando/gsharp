@@ -218,6 +218,36 @@ public static class Demo {
                 }
             }
         }
+        for (prefix, receiver) in[](string, string){
+            ("T local = y;", "local"),
+            ("", "y"),
+            ("", "Field"),
+            ("T[] values = { y };", "values[0]")
+        } {
+            for suppress in[]string{"", "!"} {
+                let methodName = "Case" + methods.Count.ToString()
+                methods.Add(
+                    "public int $methodName(T x, T y, bool choose) { $prefix ${receiver}${suppress}[1] = 3; ${receiver}${suppress}[1] += 4; return $receiver.Get(); }"
+                )
+                calls.Add("values.Add(new Box<T>(make()).$methodName(x, make(), true));")
+            }
+            let conditionalName = "Case" + methods.Count.ToString()
+            methods.Add(
+                "public int $conditionalName(T x, T y, bool choose) { $prefix $receiver?.Bump(2); return Read($receiver); }"
+            )
+            calls.Add("values.Add(new Box<T>(make()).$conditionalName(x, make(), true));")
+        }
+        for body in[]string{
+            "Box<T>? h = this; h?.Do(() => { y!.Bump(1); y.Bump(1); y!.P += 1; }); return y.Get();",
+            "Box<T>? h = this; h?.Do(() => { Prop.Bump(3); ReadOnly.Bump(3); }); return ReadOnly.Get();",
+            "Box<T>? h = this; h.Nx = h; h?.Nx?.Field!.Bump(3); h?.Nx?.Field.Bump(2); return Field.Get();",
+            "(y!.P, Field!.P) = (3, 4); (y!.P, _) = (y.P + 1, 0); return y.Get() * 10 + Field.Get();",
+            "var source = new int[] { 1 }; return (from e in source select Invoke(() => { y!.Bump(2); return y.Get(); })).First();"
+        } {
+            let methodName = "Case" + methods.Count.ToString()
+            methods.Add("public int $methodName(T x, T y, bool choose) { $body }")
+            calls.Add("values.Add(new Box<T>(make()).$methodName(x, make(), true));")
+        }
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -225,24 +255,30 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
-public interface IBump { void Bump(int by); int Get(); int P { get; set; } }
+public interface IBump { void Bump(int by); int Get(); int P { get; set; } int this[int i] { get; set; } }
 public struct S : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
 public int Get() => P;
+public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class R : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
 public int Get() => P;
+public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class Box<T> where T : IBump {
 public T Field;
 public readonly T ReadOnly;
 public T Prop { get; set; }
+public Box<T>? Nx { get; set; }
 public T this[int i] => Prop;
 public Box(T value) { Field = value; ReadOnly = value; Prop = value; }
 static T Echo(T value) => value;
+static int Read(T value) => value.Get();
+void Do(Action action) => action();
+static int Invoke(Func<int> f) => f();
 METHODS
 }
 public static class Demo {
@@ -261,8 +297,10 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
             .Replace(
                 "CALLS",
                 string.Join("\n", calls)
-            ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1|" +
-            "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1", referenceQueryable: true)
+            ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3|" +
+            "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3", referenceQueryable: true)
     }
 
     @Fact

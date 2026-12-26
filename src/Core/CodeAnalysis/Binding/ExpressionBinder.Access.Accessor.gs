@@ -1594,14 +1594,40 @@ internal partial class ExpressionBinder {
             (binderCtx.NullConditionalCaptureCounter += 1).ToString(CultureInfo.InvariantCulture)
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: underlying)
         StatementBinder.CopyCallableMetadata(receiver, capture)
+        let receiverSetup = ImmutableArray.CreateBuilder[BoundStatement]()
+        var accessReceiver BoundExpression = BoundVariableExpression(nil, capture)
+        if receiverType is TypeParameterSymbol parameter &&
+            !Binder.IsReferenceTypeForConstraint(parameter) &&
+            IsLvalue(receiver) &&
+            !RefCapabilities.IsReadOnlyStorage(receiver) &&
+            !rightPart.DescendantNodesAndSelf().Any((node SyntaxNode) -> node is AwaitExpressionSyntax) {
+            // Save the address once. Value instantiations use the address; reference instantiations use a snapshot.
+            let address = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false)
+            let addressLocal = DeclareRangeTemp("conditionalAddress", address.Type, address, receiverSetup)
+            let saved = CaptureSavedStorageReceiver(
+                BoundDereferenceExpression(nil, BoundVariableExpression(nil, addressLocal)),
+                receiverSetup
+            )
+            if saved is BoundDereferenceExpression dereference && dereference.Operand is not BoundVariableExpression {
+                let selected = DeclareRangeTemp(
+                    "conditionalSelection",
+                    dereference.Operand.Type,
+                    dereference.Operand,
+                    receiverSetup
+                )
+                accessReceiver = BoundDereferenceExpression(nil, BoundVariableExpression(nil, selected))
+            } else {
+                accessReceiver = saved
+            }
+            receiver = accessReceiver
+        }
         // Bind the access using the capture as the receiver. We push a temp
         // scope so the capture is in scope for any nested name lookup that
         // happens during access binding (defensive — current accessor paths
         // don't look up the receiver by name).
         $scope = BoundScope($scope)
         $scope.TryDeclareVariable(capture)
-        let captureRef = BoundVariableExpression(nil, capture)
-        let whenNotNull = BindAccessorStep(captureRef, nil, rightPart)
+        let whenNotNull = BindAccessorStep(accessReceiver, nil, rightPart)
         // Issue #3978: the temp scope above exists only to hold the synthetic
         // capture, but binding the right part can DECLARE user-visible names
         // in it — an inline `out var` argument is the one that matters:
@@ -1649,7 +1675,7 @@ internal partial class ExpressionBinder {
         // not-null branch (a stack-imbalance). The emitter special-cases a
         // `void`-typed null-conditional to a plain null-guarded call.
         if object.ReferenceEquals(whenNotNull.Type, TypeSymbol.Void) {
-            return BoundNullConditionalAccessExpression(
+            let conditional = BoundNullConditionalAccessExpression(
                 nil,
                 receiver,
                 capture,
@@ -1657,6 +1683,11 @@ internal partial class ExpressionBinder {
                 TypeSymbol.Void,
                 resultSlot: nil
             )
+            return if receiverSetup.Count == 0 {
+                conditional
+            } else {
+                BoundBlockExpression(nil, receiverSetup.ToImmutable(), conditional)
+            }
         }
         let resultType = binderCtx.BindSourceNullable(whenNotNull.Type, operatorLocation, isOperator: true)
         if resultType == TypeSymbol.Error {
@@ -1695,7 +1726,19 @@ internal partial class ExpressionBinder {
                 binderCtx.NullConditionalCaptureCounter.ToString(CultureInfo.InvariantCulture)
             resultSlot = LocalVariableSymbol(resultSlotName, isReadOnly: false, type: resultType)
         }
-        return BoundNullConditionalAccessExpression(nil, receiver, capture, whenNotNull, resultType, resultSlot)
+        let conditional = BoundNullConditionalAccessExpression(
+            nil,
+            receiver,
+            capture,
+            whenNotNull,
+            resultType,
+            resultSlot
+        )
+        return if receiverSetup.Count == 0 {
+            conditional
+        } else {
+            BoundBlockExpression(nil, receiverSetup.ToImmutable(), conditional)
+        }
     }
 
     private func TryBindImportAccessor(

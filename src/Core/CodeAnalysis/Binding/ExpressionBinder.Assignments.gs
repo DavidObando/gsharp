@@ -4671,6 +4671,21 @@ internal partial class ExpressionBinder {
                 syntax.TargetIdentifier.Location
             )
         }
+        if variable is ImplicitFieldVariableSymbol or
+            ImplicitStaticFieldVariableSymbol &&
+            variable.Type.StripTopLevelPlatform() is TypeParameterSymbol {
+            return BindIndexedWriteThroughChain(
+                chainBase: nil,
+                remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                indexSyntax: syntax.Index,
+                valueSyntax: syntax.Value,
+                boundValueOverride: nil,
+                compoundOperatorToken: nil,
+                compoundRhsSyntax: nil,
+                diagnosticLocation: syntax.TargetIdentifier.Location,
+                outerSyntax: syntax
+            )
+        }
         // Issue #674: when the target resolves to an implicit field on `this`,
         // the raw ImplicitFieldVariableSymbol has no local slot in the emitter.
         // Rewrite to a temp-local initialized from the proper field access

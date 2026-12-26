@@ -15,6 +15,65 @@ import Xunit
 /// zero-value branch.
 class Issue6248NonNullableValueNullConditionalEmitTests {
     @Fact
+    func GenericFieldIndexerAndConditionalCall_PreserveStructStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+interface IBump {
+    func Bump(by int32);
+    prop this[i int32] int32 { get; set }
+    prop P int32 { get; set }
+}
+struct Step : IBump {
+    prop P int32
+    prop this[i int32] int32 {
+        get -> P - i
+        set -> P = value + i
+    }
+    func Bump(by int32) { P += by }
+}
+class ReferenceStep : IBump {
+    prop P int32
+    prop this[i int32] int32 {
+        get -> P - i
+        set -> P = value + i
+    }
+    init(p int32) { P = p }
+    func Bump(by int32) { P += by }
+}
+class Box[T IBump] {
+    var F T
+    init(t T) { F = t }
+    func Run() {
+        F[1] = 3
+        Console.Write(F.P)
+        F[1] += 4
+        Console.Write(F.P)
+        F?.Bump(2)
+        Console.Write(F.P)
+    }
+}
+func Replace[T](ref slot T, next T) int32 {
+    slot = next
+    return 2
+}
+func Apply[T IBump](ref slot T, next T) {
+    slot?.Bump(Replace(&slot, next))
+}
+Box[Step](Step{}).Run()
+var value = Step{P: 1}
+Apply(&value, Step{P: 10})
+let original = ReferenceStep(1)
+var reference = original
+Apply(&reference, ReferenceStep(10))
+var absent = default(ReferenceStep)
+Apply(&absent, ReferenceStep(10))
+Console.WriteLine("|${value.P}:${original.P}:${reference.P}:${absent == nil}")
+`, "GenericField6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("4810|12:3:10:True" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
     func Repro_NonNullableNativeSliceVoidExtension_VerifiesAndRuns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System

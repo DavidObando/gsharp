@@ -3360,32 +3360,36 @@ partial class CSharpToGSharpTranslator {
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
                 this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             is not ITypeParameterSymbol{IsReferenceType: false} ||
-                recv.Parent is not MemberAccessExpressionSyntax member ||
-                this.IsWithinExpressionTreeLambda(recv) {
+                this.IsWithinExpressionTreeLambda(recv) ||
+                this.IsWithinQuotedQueryClause(recv) {
                 return false
             }
-            var access Microsoft.CodeAnalysis.SyntaxNode = member
+            let member = if recv.Parent is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax {
+                recv.Parent
+            } else {
+                default(Microsoft.CodeAnalysis.SyntaxNode?)
+            }
+            if member == nil {
+                return false
+            }
+            var access = member
             while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
                 access = parenthesized
             }
             let method = if access.Parent is InvocationExpressionSyntax invocation && invocation.Expression == access {
                 this.context.GetSymbolInfo(member).Symbol as IMethodSymbol
-            } else if this.IsElementAssignmentTarget(member) {
-                (this.context.GetSymbolInfo(member).Symbol as IPropertySymbol)?.SetMethod
             } else {
-                default(IMethodSymbol?)
+                let symbol = this.context.GetSymbolInfo(member).Symbol
+                if IsWriteTarget(member) {
+                    (symbol as IPropertySymbol)?.SetMethod
+                } else if member is ElementAccessExpressionSyntax {
+                    (symbol as IPropertySymbol)?.GetMethod
+                } else {
+                    default(IMethodSymbol?)
+                }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
                 return false
-            }
-            // Keep the implicit receiver in a conditional continuation.
-            // Query clauses can lower to expression trees.
-            for ancestor in recv.Ancestors() {
-                if ancestor is QueryExpressionSyntax ||
-                    ancestor is ConditionalAccessExpressionSyntax conditional &&
-                    conditional.WhenNotNull.Span.Contains(recv.Span) {
-                    return false
-                }
             }
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
@@ -3398,6 +3402,11 @@ partial class CSharpToGSharpTranslator {
             let copy = !method.IsReadOnly &&
                 MayTranslateAsConstrainedStorage(operation) &&
                 !this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            if copy &&
+                DependsOnEnclosingConditionalReceiver(storage) &&
+                this.state.ConditionalReceiverReplacement == nil {
+                return false
+            }
             if !suppressed && !copy {
                 return false
             }
