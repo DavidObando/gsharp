@@ -127,6 +127,16 @@ The template defaults to `net10.0`. The SDK and compiler also support cross-targ
 
 The compiler itself is hosted on .NET 10, and loads the project's reference assemblies through an isolated metadata load context by default (with an opt-in handle-backed metadata reader path under migration) so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
 
+To build a project for multiple frameworks, replace `TargetFramework` with a semicolon-separated `TargetFrameworks` list:
+
+```xml
+<PropertyGroup>
+  <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+</PropertyGroup>
+```
+
+Use a .NET SDK that can target every framework in the list. `dotnet build` and `dotnet pack` include all listed frameworks. Select one framework for `dotnet run` or `dotnet publish` with `-f`, for example `dotnet run -f net10.0`. To configure properties, items, or package references for a specific framework, use a condition such as `Condition="'$(TargetFramework)' == 'net10.0'"`.
+
 ## Conditional compilation symbols
 
 Use `<DefineConstants>` to supply project-wide conditional compilation symbols for `@If` and `@defined("NAME")` predicates. Separate names with semicolons or commas; the SDK forwards them to `gsc` as `/define:<names>`, and changes trigger incremental rebuilds.

@@ -1,11 +1,18 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
 
-  <!-- Inherits the entire Microsoft.NET.Sdk pipeline and only swaps CoreCompile
-       so that .gs sources are compiled by gsc instead of csc. -->
+  <!-- Compile G# only in the framework-specific builds. -->
 
-  <Import Project="$(MSBuildThisFileDirectory)Gsharp.NET.Core.Sdk.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)Gsharp.NET.Core.Sdk.targets"
+          Condition="'$(IsCrossTargetingBuild)' != 'true'" />
 
-  <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets" />
+  <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets"
+          Condition="'$(IsCrossTargetingBuild)' != 'true'" />
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.Common.CrossTargeting.targets"
+          Condition="'$(IsCrossTargetingBuild)' == 'true'" />
+
+  <!-- Register the inner builds for static graph project references. -->
+  <Import Project="$(MSBuildToolsPath)\Microsoft.Managed.After.targets" />
 
   <ItemGroup Condition="'$(BuildingInsideVisualStudio)' == 'true'">
     <PropertyPageSchema Include="$(MSBuildThisFileDirectory)Gsharp.CollectedPackageReference.xaml">
