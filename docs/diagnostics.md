@@ -1567,7 +1567,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0470 | Error | Two `goto` labels in the same function have the same name.  | |
 | GS0471 | Error | An explicit-arity open-generic `typeof` name resolves to different CLR types from multiple imported namespaces.  | |
 | GS0472 | Error | Code outside the declaring top-level type accesses one of its private members.  | |
-| GS0473 | Error | An expression-tree lambda contains a language construct that cannot be represented in an expression tree.  | |
+| GS0473 | Error | An expression-tree lambda contains an unsupported construct, such as a nested lambda that captures a parameter of the tree. | |
 | GS0474 | Error | A lambda targets `Expression[T]` where `T` is not a delegate type.  | |
 | GS0475 | Error | One declaration in a partial-type group omits `partial`.  | |
 | GS0476 | Error | Partial declarations disagree on whether the type is a class, struct, or interface.  | |
