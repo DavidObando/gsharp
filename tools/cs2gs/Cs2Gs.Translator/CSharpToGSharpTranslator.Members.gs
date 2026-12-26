@@ -2641,6 +2641,10 @@ partial class CSharpToGSharpTranslator {
                 usesExplicitInterfacePropertyClause,
                 reportEnvelope: true
             )
+            // EF uses CLR nullability to decide whether a column is optional.
+            if type is {IsNullable: false} && this.IsPinnedObliviousEfProperty(symbol) {
+                attributes.Add(AttributeUse("Oblivious"))
+            }
             // Issue #1907: register a synthesized backing field BEFORE mapping the
             // accessor bodies below, so a `field` reference inside them (bound via
             // TranslateExpression's FieldExpressionSyntax case) resolves to it.

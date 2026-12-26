@@ -512,6 +512,24 @@ partial class CSharpToGSharpTranslator {
             return LiteralExpression.Null()
         }
 
+        private func PreservePinnedEfPropertyRead(
+            source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?
+        ) GExpression? {
+            if translated == nil ||
+                this.context.GetSymbolInfo(source).Symbol is not IPropertySymbol property ||
+                IsWriteTarget(source) ||
+                (source.Parent is ArgumentSyntax argument && IsNameOfArgument(argument)) ||
+                this.IsWithinExpressionTreeLambda(source) ||
+                !this.IsPinnedObliviousEfProperty(property) {
+                return translated
+            }
+            let declared = TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+            let mapped = this.typeMapper.Map(declared, this.context, source.GetLocation())
+            // Keep the pinned read type without inserting a check on its platform value.
+            return ParenthesizedExpression(BinaryExpression(translated, "??", DefaultValueExpression(mapped)))
+        }
+
         // ADR-0224: a source slot originally declared `T?` over an unknown-kind
         // type parameter emits as bare `T`. When closed over a non-nullable
         // reference type argument `U`, G# requires `default(U)` / `expr ?? default(U)`

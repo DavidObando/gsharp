@@ -1729,7 +1729,8 @@ namespace Demo
             NullableContextOptions.Enable,
             Array.Empty[MetadataReference]()
         )
-        let (core, _) = Compile(`namespace Demo.App
+        let (core, _) = Compile(`using System.Reflection;
+namespace Demo.App
 {
     public static class Probe
     {
@@ -1737,16 +1738,18 @@ namespace Demo
         {
             var conv = new Demo.Conversion();
             ` + store + `
-            return Demo.External.Accept(conv.DownloadFileName);
+            var property = typeof(Demo.Conversion).GetProperty(nameof(Demo.Conversion.DownloadFileName));
+            var readState = new NullabilityInfoContext().Create(property).ReadState;
+            return Demo.External.Accept(conv.DownloadFileName) && readState != NullabilityState.NotNull;
         }
     }
 }`, "Core", NullableContextOptions.Disable, []MetadataReference{image, external})
         let repository = []CSharpCompilation{data, core}
         let dataPrinted = Translate(data, repository)
         let corePrinted = Translate(core, repository)
-        Assert.False(corePrinted.Contains("!!", StringComparison.Ordinal), dataPrinted + "\n----\n" + corePrinted)
+        Assert.DoesNotContain("conv.DownloadFileName!!", corePrinted, StringComparison.Ordinal)
         Assert.Contains("prop DownloadFileName string\n", dataPrinted.ReplaceLineEndings("\n"))
-        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string?) bool -> x == nil\n    }\n}\n"
+        let standIn = "package Demo\n\nclass External {\n    shared {\n        func Accept(x string) bool -> object?(x) == nil\n    }\n}\n"
         Assert.Equal(
             "True" + Environment.NewLine,
             CompileAndRun([]string{dataPrinted, corePrinted, standIn}, "Demo.App.Probe.Run()")
