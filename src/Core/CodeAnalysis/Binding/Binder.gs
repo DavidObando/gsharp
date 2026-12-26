@@ -196,7 +196,6 @@ partial class Binder {
             } else {
                 returnType
             },
-            isLvalue: ExpressionBinder.IsLvalue,
             getRefKindFromModifier: GetRefKindFromModifier,
             refKindToString: RefKindToString,
             bindNativeProtocolConversion: (location TextLocation, source BoundExpression, target TypeSymbol) ->
@@ -738,11 +737,6 @@ partial class Binder {
             () -> expressions.EnterTupleConversion(),
             () -> expressions.LeaveTupleConversion(),
             (original BoundExpression, syntax ExpressionSyntax) -> expressions.RebindInSavedScope(original, syntax),
-            (
-                conditionSyntax ExpressionSyntax,
-                whenTrueSyntax ExpressionSyntax,
-                whenFalseSyntax ExpressionSyntax
-            ) -> expressions.BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax),
             (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path),
             (declaringType Type?, receiver BoundExpression?) ->
             expressions.IsFamilyAccessibleClrMember(declaringType, receiver)
