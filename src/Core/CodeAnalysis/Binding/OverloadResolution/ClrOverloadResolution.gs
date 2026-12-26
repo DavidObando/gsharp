@@ -10523,7 +10523,13 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
+                if argIsValueType ||
+                    argIsUserValueType ||
+                    argIsOpenValueTuple ||
+                    (
+                        unwrappedArgSymbol is TypeParameterSymbol parameter &&
+                            !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(parameter)
+                    ) {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -12034,11 +12040,7 @@ internal shared class ClrOverloadResolution {
     /// preferring its symbol when the CLR type is an erasure or the symbol is handle-backed.
     /// @remarks A metadata-load failure cannot disprove the constraint, so the candidate stays alive.
     private func SatisfiesClrDefaultConstructorConstraint(arg Type, argSymbol TypeSymbol?) bool {
-        let unwrapped = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            argSymbol
-        }
+        let unwrapped = argSymbol?.StripTopLevelReferenceNullability()
         if unwrapped is StructSymbol{IsClass: true} userClass &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) ||
             unwrapped is TypeParameterSymbol ||
