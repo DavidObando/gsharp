@@ -261,7 +261,7 @@ internal shared class Issue5875ReadabilityCounters {
             File.WriteAllText(Path.Combine(directory, "Translated.gs"), printed)
             let root = GsharpTestProjectRunner.FindRepoRoot()
             Assert.NotNull(root)
-            let start = ProcessStartInfo("bash"){
+            let start = ProcessStartInfo(GitBash.FileName){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
