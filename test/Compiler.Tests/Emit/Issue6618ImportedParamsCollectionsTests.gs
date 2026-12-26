@@ -396,6 +396,27 @@ Console.WriteLine(DefaultFixedRank(nil, 1).Kind)
     }
 
     @Fact
+    func NullAndDefaultRankNullableValueAgainstReferenceTargets() {
+        // Roslyn: `int?` is a better target than `object` for both `default`
+        // and `null` (int? -> object exists, not the reverse), and `int?`
+        // against `string` is ambiguous (CS0121) because neither converts.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(NullTargetRank.M(default))
+Console.WriteLine(NullTargetRank.M(nil))
+`, "int?\nint?\n")
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for call in[]string{"NullTargetRank.A(default)", "NullTargetRank.A(nil)"} {
+                let (exit, log) = fixture.Compile("import System\nimport Probe\nConsole.WriteLine(" + call + ")\n")
+                Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+                Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            }
+        }
+    }
+
+    @Fact
     func BareDefaultBaseInitializerArgumentsTakeTheParameterType() {
         // #6734: C# binds `base(default)` against the imported constructor.
         AssertRuntime(`import System
@@ -1329,6 +1350,7 @@ namespace Probe {
  public class RefRank { public string Kind; public RefRank(long x, params int[] t) => Kind = "value"; public RefRank(ref readonly long x, params int[] t) => Kind = "rr"; }
  public class InRank { public string Kind; public InRank(long x, params int[] t) => Kind = "value"; public InRank(in long x, params int[] t) => Kind = "in"; }
  public class DefaultRank { public string Kind; public DefaultRank(params string?[] xs) => Kind = "string"; public DefaultRank(params object?[] xs) => Kind = "object"; }
+ public static class NullTargetRank { public static string M(int? x) => "int?"; public static string M(object? x) => "object"; public static string A(int? x) => "int?"; public static string A(string? x) => "string"; }
  public class DefaultFixedRank { public string Kind; public DefaultFixedRank(string? a, params int[] xs) => Kind = "string"; public DefaultFixedRank(object? a, params int[] xs) => Kind = "object"; }
  public class DefaultListBase { public string Kind; public DefaultListBase(List<int>? xs) => Kind = xs == null ? "null" : "list"; }
  public class DefaultValueBase { public string Kind; public DefaultValueBase(int x, string? s) => Kind = x + ":" + (s ?? "null"); }

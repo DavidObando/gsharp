@@ -9219,11 +9219,12 @@ internal shared class ClrOverloadResolution {
                 isAnonymousFunction,
                 symbolicSource
             )
-            // C# gives the untyped `default` literal no exact match, so it ranks
-            // by better conversion target, as `nil` does (#6799).
-            if object.ReferenceEquals(sources[i], DefaultLiteralArgumentType) &&
-                kindA == ImplicitConversionKind.Identity &&
-                kindB == ImplicitConversionKind.Identity {
+            // C# gives the untyped `default` and `nil` literals no exact match, so
+            // they rank by better conversion target, never by conversion mechanism:
+            // `int?` beats `object`, and `int?` against `string` stays ambiguous
+            // (#6799).
+            if IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindA) &&
+                IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindB) {
                 cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
             }
             // C# ranks these conversions by better conversion target, not by
@@ -9294,6 +9295,20 @@ internal shared class ClrOverloadResolution {
     private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
         generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
         "System.Span`1"
+
+    /// A `default` argument (identity to every non-by-ref target) or a `nil`
+    /// argument (no CLR type; a reference or `Nullable<T>` target).
+    private func IsUntypedNullOrDefaultLiteral(
+        source Type?,
+        isAnonymousFunction bool,
+        kind ImplicitConversionKind
+    ) bool -> if object.ReferenceEquals(source, DefaultLiteralArgumentType) {
+        kind == ImplicitConversionKind.Identity
+    } else {
+        source == nil &&
+            !isAnonymousFunction &&
+            kind is ImplicitConversionKind.Reference or ImplicitConversionKind.NullableWrap
+    }
 
     private func IsBetterOmittedByRefPassingMode(
         candidateMethod MethodBase,
