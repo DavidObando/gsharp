@@ -18,6 +18,8 @@ import System.Runtime.CompilerServices
 
 /// Represents a collection of code analysis diagnostics information.
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    private const NilLambdaNoTargetMessage string = "Cannot infer the return type of a lambda that returns only 'nil'. Supply a function or delegate type, or give a result an explicit type."
+
     private let diagnostics ImmutableArray[Diagnostic].Builder = ImmutableArray.CreateBuilder[Diagnostic]()
     private let diagnosticSerials List[int32] = List[int32]()
     private var nextDiagnosticSerial int32
@@ -397,6 +399,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // without one (the usual case) or without a GS0159 is returned as is, so
         // reading it stays linear.
         var mismatches List[Diagnostic]? = nil
+        var nilTargets List[Diagnostic]? = nil
         var hasUnableToFindFunction = false
         for diagnostic in unsuppressed {
             if diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id {
@@ -406,12 +409,32 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 mismatches ??= List[Diagnostic]()
                 mismatches.Add(diagnostic)
             }
+            if NilLambdaTargetFailures.TryGetValue(diagnostic, out _) {
+                nilTargets ??= List[Diagnostic]()
+                nilTargets.Add(diagnostic)
+            }
         }
-        if hasUnableToFindFunction && mismatches is {} marked {
-            return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d, marked)).ToList()
+        if hasUnableToFindFunction && (mismatches != nil || nilTargets != nil) {
+            return unsuppressed
+                .Where(
+                    (d Diagnostic) -> !(mismatches != nil && IsArgumentCascade(d, mismatches)) &&
+                        !(
+                            d.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
+                                nilTargets != nil &&
+                                nilTargets.Any((failure Diagnostic) -> IsNilLambdaCallCascade(d, failure))
+                        )
+                )
+                .ToList()
         }
         return unsuppressed
     }
+
+    private func IsNilLambdaCallCascade(candidate Diagnostic, failure Diagnostic) bool ->
+    NilLambdaTargetFailures.TryGetValue(failure, out var marked) &&
+        marked is TextLocation call &&
+        object.ReferenceEquals(call.Text, candidate.Location.Text) &&
+        call.Span.Start == candidate.Location.Span.Start &&
+        call.Span.End == candidate.Location.Span.End
 
     /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
     /// the rejection of an explicitly typed lambda parameter by the delegate
@@ -1336,6 +1359,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     }
 
     shared {
+        private let NilLambdaTargetFailures ConditionalWeakTable[Diagnostic, object] = ConditionalWeakTable[
+            Diagnostic,
+            object
+        ]()
+
         // Issue #6396: the diagnostics that (cref:MarkLambdaParameterMismatchSince) marked.
         private let LambdaParameterMismatches ConditionalWeakTable[Diagnostic, object] = ConditionalWeakTable[
             Diagnostic,
