@@ -335,6 +335,16 @@ Console.WriteLine(Contracts.InterpolatedAdds("value ${Contracts.Trace(4)}"))
     }
 
     @Fact
+    func AddOverridesUseTheOriginalSlotOwnerForOverloadResolution() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.OverrideAdds("a"))
+Console.WriteLine(Contracts.OverrideBothAdds("a", 1))
+Console.WriteLine(Contracts.MiddleOverrideAdds("a", 1))
+`, "base.str;\nboth.str;base.int;\nbase.str;leaf.long;\n")
+    }
+
+    @Fact
     func AddAndConstructorCanExpandArrayParameters() {
         AssertRuntime(`import System
 import Probe
@@ -1536,6 +1546,28 @@ namespace Probe {
  public class DerivedAdds : BaseAdds {
   public void Add(object value) => Text += "derived;";
  }
+ public class SlotAdds<T> : IEnumerable<object> {
+  public string Text = "";
+  public virtual void Add(object value) => Text += "base.obj;";
+  public virtual void Add(string value) => Text += "base.str;";
+  public void Add(int value) => Text += "base.int;";
+  public IEnumerator<object> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class OverrideAdds : SlotAdds<int> {
+  public override void Add(object value) => Text += "override.obj;";
+ }
+ public abstract class IntermediateAdds : SlotAdds<int> { }
+ public class OverrideBothAdds : IntermediateAdds {
+  public override void Add(object value) => Text += "both.obj;";
+  public override void Add(string value) => Text += "both.str;";
+ }
+ public class MiddleAdds<T> : SlotAdds<T> {
+  public override void Add(object value) => Text += "middle.obj;";
+ }
+ public class MiddleOverrideAdds : MiddleAdds<int> {
+  public void Add(long value) => Text += "leaf.long;";
+ }
  public class InterpolatedAdds : IEnumerable<IFormattable> {
   public string Text = "";
   public void Add(string value) => Text += "string:" + value + ";";
@@ -1636,6 +1668,9 @@ namespace Probe {
   public static string NonNullablePair(params BuiltPair<string?,string> xs) => xs.Text;
   public static string ViewItems(params BuiltView xs) => xs.Text;
   public static string DerivedAdds(params DerivedAdds xs) => xs.Text;
+  public static string OverrideAdds(params OverrideAdds xs) => xs.Text;
+  public static string OverrideBothAdds(params OverrideBothAdds xs) => xs.Text;
+  public static string MiddleOverrideAdds(params MiddleOverrideAdds xs) => xs.Text;
   public static string InterpolatedAdds(params InterpolatedAdds xs) => xs.Text;
   public static string ArrayAdd(params ArrayAdd xs) => xs.Text;
   public static string FixedArrayAdd(params FixedArrayAdd xs) => xs.Text;
