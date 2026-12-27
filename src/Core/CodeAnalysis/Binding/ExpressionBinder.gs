@@ -2767,7 +2767,7 @@ internal partial class ExpressionBinder {
                 } else {
                     MemberLookup.GetClrFieldTypeSymbol(receiverType, f)
                 }
-                writable = !f.IsInitOnly && !f.IsLiteral
+                writable = !f.IsInitOnly && !f.IsLiteral && !f.FieldType.IsByRef
                 return writable
             }
             default {

@@ -8,6 +8,8 @@ import System
 import System.IO
 import System.Linq
 import System.Reflection
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -158,6 +160,108 @@ public class Driver {
                 .GetMethod("Run")!!
                 .Invoke(nil, nil)
         )
+    }
+
+    @Fact
+    func ImportedRefFieldsKeepAliasIdentityAndEvaluateTheReceiverOnce() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let library = Compile(`package Consumer
+import Imported
+public class Driver {
+    shared {
+        public func Run() int32 {
+            var cell = Cell{}
+            let b = Box(&cell)
+            let copy = b.F
+            b.F.Value = 5
+            b.W.Bump()
+            let afterWritableCall = cell.Value
+            b.R.Bump()
+            let afterReadonlyCall = cell.Value
+            b.W[2] = 12
+            let ref nested = b.F.Value
+            nested += 2
+            let ref readonly view = b.Q
+            var n = 7
+            let g = Box[int32](&n)
+            g.F = 10
+            g.W += 2
+            let previous = g.F++
+            Calls.Add(ref g.W, 3)
+            Calls.Add(&g.F, 4)
+            let afterCalls = n
+            let ref alias = g.W
+            alias = 25
+            var calls = 0
+            Calls.Create(&n, &calls).F += 2
+            let initialized = Box[int32](&n){F = 29}
+            return copy.Value + view.Value + previous + 100 * g.R + g.Q + calls + initialized.F +
+                100000 * afterWritableCall + 10000 * afterReadonlyCall + 1000 * afterCalls
+        }
+    }
+}`, directory, "Consumer", imported)
+        IlVerifier.Verify(library, []string{imported})
+        Assert.Equal(
+            682983,
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
+        )
+    }
+
+    @Theory
+    @InlineData("R", "=")
+    @InlineData("Q", "+=")
+    func ImportedReadOnlyRefFieldRejectsWrite(field string, op string) {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let result = Issue4220ReadOnlyRefInteropTests.CompileResult(
+            "package Consumer\nimport Imported\nfunc Run() {\n    var n = 0\n    let box = Box[int32](&n)\n    box.$field $op 1\n}",
+            directory,
+            "Consumer",
+            imported
+        )
+        Assert.NotEqual(0, result.ExitCode)
+        Assert.Matches("\\(6,(5|9),6,10\\): error GS0127:", result.Diagnostics)
+    }
+
+    @Fact
+    func ImportedRefFieldCannotReturnAReferenceToLocalStorage() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let result = Issue4220ReadOnlyRefInteropTests.CompileResult(`package Consumer
+import Imported
+func Bad() ref int32 {
+    var n = 0
+    let box = Box[int32](&n)
+    let ref alias = box.F
+    return ref alias
+}`, directory, "Consumer", imported)
+        Assert.NotEqual(0, result.ExitCode)
+        Assert.Matches("\\(7,16,7,21\\): error GS0254:", result.Diagnostics)
+    }
+
+    @Fact
+    func ImportedRefFieldReadReportsFieldSymbolAndPointeeType() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(`package Consumer
+import Imported
+func Read(box Box[int32]) int32 { return box.Q }`))
+        using let resolver = ReferenceResolver.WithReferences([]string{imported})
+        using let compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+        let name = Assert.Single(
+            tree.Root.DescendantNodes().OfType[GSharp.Core.CodeAnalysis.Syntax.NameExpressionSyntax](),
+            (n GSharp.Core.CodeAnalysis.Syntax.NameExpressionSyntax) -> n.IdentifierToken.ValueText == "Q"
+        )
+        let field = Assert.IsType[FieldSymbol](model.GetSymbolInfo(name).Symbol)
+        Assert.Equal("Q", field.Name)
+        Assert.Same(field, model.GetSymbolInfo(name.IdentifierToken).Symbol)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(name).Type)
     }
 
     @Theory
@@ -504,6 +608,33 @@ public class Box[T] {
     }
 
     shared {
+        private const RefFields string = `
+namespace Imported {
+    public struct Cell {
+        public int Value;
+        public void Bump() => Value++;
+        public int this[int i] { readonly get => Value + i; set => Value = value - i; }
+    }
+    public ref struct Box {
+        public ref Cell F;
+        public ref readonly Cell R;
+        public readonly ref Cell W;
+        public readonly ref readonly Cell Q;
+        public Box(ref Cell v) { F = ref v; R = ref v; W = ref v; Q = ref v; }
+    }
+    public ref struct Box<T> {
+        public ref T F;
+        public ref readonly T R;
+        public readonly ref T W;
+        public readonly ref readonly T Q;
+        public Box(ref T v) { F = ref v; R = ref v; W = ref v; Q = ref v; }
+    }
+    public static class Calls {
+        public static void Add(ref int i, int v) => i += v;
+        public static Box<int> Create(ref int i, ref int calls) { calls++; return new(ref i); }
+    }
+}`
+
         private const Source string = `package Parity
 public interface IView[T] {
     func View(ref value T) ref readonly T;

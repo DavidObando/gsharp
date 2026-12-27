@@ -618,7 +618,13 @@ partial class SemanticModel {
                 ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
                 return SymbolInfo(importedExtSymbol)
             }
-            if current is BoundClrPropertyAccessExpression clrAccess &&
+            if current is BoundExpression clrAccess &&
+                (
+                    clrAccess is BoundClrPropertyAccessExpression ||
+                        clrAccess is BoundDereferenceExpression{
+                            Operand: BoundClrPropertyAccessExpression{Member: FieldInfo}
+                        }
+                ) &&
                 ReferencedImportedSymbol(clrAccess) is {} importedMemberSymbol {
                 return SymbolInfo(importedMemberSymbol)
             }

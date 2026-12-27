@@ -991,6 +991,8 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An imported CLR `ref` field names its referent, not the slot that stores the reference. A value read copies the referent; an assignment writes through the reference. `ref readonly` prohibits that write. A field declared `readonly ref` still permits writing through the reference. Borrowing the referent follows the usual ref-safety rules. G# does not provide syntax to declare a `ref` field or replace the reference it stores.
+
 ## Declarations and scope
 
 ### Packages and imports

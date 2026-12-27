@@ -1444,6 +1444,17 @@ internal partial class ExpressionBinder {
                         )
                     }
                     if fld != nil {
+                        if fld.FieldType.IsByRef {
+                            return BindImportedRefField(
+                                ne,
+                                Invariant.Required(
+                                    receiver,
+                                    "an instance field has a receiver",
+                                    expression: "receiver"
+                                ),
+                                fld
+                            )
+                        }
                         let fieldType = NormalizeImportedSemanticAggregate(
                             MemberLookup.GetClrFieldTypeSymbol(clrInstanceReceiverType, fld),
                             fld
@@ -1951,6 +1962,15 @@ internal partial class ExpressionBinder {
                 HasInPlaceCompoundAssignmentOperator(prop, propDeclaringType, receiverType, compoundSyntax) ||
                     CanWriteSourceProperty(prop, propDeclaringType, receiverType, receiver)
             )
+    }
+
+    private func BindImportedRefField(syntax SyntaxNode, receiver BoundExpression, field FieldInfo) BoundExpression {
+        let fieldType = MemberLookup.GetClrFieldTypeSymbol(receiver.Type, field)
+        if fieldType is not ByRefTypeSymbol {
+            Diagnostics.ReportManagedReference(syntax.Location, "cannot import ref field '${field.Name}'")
+            return BoundErrorExpression(syntax)
+        }
+        return BoundDereferenceExpression(syntax, BoundClrPropertyAccessExpression(nil, receiver, field, fieldType))
     }
 
     private func SatisfiesSourceFieldAccess(

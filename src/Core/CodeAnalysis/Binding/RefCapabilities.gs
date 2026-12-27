@@ -57,6 +57,7 @@ internal shared class RefCapabilities {
             case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
                 property
             ) != RefKind.None
+            case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol}: true
             default: false
         }
 
@@ -2083,6 +2084,13 @@ internal shared class RefCapabilities {
         case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
             property
         ) == RefKind.RefReadOnly
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field, Type: ByRefTypeSymbol}: field
+            .GetCustomAttributesData()
+            .Any(
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} access: field.IsInitOnly ||
             field.IsLiteral ||
             access.IsReadOnlySubmissionGlobal ||

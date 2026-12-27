@@ -1147,6 +1147,8 @@ partial class SemanticModel {
             )
         case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
         ReferencedImportedSymbol(capturedRefGetter)
+        case BoundIndirectAssignmentExpression{Pointer: BoundClrPropertyAccessExpression{Member: FieldInfo} refField}:
+        ReferencedImportedSymbol(refField)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
             (
                 extRefGetter.Function.AssociatedExtensionProperty != nil ||
@@ -1246,6 +1248,8 @@ partial class SemanticModel {
                 BoundImportedCallExpression or
                 BoundClrStaticCallExpression: call.CalledFunction
             case BoundConstrainedStaticCallExpression{ClrMethod: {}} constrained: constrained.CalledFunction
+            case BoundDereferenceExpression{Operand: BoundClrPropertyAccessExpression{Member: FieldInfo} refField}:
+            ReferencedImportedSymbol(refField)
             case access is BoundClrPropertyAccessExpression: ImportedMemberSymbol(
                 access.ConstrainedInterfaceType ?? access.Receiver?.Type ?? access.StaticContainerType,
                 access.Member

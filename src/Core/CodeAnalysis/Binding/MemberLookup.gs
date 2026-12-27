@@ -6569,6 +6569,9 @@ internal class MemberLookup {
                 openDefinition != nil {
                 let openField FieldInfo? = openDefinition.GetField(closedField.Name, AllFields)
                 if openField != nil {
+                    if openField.FieldType.IsByRef {
+                        return GetClrMemberValueTypeSymbol(openField, openDefinition, declaringTypeArguments)
+                    }
                     let mapped = MapOpenClrTypeToSymbolic(
                         ClrNullability.GetSignatureType(openField),
                         openDefinition,
