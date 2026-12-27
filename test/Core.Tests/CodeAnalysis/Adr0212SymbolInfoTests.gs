@@ -88,6 +88,13 @@ open class Adr0212SymbolInfoTests {
     }
 
     @Fact
+    func ReceiverTypeInfo_OfAnEscapedReceiverName_IsTheReceiverType() {
+        let (model, tree) = CreateModel("package P\nlet $$class = \"abc\"\nlet size = $$class.Length\n")
+        let receiver = tree.Root.DescendantNodes().OfType[AccessorExpressionSyntax]().Single().LeftPart
+        Assert.Equal(TypeSymbol.String, model.GetReceiverTypeInfo(receiver).Type)
+    }
+
+    @Fact
     func TypeClauseSymbols_PairEachIdentifierWithItsType() {
         let (_, tree) = CreateModel(Source)
         let declaration = tree

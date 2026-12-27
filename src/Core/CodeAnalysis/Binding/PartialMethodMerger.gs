@@ -298,7 +298,7 @@ internal shared class PartialMethodMerger {
         // Map each group's parts to the single node that replaces them.
         let replacementByPart = Dictionary[FunctionDeclarationSyntax, FunctionDeclarationSyntax?]()
         for group in groups {
-            let name = group[0].Identifier.Text ?? string.Empty
+            let name = group[0].Identifier.ValueText ?? string.Empty
             let declaringParts = group.Where((p FunctionDeclarationSyntax) -> !HasImplementation(p)).ToList()
             let implementingParts = group.Where(HasImplementation).ToList()
             // GS0608: a `partial func` outside a `partial class`/`partial
@@ -542,15 +542,11 @@ internal shared class PartialMethodMerger {
     /// comments — never modeled as syntax children, so a recursive
     /// (cref:SyntaxNode.GetChildren) walk never sees them).
     ///
-    /// Deliberately NOT `PartialTypeMerger`'s raw-text-minus-whitespace
-    /// convention: stripping every whitespace character from the source slice
-    /// also strips whitespace INSIDE a literal token's own text, so
+    /// Compares tokens and not the source text without its whitespace, which would
+    /// also strip whitespace INSIDE a literal token's own text, so that
     /// `x string = "a b"` and `x string = "ab"` compared equal — a
     /// real default-value mismatch silently accepted (Copilot review round
-    /// 5). A partial method's parameters can carry a default-value literal;
-    /// a partial type's base-clause/type-parameter list cannot, which is why
-    /// that convention has stayed safe for `PartialTypeMerger`'s narrower
-    /// use so far and is left alone here.
+    /// 5). `PartialTypeMerger` compares type parameter lists by the same signature.
     private func NormalizeNodeText(node SyntaxNode?) string {
         if node == nil {
             return string.Empty

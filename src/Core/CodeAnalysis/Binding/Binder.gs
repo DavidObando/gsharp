@@ -14687,51 +14687,14 @@ partial class Binder {
             let syntaxBaseTypeClause TypeClauseSyntax? = syntax.BaseTypeClause
             if syntax.HasBaseType && syntaxBaseTypeClause != nil {
                 baseColon = syntax.BaseColonToken
-                baseTypeIdentifier = if syntaxBaseTypeClause.DottedName == nil {
-                    default(SyntaxToken?)
-                } else {
-                    SyntaxToken(
-                        tree,
-                        SyntaxKind.IdentifierToken,
-                        Invariant
-                            .Required(
-                                syntaxBaseTypeClause.Identifier,
-                                "a base-type clause with a non-empty DottedName has an Identifier",
-                                expression: "syntaxBaseTypeClause.Identifier"
-                            )
-                            .Position,
-                        syntaxBaseTypeClause.DottedName,
-                        nil
-                    )
-                }
+                baseTypeIdentifier = syntaxBaseTypeClause.ToNameToken()
                 let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
                 nodesAndSeparators.Add(syntaxBaseTypeClause)
                 let addlBuilder = ImmutableArray.CreateBuilder[SyntaxToken?]()
                 for addl in syntax.AdditionalBaseTypeClauses {
                     nodesAndSeparators.Add(SyntaxToken(tree, SyntaxKind.CommaToken, position, ",", nil))
                     nodesAndSeparators.Add(addl)
-                    // Entries of AnonymousClassExpressionSyntax.AdditionalBaseTypeClauses are
-                    // always parsed as named (simple or dotted) base-type references, never an
-                    // array/pointer/function clause, so the parser always sets Identifier here.
-                    addlBuilder.Add(
-                        if addl.DottedName == nil {
-                            default(SyntaxToken?)
-                        } else {
-                            SyntaxToken(
-                                tree,
-                                SyntaxKind.IdentifierToken,
-                                Invariant
-                                    .Required(
-                                        addl.Identifier,
-                                        "an additional base-type clause is always a named type reference with an identifier",
-                                        expression: "addl.Identifier"
-                                    )
-                                    .Position,
-                                addl.DottedName,
-                                nil
-                            )
-                        }
-                    )
+                    addlBuilder.Add(addl.ToNameToken())
                 }
                 additionalBaseIdentifiers = addlBuilder.ToImmutable()
                 baseTypeClauses = GSharp
