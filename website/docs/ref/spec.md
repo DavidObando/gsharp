@@ -1470,6 +1470,9 @@ narrow on `is` / `!is`) — see *Smart casts (flow narrowing)* below.
 
 Postfix `!!`, member access `.`, null-conditional access `?.`, null-conditional indexing `?[`, indexing, calls, and generic instantiation are parsed greedily on primary expressions. This applies to **any** primary, including a parenthesized expression — for example `(a + b).GetType()`, `(nums)[0]`, and `("s").Length` are all valid. The sole exception is a bare numeric literal: `42.Member` is not accepted because it is ambiguous with float-literal lexing; wrap it as `(42).Member` instead.
 
+In a null-conditional call, the receiver is evaluated once, before any arguments. If it is `nil`, the call and its arguments are skipped, including any `await` in the arguments.
+A borrowed value-type receiver cannot be retained across a suspension in the arguments (`GS0604`).
+
 ### Primary expressions and calls
 
 Primary expressions include literals, identifiers, calls, generic calls, struct literals, array or slice literals, map literals, function literals, general block expressions, switch expressions, if expressions, tuple literals, anonymous-object literals, channel construction `chan[T](...)`, `typeof(...)`, `nameof(...)`, and `default(...)`. Calls accept positional, named, and ref-kind-prefixed arguments:

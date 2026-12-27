@@ -199,6 +199,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             case pointer is BoundFunctionPointerInvocationExpression {
                 this.CheckArguments(pointer.Arguments)
             }
+            case conditional is BoundNullConditionalAccessExpression {
+                this.CheckSuspendingLocation(conditional.Receiver, conditional.WhenNotNull)
+            }
             case BoundMethodGroupExpression{Receiver: {} receiver} {
                 this.CheckDelegateTarget(receiver)
             }
@@ -555,10 +558,17 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
             RefCapabilities.IsBorrowedLocation(receiver, this.managedLocations, captureReferenceOwners) &&
             AsyncBoundTreeQueries.HasAwait(value) {
-            this.Report(
-                value,
-                "a borrowed receiver cannot survive a later suspension; evaluate the suspending value before selecting the location"
-            )
+            if (
+                this.initializerAnchor ??
+                    value.Syntax ??
+                    AsyncBoundTreeQueries.FindFirstAwaitSyntax(value) ??
+                    receiver.Syntax
+            ) is {} syntax {
+                this.diagnostics.ReportManagedReference(
+                    syntax.Location,
+                    "a borrowed receiver cannot survive a later suspension; evaluate the suspending value before selecting the location"
+                )
+            }
         }
     }
 

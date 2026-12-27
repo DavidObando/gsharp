@@ -2008,33 +2008,48 @@ internal shared class RefCapabilities {
         default: false
     }
 
-    internal func IsReadOnlyStorage(expression BoundExpression) bool -> switch expression {
+    internal func IsReadOnlyStorage(expression BoundExpression) bool ->
+    IsReadOnlyStorage(expression, forReceiverCall: false)
+
+    // Calling a member can mutate a by-value local or parameter with a readonly binding.
+    internal func IsReadOnlyCallReceiverStorage(expression BoundExpression) bool ->
+    IsReadOnlyStorage(expression, forReceiverCall: true)
+
+    private func IsReadOnlyStorage(expression BoundExpression, forReceiverCall bool) bool -> switch expression {
         case {} wrapped when GSharp
             .Core
             .CodeAnalysis
             .Lowering
             .SideEffectSpiller
             .TryUnwrapPlatformOpenTypeParameterReceiver(wrapped, out var unwrapped, out _, out _, out _):
-        IsReadOnlyStorage(unwrapped)
+        IsReadOnlyStorage(unwrapped, forReceiverCall)
         case BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}} receiver: receiver
             .Variable
             .IsReadOnly &&
             Binder.IsReferenceTypeForConstraint(receiver.Type)
-        case variable is BoundVariableExpression: variable.Variable.IsReadOnly ||
-            variable.Variable is LocalVariableSymbol{RefKind: RefKind.RefReadOnly or RefKind.In}
-        case tuple is BoundTupleElementAccessExpression: IsReadOnlyValueReceiver(tuple.Receiver)
-        case block is BoundBlockExpression: IsReadOnlyStorage(block.Expression)
-        case conditional is BoundConditionalExpression: IsReadOnlyStorage(conditional.WhenTrue) ||
-            IsReadOnlyStorage(conditional.WhenFalse)
-        case conditional is BoundConditionalAddressExpression: IsReadOnlyStorage(conditional.WhenTrueOperand) ||
-            IsReadOnlyStorage(conditional.WhenFalseOperand)
-        case field is BoundFieldAccessExpression: field.Field.IsReadOnly || IsReadOnlyValueReceiver(field.Receiver)
+        case variable is BoundVariableExpression: if forReceiverCall {
+            IsReadOnlyReference(variable)
+        } else {
+            variable.Variable.IsReadOnly ||
+                variable.Variable is LocalVariableSymbol{RefKind: RefKind.RefReadOnly or RefKind.In}
+        }
+        case tuple is BoundTupleElementAccessExpression: IsReadOnlyValueReceiver(tuple.Receiver, forReceiverCall)
+        case block is BoundBlockExpression: IsReadOnlyStorage(block.Expression, forReceiverCall)
+        case conditional is BoundConditionalExpression: IsReadOnlyStorage(conditional.WhenTrue, forReceiverCall) ||
+            IsReadOnlyStorage(conditional.WhenFalse, forReceiverCall)
+        case conditional is BoundConditionalAddressExpression: IsReadOnlyStorage(
+            conditional.WhenTrueOperand,
+            forReceiverCall
+        ) ||
+            IsReadOnlyStorage(conditional.WhenFalseOperand, forReceiverCall)
+        case field is BoundFieldAccessExpression: field.Field.IsReadOnly ||
+            IsReadOnlyValueReceiver(field.Receiver, forReceiverCall)
         case address is BoundAddressOfExpression: address.IsReadOnly
         case dereference is BoundDereferenceExpression: IsReadOnlyReference(dereference.Operand)
         case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.RefReadOnly ||
             (
                 property.Property.ReturnRefKind == RefKind.Ref &&
-                    IsReadOnlyValueReceiver(property.Receiver) &&
+                    IsReadOnlyValueReceiver(property.Receiver, forReceiverCall) &&
                     (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
             )
         case call is BoundCallExpression: call.Function.ReturnRefKind == RefKind.RefReadOnly
@@ -2043,7 +2058,7 @@ internal shared class RefCapabilities {
         case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly ||
             (
                 call.Method.ReturnRefKind == RefKind.Ref &&
-                    IsReadOnlyValueReceiver(call.Receiver) &&
+                    IsReadOnlyValueReceiver(call.Receiver, forReceiverCall) &&
                     ReceiverContributesRefScope(call, call.Receiver)
             )
         case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly
@@ -2063,13 +2078,16 @@ internal shared class RefCapabilities {
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} access: field.IsInitOnly ||
             field.IsLiteral ||
             access.IsReadOnlySubmissionGlobal ||
-            IsReadOnlyValueReceiver(access.Receiver)
+            IsReadOnlyValueReceiver(access.Receiver, forReceiverCall)
         default: false
     }
 
-    internal func IsReadOnlyValueReceiver(expression BoundExpression?) bool -> expression != nil &&
+    internal func IsReadOnlyValueReceiver(expression BoundExpression?) bool ->
+    IsReadOnlyValueReceiver(expression, forReceiverCall: false)
+
+    private func IsReadOnlyValueReceiver(expression BoundExpression?, forReceiverCall bool) bool -> expression != nil &&
         !Binder.IsReferenceTypeForConstraint(expression.Type) &&
-        IsReadOnlyStorage(expression)
+        IsReadOnlyStorage(expression, forReceiverCall)
 
     internal func IsReadOnlyValueReference(expression BoundExpression) bool -> !Binder.IsReferenceTypeForConstraint(
         expression.Type
