@@ -3254,6 +3254,9 @@ partial class CSharpToGSharpTranslator {
             recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translatedValue GExpression? = nil
         ) GExpression? {
+            if translatedValue == nil && this.TryTranslateConstrainedReceiver(recv, out var constrainedReceiver) {
+                return constrainedReceiver
+            }
             var translated GExpression? = translatedValue ?? this.TranslateExpression(recv)
             // Issue #3700: a `?.` / `?[` CONDITIONAL RECEIVER is null-guarded by
             // the seam that produced it, so an assertion there is at best
@@ -3274,6 +3277,124 @@ partial class CSharpToGSharpTranslator {
             }
             return ParenthesizeIfBareNumericLiteral(translated)
         }
+
+        private func TryTranslateConstrainedReceiver(
+            recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            out result GExpression?
+        ) bool {
+            result = nil
+            if this.state.HoistedExpressionValues.ContainsKey(recv) ||
+                this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
+                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
+            is not ITypeParameterSymbol{IsReferenceType: false} ||
+                recv.Parent is not MemberAccessExpressionSyntax member ||
+                this.IsWithinExpressionTreeLambda(recv) {
+                return false
+            }
+            var access Microsoft.CodeAnalysis.SyntaxNode = member
+            while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                access = parenthesized
+            }
+            let method = if access.Parent is InvocationExpressionSyntax invocation && invocation.Expression == access {
+                this.context.GetSymbolInfo(member).Symbol as IMethodSymbol
+            } else if this.IsElementAssignmentTarget(member) {
+                (this.context.GetSymbolInfo(member).Symbol as IPropertySymbol)?.SetMethod
+            } else {
+                default(IMethodSymbol?)
+            }
+            if method == nil || method.IsStatic || method.IsExtensionMethod {
+                return false
+            }
+            // Keep the implicit receiver in a conditional continuation.
+            // Query clauses can lower to expression trees.
+            for ancestor in recv.Ancestors() {
+                if ancestor is QueryExpressionSyntax ||
+                    ancestor is ConditionalAccessExpressionSyntax conditional &&
+                    conditional.WhenNotNull.Span.Contains(recv.Span) {
+                    return false
+                }
+            }
+            var storage = Unparenthesize(recv) ?? recv
+            var suppressed = false
+            while storage is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                suppressed = true
+                storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
+            }
+            let operation = this.context.SemanticModel.GetOperation(storage)
+            let copy = !method.IsReadOnly &&
+                MayTranslateAsConstrainedStorage(operation) &&
+                !this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            if !suppressed && !copy {
+                return false
+            }
+            let value = this.TranslateExpression(storage)
+            if value == nil || !copy {
+                result = value
+                return true
+            }
+            let temp = this.NewHandlerTempName()
+            result = BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
+                IdentifierExpression(temp)
+            )
+            return true
+        }
+
+        // These expressions can use a storage address in G#, even when C# reads a value.
+        private func MayTranslateAsConstrainedStorage(operation IOperation?) bool -> switch operation {
+            case conversion is IConversionOperation: conversion.Conversion.IsIdentity &&
+                MayTranslateAsConstrainedStorage(conversion.Operand)
+            case conditional is IConditionalOperation: MayTranslateAsConstrainedStorage(conditional.WhenTrue) ||
+                MayTranslateAsConstrainedStorage(conditional.WhenFalse)
+            case property is IPropertyReferenceOperation:
+            !property.Property.IsIndexer || property.Property.ReturnsByRef || property.Property.ReturnsByRefReadonly
+            case invocation is IInvocationOperation:
+            invocation.TargetMethod.ReturnsByRef || invocation.TargetMethod.ReturnsByRefReadonly
+            default: operation is ILocalReferenceOperation or
+                IParameterReferenceOperation or
+                IFieldReferenceOperation or
+                IArrayElementReferenceOperation
+        }
+
+        private func IsWritableConstrainedReceiver(storage IOperation?, position int32) bool -> switch storage {
+            case local is ILocalReferenceOperation:
+            !local.Local.IsConst && local.Local.RefKind is not(RefKind.In or RefKind.RefReadOnly)
+            case parameter is IParameterReferenceOperation:
+            parameter.Parameter.RefKind is not(RefKind.In or RefKind.RefReadOnlyParameter)
+            case field is IFieldReferenceOperation:
+            !field.Field.IsConst &&
+                (!field.Field.IsReadOnly || this.CanWriteReadOnlyReceiverField(field, position)) &&
+                (
+                    field.Instance == nil ||
+                        TranslationContext.GetRawCSharpOpType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
+                    is {IsReferenceType: true} or
+                        IPointerTypeSymbol ||
+                        this.IsWritableConstrainedReceiver(field.Instance, position)
+                )
+            case instance is IInstanceReferenceOperation:
+            (this.context.SemanticModel.GetEnclosingSymbol(position) as IMethodSymbol)?.IsReadOnly != true
+            case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
+            case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
+            case conditional is IConditionalOperation: conditional.IsRef &&
+                this.IsWritableConstrainedReceiver(conditional.WhenTrue, position) &&
+                this.IsWritableConstrainedReceiver(conditional.WhenFalse, position)
+            default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
+        }
+
+        private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
+        this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
+            (
+                if field.Field.IsStatic {
+                    method.MethodKind == MethodKind.StaticConstructor
+                } else {
+                    method.MethodKind == MethodKind.Constructor &&
+                        field.Instance is IInstanceReferenceOperation{
+                            ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
+                        }
+                }
+            )
 
         private func ReceiverRequiresNonNullAssertion(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
             // Issue #5935: Nullable<T> members consume the nullable value itself.
@@ -18995,6 +19116,14 @@ partial class CSharpToGSharpTranslator {
                 .Any((name Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax) -> this.BindsTo(name, symbol))
         }
 
+        private let closureAssignedVariables Dictionary[
+            (CSharpCompilation, SemanticModel, Microsoft.CodeAnalysis.SyntaxNode),
+            Dictionary[ISymbol, bool]
+        ] = Dictionary[
+            (CSharpCompilation, SemanticModel, Microsoft.CodeAnalysis.SyntaxNode),
+            Dictionary[ISymbol, bool]
+        ]()
+
         /// A local or parameter that a closure (lambda or local function) other than its declaring
         /// function writes, directly or through a `ref` local that names it.
         private func IsClosureAssignedVariable(symbol ISymbol?) bool {
@@ -19018,12 +19147,29 @@ partial class CSharpToGSharpTranslator {
             if symbol is ILocalSymbol{RefKind: not RefKind.None} {
                 return true
             }
+            // Use the active model, even when the write index reads a different tree.
+            let key = (this.context.Compilation, this.context.SemanticModel, declaringFunction)
+            if !this.closureAssignedVariables.TryGetValue(key, out var answers) {
+                answers = Dictionary[ISymbol, bool](SymbolEqualityComparer.Default)
+                this.closureAssignedVariables.Add(key, answers)
+            }
+            if !answers.TryGetValue(symbol!!, out var assigned) {
+                assigned = this.ComputeIsClosureAssignedVariable(symbol!!, declaringFunction)
+                answers.Add(symbol!!, assigned)
+            }
+            return assigned
+        }
+
+        private func ComputeIsClosureAssignedVariable(
+            symbol ISymbol,
+            declaringFunction Microsoft.CodeAnalysis.SyntaxNode
+        ) bool {
             // gsc records closure-assigned variables by name (EnsureClosureAssignedNames), so a write to another
             // variable of the same name in the function (a sibling block's local) counts too. The C# name stands for
             // the emitted name: a renamed namesake only adds an assertion that the polish pass removes.
-            let symbolName = symbol!!.Name
+            let symbolName = symbol.Name
             let index = this.GetScopeWriteIndex(declaringFunction)
-            let namesakes = List[ISymbol]{symbol!!}
+            let namesakes = List[ISymbol]{symbol}
             if index.Declarations.TryGetValue(symbolName, out var declarations) {
                 for declared in declarations {
                     CompilationMeasurements.Count("translation.scope_namesake_visits")

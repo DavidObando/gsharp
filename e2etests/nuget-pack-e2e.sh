@@ -34,7 +34,7 @@ import sys
 import zipfile
 
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    for name in ("Sdk/Sdk.props", "Sdk/Sdk.targets"):
+    for name in ("Sdk/Sdk.props", "Sdk/Sdk.targets", "build/Gsharp.NET.Core.Sdk.targets"):
         assert archive.read(name) == (pathlib.Path("src/Sdk/Gsharp.NET.Sdk") / name).read_bytes()
 PY
 
@@ -477,6 +477,57 @@ with zipfile.ZipFile(sys.argv[2]) as archive:
 PY
 
 echo "    RuntimeLib.nupkg bundled runtimes verified ✓"
+
+# Pack a built library with a project reference. Use an exact .NET 10 SDK
+# in its own workspace so the repository's .NET 11 pin does not select it.
+NET10_SDK=$(dotnet --list-sdks | awk '$1 ~ /^10\.[0-9.]+$/ { version = $1 } END { print version }')
+PACK_SDKS=("$(dotnet --version)")
+if [[ -n "$NET10_SDK" ]]; then
+    PACK_SDKS=("$NET10_SDK" "${PACK_SDKS[@]}")
+else
+    if [[ "${GSHARP_REQUIRE_NET10_PACK:-}" == "1" ]]; then
+        echo "FAIL: .NET 10 SDK is required for the pack --no-build regression test"
+        exit 1
+    fi
+    echo "    .NET 10 SDK not installed; checking pack --no-build on the repository SDK only"
+fi
+
+for pack_sdk in "${PACK_SDKS[@]}"; do
+    CASE_DIR="$WORKDIR/pack-no-build-$pack_sdk"
+    mkdir -p "$CASE_DIR"
+    cp "$RUNTIME_LIB_DIR/"{RuntimeLib.gsproj,Api.gs,NuGet.config} "$CASE_DIR/"
+    ln -s "$WORKDIR/MyLib/packages" "$CASE_DIR/packages"
+    printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$pack_sdk" > "$CASE_DIR/global.json"
+    cat > "$CASE_DIR/Directory.Build.props" <<'EOF'
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="../MyLib/MyLib.gsproj" />
+  </ItemGroup>
+</Project>
+EOF
+
+    echo "==> Pack with a project reference and --no-build on .NET SDK $pack_sdk"
+    (
+        cd "$CASE_DIR"
+        dotnet build -c Release --nologo -v:q
+        dotnet pack -c Release --no-build --nologo -v:q -o packed
+        python3 - <<'PY'
+from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+with ZipFile("packed/RuntimeLib.1.0.0.nupkg") as package:
+    for name in ("RuntimeLib.dll", "Gsharp.Extensions.dll",
+                 "Gsharp.Runtime.Channels.dll", "Gsharp.Runtime.Values.dll"):
+        path = f"lib/net10.0/{name}"
+        assert package.read(path) == (Path("bin/Release/net10.0") / name).read_bytes(), path
+    path = "ref/net10.0/Gsharp.Runtime.Values.dll"
+    assert package.read(path) == Path("bin/Release/net10.0/Gsharp.Runtime.Values.dll").read_bytes(), path
+    nuspec = ElementTree.fromstring(package.read("RuntimeLib.nuspec"))
+    assert nuspec.find(".//{*}dependency[@id='MyLib']") is not None
+PY
+    )
+done
 
 RUNTIME_CS_DIR="$WORKDIR/RuntimeCSharpConsumer"
 mkdir -p "$RUNTIME_CS_DIR/packages"

@@ -662,11 +662,11 @@ Cause/fix examples:
 
 ## Conditional expression diagnostics (GS0259–GS0263)
 
-The conditional expression `cond ? a : b` is available in value contexts and in ref/out/in argument payloads. GS0259 is retired for ordinary value-context conditionals; the remaining diagnostics still fire in their byref contexts, and GS0263 covers the value-context "no common type" failure.
+The conditional expression `cond ? a : b` is available in value contexts and in ref/out/in argument payloads. GS0259 applies only when a branch uses an inner ref-kind modifier outside a reference position. The other diagnostics for conditional addresses apply in byref contexts. GS0263 covers the value-context "no common type" failure.
 
 | Code | Severity | Message |
 |------|----------|---------|
-| GS0259 | Error (retired) | Conditional lvalue expression (`cond ? a : b`) is only legal as the payload of a 'ref'/'out'/'in' argument modifier or as the operand of '&'. Now only fires for the legacy inner-ref-modifier shape outside ref context. |
+| GS0259 | Error | Conditional lvalue expression (`cond ? a : b`) is only legal as the payload of a 'ref'/'out'/'in' argument modifier or as the operand of '&'. Only fires for the legacy inner-ref-modifier shape outside ref context. |
 | GS0260 | Error | Both branches of a conditional ref-argument must produce lvalues of the same type, but the true branch is `{trueType}` and the false branch is `{falseType}`. |
 | GS0261 | Error | An 'out var'/'out let'/'out _' inline declaration cannot appear inside a branch of a conditional ref-argument (the new local would only conditionally exist). Declare the local before the call instead. |
 | GS0262 | Error | Inner ref-kind modifier `{innerModifier}` on a conditional ref-argument branch must match the outer modifier `{outerModifier}`. |
