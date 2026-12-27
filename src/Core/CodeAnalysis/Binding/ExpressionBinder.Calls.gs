@@ -3059,9 +3059,11 @@ internal partial class ExpressionBinder {
         let alternatives = List[Type]()
         var isExpressionTreeTarget = false
         var hasRuntimeDelegateTarget = false
+        var treeCount = 0
         let AddAlternative = func(slotType Type) {
             if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out _) {
                 isExpressionTreeTarget = true
+                treeCount++
                 return
             }
             if MemberLookup.TryGetLambdaTargetFunctionType(slotType, out _) {
@@ -3089,6 +3091,15 @@ internal partial class ExpressionBinder {
                 let slotParameterType = ConversionClassifier.GetPlainValueClrParameterType(parameters[index])
                 AddAlternative(slotParameterType)
             }
+        }
+        if candidateParameterLists.Count == 2 &&
+            treeCount == 2 &&
+            alternatives.Count == 0 &&
+            !hasRuntimeDelegateTarget &&
+            target.ReturnType == TypeSymbol.Void &&
+            lambdaSyntax.Body is not BlockExpressionSyntax {
+            // Keep the natural return type until the two tree conversions are ranked.
+            return lambdas.BindLambdaExpression(lambdaSyntax, target, inferReturnTypeFromBody: true)
         }
         let applyTargetConversion = !(isExpressionTreeTarget && hasRuntimeDelegateTarget)
         if alternatives.Count == 0 {

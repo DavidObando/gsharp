@@ -5593,6 +5593,12 @@ internal partial class ExpressionBinder {
                         cast[ExpressionSyntax](staticLambda)
                     }
                     if idx < method.Parameters.Length &&
+                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(method.Parameters[idx].Type, out _) &&
+                        TypeSymbol.ContainsTypeParameter(method.Parameters[idx].Type) {
+                        // Bind the tree after its method type arguments are known.
+                        continue
+                    }
+                    if idx < method.Parameters.Length &&
                         TryBindLambdaExpressionWithTargetType(
                             sourceArgSyntax,
                             method.Parameters[idx].Type,
@@ -5819,6 +5825,13 @@ internal partial class ExpressionBinder {
                             }
                         }
                     }
+                    overloads.InferFromExpressionTreeArguments(
+                        method.TypeParameters,
+                        method.Parameters,
+                        0,
+                        arguments[.. inferenceLimit],
+                        substitution
+                    )
                     for tp in method.TypeParameters {
                         if !substitution.ContainsKey(tp) {
                             Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, method.Name, tp.Name)

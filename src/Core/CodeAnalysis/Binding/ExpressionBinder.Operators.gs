@@ -5098,6 +5098,18 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
+                if !clrParameterType.IsByRef &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax treeLambda
+                    } &&
+                    treeLambda.Body is not ParenthesizedExpressionSyntax &&
+                    AssignmentTargetSyntaxFacts.IsCallResult(treeLambda.Body) &&
+                    MemberLookup.TryGetExpressionTreeDelegateType(clrParameterType, out var treeDelegate) &&
+                    MemberLookup.TryProjectErasedClrType(sourceType, out var sourceDelegate) &&
+                    ClrOverloadResolution.ClassifyImplicit(treeDelegate, sourceDelegate) ==
+                ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate {
+                    return ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate
+                }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
                 // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
                 // candidate whenever that return differs from the natural one.

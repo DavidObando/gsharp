@@ -1734,6 +1734,13 @@ internal partial class OverloadResolver {
                         )
                     }
                 }
+                InferFromExpressionTreeArguments(
+                    extension.TypeParameters,
+                    extension.Parameters,
+                    1,
+                    permutedArguments,
+                    substitution
+                )
                 for tp in extension.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, extension.Name, tp.Name)
@@ -2278,6 +2285,13 @@ internal partial class OverloadResolver {
                         )
                     }
                 }
+                InferFromExpressionTreeArguments(
+                    method.TypeParameters,
+                    method.Parameters,
+                    parameterOffset,
+                    permutedArguments,
+                    substitution
+                )
                 for tp in method.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, method.Name, tp.Name)

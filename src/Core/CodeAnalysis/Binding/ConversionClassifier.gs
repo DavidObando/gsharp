@@ -1431,9 +1431,17 @@ internal class ConversionClassifier {
             // upcast keeps the natural body, as in C#.
             if expressionTreeLiteral.Syntax is LambdaExpressionSyntax lambdaSyntax &&
                 expressionTreeLiteral.FunctionType is FunctionTypeSymbol sourceFunction &&
-                RequiresExpressionTreeReturnConversion(
-                    sourceFunction.ReturnType,
-                    expressionTreeTargetFunction.ReturnType
+                (
+                    RequiresExpressionTreeReturnConversion(
+                        sourceFunction.ReturnType,
+                        expressionTreeTargetFunction.ReturnType
+                    ) ||
+                        (
+                            expressionTreeTargetFunction.ReturnType == TypeSymbol.Void &&
+                                sourceFunction.ReturnType != TypeSymbol.Void &&
+                                lambdaSyntax.Body is not ParenthesizedExpressionSyntax &&
+                                AssignmentTargetSyntaxFacts.IsCallResult(lambdaSyntax.Body)
+                        )
                 ) {
                 return bindExpressionWithTargetType(lambdaSyntax, type!!)
             }

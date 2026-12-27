@@ -1270,6 +1270,16 @@ internal partial class OverloadResolver {
         }
         let currentFunction = getCurrentFunction()
         let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
+        let treePair = !validateRecoveryUnresolvedTypeParameters &&
+            candidates.Length == 2 &&
+            effectiveArgIndex < arguments.Length &&
+            IsExpressionTreeOverloadPair(
+                candidates[0],
+                candidates[1],
+                arguments[effectiveArgIndex],
+                argumentNames,
+                effectiveArgIndex
+            )
         var disagreed = false
         for cand in candidates {
             if filterInaccessible &&
@@ -1470,6 +1480,19 @@ internal partial class OverloadResolver {
                     validateRecoveryUnresolvedTypeParameters &&
                         !RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds)
                 ) {
+                if treePair &&
+                    target is {} previousTarget &&
+                    previousTarget.ParameterTypes.SequenceEqual(normalizedFn.ParameterTypes) &&
+                    RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds) {
+                    // Supply only the common input types. Final resolution uses the natural return type.
+                    target = FunctionTypeSymbol.Get(
+                        previousTarget.ParameterTypes,
+                        default(ImmutableArray[bool]),
+                        TypeSymbol.Object
+                    )
+                    inferReturnTypeFromBody = true
+                    return true
+                }
                 disagreed = true
                 break
             }
@@ -1988,6 +2011,19 @@ internal partial class OverloadResolver {
         // the unique applicable overload is selected without a spurious GS0160.
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
+            let treePair = applicable.Count == 2 &&
+                boundArguments.Count == argumentCount &&
+                Enumerable
+                    .Range(0, argumentCount)
+                    .Any(
+                        (i int32) -> IsExpressionTreeOverloadPair(
+                            applicable[0],
+                            applicable[1],
+                            boundArguments[i],
+                            argumentNames,
+                            i
+                        )
+                    )
             for cand in applicable {
                 if IsConvertibilityApplicable(
                     cand,
@@ -1996,7 +2032,8 @@ internal partial class OverloadResolver {
                     boundArguments,
                     GetCandidateSubstitution(cand),
                     callSyntax,
-                    receiverPrepended
+                    receiverPrepended,
+                    compareExpressionTreeTargets: treePair
                 ) {
                     convertible.Add(cand)
                 }
@@ -2247,7 +2284,19 @@ internal partial class OverloadResolver {
                 paramTypes[i] = paramType
                 var lambdaBodyFails = false
                 let inferredLambdaType = if bindLambdasPerCandidate {
-                    InferDeferredLambdaArgumentType(boundArguments[i], paramType, out lambdaBodyFails)
+                    InferDeferredLambdaArgumentType(
+                        boundArguments[i],
+                        paramType,
+                        out lambdaBodyFails,
+                        compareExpressionTreeTargets: applicable.Count == 2 &&
+                            IsExpressionTreeOverloadPair(
+                                applicable[0],
+                                applicable[1],
+                                boundArguments[i],
+                                argumentNames,
+                                i
+                            )
+                    )
                 } else {
                     nil
                 }
@@ -2433,7 +2482,8 @@ internal partial class OverloadResolver {
     private func InferDeferredLambdaArgumentType(
         argument BoundExpression?,
         paramType TypeSymbol,
-        out bodyFails bool
+        out bodyFails bool,
+        compareExpressionTreeTargets bool = false
     ) TypeSymbol? {
         bodyFails = false
         // A deferred lambda has no type yet, and a parameterless lambda's body decides which delegate it fits;
@@ -2442,10 +2492,26 @@ internal partial class OverloadResolver {
             argument is not BoundErrorExpression &&
             lambda.Parameters.Count > 0 ||
             TypeSymbol.ContainsTypeParameter(paramType) ||
+            !compareExpressionTreeTargets &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) ||
             target.Arity != lambda.Parameters.Count {
             return nil
+        }
+        if compareExpressionTreeTargets &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out var delegateType) {
+            let natural = if IsUntypedArrowLambda(lambda) {
+                conversions.InferLambdaFunctionType(lambda, target.ParameterTypes)
+            } else {
+                default(FunctionTypeSymbol?)
+            }
+            bodyFails = !IsExpressionTreeLambdaReturnApplicable(
+                lambda,
+                natural ?? (argument?.Type as FunctionTypeSymbol),
+                target
+            ) ||
+                !conversions.IsLambdaApplicableToTarget(lambda, target, delegateType)
+            return if bodyFails { nil } else { natural }
         }
         if !conversions.IsLambdaApplicableToTarget(lambda, target, paramType) {
             bodyFails = true
@@ -2614,7 +2680,8 @@ internal partial class OverloadResolver {
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
         callSyntax CallExpressionSyntax? = nil,
         receiverPrepended bool = false,
-        skipContextualAsyncLambdaPlaceholderCheck bool = false
+        skipContextualAsyncLambdaPlaceholderCheck bool = false,
+        compareExpressionTreeTargets bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -2710,6 +2777,19 @@ internal partial class OverloadResolver {
             }
             if !IsLambdaReturnShapeCompatible(boundArguments[i], paramType!!, lambdaSyntax) {
                 return false
+            }
+            if compareExpressionTreeTargets &&
+                lambdaSyntax != nil &&
+                MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out var treeDelegate) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeShape) &&
+                !TypeSymbol.ContainsTypeParameter(treeShape) {
+                let natural = (argType as FunctionTypeSymbol) ??
+                    conversions.InferLambdaFunctionType(lambdaSyntax, treeShape.ParameterTypes)
+                if !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, natural, treeShape) ||
+                    !conversions.IsLambdaApplicableToTarget(lambdaSyntax, treeShape, treeDelegate) {
+                    return false
+                }
+                continue
             }
             if !(skipContextualAsyncLambdaPlaceholderCheck && argType == TypeSymbol.Error) &&
                 lambdaSyntax?.IsAsync == true &&
@@ -2908,6 +2988,62 @@ internal partial class OverloadResolver {
             }
         }
         return true
+    }
+
+    private func IsExpressionTreeOverloadPair(
+        first FunctionSymbol,
+        second FunctionSymbol,
+        argument BoundExpression?,
+        argumentNames ImmutableArray[string],
+        argumentIndex int32
+    ) bool {
+        if !ExpressionBinder.IsAnonymousFunctionArgument(argument) {
+            return false
+        }
+        for candidate in[]FunctionSymbol{first, second} {
+            let offset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
+            let slot = MapArgumentIndexToParameterSlot(
+                candidate,
+                argumentNames,
+                argumentIndex,
+                offset,
+                candidate.Parameters.Length - offset
+            )
+            if slot < 0 ||
+                slot +
+                offset >= candidate.Parameters.Length ||
+                !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                    candidate.Parameters[slot + offset].Type,
+                    out _
+                ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func IsDiscardableTreeBody(body ExpressionSyntax) bool ->
+    (body is not ParenthesizedExpressionSyntax && AssignmentTargetSyntaxFacts.IsCallResult(body)) ||
+        body is AssignmentExpressionSyntax or
+        FieldAssignmentExpressionSyntax or
+        MemberFieldAssignmentExpressionSyntax or
+        IndexAssignmentExpressionSyntax or
+        MemberIndexAssignmentExpressionSyntax or
+        BlockExpressionSyntax ||
+        body is UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken}}
+
+    private func IsExpressionTreeLambdaReturnApplicable(
+        lambda LambdaExpressionSyntax,
+        natural FunctionTypeSymbol?,
+        target FunctionTypeSymbol
+    ) bool {
+        if natural == nil {
+            return true
+        }
+        if natural.ReturnType == TypeSymbol.Void {
+            return target.ReturnType == TypeSymbol.Void
+        }
+        return target.ReturnType != TypeSymbol.Void || IsDiscardableTreeBody(lambda.Body)
     }
 
     // Issue #3465: overload applicability must honor explicit return shape

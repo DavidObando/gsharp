@@ -98,6 +98,15 @@ internal partial class OverloadResolver {
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]
     ) {
         let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if lambdaSyntax != nil &&
+            argument is BoundFunctionLiteralExpression &&
+            argument.Type is FunctionTypeSymbol typed &&
+            !TypeSymbol.ContainsTypeParameter(typed) &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeTarget) {
+            inferTypeArguments(treeTarget, typed, substitution)
+            return
+        }
         if bindLambdaInferringReturn == nil ||
             argument.Type != TypeSymbol.Error ||
             lambdaSyntax == nil ||
@@ -153,6 +162,7 @@ internal partial class OverloadResolver {
                     InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
                 }
             }
+
             if HasUnboundTypeParameter(typeParameters, substitution) {
                 for var i = 0; i < argumentCount; i++ {
                     if argumentAt(i) is {} argument {
@@ -164,6 +174,29 @@ internal partial class OverloadResolver {
                 return
             }
         }
+    }
+
+    internal func InferFromExpressionTreeArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        parameters ImmutableArray[ParameterSymbol],
+        parameterOffset int32,
+        arguments ImmutableArray[BoundExpression],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        InferFromOutputArguments(
+            typeParameters,
+            Math.Min(arguments.Length, parameters.Length - parameterOffset),
+            (i int32) -> parameters[i + parameterOffset].Type,
+            (i int32) -> if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                parameters[i + parameterOffset].Type,
+                out _
+            ) {
+                arguments[i]
+            } else {
+                nil
+            },
+            substitution
+        )
     }
 
     private func CountBound(
