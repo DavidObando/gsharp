@@ -1599,8 +1599,7 @@ internal partial class ExpressionBinder {
         if receiverType is TypeParameterSymbol parameter &&
             !Binder.IsReferenceTypeForConstraint(parameter) &&
             IsLvalue(receiver) &&
-            !RefCapabilities.IsReadOnlyStorage(receiver) &&
-            !rightPart.DescendantNodesAndSelf().Any((node SyntaxNode) -> node is AwaitExpressionSyntax) {
+            !RefCapabilities.IsReadOnlyCallReceiverStorage(receiver) {
             // Ref-returning access can spill a temporary receiver. Call it before splitting control flow.
             let storage = if SideEffectSpiller.IsOpaqueStorageReceiver(receiver) {
                 let reference = BoundAddressOfExpression(receiver.Syntax, receiver)

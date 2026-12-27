@@ -15,6 +15,39 @@ import Xunit
 /// zero-value branch.
 class Issue6248NonNullableValueNullConditionalEmitTests {
     @Fact
+    func GenericConditionalCalls_MutateByValueParameterAndLet() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+interface ICounter {
+    func Bump(n int32);
+    func Apply(amount () -> Task[int32]);
+    func Read() int32;
+}
+struct Counter : ICounter {
+    var count int32
+    init(n int32) { count = n }
+    func Bump(n int32) { count += n }
+    func Apply(amount () -> Task[int32]) { count += amount().GetAwaiter().GetResult() }
+    func Read() int32 -> count
+}
+async func Two() Task[int32] {
+    await Task.Yield()
+    return 2
+}
+func Check[T ICounter](parameter T, initial T) {
+    let local = initial
+    parameter?.Bump(2)
+    local?.Apply(async () -> await Two())
+    Console.Write("${parameter.Read()}:${local.Read()}")
+}
+Check(Counter(1), Counter(1))
+`, "ConditionalReceiverStorage", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("3:3"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func GenericFieldIndexerAndConditionalCall_PreserveStructStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

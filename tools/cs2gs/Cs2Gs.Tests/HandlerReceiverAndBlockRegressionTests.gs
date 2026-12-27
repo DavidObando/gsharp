@@ -243,12 +243,15 @@ public static class Demo {
             "Box<T>? h = this; h?.Do(() => { Prop.Bump(3); ReadOnly.Bump(3); }); return ReadOnly.Get();",
             "Box<T>? h = this; h.Nx = h; h?.Nx?.Field!.Bump(3); h?.Nx?.Field.Bump(2); return Field.Get();",
             "(y!.P, Field!.P) = (3, 4); (y!.P, _) = (y.P + 1, 0); return y.Get() * 10 + Field.Get();",
-            "var source = new int[] { 1 }; return (from e in source select Invoke(() => { y!.Bump(2); return y.Get(); })).First();"
+            "var source = new int[] { 1 }; return (from e in source select Invoke(() => { y!.Bump(2); return y.Get(); })).First();",
+            "T v = y; v?.Apply(async () => await Two()); return Read(v);"
         } {
             let methodName = "Case" + methods.Count.ToString()
             methods.Add("public int $methodName(T x, T y, bool choose) { $body }")
             calls.Add("values.Add(new Box<T>(make()).$methodName(x, make(), true));")
         }
+        methods.Add("public async Task<int> Awaited(T v) { v?.Bump(await Two()); return Read(v); }")
+        calls.Add("values.Add(new Box<T>(make()).Awaited(make()).GetAwaiter().GetResult());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -256,16 +259,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
-public interface IBump { void Bump(int by); int Get(); int P { get; set; } int this[int i] { get; set; } }
+using System.Threading.Tasks;
+public interface IBump { void Bump(int by); void Apply(Func<Task<int>> amount); int Get(); int P { get; set; } int this[int i] { get; set; } }
 public struct S : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
+public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
 public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class R : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
+public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
 public int this[int i] { get => P - i; set => P = value + i; }
 }
@@ -278,6 +284,7 @@ public T this[int i] => Prop;
 public Box(T value) { Field = value; ReadOnly = value; Prop = value; }
 static T Echo(T value) => value;
 static int Read(T value) => value.Get();
+static async Task<int> Two() { await Task.Yield(); return 2; }
 void Do(Action action) => action();
 static int Invoke(Func<int> f) => f();
 METHODS
@@ -299,9 +306,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3", referenceQueryable: true)
     }
 
     @Fact
