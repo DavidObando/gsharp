@@ -8320,6 +8320,18 @@ partial class CSharpToGSharpTranslator {
         /// literal, retype the literal to the other operand's G# type; otherwise
         /// convert each C#-promoted operand to the common (promoted) type.
         private func TranslateBinaryExpression(binary BinaryExpressionSyntax) GExpression? {
+            if this
+                .context
+                .GetSymbolInfo(binary)
+                .Symbol is IMethodSymbol{IsStatic: true, ContainingType: {TypeKind: TypeKind.Interface}} selected &&
+                (selected.IsAbstract || selected.IsVirtual) &&
+                selected.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                this.context.ReportUnsupported(
+                    binary,
+                    "static interface 'operator ${binary.OperatorToken.Text}' has no G# constraint dispatch (issue #6926).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+            }
             if this.TryGetInterpolatedStringHandlerCreation(binary, out var handlerOp) {
                 return this.TranslateInterpolatedStringHandlerCreation(handlerOp!!)
             }
@@ -8383,46 +8395,17 @@ partial class CSharpToGSharpTranslator {
             if op == "??" {
                 return this.TranslateNullCoalescing(binary, left, right)
             }
-            // Issue #1232: G# now matches C#'s shift-count ergonomics — gsc
-            // implicitly widens a narrower-order integer shift count to int32 —
-            // so `<<` / `>>` translate straight through with no count coercion.
-            // (`<<` / `>>` are not numeric-promotion operators, so they fall
-            // through to the plain binary form below.)
-            //
-            // Issue #4116: that reasoning covers the shift COUNT (the right
-            // operand) but not the shifted VALUE (the left operand). C# binary
-            // numeric promotion (§12.4.7) ALSO promotes a `sbyte`/`byte`/
-            // `short`/`ushort`/`char` left operand of `<<`/`>>`/`>>>` to `int`,
-            // unconditionally — independent of, and unrelated to, the right
-            // operand's own (separate) conversion to `int`. G#'s own shift
-            // operators deliberately do NOT do this for non-`char` integral
-            // types (gsc issue #2227 special-cased only `char`): `uint8 << n`
-            // stays `uint8`-typed, so a narrower left operand silently drops
-            // every bit shifted past its own width instead of promoting first.
-            // Left un-widened, a translated `byteValue << 24` collapses to 0
-            // instead of the C# value, corrupting anything built by OR-ing
-            // shifted bytes back together (issue #4116's metadata-token-decode
-            // failures). Widen ONLY the left operand here to the type Roslyn
-            // says C# actually promoted it to; the right operand is handled by
-            // #1232 above and must not be coerced to the (unrelated) left type.
-            if binary.IsKind(SyntaxKind.LeftShiftExpression) ||
-                binary.IsKind(SyntaxKind.RightShiftExpression) ||
-                binary.IsKind(SyntaxKind.UnsignedRightShiftExpression) {
-                let shiftLeftType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
-                    binary.Left,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                let shiftLeftConverted ITypeSymbol? = this.context.GetRawCSharpConvertedType(
-                    binary.Left,
-                    RawRoslynTypeReason.CSharpConversionClassification
-                )
-                if TryGetNumericKind(shiftLeftType, out var shiftLeftUnderlying) &&
-                    TryGetNumericKind(shiftLeftConverted, out var shiftLeftConvUnderlying) &&
-                    shiftLeftUnderlying != shiftLeftConvUnderlying {
-                    left = this.CoerceOperandTo(left, shiftLeftConverted, binary.Left.GetLocation())
-                }
-                return BinaryExpression(left, op, right)
+            if !equality &&
+                (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil} lifted &&
+                lifted.IsLifted {
+                left = this.TypeLiftedNullOperand(binary.Left, left, lifted.LeftOperand)
+                right = this.TypeLiftedNullOperand(binary.Right, right, lifted.RightOperand)
             }
+            if this.TranslatePromotedBinary(binary, left, right) is {} promoted {
+                return promoted
+            }
+            // Nonconstant shifts already accept narrow counts. The literal case is handled above.
             if !IsNumericPromotionOperator(op) {
                 return BinaryExpression(left, op, right)
             }
@@ -8474,13 +8457,7 @@ partial class CSharpToGSharpTranslator {
             // multiplication that overflows. Those operators take the
             // converted-type path below, which widens the non-constant side.
             let isComparison = IsComparisonOperator(op)
-            // Issue #4350 (review): a shift is typed by its LEFT operand alone and
-            // its count is always `int`, so neither side's constant is retyped to
-            // the other's type — `2L << count` stays a `long` shift. Roslyn's
-            // converted types below already describe the shift faithfully.
-            let isShift = op == "<<" || op == ">>" || op == ">>>"
-            if !isShift &&
-                rightConst &&
+            if rightConst &&
                 !leftConst &&
                 leftIsIntegral &&
                 rightIsIntegral &&
@@ -8489,8 +8466,7 @@ partial class CSharpToGSharpTranslator {
                 right = this.CoerceOperandTo(right, leftType, binary.Right.GetLocation())
                 return BinaryExpression(left, op, right)
             }
-            if !isShift &&
-                leftConst &&
+            if leftConst &&
                 !rightConst &&
                 leftIsIntegral &&
                 rightIsIntegral &&
@@ -9626,6 +9602,23 @@ partial class CSharpToGSharpTranslator {
                 conditional.WhenFalse,
                 RawRoslynTypeReason.SyntaxDispatch
             )
+            let bothNumeric = TryGetNumericKind(trueType, out var trueNumeric) &&
+                TryGetNumericKind(falseType, out var falseNumeric)
+            if bothNumeric &&
+                trueNumeric != falseNumeric &&
+                (IsNarrowInteger(trueNumeric) || IsNarrowInteger(falseNumeric)) {
+                if conditionalTypeInfoType == nil && resultType?.IsReferenceType == true {
+                    // Box each arm before G# can unify their numeric types.
+                    let mapped = this.typeMapper.Map(resultType, this.context, conditional.GetLocation())
+                    return (ConversionExpression(mapped, whenTrue), ConversionExpression(mapped, whenFalse))
+                }
+                if TryGetNumericKind(resultType, out _) && !IsNonNullableValueType(resultType) {
+                    return (
+                        this.CoerceOperandTo(whenTrue, resultType, conditional.WhenTrue.GetLocation()),
+                        this.CoerceOperandTo(whenFalse, resultType, conditional.WhenFalse.GetLocation())
+                    )
+                }
+            }
             // When C# computed a single numeric conditional type but an arm has a
             // different numeric type (e.g. `cond ? 1u : 0`, whose `0` is `int32`
             // while the result is `uint32`), coerce each mismatched arm to the
@@ -10477,6 +10470,9 @@ partial class CSharpToGSharpTranslator {
                     return RawStatement("// unsupported: delegate multicast '$combineOp'")
                 }
                 case assignment is AssignmentExpressionSyntax {
+                    if this.TranslatePromotedCompound(assignment) is {} lowered {
+                        return NumericUpdateStatement(lowered, assignment)
+                    }
                     let isEventSubscription = (
                         assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
                             assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
@@ -10608,15 +10604,26 @@ partial class CSharpToGSharpTranslator {
                         )
                         return BlockStatement(storeStatements)
                     }
-                    return AssignmentStatement(
-                        this.TranslateAssignmentTarget(assignment.Left),
-                        this.TranslateAssignmentValue(assignment),
-                        assignment.OperatorToken.Text,
-                        isVoid: isVoidAssignment
+                    let target = this.TranslateAssignmentTarget(assignment.Left)
+                    let value = this.TranslateAssignmentValue(assignment)
+                    let op = assignment.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        assignment,
+                        AssignmentStatement(target, value, op, isVoid: isVoidAssignment),
+                        () -> AssignmentExpression(target, value, op)
                     )
                 }
                 case postfix is PostfixUnaryExpressionSyntax when postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
                     postfix.IsKind(SyntaxKind.PostDecrementExpression) {
+                    if this.TranslatePromotedIncDec(
+                        postfix,
+                        postfix.Operand,
+                        postfix.OperatorToken.Text,
+                        isPostfix: false
+                    ) is
+                    {} lowered {
+                        return NumericUpdateStatement(lowered, postfix)
+                    }
                     if this.TryTranslateCoordinatedElementIncDecStatement(
                         postfix.Operand,
                         postfix.OperatorToken.Text,
@@ -10624,13 +10631,25 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return coordinatedPostfix
                     }
-                    return IncrementDecrementStatement(
-                        this.TranslateExpression(postfix.Operand),
-                        postfix.OperatorToken.Text
+                    let target = this.TranslateExpression(postfix.Operand)
+                    let op = postfix.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        postfix,
+                        IncrementDecrementStatement(target, op),
+                        () -> IncrementDecrementExpression(target, op, isPrefix: false)
                     )
                 }
                 case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
                     prefix.IsKind(SyntaxKind.PreDecrementExpression) {
+                    if this.TranslatePromotedIncDec(
+                        prefix,
+                        prefix.Operand,
+                        prefix.OperatorToken.Text,
+                        isPostfix: false
+                    ) is
+                    {} lowered {
+                        return NumericUpdateStatement(lowered, prefix)
+                    }
                     if this.TryTranslateCoordinatedElementIncDecStatement(
                         prefix.Operand,
                         prefix.OperatorToken.Text,
@@ -10639,9 +10658,12 @@ partial class CSharpToGSharpTranslator {
                         return coordinatedPrefix
                     }
                     // Use the postfix form when the value is not used.
-                    return IncrementDecrementStatement(
-                        this.TranslateExpression(prefix.Operand),
-                        prefix.OperatorToken.Text
+                    let target = this.TranslateExpression(prefix.Operand)
+                    let op = prefix.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        prefix,
+                        IncrementDecrementStatement(target, op),
+                        () -> IncrementDecrementExpression(target, op, isPrefix: false)
                     )
                 }
                 case switchExpression is SwitchExpressionSyntax {
@@ -10690,7 +10712,7 @@ partial class CSharpToGSharpTranslator {
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(
             conditionalAccess ConditionalAccessExpressionSyntax
         ) GStatement {
-            let translatedReceiver = this.TranslateExpression(conditionalAccess.Expression)
+            let translatedReceiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             let staticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(
                 conditionalAccess.Expression,
                 translatedReceiver
