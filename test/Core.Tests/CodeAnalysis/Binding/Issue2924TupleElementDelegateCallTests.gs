@@ -176,9 +176,12 @@ assigned.0 + compounded.0`)
 
     @Fact
     func MissingTupleSelector_ReportsCleanDiagnostic() {
-        let result = Evaluate("var t = (1, 2)\nt. = 5")
-        Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0158")
-        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS9998")
+        let source = "var t = (1, 2)\nt. = 5"
+        let result = Evaluate(source)
+        // The parser reports the missing selector; the binder adds no second error with an empty name (#6907).
+        let diagnostic = Assert.Single(result.Diagnostics)
+        Assert.Equal("GS0005", diagnostic.Id)
+        Assert.Equal(source.IndexOf("= 5"), diagnostic.Location.Span.Start)
     }
 
     @Fact
