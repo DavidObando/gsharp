@@ -72,10 +72,10 @@ internal shared class InitializationPlanner {
     }
 
     private class RequestFinder : BoundTreeWalker {
-        private let includeCapturedLambdas bool
+        private let includeLambdaLowering bool
 
-        internal init(includeCapturedLambdas bool = true) {
-            this.includeCapturedLambdas = includeCapturedLambdas
+        internal init(includeLambdaLowering bool = true) {
+            this.includeLambdaLowering = includeLambdaLowering
         }
 
         internal prop Found bool {
@@ -84,12 +84,13 @@ internal shared class InitializationPlanner {
         }
 
         override func VisitExpression(node BoundExpression?) {
-            Found |= node is BoundManagedReferenceExpression ||
+            Found |= (this.includeLambdaLowering && ExpressionTreeLowerer.IsTreeConversion(node)) ||
+                node is BoundManagedReferenceExpression ||
                 node is BoundStructLiteralExpression &&
                 node.StructType.HasDeclaredPrimaryConstructor == true &&
                 node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
             if node is BoundFunctionLiteralExpression literal {
-                if this.includeCapturedLambdas &&
+                if this.includeLambdaLowering &&
                     literal.CapturedVariables.Any(
                         (variable VariableSymbol) -> variable is not ParameterSymbol{Name: "this"}
                     ) {
@@ -134,7 +135,7 @@ internal shared class InitializationPlanner {
                 if !type.UsesConstructorOwnedDataConstruction &&
                     !type.HasPrimaryConstructor &&
                     !HasRequest(fields.Concat(arguments)) &&
-                    !HasRequest(body, includeCapturedLambdas: false) {
+                    !HasRequest(body, includeLambdaLowering: false) {
                     continue
                 }
                 plans[(constructor.Function, false)] = if constructor.IsConvenience {
@@ -405,8 +406,8 @@ internal shared class InitializationPlanner {
         (expression BoundExpression) -> HasRequest(BoundExpressionStatement(expression.Syntax, expression))
     )
 
-    private func HasRequest(statement BoundStatement, includeCapturedLambdas bool = true) bool {
-        let finder = RequestFinder(includeCapturedLambdas)
+    private func HasRequest(statement BoundStatement, includeLambdaLowering bool = true) bool {
+        let finder = RequestFinder(includeLambdaLowering)
         finder.Visit(statement)
         return finder.Found
     }
