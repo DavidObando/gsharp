@@ -55,7 +55,6 @@ class Holder {
         if this.Count is int32 { ++this.Count }
     }
 }
-func Replace(ref value object) { value = 9 }
 func Check() {
     var boxed object = 5
     let original = boxed
@@ -71,8 +70,6 @@ func Check() {
     }
     Console.WriteLine(boxed)
     Console.WriteLine(original)
-    if boxed is int32 { Replace(ref boxed) }
-    Console.WriteLine(boxed)
 
     var comparable IComparable = 3.5
     let increase = () -> {
@@ -88,27 +85,35 @@ func Check() {
 }
 Check()`
         let nl = Environment.NewLine
-        Assert.Equal("6${nl}6${nl}5${nl}5${nl}9${nl}7${nl}3.00:00:00${nl}13${nl}", CompileAndRun(source))
+        Assert.Equal("6${nl}6${nl}5${nl}5${nl}7${nl}3.00:00:00${nl}13${nl}", CompileAndRun(source))
     }
 
     @Fact
-    func BoxedCompoundWritesCannotBorrowTheWritablePayload() {
-        const source = `package i6972boxAddress
-func Set(ref value int32) { value = 3 }
-func Check() {
-    var boxed object = 5
-    if boxed is int32 {
-        let address = &boxed
-        Set(ref boxed)
-        var ref alias = boxed
+    func BoxedIndexerWritesKeepTheOriginalReceiver() {
+        const source = `package i6972boxedIndexer
+import System
+struct Point {
+    var X int32
+    prop this[index int32] int32 {
+        get { return X }
+        set { X = value }
     }
 }
+struct Outer { var Inner Point }
+func Check() {
+    var boxed object = Point{X: 3}
+    if boxed is Point { boxed[0] = 9 }
+    if boxed is Point { boxed[0] += 4 }
+    if boxed is Point { boxed[0]++ }
+    if boxed is Point { Console.WriteLine(boxed.X) }
+
+    var outer object = Outer{Inner: Point{X: 3}}
+    if outer is Outer { outer.Inner[0] = 9 }
+    if outer is Outer { outer.Inner[0] += 9 }
+    if outer is Outer { Console.WriteLine(outer.Inner.X) }
+}
 Check()`
-        let (exit, output) = CompileOnly(source)
-        Assert.NotEqual(0, exit)
-        Assert.Contains("(6,23,6,24): error GS9005:", output, StringComparison.Ordinal)
-        Assert.Contains("(7,13,7,22): error GS0154:", output, StringComparison.Ordinal)
-        Assert.Contains("(8,13,8,16): error GS9005:", output, StringComparison.Ordinal)
+        Assert.Equal("14${Environment.NewLine}18${Environment.NewLine}", CompileAndRun(source))
     }
 
     @Fact

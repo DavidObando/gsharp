@@ -1211,6 +1211,24 @@ Console.WriteLine("${ternary(7)} ${expression(7)} ${statement(7)} ${ternary(nil)
     }
 
     @Fact
+    func BoxedValueKeepsItsRefExtensionReceiver() {
+        using let fixture = CSharpFixture(`namespace Fixture4986 {
+    public static class Extensions {
+        public static string ReceiverType<T>(this ref T value) where T : struct => typeof(T).Name;
+    }
+}`)
+        let result = CompileAndRun(`package i6972BoxedExtension
+import System
+import Fixture4986
+func Check() {
+    var boxed object = 5
+    if boxed is int32 { Console.WriteLine(boxed.ReceiverType()) }
+}
+Check()`, fixture.AssemblyPath)
+        Assert.Equal("Int32${Environment.NewLine}", result.Output)
+    }
+
+    @Fact
     func Tuple_Receiver_Array_Elements_Remain_Invariant() {
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public static class Extensions {

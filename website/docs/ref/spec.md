@@ -77,9 +77,7 @@ variable, but not for a by-reference local or parameter. An address or ref
 alias of the variable still refers to `T?`, not to its unwrapped value.
 When a reference variable is narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to
-the original box keep its previous value. A boxed view cannot supply writable storage for
-`&`, `ref`, or `out`. A `ref` or `out` parameter of the declared reference
-type can still receive the variable's reference slot.
+the original box keep its previous value.
 
 A call through a closure that can compound-assign a captured nullable value
 variable invalidates the caller's narrowing, even if the operation cannot

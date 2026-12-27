@@ -1361,10 +1361,7 @@ internal partial class ExpressionBinder {
         location TextLocation,
         outerModifier SyntaxToken?
     ) BoundExpression {
-        let (condition, trueRead, falseRead) = BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax)
-        let usesDeclaredStorage = outerModifier?.Text is "ref" or "out"
-        let whenTrue = if usesDeclaredStorage { UnwrapTerminalLvalueStorage(trueRead, true) } else { trueRead }
-        let whenFalse = if usesDeclaredStorage { UnwrapTerminalLvalueStorage(falseRead, true) } else { falseRead }
+        let (condition, whenTrue, whenFalse) = BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax)
         if whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression || condition is BoundErrorExpression {
             return FailedConditional(condition, whenTrue, whenFalse)
         }
@@ -1635,7 +1632,7 @@ internal partial class ExpressionBinder {
                 default {
                     if recoverBoxedStorage {
                         let storage = SideEffectSpiller.GetReceiverStorageView(expression)
-                        if RefCapabilities.IsBoxedValueView(storage.Type, expression.Type) {
+                        if IsBoxedValueView(storage.Type, expression.Type) {
                             return storage
                         }
                     }

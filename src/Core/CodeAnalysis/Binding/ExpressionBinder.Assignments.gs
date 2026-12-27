@@ -2505,7 +2505,7 @@ internal partial class ExpressionBinder {
         if userCompound != nil {
             if (
                 compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} ||
-                    RefCapabilities.IsBoxedValueView(storeType, compoundTarget.Type)
+                    IsBoxedValueView(storeType, compoundTarget.Type)
             ) &&
                 userCompound is BoundUserInstanceCallExpression valueOperator {
                 return BindNarrowedValueCompoundOperator(
@@ -2611,7 +2611,7 @@ internal partial class ExpressionBinder {
                 assignment.Type == narrowed.Operand.Type {
                 return BuildNarrowedRead(assignment, assignment.Type, read.Type, (_ TypeSymbol) -> assignment)
             }
-            if RefCapabilities.IsBoxedValueView(assignment.Type, read.Type) {
+            if IsBoxedValueView(assignment.Type, read.Type) {
                 return conversions.BindConversion(
                     syntax.OperatorToken.Location,
                     assignment,
@@ -2626,7 +2626,7 @@ internal partial class ExpressionBinder {
     private func BindCompoundMemberRead(declaredTarget BoundExpression, location TextLocation) BoundExpression {
         let narrowed = ApplyMemberNarrowing(declaredTarget, location)
         return if narrowed is BoundUnaryExpression{IsNarrowingUnwrap: true} ||
-            RefCapabilities.IsBoxedValueView(declaredTarget.Type, narrowed.Type) {
+            IsBoxedValueView(declaredTarget.Type, narrowed.Type) {
             narrowed
         } else {
             declaredTarget
@@ -4663,10 +4663,7 @@ internal partial class ExpressionBinder {
             }
             return generalConditionalRef
         }
-        let operand = UnwrapTerminalLvalueStorage(
-            BindExpression(expression),
-            recoverBoxedStorage: syntax.RefKindModifier.Text is "ref" or "out"
-        )
+        let operand = UnwrapTerminalLvalueStorage(BindExpression(expression))
         if operand is BoundErrorExpression {
             return operand
         }
@@ -6744,6 +6741,11 @@ internal partial class ExpressionBinder {
     }
 
     shared {
+        private func IsBoxedValueView(declaredType TypeSymbol, readType TypeSymbol) bool ->
+        declaredType != readType &&
+            Binder.IsReferenceTypeForConstraint(declaredType.StripToBareShape()) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(readType)
+
         /// Issue #1316: resolves the declared type of a simple-assignment target so
         /// it can be threaded into the RHS binder as the expected type. Mirrors the
         /// per-form types used by the conversions below: an implicit field/property

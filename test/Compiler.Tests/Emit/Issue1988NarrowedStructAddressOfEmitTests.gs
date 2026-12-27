@@ -12,11 +12,20 @@ import System.IO
 import Xunit
 import Xunit.Sdk
 
-/// Issue #1988: a readonly alias of a boxed value must read the payload, not
-/// the reference slot. Issue #6972 rejects writable aliases of that payload.
+/// Issue #1988 (follow-up to #1917/#1982): `EmitAddressOf`'s
+/// `BoundVariableExpression` case took the address of a smart-cast-narrowed
+/// struct local (ADR-0069 — e.g. `&oa` after `oa is Money` narrows an
+/// `object`-declared variable) via the raw `TryLoadVariableAddress`
+/// path, pushing the address of the underlying `object` SLOT instead of an
+/// unboxed pointer to the embedded `Money`. A subsequent `ldfld`
+/// through that address recreates the exact #1917 ilverify defect
+/// (`StackUnexpected: [found address of 'object'][expected ... 'Money']`).
+/// Migrating to (cref:object)-narrowing-aware `TryLoadStructVariableAddress`
+/// fixes it. The test checks the remaining pointer errors do not contain that
+/// signature, scopes their suppression to `run`, and verifies runtime behavior.
 open class Issue1988NarrowedStructAddressOfEmitTests {
     @Fact
-    func ReadOnlyAliasOfNarrowedStructLocalDoesNotMistypeAsObjectAddress() {
+    func AddressOf_NarrowedStructLocal_RunsAndDoesNotMistypeAsObjectAddress() {
         let source = `package P
 import System
 
@@ -24,12 +33,12 @@ struct Wallet {
     var Cents int32
 }
 
-func run() {
+unsafe func run() {
     var a = Wallet{ Cents: 100 }
     var oa object = a
     if oa is Wallet {
-        let ref readonly p = oa
-        Console.WriteLine(p.Cents)
+        var p = &oa
+        Console.WriteLine((*p).Cents)
     }
 }
 
