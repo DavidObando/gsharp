@@ -2641,6 +2641,10 @@ partial class CSharpToGSharpTranslator {
                 usesExplicitInterfacePropertyClause,
                 reportEnvelope: true
             )
+            // Keep the C# declaration's CLR nullability for consumers such as EF.
+            if type is {IsNullable: false} && this.IsPinnedObliviousProperty(symbol) {
+                attributes.Add(AttributeUse("Oblivious"))
+            }
             // Issue #1907: register a synthesized backing field BEFORE mapping the
             // accessor bodies below, so a `field` reference inside them (bound via
             // TranslateExpression's FieldExpressionSyntax case) resolves to it.

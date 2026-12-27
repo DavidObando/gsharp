@@ -754,6 +754,22 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   throw; broad contract widening is rejected because it changes unrelated
   reads and callers.
 
+  For a pinned source property with an oblivious concrete reference type,
+  translate a direct `null` or `null!` assignment as `default(T)` and mark the
+  property `@Oblivious` (#6875). Apply both changes only when the literal would
+  otherwise fail to bind and is visible in the declaring project's migration.
+  Typed defaults, bare type parameters, and all other pinned properties keep
+  their original behavior. The annotation preserves the CLR contract for
+  consumers such as EF Core. Ordinary
+  reads and setter values convert through `T?` before casting to `T`. This
+  keeps the pinned G# type and forwards CLR null without a check. In an
+  expression tree, use this conversion when the property feeds a non-null
+  argument, receiver, initializer, or result slot. Leave comparisons, ordering,
+  and inferred projections unchanged when they accept the platform value.
+  If a quoted selector returns a wider type than the property, do not add a
+  cast. The extra conversion would change the expression tree seen by callers.
+  The same rule keeps the `Queryable` overload for non-null group keys.
+
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define
   `e += null` and `e -= null` as no-ops (ADR-0036); cs2gs must never add `!!` at
