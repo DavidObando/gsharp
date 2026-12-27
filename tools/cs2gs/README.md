@@ -564,6 +564,12 @@ must stay equal to the inventory's unsupported rows
 (`TranslatorExhaustivenessTests`), so an accidental fallthrough is minted
 `CS2GS-GAP` instead of hiding behind `CS2GS-UNSUPPORTED`.
 
+G# cannot declare CLR `ref` fields, even in `ref struct` types. cs2gs
+reports `CS2GS-GAP` at these declarations instead of emitting value fields.
+It also rejects reference reassignment (`alias = ref value`) and `ref` or
+`ref readonly` iteration, which G# range loops cannot preserve. A `scoped ref`
+local still aliases its initializer and keeps its scope.
+
 The `corpus/grid/G01…G14` apps are the per-construct differential fixtures:
 one construct per `Constructs/<SyntaxKind>.cs`, executable, stdout
 byte-compared C#-vs-G# in stage 4.

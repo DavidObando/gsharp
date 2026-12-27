@@ -5554,6 +5554,16 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{this.TranslateForStatement(forStatement)}
                 }
                 case forEach is ForEachStatementSyntax {
+                    if forEach.Type is RefTypeSyntax {
+                        return []GStatement{
+                            ThrowStatement(
+                                this.RejectRefOperation(
+                                    forEach.Type,
+                                    "G# range loops bind values, not references to elements."
+                                )
+                            )
+                        }
+                    }
                     // The iterable receiver gets the same nullable-narrowing `!!`
                     // treatment as a member/element-access receiver: a declared-
                     // nullable (or #1072-promoted) field/property iterated inside a

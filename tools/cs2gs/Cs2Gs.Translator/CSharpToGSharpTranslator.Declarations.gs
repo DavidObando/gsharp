@@ -1540,6 +1540,19 @@ partial class CSharpToGSharpTranslator {
                     mergedMembers.AddRange(part.Members)
                 }
             }
+            var hasRefFields = false
+            for field in mergedMembers.OfType[FieldDeclarationSyntax]() {
+                if field.Declaration.Type is RefTypeSyntax {
+                    this.context.ReportUnsupported(
+                        field,
+                        "G# cannot declare a CLR ref field. A value field would lose the alias."
+                    )
+                    hasRefFields = true
+                }
+            }
+            if hasRefFields {
+                return nil
+            }
             // T2 (ADR-0115 §B.3): canonicalize immutable-field initialization.
             // A `let` field is read-only after construction but — like a C#
             // `readonly` field (issue #947) — is assignable inside the declaring

@@ -1631,7 +1631,8 @@ shared class GSharpPrinter {
                 } else {
                     (if local.IsRefAlias { "ref " } else { string.Empty })
                 }
-                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $refPrefix${local.Name}$typeClause"
+                let scopedPrefix = if local.IsScoped { "scoped " } else { string.Empty }
+                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $scopedPrefix$refPrefix${local.Name}$typeClause"
                 let initClause = if local.Initializer == nil {
                     string.Empty
                 } else {
