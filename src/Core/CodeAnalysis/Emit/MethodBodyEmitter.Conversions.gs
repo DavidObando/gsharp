@@ -49,6 +49,20 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(folded)
             return
         }
+        if Conversion.HasErasedCheckedReferenceOverlap(conv.Expression.Type, conv.Type) &&
+            !Conversion
+                .ClassifyCore(
+                    conv.Expression.Type,
+                    conv.Type,
+                    allowStructuralProjection: false,
+                    allowExplicitReference: false
+                )
+                .IsImplicit {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(conv.Type.StripReferenceNullability(deep: false)))
+            return
+        }
         if (
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(conv.Expression.Type, conv.Type) ||
                 IsRepresentationPreservingPlatformWidening(conv.Expression.Type, conv.Type)

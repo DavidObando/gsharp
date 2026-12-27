@@ -4285,7 +4285,7 @@ internal partial class ExpressionBinder {
             return CanConvertViaAsCore(TypeSymbol.NInt, targetType, substitutions)
         }
         if Conversion.HasIncompatibleCheckedReferenceContract(resolvedFrom, resolvedTo) {
-            return false
+            return Conversion.HasErasedCheckedReferenceOverlap(resolvedFrom, resolvedTo)
         }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) ||
             Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {

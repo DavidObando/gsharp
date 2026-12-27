@@ -5255,7 +5255,18 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
-                if requireSubstitutedParameter &&
+                if (
+                    requireSubstitutedParameter ||
+                        (
+                            Conversion.IsConstructedImportedReferenceTarget(
+                                nativeTarget.StripReferenceNullability(deep: false)
+                            ) &&
+                                (
+                                    TypeSymbol.ContainsTypeParameter(sourceType) ||
+                                        TypeSymbol.ContainsTypeParameter(nativeTarget)
+                                )
+                        )
+                ) &&
                     (RequiresSymbolicCallSlot(sourceType) || RequiresSymbolicCallSlot(nativeTarget)) &&
                     sourceType != TypeSymbol.Error &&
                     !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(boundArguments[argIndex]) {

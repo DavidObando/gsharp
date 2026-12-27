@@ -10,6 +10,46 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func OrdinaryConversionsRejectDifferentSymbolicTypeArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+func LazyReturn[E](value Lazy[object]) Lazy[E] -> value
+func SequenceReturn[E](value []object) IEnumerable[E] -> value
+func NestedReturn[E](value List[List[object]]) List[List[E]] -> value
+func InterfaceReturn[E](value IEnumerable[object]) IEnumerable[E] -> value
+func SetIndex[E](target IList[IEnumerable[E]], value []object) { target[0] = value }
+func Add[E](target List[IEnumerable[object]], value IEnumerable[E]) { target.Add(value) }`, "symbolic-type-arguments", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(7,78,7,83): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(8,82,8,87): error GS0154:", output)
+    }
+
+    @Fact
+    func ConstructorSpellingKeepsTheCheckedSymbolicCast() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+func OpenCast[E](value IEnumerable[E]) List[object] -> List[object](value)
+func ClosedCast(value IEnumerable[int64]) List[object] -> List[object](value)
+func TestShape[E](value object) bool -> value is List[E]
+func AsShape[E](value object) List[E]? -> value as List[E]
+let source = List[object]{"value"}
+Console.WriteLine(object.ReferenceEquals(source, OpenCast[object](source)))
+try { let bad = OpenCast[int64]([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("open checked") }
+try { let bad = ClosedCast([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("closed checked") }
+Console.WriteLine(TestShape[int64](source))
+Console.WriteLine(AsShape[int64](source) == nil)
+Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "checked-symbolic-cast", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
     func ClosedSourceArguments_UseSymbolicConversionsAcrossErasureSurrogates() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(ContractSource, "Contract6055")

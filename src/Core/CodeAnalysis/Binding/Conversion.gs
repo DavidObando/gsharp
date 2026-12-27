@@ -2192,13 +2192,18 @@ class Conversion {
             }
             if from is SliceTypeSymbol sliceForIface && ConversionMetadataHelpers.IsInterfaceType(to) {
                 if (
-                    MetadataTypeSymbolQueries.HasLegacyClrType(sliceForIface) &&
+                    !RequiresSymbolicTypeArgumentIdentity(to) &&
+                        MetadataTypeSymbolQueries.HasLegacyClrType(sliceForIface) &&
                         SliceImplementsInterface(sliceForIface, to)
                 ) ||
                     SliceConvertsToInterfaceSymbolically(sliceForIface, to) {
                     return Conversion.Implicit
                 }
-                return Conversion.None
+                return if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
+                    Conversion.Explicit
+                } else {
+                    Conversion.None
+                }
             }
             if from is ArrayTypeSymbol arrayForIface && ConversionMetadataHelpers.IsInterfaceType(to) {
                 return if ArrayElementConvertsToInterfaceSymbolically(arrayForIface.ElementType, to) {
@@ -2236,6 +2241,7 @@ class Conversion {
                 }
                 if (
                     !TypeSymbol.RequiresSymbolicProjection(elementSym) &&
+                        !RequiresSymbolicTypeArgumentIdentity(to) &&
                         MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toIfaceClr) &&
                         ClrTypeUtilities.ImplementsInterfaceByName(importedArrayForIface, toIfaceClr)
                 ) ||
@@ -2321,6 +2327,7 @@ class Conversion {
             // conversion if an earlier arm is ever reordered.
             if (
                 RequiresSymbolicTypeArgumentIdentity(from) ||
+                    RequiresSymbolicTypeArgumentIdentity(to) ||
                     (
                         TypeSymbol.ContainsSourceArrayShape(from) &&
                             TypeSymbol.ContainsSourceArrayShape(to) &&
@@ -2333,9 +2340,7 @@ class Conversion {
                         (to is FunctionTypeSymbol && MetadataTypeSymbolQueries.HasLegacyClrType(to)) ||
                         DeclarationBinder.TryGetRankOneNonSzArrayElementType(to, out _)
                 ) {
-                return if to is FunctionTypeSymbol &&
-                    allowExplicitReference &&
-                    HasCheckedReferenceConversion(from, to) {
+                return if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                     Conversion.Explicit
                 } else {
                     Conversion.None
@@ -2359,7 +2364,8 @@ class Conversion {
                 ConversionMetadataHelpers.IsMetadataAssignableTo(from, to) {
                 return Conversion.Implicit
             }
-            if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromUpcastClr) &&
+            if !RequiresSymbolicTypeArgumentIdentity(to) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromUpcastClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toUpcastClr) &&
                 !ClrTypeUtilities.SafeIsValueType(fromUpcastClr) &&
                 !ClrTypeUtilities.SafeIsValueType(toUpcastClr) &&
@@ -3274,7 +3280,7 @@ class Conversion {
             // (`IEnumerable[string?]` -> `List[string]`, `IEnumerable[object?]` ->
             // `List[string]` / `IEnumerable[string]`, `List[string?]` -> `IEnumerable[string]`).
             if HasIncompatibleCheckedReferenceContract(contractFrom, contractTo) {
-                return false
+                return HasErasedCheckedReferenceOverlap(from, to)
             }
             // A checked downcast exists whenever the target widens back to the
             // source. Disable this same explicit-reference fallback during the
@@ -3314,7 +3320,30 @@ class Conversion {
             if toInterface && IsClassLikeReferenceType(from) {
                 return !IsSealedReferenceType(from)
             }
-            return false
+            return HasErasedCheckedReferenceOverlap(from, to)
+        }
+
+        /// An erased relationship can admit a runtime test but cannot prove an implicit conversion.
+        internal func HasErasedCheckedReferenceOverlap(from TypeSymbol, to TypeSymbol) bool {
+            let source = from.StripReferenceNullability(deep: false)
+            let target = to.StripReferenceNullability(deep: false)
+            return source is not TypeParameterSymbol &&
+                target is not TypeParameterSymbol &&
+                (RequiresSymbolicTypeArgumentIdentity(source) || RequiresSymbolicTypeArgumentIdentity(target)) &&
+                (
+                    TypeSymbol.ContainsTypeParameter(source) ||
+                        TypeSymbol.ContainsTypeParameter(target) ||
+                        TypeSymbol.ContainsSameCompilationUserType(source) ||
+                        TypeSymbol.ContainsSameCompilationUserType(target)
+                ) &&
+                IsReferenceLikeTarget(source) &&
+                IsReferenceLikeTarget(target) &&
+                MemberLookup.TryProjectErasedClrType(source, out var sourceClr) &&
+                MemberLookup.TryProjectErasedClrType(target, out var targetClr) &&
+                (
+                    ClrTypeUtilities.IsAssignableByName(sourceClr, targetClr) ||
+                        ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
+                )
         }
 
         private func IsDelegateToDelegatePair(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
@@ -7183,6 +7212,9 @@ class Conversion {
             }
             a = a.StripToBareShape()
             b = b.StripToBareShape()
+            if a is TypeParameterSymbol || b is TypeParameterSymbol {
+                return object.ReferenceEquals(a, b)
+            }
             if a is FunctionPointerTypeSymbol or
                 MetadataFunctionPointerTypeSymbol ||
                 b is FunctionPointerTypeSymbol or
@@ -7852,6 +7884,13 @@ class Conversion {
         internal func RequiresSymbolicTypeArgumentIdentity(type TypeSymbol?) bool {
             var type = type
             type = type?.StripToBareShape()
+            if type is TypeParameterSymbol {
+                return true
+            }
+            if type is ConstructedMetadataTypeSymbol constructed {
+                return TypeSymbol.ContainsTypeParameter(constructed) ||
+                    TypeSymbol.ContainsSameCompilationUserType(constructed)
+            }
             if (type is SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
                 SequenceTypeSymbol.TryGetEnumerableInterfaceShape(type!!, out _, out var elementType) {
                 return TypeSymbol.ContainsFixedLengthArray(elementType) ||
