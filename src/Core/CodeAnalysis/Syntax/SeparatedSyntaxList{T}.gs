@@ -13,21 +13,28 @@ import System.Collections.Immutable
 /// @typeparam T The type of syntax nodes to enumerate.
 open class SeparatedSyntaxList[T SyntaxNode] : GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList, IEnumerable[T] {
     private let nodesAndSeparators ImmutableArray[SyntaxNode]
+    private let firstNodeIndex int32
 
     /// Initializes a new instance of the (cref:SeparatedSyntaxList{T}) class.
     /// @param nodesAndSeparators A list of syntax nodes including separators.
     init(nodesAndSeparators ImmutableArray[SyntaxNode]) {
         this.nodesAndSeparators = nodesAndSeparators
+        firstNodeIndex = 0
+    }
+
+    internal init(nodesAndSeparators ImmutableArray[SyntaxNode], hasLeadingSeparator bool) {
+        this.nodesAndSeparators = nodesAndSeparators
+        firstNodeIndex = if hasLeadingSeparator && !nodesAndSeparators.IsEmpty { 1 } else { 0 }
     }
 
     /// Gets the count of nodes in the list, not including separators.
-    prop Count int32 -> (nodesAndSeparators.Length + 1) / 2
+    prop Count int32 -> (nodesAndSeparators.Length - firstNodeIndex + 1) / 2
 
     /// Gets the item at the specified index, not including separators.
     /// The value of index has to be between 0 and (cref:Count).
     /// @param index The index of the item to fetch.
     /// @returns The syntax node at the specified location.
-    prop this[index int32]T -> cast[T](nodesAndSeparators[index * 2])
+    prop this[index int32]T -> cast[T](nodesAndSeparators[firstNodeIndex + (index * 2)])
 
     /// Gets the separator syntax token at the specified index.
     /// The value of index has to be between 0 and (cref:Count) - 1.
@@ -37,7 +44,7 @@ open class SeparatedSyntaxList[T SyntaxNode] : GSharp.Core.CodeAnalysis.Syntax.S
         if index == Count - 1 {
             return nil
         }
-        return cast[SyntaxToken](nodesAndSeparators[(index * 2) + 1])
+        return cast[SyntaxToken](nodesAndSeparators[firstNodeIndex + (index * 2) + 1])
     }
 
     /// Gets the full list o syntax nodes, including separators.
