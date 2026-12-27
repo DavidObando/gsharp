@@ -5873,7 +5873,8 @@ partial class CSharpToGSharpTranslator {
                                     expressionElement.Expression,
                                     boundElementRef,
                                     boundElementType,
-                                    addParameter
+                                    addParameter,
+                                    isAddArgument: true
                                 )
                             )
                         )
@@ -5966,7 +5967,8 @@ partial class CSharpToGSharpTranslator {
             element ExpressionSyntax,
             elementType GTypeReference?,
             targetElementSymbol ITypeSymbol?,
-            targetParameterSymbol IParameterSymbol? = nil
+            targetParameterSymbol IParameterSymbol? = nil,
+            isAddArgument bool = false
         ) GExpression? {
             var targetElementSymbol = targetElementSymbol
             if elementType?.IsNullable == true &&
@@ -6044,6 +6046,14 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let numericTarget ITypeSymbol? = targetElementSymbol ?? convertedSymbol
+            if isAddArgument {
+                return this.CoerceCollectionAddValue(
+                    element,
+                    translated,
+                    numericTarget,
+                    explicitNumericTarget: elementType
+                )
+            }
             if elementSymbol != nil &&
                 numericTarget != nil &&
                 !SymbolEqualityComparer.Default.Equals(elementSymbol, numericTarget) &&

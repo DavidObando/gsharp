@@ -4102,7 +4102,7 @@ internal class MemberLookup {
                     if argumentType == nil ||
                         parameterSymbol == nil ||
                         !(
-                            Conversion.Classify(argumentType, parameterSymbol).Exists ||
+                            Conversion.Classify(argumentType, parameterSymbol).IsImplicit ||
                                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
                                     argumentType,
                                     parameterSymbol
