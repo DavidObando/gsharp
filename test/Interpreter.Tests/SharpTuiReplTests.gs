@@ -133,6 +133,8 @@ open class SharpTuiReplTests {
         Assert.Contains("Length", engine.Hover("sb.Length", 0, 5) ?? string.Empty, StringComparison.Ordinal)
         Assert.Empty(engine.AnalyzeEditor("answer + 1").Diagnostics)
         Assert.NotEmpty(engine.AnalyzeEditor("missingName + 1").Diagnostics)
+        // A missing name is one syntax error, without a report on the empty name.
+        Assert.Equal("GS0005", Assert.Single(engine.AnalyzeEditor("let n = .X").Diagnostics).Code)
 
         let (root, driver) = Create(engine, 120, 32)
         let _ = Control(driver, "3")

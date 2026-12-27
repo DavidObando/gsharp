@@ -968,23 +968,7 @@ partial class CSharpToGSharpTranslator {
             // A C# target-typed `new()` carries its concrete type only in the bound
             // model; emit the explicit constructed type (`List[T]()`) so the G#
             // construction names the type (ADR-0115 §B.7/§B.16).
-            var typeSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
-                creation,
-                RawRoslynTypeReason.SyntaxDispatch
-            )
-            if this.effectiveTypes.GetProjectedCallable(creation).ProjectedMethod is {} projectedConstructor {
-                typeSymbol = projectedConstructor.ContainingType
-            }
-            typeSymbol = this.TryProjectErasedGenericType(this.ResolveValueSink(creation), typeSymbol) ?? typeSymbol
-            var type GTypeReference? = if typeSymbol != nil {
-                this.typeMapper.Map(typeSymbol, this.context, creation.GetLocation())
-            } else {
-                cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
-            }
-            type = this.PromoteCreationTupleArguments(type, typeSymbol, creation)
-            // Issue #5541: a target-typed construction states the same nullable
-            // positions as an explicit one.
-            type = this.PromoteObliviousContainerCreation(type, typeSymbol, creation)
+            let (typeSymbol, type) = this.MapConstructionType(creation)
             let arguments = this.TranslateCallArguments(
                 creation,
                 creation.ArgumentList?.Arguments ?? default(Microsoft.CodeAnalysis.SeparatedSyntaxList[ArgumentSyntax])
