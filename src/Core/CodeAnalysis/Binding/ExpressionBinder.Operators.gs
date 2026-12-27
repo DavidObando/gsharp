@@ -4921,7 +4921,8 @@ internal partial class ExpressionBinder {
             receiverType TypeSymbol? = nil,
             openGenericDefinition Type? = nil,
             symbolicTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+            allowExpressionTreeValueDiscard bool = true
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func(type TypeSymbol) bool {
                 let unwrapped = type.UnwrapAnyNullability()
@@ -5098,7 +5099,8 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
-                if !clrParameterType.IsByRef &&
+                if allowExpressionTreeValueDiscard &&
+                    !clrParameterType.IsByRef &&
                     boundArguments[argIndex] is BoundFunctionLiteralExpression{
                         Syntax: LambdaExpressionSyntax treeLambda
                     } &&

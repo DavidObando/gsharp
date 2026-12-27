@@ -10,6 +10,28 @@ import Xunit
 
 class Issue6980ExpressionOverloadTests {
     @Fact
+    func ReducedExtensionDoesNotDiscardAnUnresolvedLambdaResult() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace Extension6980;
+public class Service { public int Value(int n) => n; }
+public class Receiver {}
+public static class Extensions {
+    public static string Verify(this Receiver target, Expression<Action<Service, int>> f) => "action";
+    public static string Verify<R>(this Receiver target, Expression<Func<Service, int, R>> f) => "func";
+}
+`, "Extension6980")
+        let (code, output) = fixture.TryCompile(`import System
+import Extension6980
+Console.WriteLine(Receiver().Verify((s, n) -> s.Value(n)))
+`, "Reduced6980", true, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,30,3,58): error GS0159:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func SourceTreeOverloadsKeepTheNaturalReturnAndCloseGenericInputs() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
