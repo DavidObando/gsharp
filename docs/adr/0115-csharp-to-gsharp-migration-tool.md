@@ -754,13 +754,13 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   throw; broad contract widening is rejected because it changes unrelated
   reads and callers.
 
-  An authored `null` assignment to a source property pinned to its non-null
-  contract uses `default(T)`. This stores the CLR null without changing the
-  property's signature or introducing a runtime assertion (#6875).
-  A property declared with a bare type parameter keeps the original diagnostic.
-  A concrete substitution cannot restore its open CLR nullability contract.
-  A pinned property with an oblivious C# reference type gets `@Oblivious`.
-  This preserves the CLR contract for consumers such as EF Core. Ordinary
+  For a pinned source property with an oblivious concrete reference type,
+  translate a direct `null` or `null!` assignment as `default(T)` and mark the
+  property `@Oblivious` (#6875). Apply both changes only when the literal would
+  otherwise fail to bind and is visible in the declaring project's migration.
+  Typed defaults, bare type parameters, and all other pinned properties keep
+  their original behavior. The annotation preserves the CLR contract for
+  consumers such as EF Core. Ordinary
   reads and setter values convert through `T?` before casting to `T`. This
   keeps the pinned G# type and forwards CLR null without a check. In an
   expression tree, use this conversion when the property feeds a non-null

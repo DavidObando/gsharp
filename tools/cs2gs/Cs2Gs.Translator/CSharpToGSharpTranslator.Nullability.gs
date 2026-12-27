@@ -211,7 +211,14 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(
                     TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
                 ) &&
-                this.DeclaringMemberIsPinned(owner, sourceProperty) &&
+                sourceProperty.DeclaringSyntaxReferences.Any(
+                    (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax
+                ) &&
+                ObliviousNullabilityAnalyzer.HasPinnedLiteralPropertyWrite(
+                    owner,
+                    sourceProperty,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                ) &&
                 !ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty)
         }
 

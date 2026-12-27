@@ -489,12 +489,7 @@ partial class CSharpToGSharpTranslator {
             }
             let isPinnedPropertyWrite = !slot.IsReturn &&
                 !slot.IsTupleElement &&
-                // A substituted reference type cannot restore the open property's CLR nullability.
-            this.TryResolveOriginalDeclarationType(slot.Symbol) is not ITypeParameterSymbol &&
-                (
-                    this.DeclaringRepositoryMemberIsPinned(slot.Symbol) ||
-                        this.DeclaringMemberIsPinned(this.context.Compilation, slot.Symbol)
-                ) &&
+                this.IsPinnedObliviousProperty(slot.Symbol) &&
                 !this.ShouldPromoteToNullableReference(slot.Symbol)
             if (
                 isPinnedPropertyWrite ||
