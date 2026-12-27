@@ -2032,7 +2032,12 @@ internal class LambdaBinder {
             inferReturnTypeFromBody
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
             DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
-            BodyBindingFunction = placeholder
+            BodyBindingFunction = placeholder,
+            HasTargetIndependentNilReturns = targetFunctionType == nil &&
+                returnType == TypeSymbol.Null &&
+                placeholder.Parameters.IsEmpty &&
+                Diagnostics.Count == startMark &&
+                HasOnlyBareNilReturns(bodyBlock, syntax.Body)
         }
         if !needsExplicitParameterAdapter {
             return literal
@@ -4223,6 +4228,20 @@ internal class LambdaBinder {
         let collector = ReturnTypeCollector()
         collector.Visit(tail)
         return if collector.ReturnTypes.Count == 0 { tail } else { rewriter.RewriteTail(tail) }
+    }
+
+    private func HasOnlyBareNilReturns(body BoundBlockStatement, bodySyntax ExpressionSyntax) bool {
+        let collector = ReturnTypeCollector()
+        collector.VisitStatement(body)
+        let tail = if bodySyntax is BlockExpressionSyntax block { block.Expression } else { bodySyntax }
+        return collector.ReturnTypes.Count > 0 &&
+            collector.ReturnTypes.Count == collector.ReturnExpressions.Count &&
+            collector.ReturnExpressions.All(
+                (value BoundExpression) -> value is BoundLiteralExpression &&
+                    value.Type == TypeSymbol.Null &&
+                    value.Syntax is LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}} literal &&
+                    (literal.Parent is ReturnStatementSyntax || object.ReferenceEquals(literal, tail))
+            )
     }
 
     private func CollectCapturedVariables(

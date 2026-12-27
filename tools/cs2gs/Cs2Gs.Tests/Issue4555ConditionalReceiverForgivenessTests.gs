@@ -83,7 +83,8 @@ public static class C
     public static string Describe(CustomAttributeTypedArgument argument) =>
         "x:" + (argument.Value is Type type ? type.FullName : argument.Value);
 }`)
-        Assert.Contains("?.ToString()", printed, StringComparison.Ordinal)
+        Assert.Contains("string.Concat(", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(".ToString()", printed, StringComparison.Ordinal)
     }
 
     shared {
