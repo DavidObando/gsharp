@@ -252,6 +252,10 @@ public static class Demo {
         }
         methods.Add("public async Task<int> Awaited(T v) { v?.Bump(await Two()); return Read(v); }")
         calls.Add("values.Add(new Box<T>(make()).Awaited(make()).GetAwaiter().GetResult());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).Method());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).Property);")
+        calls.Add("values.Add(int.Parse(new ReadOnlyRecord<T> { F = make() }.ToString()));")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).GetHashCode());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -289,6 +293,17 @@ void Do(Action action) => action();
 static int Invoke(Func<int> f) => f();
 METHODS
 }
+public struct ReadOnlyMembers<T> where T : IBump {
+    public T F;
+    public ReadOnlyMembers(T value) { F = value; }
+    public readonly int Method() { F?.Bump(1); return F.Get(); }
+    public int Property { readonly get { F?.Bump(1); return F.Get(); } set { } }
+    public override readonly int GetHashCode() { F?.Bump(1); return F.Get(); }
+}
+public record struct ReadOnlyRecord<T> where T : IBump {
+    public T F;
+    public override readonly string ToString() { F?.Bump(1); return F.Get().ToString(); }
+}
 public static class Demo {
 static string Matrix<T>(Func<T> make) where T : IBump {
     List<int> values = new List<int>();
@@ -306,9 +321,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2", referenceQueryable: true)
     }
 
     @Fact

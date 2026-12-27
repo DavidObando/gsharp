@@ -3524,10 +3524,11 @@ partial class CSharpToGSharpTranslator {
                 this.IsWithinQuotedQueryClause(recv) {
                 return false
             }
-            let member = if recv.Parent is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax {
-                recv.Parent
-            } else {
-                default(Microsoft.CodeAnalysis.SyntaxNode?)
+            let member = switch recv.Parent {
+                case MemberAccessExpressionSyntax or ElementAccessExpressionSyntax: recv.Parent
+                case conditional is ConditionalAccessExpressionSyntax when conditional.Expression == recv:
+                FindLeadingConditionalBinding(conditional.WhenNotNull)
+                default: default(Microsoft.CodeAnalysis.SyntaxNode?)
             }
             if member == nil {
                 return false
@@ -3555,7 +3556,7 @@ partial class CSharpToGSharpTranslator {
                         }
                         default: default(IMethodSymbol?)
                     }
-                } else if member is ElementAccessExpressionSyntax {
+                } else if member is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax {
                     (symbol as IPropertySymbol)?.GetMethod
                 } else {
                     default(IMethodSymbol?)
@@ -3594,6 +3595,15 @@ partial class CSharpToGSharpTranslator {
                 IdentifierExpression(temp)
             )
             return true
+        }
+
+        private func TranslateConditionalStorageReceiver(
+            recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) GExpression? ->
+        if this.TryTranslateConstrainedReceiver(recv, out var receiver) {
+            receiver
+        } else {
+            this.TranslateExpression(recv)
         }
 
         // These expressions can use a storage address in G#, even when C# reads a value.
