@@ -1028,6 +1028,7 @@ partial class CSharpToGSharpTranslator {
             // signature carries no nullability in oblivious metadata, so the
             // evidence is the null argument flowing to it at the call site.
             if !variadic {
+                type = this.ProjectHandlerParameterDeclaration(symbol, type)
                 type = this.PromoteDelegateParameterInvokedWithNull(type, symbol)
             }
             let defaultValue GExpression? = if includeDefault {
