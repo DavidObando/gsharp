@@ -184,7 +184,9 @@ class User {
         } finally {
             try {
                 Directory.Delete(rootDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 

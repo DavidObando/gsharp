@@ -254,7 +254,9 @@ internal shared class RequiredMembersMetadata {
                     return true
                 }
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* An unreadable feature attribute cannot identify a synthesized obsolete marker. */
+        }
         return false
     }
 

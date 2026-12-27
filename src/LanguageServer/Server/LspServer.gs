@@ -373,7 +373,9 @@ class LspServer : IDisposable {
         if loadCts != nil {
             try {
                 loadCts.Cancel()
-            } catch (ObjectDisposedException) { }
+            } catch (ObjectDisposedException) {
+                /* The load cancellation source can already be disposed during shutdown. */
+            }
             loadCts.Dispose()
         }
         this.workspaceDiscoveryCompletionSource?.TrySetResult(true)
@@ -391,7 +393,9 @@ class LspServer : IDisposable {
             if this.pushBindCts.TryRemove(key, out var cts) {
                 try {
                     cts.Cancel()
-                } catch (ObjectDisposedException) { }
+                } catch (ObjectDisposedException) {
+                    /* Shutdown continues even when the request cannot be canceled. */
+                }
                 cts.Dispose()
             }
         }

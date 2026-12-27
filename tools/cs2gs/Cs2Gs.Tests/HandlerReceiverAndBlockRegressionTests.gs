@@ -6,6 +6,7 @@ package Cs2Gs.Tests
 
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Formatting
+import Microsoft.CodeAnalysis
 import System.Collections.Generic
 import Xunit
 
@@ -218,6 +219,43 @@ public static class Demo {
                 }
             }
         }
+        for (prefix, receiver) in[](string, string){
+            ("T local = y;", "local"),
+            ("", "y"),
+            ("", "Field"),
+            ("T[] values = { y };", "values[0]")
+        } {
+            for suppress in[]string{"", "!"} {
+                let methodName = "Case" + methods.Count.ToString()
+                methods.Add(
+                    "public int $methodName(T x, T y, bool choose) { $prefix ${receiver}${suppress}[1] = 3; ${receiver}${suppress}[1] += 4; return $receiver.Get(); }"
+                )
+                calls.Add("values.Add(new Box<T>(make()).$methodName(x, make(), true));")
+            }
+            let conditionalName = "Case" + methods.Count.ToString()
+            methods.Add(
+                "public int $conditionalName(T x, T y, bool choose) { $prefix $receiver?.Bump(2); return Read($receiver); }"
+            )
+            calls.Add("values.Add(new Box<T>(make()).$conditionalName(x, make(), true));")
+        }
+        for body in[]string{
+            "Box<T>? h = this; h?.Do(() => { y!.Bump(1); y.Bump(1); y!.P += 1; }); return y.Get();",
+            "Box<T>? h = this; h?.Do(() => { Prop.Bump(3); ReadOnly.Bump(3); }); return ReadOnly.Get();",
+            "Box<T>? h = this; h.Nx = h; h?.Nx?.Field!.Bump(3); h?.Nx?.Field.Bump(2); return Field.Get();",
+            "(y!.P, Field!.P) = (3, 4); (y!.P, _) = (y.P + 1, 0); return y.Get() * 10 + Field.Get();",
+            "var source = new int[] { 1 }; return (from e in source select Invoke(() => { y!.Bump(2); return y.Get(); })).First();",
+            "T v = y; v?.Apply(async () => await Two()); return Read(v);"
+        } {
+            let methodName = "Case" + methods.Count.ToString()
+            methods.Add("public int $methodName(T x, T y, bool choose) { $body }")
+            calls.Add("values.Add(new Box<T>(make()).$methodName(x, make(), true));")
+        }
+        methods.Add("public async Task<int> Awaited(T v) { v?.Bump(await Two()); return Read(v); }")
+        calls.Add("values.Add(new Box<T>(make()).Awaited(make()).GetAwaiter().GetResult());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).Method());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).Property);")
+        calls.Add("values.Add(int.Parse(new ReadOnlyRecord<T> { F = make() }.ToString()));")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).GetHashCode());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -225,25 +263,46 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
-public interface IBump { void Bump(int by); int Get(); int P { get; set; } }
+using System.Threading.Tasks;
+public interface IBump { void Bump(int by); void Apply(Func<Task<int>> amount); int Get(); int P { get; set; } int this[int i] { get; set; } }
 public struct S : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
+public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
+public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class R : IBump {
 public int P { get; set; }
 public void Bump(int by) { P += by; }
+public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
+public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class Box<T> where T : IBump {
 public T Field;
 public readonly T ReadOnly;
 public T Prop { get; set; }
+public Box<T>? Nx { get; set; }
 public T this[int i] => Prop;
 public Box(T value) { Field = value; ReadOnly = value; Prop = value; }
 static T Echo(T value) => value;
+static int Read(T value) => value.Get();
+static async Task<int> Two() { await Task.Yield(); return 2; }
+void Do(Action action) => action();
+static int Invoke(Func<int> f) => f();
 METHODS
+}
+public struct ReadOnlyMembers<T> where T : IBump {
+    public T F;
+    public ReadOnlyMembers(T value) { F = value; }
+    public readonly int Method() { F?.Bump(1); return F.Get(); }
+    public int Property { readonly get { F?.Bump(1); return F.Get(); } set { } }
+    public override readonly int GetHashCode() { F?.Bump(1); return F.Get(); }
+}
+public record struct ReadOnlyRecord<T> where T : IBump {
+    public T F;
+    public override readonly string ToString() { F?.Bump(1); return F.Get().ToString(); }
 }
 public static class Demo {
 static string Matrix<T>(Func<T> make) where T : IBump {
@@ -261,8 +320,10 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
             .Replace(
                 "CALLS",
                 string.Join("\n", calls)
-            ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1|" +
-            "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1", referenceQueryable: true)
+            ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1|" +
+            "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2", referenceQueryable: true)
     }
 
     @Fact
@@ -333,5 +394,103 @@ public static class Demo {
     public static string Run() => Get<Impl>();
 }
 `, expectedOutput: "7,8")
+    }
+
+    @Fact
+    func ConditionalTemporarySpanReceivers_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public static class Demo {
+    static string Show<T>(T[] items) {
+        int calls = 0;
+        T[] Get() { calls++; return items; }
+        var span = new Span<T>(items);
+        var a = Get().AsSpan()[1]?.ToString();
+        var b = new Span<T>(Get())[1]?.ToString();
+        var c = span.Slice(1)[0]?.ToString();
+        var d = Get().AsMemory().Span[1]?.ToString();
+        var e = new ReadOnlySpan<T>(items)[1]?.ToString();
+        var f = span[1]?.ToString();
+        return $"{a ?? "-"}:{b ?? "-"}:{c ?? "-"}:{d ?? "-"}:{e ?? "-"}:{f ?? "-"}:{calls};";
+    }
+    public static string Run() => Show(new string?[] { "a", "b" }) +
+        Show(new string?[] { "a", null }) + Show(new[] { 1, 2 });
+}
+`, expectedOutput: "b:b:b:b:b:b:3;-:-:-:-:-:-:3;2:2:2:2:2:2:3;", strictIl: true)
+    }
+
+    @Fact
+    func ConstrainedStaticPropertyWrite_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public interface IW<T> where T : IW<T> { static abstract int W { get; set; } }
+public struct Impl : IW<Impl> { public static int W { get; set; } }
+public static class Demo {
+    static string Set<T>() where T : IW<T> {
+        T.W = 9;
+        T.W += 2;
+        int previous = T.W++;
+        return $"{previous}:{++T.W}:{T.W}";
+    }
+    public static string Run() => Set<Impl>();
+}
+`, expectedOutput: "11:13:13")
+    }
+
+    @Theory
+    @InlineData("get { return v; }")
+    @InlineData("get => v;")
+    func ObliviousPropertyWithNullTestingSetter_RunsLikeCSharp(getter string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using External;
+public class Box : IBox {
+    string v;
+    public Box() { v = null; }
+    public bool SawNull { get; private set; }
+    public string P {
+        GETTER
+        set { SawNull = value == null; v = value; }
+    }
+}
+public static class Demo {
+    public static string Run() {
+        var b = new Box();
+        b.P = null;
+        return $"{b.SawNull}:{b.P is null}";
+    }
+}
+`.Replace(
+            "GETTER",
+            getter
+        ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: "True:True", nullableContext: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ConstrainedEventSubscription_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public interface IEvent { event Action Changed; void Raise(); }
+public struct Signal : IEvent {
+    Action? changed;
+    public event Action Changed {
+        add { changed = value; Count += 100; }
+        remove { changed = null; Count -= 10; }
+    }
+    public int Count { get; private set; }
+    public void Raise() => changed?.Invoke();
+}
+public static class Demo {
+    static T Listen<T>(T t) where T : IEvent {
+        int calls = 0;
+        Action handler = () => { calls++; };
+        t!.Changed += handler;
+        t.Raise();
+        t!.Changed -= handler;
+        t.Raise();
+        if (calls != 1) throw new InvalidOperationException();
+        return t;
+    }
+    public static string Run() => Listen(new Signal()).Count.ToString();
+}
+`, expectedOutput: "90", strictIl: true)
     }
 }

@@ -1372,6 +1372,10 @@ open partial class TypeSymbol : Symbol {
             if left == nil || right == nil {
                 return false
             }
+            if (left is FunctionTypeSymbol && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(right, out _)) ||
+                (right is FunctionTypeSymbol && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(left, out _)) {
+                return false
+            }
             if left is FunctionPointerTypeSymbol || right is FunctionPointerTypeSymbol {
                 return left is FunctionPointerTypeSymbol leftPointer &&
                     right is FunctionPointerTypeSymbol rightPointer &&

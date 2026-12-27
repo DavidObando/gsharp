@@ -98,6 +98,18 @@ Printed:
         Assert.Contains("} else {", body)
     }
 
+    @Fact
+    func EmptyControlBody_DocumentsTranslatedNoOp() {
+        let body = GetMethodBody(`try { Use(n); } catch { } finally {
+            // cleanup is unnecessary
+        }`)
+        Assert.Contains("catch { /* No statements after translation. */ }", body)
+        Assert.Contains("// cleanup is unnecessary", body)
+        let inline = GetMethodBody("try { Use(n); } catch { /* already handled */ }")
+        Assert.Contains("// already handled", inline)
+        Assert.DoesNotContain("No statements after translation.", inline)
+    }
+
     /// C# `while (cond)` maps to the canonical G# `while` form
     /// (spec §For loops and while-style loops).
     @Fact
@@ -115,12 +127,12 @@ Printed:
         Assert.Contains("for var i = 1; i <= 3; i++ {", body)
     }
 
-    /// C# statement-level discard `_ = expr;` has no G# assignment
-    /// target. Effectful RHS values use G#'s native discard declaration.
+    /// The G# discard assignment retains the effectful C# initializer.
     @Fact
-    func DiscardAssignment_UsesNativeDiscardDeclaration() {
+    func DiscardAssignment_UsesNativeDiscardAssignment() {
         let body = GetMethodBody("_ = n.ToString();")
-        Assert.Contains("let _ = n.ToString()", body)
+        Assert.Contains("\n        _ = n.ToString()", body.Replace("\r\n", "\n"))
+        Assert.DoesNotContain("let _ = n.ToString()", body)
     }
 
     /// A C-style `for` with multiple declarators/initializers or

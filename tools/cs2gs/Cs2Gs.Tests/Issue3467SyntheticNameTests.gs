@@ -548,7 +548,7 @@ public class C
         static int Other<T>(int n) => underscore(n);
     }
 }`)
-        Assert.Contains("func Run(underscore_2 (int32) -> int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("func Run($$_ (int32) -> int32)", printed, StringComparison.Ordinal)
         Assert.Contains("func underscore(", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__underscore", printed, StringComparison.Ordinal)
         LocalFunctionHoistTranslationTests.CompileAndRun(
@@ -999,7 +999,35 @@ public class C
     }
 
     @Fact
-    func ReferencedUnderscoreLambdaParameter_StillRenames() {
+    func RepeatedDiscardLambdaParametersAndTupleLabel_RoundTripTogether() {
+        let printed = Translate(`using System;
+public sealed class Probe
+{
+    private event EventHandler? E;
+    public int Run()
+    {
+        var hits = 0;
+        E += (_, _) => hits++;
+        E += delegate (object? _, EventArgs _) { hits++; };
+        E?.Invoke(this, EventArgs.Empty);
+        var pair = (_: 40, b: 1);
+        return hits + pair._ + pair.b;
+    }
+}`)
+        Assert.Contains("(_ object?, _ EventArgs)", printed, StringComparison.Ordinal)
+        Assert.Contains("($$_: 40, b: 1)", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(Probe().Run())", "43")
+    }
+
+    @Fact
+    func PositionalUnderscorePropertyKeepsItsMetadataName() {
+        let printed = Translate("public record Slot(int _);")
+        Assert.Contains("data class Slot($$_ int32)", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(Slot(42).$$_)", "42")
+    }
+
+    @Fact
+    func ReferencedUnderscoreLambdaParameter_IsEscaped() {
         let printed = Translate(`using System;
 
 public class C
@@ -1008,7 +1036,7 @@ public class C
 
     public static int Run() => Apply(_ => _ + 1);
 }`)
-        Assert.Contains("underscore", printed, StringComparison.Ordinal)
+        Assert.Contains("$$_ + 1", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__underscore", printed, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -1028,10 +1056,10 @@ public class C
         return _ + underscore + underscore_2;
     }
 }`)
-        Assert.Contains("func WithParameter(underscore_2 int32, underscore int32)", printed, StringComparison.Ordinal)
-        Assert.Contains("underscore_2 + underscore", printed, StringComparison.Ordinal)
-        Assert.Contains("func WithLocal(underscore_3 int32)", printed, StringComparison.Ordinal)
-        Assert.Contains("return underscore_3 + underscore + underscore_2", printed, StringComparison.Ordinal)
+        Assert.Contains("func WithParameter($$_ int32, underscore int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("$$_ + underscore", printed, StringComparison.Ordinal)
+        Assert.Contains("func WithLocal($$_ int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("return $$_ + underscore + underscore_2", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__underscore", printed, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(printed)
     }
@@ -1054,11 +1082,11 @@ public class C
 
     public int Run() => Unreferenced(_: 1) + Referenced(_: 2) + ExternalUnderscore.Imported(_: 3);
 }`, external)
-        Assert.Contains("func Unreferenced(_ int32) int32 -> 7", printed, StringComparison.Ordinal)
-        Assert.Contains("func Referenced(underscore int32) int32 -> underscore + 20", printed, StringComparison.Ordinal)
-        Assert.Contains("Unreferenced(_: 1)", printed, StringComparison.Ordinal)
-        Assert.Contains("Referenced(underscore: 2)", printed, StringComparison.Ordinal)
-        Assert.Contains("ExternalUnderscore.Imported(_: 3)", printed, StringComparison.Ordinal)
+        Assert.Contains("func Unreferenced($$_ int32) int32 -> 7", printed, StringComparison.Ordinal)
+        Assert.Contains("func Referenced($$_ int32) int32 -> $$_ + 20", printed, StringComparison.Ordinal)
+        Assert.Contains("Unreferenced($$_: 1)", printed, StringComparison.Ordinal)
+        Assert.Contains("Referenced($$_: 2)", printed, StringComparison.Ordinal)
+        Assert.Contains("ExternalUnderscore.Imported($$_: 3)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__underscore", printed, StringComparison.Ordinal)
 
         let sourceOnly = Translate(`using System;
@@ -1091,8 +1119,8 @@ public class C
 
     public int Run() => this[32];
 }`)
-        Assert.Contains("prop this[underscore_2 int32] int32", printed, StringComparison.Ordinal)
-        Assert.Contains("return underscore_2 + underscore", printed, StringComparison.Ordinal)
+        Assert.Contains("prop this[$$_ int32] int32", printed, StringComparison.Ordinal)
+        Assert.Contains("return $$_ + underscore", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("return underscore + underscore", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("__underscore", printed, StringComparison.Ordinal)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(C().Run())", "42")
@@ -1114,7 +1142,7 @@ public class C
 
     public int Run() => M(2);
 }`)
-        Assert.Contains("func M(underscore_2 int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("func M($$_ int32)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("func M(underscore int32)", printed, StringComparison.Ordinal)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(C().Run())", "12")
     }
@@ -1139,8 +1167,8 @@ public class C
 
     public int Run() => NonCapturing(2) * 100 + Capturing(3, 4);
 }`)
-        Assert.Contains("func NonCapturing(underscore_2 int32)", printed, StringComparison.Ordinal)
-        Assert.Contains("func Capturing(underscore_2 int32, bias int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("func NonCapturing($$_ int32)", printed, StringComparison.Ordinal)
+        Assert.Contains("func Capturing($$_ int32, bias int32)", printed, StringComparison.Ordinal)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(C().Run())", "1217")
     }
 
@@ -1163,9 +1191,9 @@ public static class CExtensions
 
     public static int AddInt(this int x, int _) => x + _ + 1;
 }`)
-        Assert.Contains("CExtensions.Add(this, underscore: 2)", printed, StringComparison.Ordinal)
-        Assert.Contains("CExtensions.Unreferenced(this, _: 3)", printed, StringComparison.Ordinal)
-        Assert.Contains("this.Base.AddInt(underscore: 4)", printed, StringComparison.Ordinal)
+        Assert.Contains("CExtensions.Add(this, $$_: 2)", printed, StringComparison.Ordinal)
+        Assert.Contains("CExtensions.Unreferenced(this, $$_: 3)", printed, StringComparison.Ordinal)
+        Assert.Contains("this.Base.AddInt($$_: 4)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("Add(this, _: 2)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("AddInt(_: 4)", printed, StringComparison.Ordinal)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Console.WriteLine(C().Run())", "43")

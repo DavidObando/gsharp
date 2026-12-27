@@ -88,7 +88,9 @@ open class Issue2455CompositeTypeCollisionEmitTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -126,7 +128,9 @@ open class Issue2455CompositeTypeCollisionEmitTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -262,7 +266,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

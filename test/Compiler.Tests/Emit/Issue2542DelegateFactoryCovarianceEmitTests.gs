@@ -86,7 +86,9 @@ func Main() {
             } finally {
                 try {
                     Directory.Delete(dir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test caller can continue if the directory cannot be removed. */
+                }
             }
         }
 
@@ -100,7 +102,9 @@ func Main() {
             } finally {
                 try {
                     Directory.Delete(dir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test caller can continue if the directory cannot be removed. */
+                }
             }
         }
 

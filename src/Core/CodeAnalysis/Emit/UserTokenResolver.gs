@@ -1913,20 +1913,17 @@ internal class UserTokenResolver {
     }
 
     internal func ResolveUserCtorToken(call BoundConstructorCallExpression) EntityHandle {
-        if call.SelectedConstructor != nil && this.cache.ExplicitCtorHandles.ContainsKey(call.SelectedConstructor) {
-            return this.ResolveUserCtorTokenForExplicit(call.StructType, call.SelectedConstructor)
+        if call.SelectedConstructor is {} constructor {
+            return this.ResolveUserCtorTokenForExplicit(call.StructType, constructor)
         }
         let definition = call.StructType.Definition ?? call.StructType
         if call.StructType.UsesConstructorOwnedDataConstruction {
             return this.ResolveUserCtorTokenForPrimary(call.StructType)
         }
-        if this.cache.ClassPrimaryCtorHandles.ContainsKey(definition) {
-            return this.ResolveUserCtorTokenForPrimary(call.StructType)
-        }
         if call.Arguments.IsDefaultOrEmpty && this.cache.ClassCtorHandles.ContainsKey(definition) {
             return this.ResolveUserCtorTokenForDefault(call.StructType)
         }
-        throw InvalidOperationException("Type '${call.StructType.Name}' has no emitted primary ctor.")
+        return this.ResolveUserCtorTokenForPrimary(call.StructType)
     }
 
     /// ADR-0087 §3 R3: resolves the right token for a `newobj`
@@ -1985,11 +1982,17 @@ internal class UserTokenResolver {
     /// with the open ctor's signature (type-parameter slots encode as VAR).
     internal func ResolveConstructedBaseExplicitCtorToken(
         constructedBase StructSymbol,
-        ctor ConstructorSymbol?
+        ctor ConstructorSymbol?,
+        hasArguments bool
     ) EntityHandle {
-        if ctor == nil || !this.cache.ExplicitCtorHandles.TryGetValue(ctor, out var ctorDef) {
-            return this.ResolveConstructedBaseParameterlessCtorToken(constructedBase)
+        if ctor == nil {
+            return if hasArguments {
+                this.ResolveUserCtorTokenForPrimary(constructedBase)
+            } else {
+                this.ResolveConstructedBaseParameterlessCtorToken(constructedBase)
+            }
         }
+        let ctorDef = this.cache.ExplicitCtorHandles[ctor]
         let function = ctor.Function
         // The receiver `this` is not part of the encoded parameter list. It may
         // or may not appear in Function.Parameters, so count (and emit) only the
@@ -2032,20 +2035,7 @@ internal class UserTokenResolver {
     /// the chained `call` targets the correct instantiated base subobject
     /// and the assembly verifies.
     internal func ResolveConstructedBaseParameterlessCtorToken(constructedBase StructSymbol) EntityHandle {
-        let def = constructedBase.Definition ?? constructedBase
-        if this.cache.ClassPrimaryCtorHandles.ContainsKey(def) {
-            return this.ResolveUserCtorTokenForPrimary(constructedBase)
-        }
-        if this.cache.ClassCtorHandles.TryGetValue(def, out var defaultDef) {
-            let defaultSig = BlobBuilder()
-            BlobEncoder(defaultSig).MethodSignature(isInstanceMethod: true).Parameters(
-                0,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (_ ParametersEncoder) -> { }
-            )
-            return this.GetUserStructMethodRef(constructedBase, defaultDef, ".ctor", defaultSig)
-        }
-        return this.outer.wellKnown.ObjectCtorRef
+        return this.ResolveUserCtorTokenForDefault(constructedBase)
     }
 
     /// ADR-0087 §3 R3: resolves the right token for a `newobj`

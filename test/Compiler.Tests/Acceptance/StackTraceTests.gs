@@ -160,7 +160,9 @@ open class StackTraceTests {
             compiled.LoadContext.Unload()
             try {
                 Directory.Delete(compiled.WorkDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its build output. */
+            }
         }
     }
 
@@ -198,7 +200,9 @@ open class StackTraceTests {
                 compiled.LoadContext.Unload()
                 try {
                     Directory.Delete(compiled.WorkDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
 

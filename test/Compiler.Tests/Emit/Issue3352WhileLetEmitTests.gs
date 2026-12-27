@@ -232,7 +232,9 @@ trace = Run().Result`)
             } finally {
                 try {
                     Directory.Delete(workDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
     }

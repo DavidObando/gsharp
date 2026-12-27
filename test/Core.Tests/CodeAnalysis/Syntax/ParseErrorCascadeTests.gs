@@ -76,7 +76,7 @@ func f(x List[* {}
     @InlineData("let n = 1 + §.X\n")
     @InlineData("let s = \"$${§.X}\"\n")
     @InlineData("func F() int32 { return §.X }\n")
-    @InlineData("let a object = 1\nif a is { §: 1 } { }\n")
+    @InlineData("let a object = 1\nif a is { §: 1 } { /* Only the pattern is under test. */ }\n")
     @InlineData("data class P(X int32)\nlet { §= a } = P(1)\n")
     @InlineData("enum Color { Red }\nlet c = Color.§")
     @InlineData("func f(a [§int32) { }\n")

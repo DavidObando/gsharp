@@ -2201,7 +2201,9 @@ internal partial class ExpressionBinder {
                             ownerOpenDefForNullability = receiverOpenDefinition
                             ownerTypeArgsForNullability = receiverTypeArguments
                         }
-                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                        /* Continue without the open method when its token cannot be resolved. */
+                    }
                 }
                 let openGenericArgs = openMethodForNullability.GetGenericArguments()
                 let combinedSymbolic = [openGenericArgs.Length]TypeSymbol?
@@ -3823,7 +3825,9 @@ internal partial class ExpressionBinder {
                     !returnType.IsSameAs(typeof(Void)) {
                     CollectMethodGenericParameterPositions(returnType, openMethod, reachable)
                 }
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                /* An unreadable parameter cannot prove that its type is inferable. */
+            }
         }
         let nonLambdaReferenced = HashSet[int32]()
         if offset == 1 && parameters.Length > 0 {

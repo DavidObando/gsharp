@@ -104,7 +104,9 @@ func Main() {
         func Dispose() {
             try {
                 Directory.Delete(this.Directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

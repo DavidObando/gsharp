@@ -119,7 +119,7 @@ async func run() int32 {
 var t = run()
 try {
     t.Wait()
-} catch (e Exception) {
+} catch (e Exception) { /* This handler leaves the tested state unchanged. */
 }
 Console.WriteLine(t.IsFaulted)
 `

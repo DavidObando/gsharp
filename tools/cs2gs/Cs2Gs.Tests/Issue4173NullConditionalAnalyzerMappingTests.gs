@@ -188,7 +188,9 @@ func Get(box Box?) Leaf? { return box?.Next?.Leaf }
     func Dispose() {
         try {
             workDirectory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     /// Positive/negative parity, executed end to end: the translated analyzer

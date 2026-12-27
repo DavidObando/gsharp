@@ -213,7 +213,7 @@ func Run(flag bool) int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     if flag {
-        if Check(h) && true { }
+        if Check(h) && true { /* Only the condition affects the tested path. */ }
     } else {
         return x.Value
     }
@@ -285,7 +285,7 @@ func Run(flag bool) int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     return if flag {
-        if Check(h) { } else { }
+        if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
         1
     } else {
         x.Value
@@ -867,7 +867,7 @@ Console.WriteLine(Run(true, () -> true))`, "GS0158@21:25", "reject", ""}
 
 func Run(input string?, flag bool) int32 {
     var s string? = input
-    if !string.IsNullOrEmpty(s) && flag {
+    if !string.IsNullOrEmpty(s) && flag { /* Only the condition affects the tested path. */
     } else {
         s = "fallback"
     }

@@ -645,6 +645,12 @@ internal partial class ExpressionBinder {
             if constructedReceiverFailureHandled {
                 return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
+            if staticLeftName != nil &&
+                binderCtx.CurrentTypeParameters is {} parameters &&
+                parameters.TryGetValue(staticLeftName.IdentifierToken.ValueText, out var parameter) &&
+                $scope.TryLookupSymbol(staticLeftName.IdentifierToken.ValueText) is not VariableSymbol {
+                return BindConstrainedStaticPropertyCompound(parameter, eventNameSyntax, syntax, baseOpSyntaxKind)
+            }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
                 let _ = ReportUnresolvedTargetlessValues(boundReceiver)
@@ -778,9 +784,42 @@ internal partial class ExpressionBinder {
             // token at the constructed TypeSpec for a generic interface).
             if isEventCapableOperator &&
                 boundReceiver.Type is InterfaceSymbol userIface &&
-                TypeMemberModel.TryGetEvent(userIface, eventName, out var ifaceEv) {
-                let ifaceHandler = BindEventSubscriptionHandler(syntax.Value, ifaceEv.Type)
-                return BoundEventSubscriptionExpression(nil, boundReceiver, userIface, ifaceEv, ifaceHandler, isAdd)
+                TypeMemberModel.TryGetEvent(userIface, eventName, out var ifaceEv, out var ifaceEventOwner) {
+                let eventType = ifaceEventOwner.SubstituteMemberType(ifaceEv.Type)
+                let ifaceHandler = BindEventSubscriptionHandler(syntax.Value, eventType)
+                return BoundEventSubscriptionExpression(
+                    nil,
+                    boundReceiver,
+                    ifaceEventOwner,
+                    ifaceEv,
+                    ifaceHandler,
+                    isAdd,
+                    eventType
+                )
+            }
+            if isEventCapableOperator &&
+                boundReceiver.Type is TypeParameterSymbol{InterfaceConstraint: {} constraint} constrainedParameter &&
+                TypeMemberModel.TryGetEvent(constraint, eventName, out var sourceEvent, out var sourceOwner) {
+                let eventType = sourceOwner.SubstituteMemberType(sourceEvent.Type)
+                let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
+                let method = if isAdd { sourceEvent.AddMethodSymbol } else { sourceEvent.RemoveMethodSymbol }
+                if method == nil {
+                    Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                    return BoundErrorExpression.WithFailedOperands(boundReceiver, handler)
+                }
+                let call = BoundUserInstanceCallExpression(
+                    syntax,
+                    boundReceiver,
+                    method,
+                    ImmutableArray.Create[BoundExpression](handler),
+                    TypeSymbol.Void,
+                    constrainedParameter,
+                    sourceOwner
+                )
+                let selection = binderCtx.UseSiteSelections(eventNameSyntax.Location)
+                selection.Member(sourceEvent)
+                call.RecordSelectedUseSites(selection)
+                return call
             }
             if isEventCapableOperator &&
                 boundReceiver.Type is TypeParameterSymbol tpReceiver &&
@@ -1280,7 +1319,7 @@ internal partial class ExpressionBinder {
         }
     }
 
-    internal func BindConditionalRefParts(
+    private func BindConditionalRefParts(
         conditionSyntax ExpressionSyntax,
         whenTrueSyntax ExpressionSyntax,
         whenFalseSyntax ExpressionSyntax
@@ -1350,17 +1389,12 @@ internal partial class ExpressionBinder {
 
     /// ADR-0062: binds a general conditional expression as a conditional
     /// address-of when used as the payload of a ref-kind modifier or as the
-    /// operand of `&`. Reuses the same validation rules as
-    /// (cref:ConversionClassifier.BindConditionalRefArgument) minus the inner-modifier
-    /// checks (which the generalized syntax does not carry).
+    /// operand of `&`. (cref:BindConditionalAddressCore) validates the branches, as
+    /// for a conditional ref argument; the general syntax carries no inner modifiers
+    /// to check.
     /// @param syntax The general conditional expression syntax.
     /// @param outerModifier The outer ref-kind modifier token (`null` for the bare `&` operand form).
     /// @returns The bound conditional address expression, or a (cref:BoundErrorExpression) on failure.
-    internal func BindConditionalRefArgumentWithNarrowing(
-        syntax ConditionalRefArgumentExpressionSyntax,
-        outerModifier SyntaxToken?
-    ) BoundExpression -> conversions.BindConditionalRefArgument(syntax, outerModifier)
-
     private func BindConditionalAddressFromGeneral(
         syntax ConditionalExpressionSyntax,
         outerModifier SyntaxToken?
@@ -1442,11 +1476,39 @@ internal partial class ExpressionBinder {
         return BoundConditionalAddressExpression(
             nil,
             condition,
-            whenTrue,
-            whenFalse,
+            if requiresWritable { whenTrue } else { GetReadOnlyBranchStorage(whenTrue) },
+            if requiresWritable { whenFalse } else { GetReadOnlyBranchStorage(whenFalse) },
             Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType"),
             isReadOnly: !requiresWritable
         )
+    }
+
+    /// Returns the storage whose address a branch of a conditional `in`
+    /// argument passes. A constant has none, so it is copied to a temporary, as
+    /// for a plain `in` argument; the copy stays inside the branch, so only the
+    /// chosen branch makes it. The copy has the type by which the branches were
+    /// compared (cref:AddressedLeafStorageType). Every other branch passes its own
+    /// storage, also when it is narrowed, so the callee sees later writes to it.
+    /// O(n) time in the number of nested branches and blocks.
+    /// @param branch The bound branch, an lvalue.
+    /// @returns The branch, with a temporary in place of each constant.
+    private func GetReadOnlyBranchStorage(branch BoundExpression) BoundExpression -> switch branch {
+        case nested is BoundConditionalExpression: BoundConditionalExpression(
+            nested.Syntax,
+            nested.Condition,
+            GetReadOnlyBranchStorage(nested.WhenTrue),
+            GetReadOnlyBranchStorage(nested.WhenFalse),
+            nested.Type
+        )
+        case block is BoundBlockExpression: BoundBlockExpression(
+            block.Syntax,
+            block.Statements,
+            GetReadOnlyBranchStorage(block.Expression)
+        ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
+        case _ when RefCapabilities.IsConstantRead(branch): conversions
+            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
+            .Operand
+        default: branch
     }
 
     private func IsLvalueIgnoringConditionalTypeMatch(expression BoundExpression) bool {

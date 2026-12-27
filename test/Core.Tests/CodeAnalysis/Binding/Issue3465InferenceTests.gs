@@ -533,8 +533,8 @@ Choose(` + "$lambda" + `)`))
 
     @Theory
     @InlineData("{ throw Exception(\"stop\") }")
-    @InlineData("{ for { } }")
-    @InlineData("{ while true { } }")
+    @InlineData("{ for { /* The loop must not complete. */ } }")
+    @InlineData("{ while true { /* The loop must not complete. */ } }")
     @InlineData("{ do { } while true }")
     func NonCompletingBlock_IsCompatibleWithValueDelegate(body string) {
         let result = Evaluate((`import System
@@ -552,8 +552,8 @@ func BindOnly() {
 
     @Theory
     @InlineData("{ throw Exception(\"stop\") }")
-    @InlineData("{ for { } }")
-    @InlineData("{ while true { } }")
+    @InlineData("{ for { /* The loop must not complete. */ } }")
+    @InlineData("{ while true { /* The loop must not complete. */ } }")
     @InlineData("{ do { } while true }")
     func NonCompletingBlock_DoesNotPreferVoidOverload(body string) {
         let result = Evaluate((`import System

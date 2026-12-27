@@ -5828,7 +5828,9 @@ public class Demo
             rejectedWarning string? = nil,
             preprocessorSymbols IEnumerable[string]? = nil,
             conditionalCompilation ConditionalCompilationPolicy = ConditionalCompilationPolicy.Reject,
-            referenceQueryable bool = false
+            referenceQueryable bool = false,
+            nullableContext NullableContextOptions = NullableContextOptions.Enable,
+            compilerReferences IReadOnlyList[string]? = nil
         ) string {
             let libraryImage = if library == nil {
                 Array.Empty[byte]()
@@ -5849,7 +5851,7 @@ public class Demo
                 []SyntaxTree{tree},
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-                    .WithNullableContextOptions(NullableContextOptions.Enable)
+                    .WithNullableContextOptions(nullableContext)
                     .WithAllowUnsafe(true)
             )
             using let peStream = MemoryStream()
@@ -5892,7 +5894,8 @@ public class Demo
                     strictIl,
                     rejectConditionalIndexWarnings,
                     rejectedWarning,
-                    referenceQueryable
+                    referenceQueryable,
+                    compilerReferences
                 )
                 if expectedOutput == nil {
                     Assert.Equal(expected, actual.Trim())
@@ -5944,7 +5947,8 @@ public class Demo
             strictIl bool = false,
             rejectConditionalIndexWarnings bool = false,
             rejectedWarning string? = nil,
-            referenceQueryable bool = false
+            referenceQueryable bool = false,
+            compilerReferences IReadOnlyList[string]? = nil
         ) string {
             let compiler string? = FindCompiler()
             Assert.True(
@@ -5971,6 +5975,12 @@ public class Demo
                     arguments.Add("/r:" + typeof(Queryable).Assembly.Location)
                 }
                 let verifyReferences = List[string]()
+                if compilerReferences != nil {
+                    for reference in compilerReferences {
+                        arguments.Add("/r:" + reference)
+                        verifyReferences.Add(reference)
+                    }
+                }
                 if libraryImage.Length > 0 {
                     let libraryPath = Path.Combine(
                         workDir,
@@ -6025,7 +6035,11 @@ public class Demo
             } finally {
                 try {
                     Directory.Delete(workDir, recursive: true)
-                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on removing its build output. */
+                } catch (UnauthorizedAccessException) {
+                    /* Keep the test result if permissions prevent removing its files. */
+                }
             }
         }
 

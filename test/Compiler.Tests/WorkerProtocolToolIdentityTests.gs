@@ -33,7 +33,9 @@ open class WorkerProtocolToolIdentityTests : IDisposable {
             if Directory.Exists(root) {
                 Directory.Delete(root, recursive: true)
             }
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
         GC.SuppressFinalize(this)
     }
 

@@ -20,7 +20,7 @@ class DotnetProcessTests {
         try {
             let childSourcePath = Path.Combine(directory, "child.gs")
             let childAssemblyPath = Path.Combine(directory, "child.dll")
-            File.WriteAllText(childSourcePath, "for {\n}")
+            File.WriteAllText(childSourcePath, "for { /* The loop must not complete. */\n}")
             Assert.Equal(
                 0,
                 GSharp
@@ -45,7 +45,7 @@ startInfo.UseShellExecute = false
 startInfo.ArgumentList.Add("child.dll")
 let child Process = Process.Start(startInfo) ?? throw InvalidOperationException("child failed")
 Console.WriteLine(child.Id)
-for {
+for { /* The loop must not complete. */
 }`)
             Assert.Equal(
                 0,

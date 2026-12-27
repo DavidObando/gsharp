@@ -870,7 +870,7 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string]
     ) BoundExpression {
         let parameterCount = method.Parameters.Length
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].CallSiteName
         if boundArguments.Length != parameterCount {
             Diagnostics.ReportWrongArgumentCount(syntax.Location, method.Name, parameterCount, boundArguments.Length)
             return BoundErrorExpression(nil)
@@ -2726,7 +2726,7 @@ internal partial class OverloadResolver {
         }
         let functionParameterNameAt(int32) -> string = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
-            .Name
+            .CallSiteName
         let functionParameterIsOptional(int32) -> bool = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
             .HasExplicitDefaultValue
@@ -3021,6 +3021,15 @@ internal partial class OverloadResolver {
                     expectedType
                 )
             )
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(argument, expectedType, out var targetedTuple) {
+                boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                    conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                } else {
+                    targetedTuple
+                }
+                continue
+            }
             // bound against the resolved parameter's delegate target so its
             // omitted parameter type(s) and inferred return type are filled in
             // from the parameter shape (e.g. `func F(f Func[int32, int32])`
@@ -3039,10 +3048,14 @@ internal partial class OverloadResolver {
                 if bindLambdaWithTarget != nil &&
                     expectedType != nil &&
                     expectedType != TypeSymbol.Error &&
-                    !TypeSymbol.ContainsTypeParameter(expectedType) &&
                     MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var deferredTarget) &&
-                    deferredTarget != nil {
-                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) {
+                    deferredTarget != nil &&
+                    (
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                            MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType)
+                    ) {
+                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) ||
+                        MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType) {
                         let targetedTree = bindExpressionWithTargetType(deferredLambda, expectedType)
                         boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                             conversions.BindImplicitInArgument(lambdaLoc, targetedTree, expectedType, parameter)

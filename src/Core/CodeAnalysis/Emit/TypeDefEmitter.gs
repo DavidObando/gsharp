@@ -86,7 +86,7 @@ internal class TypeDefEmitter {
     private let getImportedTypeHandle(Type) -> EntityHandle
     private let getUserStructTypeSpec(StructSymbol) -> EntityHandle
     private let resolveConstructedBaseCtorToken(StructSymbol) -> EntityHandle
-    private let resolveConstructedBaseExplicitCtorToken(StructSymbol, ConstructorSymbol?) -> EntityHandle
+    private let resolveConstructedBaseExplicitCtorToken(StructSymbol, ConstructorSymbol?, bool) -> EntityHandle
     private let nextParameterHandle() -> ParameterHandle
     private let emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void
     private let emitNullableContextOnType(TypeDefinitionHandle) -> void
@@ -133,7 +133,7 @@ internal class TypeDefEmitter {
         getImportedTypeHandle(Type) -> EntityHandle,
         getUserStructTypeSpec(StructSymbol) -> EntityHandle,
         resolveConstructedBaseCtorToken(StructSymbol) -> EntityHandle,
-        resolveConstructedBaseExplicitCtorToken(StructSymbol, ConstructorSymbol?) -> EntityHandle,
+        resolveConstructedBaseExplicitCtorToken(StructSymbol, ConstructorSymbol?, bool) -> EntityHandle,
         nextParameterHandle() -> ParameterHandle,
         emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void,
         emitNullableContextOnType(TypeDefinitionHandle) -> void,
@@ -2103,7 +2103,7 @@ internal class TypeDefEmitter {
         )
         let function = ctor.Function
         let init BaseConstructorInitializer? = ctor.BaseInitializer
-        let baseCtorToken = if classSym.IsClass {
+        let baseCtorToken = if classSym.IsClass && !ctor.IsConvenience {
             (
                 if init != nil {
                     this.GetBaseInitializerCtorToken(classSym, init)
@@ -2254,9 +2254,8 @@ internal class TypeDefEmitter {
         if classSym.BaseClass != nil && ReflectionMetadataEmitter.IsUserGenericTypeReference(classSym.BaseClass) {
             return this.resolveConstructedBaseCtorToken(classSym.BaseClass!!)
         }
-        if classSym.BaseClass != nil &&
-            this.cache.ClassCtorHandles.TryGetValue(classSym.BaseClass!!, out var baseCtor) {
-            return baseCtor
+        if classSym.BaseClass is {} baseType {
+            return this.cache.ClassCtorHandles[baseType]
         }
         if classSym.IsAttributeClass {
             // Phase 4 of #141 / ADR-0047 §5: chain to System.Attribute..ctor()
@@ -2417,19 +2416,20 @@ internal class TypeDefEmitter {
             )
         }
         if constructedGenericBase != nil {
-            // GSharpConstructor is null when the initializer targets the base's
-            // PRIMARY constructor rather than an explicit `init(...)` -- the same
-            // case the `init.GSharpConstructor != null` test below handles. The
-            // resolver takes null to mean exactly that.
-            return this.resolveConstructedBaseExplicitCtorToken(constructedGenericBase, init.GSharpConstructor)
+            // Without a selected explicit constructor, arguments identify the primary constructor.
+            // An empty argument list selects the parameterless constructor.
+            return this.resolveConstructedBaseExplicitCtorToken(
+                constructedGenericBase,
+                init.GSharpConstructor,
+                !init.Arguments.IsDefaultOrEmpty
+            )
         }
         // Issue #1060: when the base initializer resolved to a specific explicit
         // `init(...)` constructor on the GSharp base class, target that exact
         // constructor's metadata handle (pre-registered for every non-SM class
         // before any body is emitted), not just the base's primary/first ctor.
-        if init.GSharpConstructor != nil &&
-            this.cache.ExplicitCtorHandles.TryGetValue(init.GSharpConstructor, out var explicitHandle) {
-            return explicitHandle
+        if init.GSharpConstructor is {} constructor {
+            return this.cache.ExplicitCtorHandles[constructor]
         }
         if init.Arguments.Length > 0 &&
             gsharpBase != nil &&

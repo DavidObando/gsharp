@@ -606,7 +606,7 @@ internal partial class ExpressionBinder {
         names = Array.Empty[string]()
         arities = Array.Empty[int32]()
         firstGenericSegment = -1
-        if !typeClause.HasQualifier || typeClause.IsArray || typeClause.IsNullable || lookupType("_") != nil {
+        if !typeClause.HasQualifier || typeClause.IsArray || typeClause.IsNullable {
             return false
         }
         segments = GetTypeClauseSegmentNames(typeClause)
@@ -627,7 +627,7 @@ internal partial class ExpressionBinder {
             }
             if args.Count == 0 ||
                 args.Any(
-                    (arg TypeClauseSyntax) -> arg.Identifier?.Text != "_" ||
+                    (arg TypeClauseSyntax) -> arg.Identifier?.Kind != SyntaxKind.UnderscoreKeyword ||
                         arg.HasQualifier ||
                         arg.HasTypeArguments ||
                         arg.IsArray ||
@@ -699,19 +699,6 @@ internal partial class ExpressionBinder {
     /// qualifier, nested type arguments, array shape, or nullable suffix) —
     /// any real type argument is an ordinary bound generic and is left to
     /// (cref:bindTypeClause).
-    ///
-    /// Issue #2012 (N1): `_` is an ordinary identifier in G#'s grammar
-    /// (it is only special-cased in pattern/discard positions, never
-    /// reserved as a type-name token), so user code CAN legally declare a
-    /// real type literally named `_` (`class _ {}`, `type _ =
-    /// ...`, or a type parameter named `_`). If such a type is in
-    /// scope, treating every `_` type argument as the unbound-generic
-    /// placeholder would silently ignore it and flip `Func[_]` from
-    /// "bound to the real type `_`" to "unbound `Func`1`" — a
-    /// genuine (if contrived) silent semantic change. So a real type named
-    /// `_` in scope always wins: this method only claims the
-    /// placeholder reading when no such type is resolvable, deferring to
-    /// (cref:bindTypeClause) otherwise.
     private func TryGetUnboundGenericArity(typeClause TypeClauseSyntax, out arity int32) bool {
         arity = 0
         let args = Invariant.Required(
@@ -722,15 +709,8 @@ internal partial class ExpressionBinder {
         if args.Count == 0 {
             return false
         }
-        if lookupType("_") != nil {
-            // A real type named `_` is in scope (respecting normal
-            // shadowing/scoping rules via `lookupType`) — every `_` type
-            // argument binds to it as an ordinary type, never the
-            // open-generic placeholder.
-            return false
-        }
         for arg in args {
-            if arg.Identifier?.Text != "_" ||
+            if arg.Identifier?.Kind != SyntaxKind.UnderscoreKeyword ||
                 arg.HasQualifier ||
                 arg.HasTypeArguments ||
                 arg.IsArray ||
@@ -2967,6 +2947,43 @@ internal partial class ExpressionBinder {
         var inits = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
         let callsDataConstructor = structSymbol!!.UsesConstructorOwnedDataConstruction
         let callsPrimary = BoundStructLiteralExpression.StagesPositionalInputs(structSymbol!!)
+        var explicitConstruction BoundExpression? = nil
+        if structSymbol!!.IsClass &&
+            !callsPrimary &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(structSymbol!!) &&
+            !structSymbol!!.EffectiveExplicitConstructors.IsDefaultOrEmpty {
+            let location = syntax.TypeIdentifier.Location
+            if BoundStructLiteralExpression.FindExplicitParameterlessConstructor(structSymbol!!) is {} constructor {
+                let declaringType = structSymbol!!.Definition ?? structSymbol!!
+                if !AccessibilityChecker.IsAccessible(
+                    constructor.Function.Accessibility,
+                    declaringType,
+                    this.function
+                ) {
+                    Diagnostics.ReportMemberInaccessible(
+                        location,
+                        "init",
+                        declaringType.Name,
+                        constructor.Function.Accessibility
+                    )
+                    return BoundErrorExpression(syntax)
+                }
+            } else {
+                let tree = syntax.SyntaxTree
+                let position = syntax.OpenBraceToken.Position
+                let call = CallExpressionSyntax(
+                    tree,
+                    syntax.TypeIdentifier,
+                    SyntaxToken.Synthesized(tree, SyntaxKind.OpenParenthesisToken, position, "("),
+                    SeparatedSyntaxList[ExpressionSyntax](ImmutableArray[SyntaxNode].Empty),
+                    SyntaxToken.Synthesized(tree, SyntaxKind.CloseParenthesisToken, position, ")")
+                )
+                explicitConstruction = overloads.BindConstructorCallExpression(call, structSymbol!!)
+                if explicitConstruction is BoundErrorExpression {
+                    return explicitConstruction
+                }
+            }
+        }
         if !BoundStructLiteralExpression.ValidateDataConstructor(
             structSymbol!!,
             Diagnostics,
@@ -2977,7 +2994,8 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(syntax)
         }
-        let orderedInitializers List[StructLiteralOrderedStep]? = if hasContentElement ||
+        let orderedInitializers List[StructLiteralOrderedStep]? = if explicitConstruction != nil ||
+            hasContentElement ||
             syntax.Initializers.Any(
                 (initializer FieldInitializerSyntax) -> (
                     initializer.Value is CollectionInitializerExpressionSyntax and {Target: nil}
@@ -3520,20 +3538,27 @@ internal partial class ExpressionBinder {
         // longer be readonly once any content element/spread is present.
         // Plain member-only literals (the pre-ADR-0180 shape) keep the
         // original readonly local unchanged.
-        let litTemp = LocalVariableSymbol(litTempName, isReadOnly: !hasContentElement, structSymbol!!)
+        let literalType = structSymbol!!
+        let litTemp = LocalVariableSymbol(
+            litTempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(literalType),
+            literalType
+        )
         $scope.TryDeclareVariable(litTemp)
         let bracedStatements = ImmutableArray.CreateBuilder[BoundStatement]()
         if argumentStatements != nil {
             bracedStatements.AddRange(argumentStatements)
         }
-        bracedStatements.Add(BoundVariableDeclaration(syntax, litTemp, structLiteral))
+        let construction = explicitConstruction ?? structLiteral
+        bracedStatements.Add(BoundVariableDeclaration(syntax, litTemp, construction))
         ApplySubExpressionNarrowingEffects(
             syntax.TypeIdentifier,
-            BoundStructLiteralExpression(
-                syntax.TypeIdentifier,
-                structSymbol!!,
-                ImmutableArray[BoundFieldInitializer].Empty
-            )
+            explicitConstruction ??
+                BoundStructLiteralExpression(
+                    syntax.TypeIdentifier,
+                    structSymbol!!,
+                    ImmutableArray[BoundFieldInitializer].Empty
+                )
         )
         let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
         for initializer in orderedInitializers {
@@ -3620,7 +3645,7 @@ internal partial class ExpressionBinder {
             }
             bracedStatements.Add(BoundExpressionStatement(memberSyntax, assignment))
         }
-        RequiredMembersMetadata.RecordAssignments(structLiteral, requiredAssignments.ToImmutable())
+        RequiredMembersMetadata.RecordAssignments(construction, requiredAssignments.ToImmutable())
         let litResult = BoundVariableExpression(syntax, litTemp)
         return BoundBlockExpression(syntax, bracedStatements.ToImmutable(), litResult)
     }
@@ -4153,7 +4178,11 @@ internal partial class ExpressionBinder {
         // (BindCollectionSpreadStatements), so it can no longer be readonly
         // once any content element/spread is present — mirroring the primary
         // struct-literal path.
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: !hasContentElement, resultType)
+        let tempVar = LocalVariableSymbol(
+            tempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(resultType),
+            resultType
+        )
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         binderCtx.RecordImplicitUseSiteExpression?(syntax, construction)
@@ -4402,7 +4431,7 @@ internal partial class ExpressionBinder {
         }
         let tempName = "$$implit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, tp)
+        let tempVar = LocalVariableSymbol(tempName, isReadOnly: ReceiverTypeIsReference(tp), tp)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, BoundTypeParameterConstructionExpression(syntax, tp)))
@@ -4415,6 +4444,16 @@ internal partial class ExpressionBinder {
                 continue
             }
             let receiverExpr = BoundVariableExpression(initSyntax, tempVar)
+            if initSyntax.Value is CollectionInitializerExpressionSyntax{Target: nil} braced &&
+                TryEmitMemberCollectionInitializer(
+                    receiverExpr,
+                    memberName,
+                    initSyntax.FieldIdentifier,
+                    braced,
+                    statements
+                ) {
+                continue
+            }
             if tp.ClassConstraint is StructSymbol classConstraint {
                 if TypeMemberModel.TryGetFieldIncludingInherited(
                     classConstraint,

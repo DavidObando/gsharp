@@ -627,7 +627,9 @@ namespace UnionMeta6366 {
                 if Directory.Exists(DirectoryPath) {
                     Directory.Delete(DirectoryPath, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         shared {

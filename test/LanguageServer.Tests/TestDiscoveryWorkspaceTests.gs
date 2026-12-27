@@ -30,7 +30,9 @@ open class TestDiscoveryWorkspaceTests : IDisposable {
     func Dispose() {
         try {
             Directory.Delete(this.root, recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     @Fact

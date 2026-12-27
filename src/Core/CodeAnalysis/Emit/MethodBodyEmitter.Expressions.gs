@@ -722,6 +722,41 @@ internal partial class MethodBodyEmitter {
                         )
                 )
             }
+            case field is BoundFieldAccessExpression {
+                let container = ResolveFieldReferenceContainer(
+                    field.StructType,
+                    field.Receiver?.Type as StructSymbol,
+                    field.Field
+                ) ??
+                    (field.Receiver?.Type as StructSymbol)
+                let (token, owner) = if field.InterfaceType is {} interfaceOwner {
+                    (
+                        this.outer.userTokens.ResolveInterfaceFieldToken(interfaceOwner, field.Field),
+                        cast[TypeSymbol](interfaceOwner)
+                    )
+                } else if container != nil {
+                    (this.outer.userTokens.ResolveFieldToken(container, field.Field), cast[TypeSymbol](container))
+                } else {
+                    throw InvalidOperationException("Field '${field.Field.Name}' has no declaring type.")
+                }
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(token)
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(this.outer.memberRefs.GetExactTypeToken(owner))
+                this.il.Call(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetMethodReference(
+                            BclMember.Method(
+                                typeof(FieldInfo),
+                                "GetFieldFromHandle",
+                                typeof(RuntimeFieldHandle),
+                                typeof(RuntimeTypeHandle)
+                            )
+                        )
+                )
+            }
             case conversion is BoundClrConversionCallExpression {
                 let method = Invariant.Required(
                     conversion.Method,
@@ -760,6 +795,33 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(method, impCall.TypeArgumentSymbols, declaringOwner ?? container)
+                this.EmitMethodInfoLiteral(method, declaringOwner, methodRef)
+            }
+            case call is BoundCallExpression {
+                let token = this.ResolveUserStaticCallToken(call, this.TryPlanUnconstrainedNullableLift(call))
+                let owner = call.StaticGenericInterfaceOwnerType as TypeSymbol ??
+                    call.StaticGenericOwnerType ??
+                    call.Function.StaticOwnerType
+                this.EmitUserMethodInfoLiteral(token, owner)
+            }
+            case call is BoundUserInstanceCallExpression {
+                let (token, owner) = this.ResolveUserInstanceCallToken(call)
+                this.EmitUserMethodInfoLiteral(token, owner)
+            }
+            case instCall is BoundImportedInstanceCallExpression {
+                let container = instCall.ConstrainedInterfaceType ??
+                    instCall.NonVirtualBaseTargetType ??
+                    instCall.Receiver.Type
+                let method = instCall.Method
+                let declaringOwner TypeSymbol? = if method.DeclaringType is {IsGenericType: true} {
+                    MemberLookup.GetClrMemberDeclaringTypeSymbol(container, method)
+                } else {
+                    nil
+                }
+                let methodRef = this
+                    .outer
+                    .memberRefs
+                    .GetMethodEntityHandle(method, instCall.TypeArgumentSymbols, declaringOwner ?? container)
                 this.EmitMethodInfoLiteral(method, declaringOwner, methodRef)
             }
             case member is BoundClrPropertyAccessExpression {
@@ -813,7 +875,7 @@ internal partial class MethodBodyEmitter {
                             this
                                 .outer
                                 .memberRefs
-                                .GetTypeReference(
+                                .GetTypeHandleForMember(
                                     Invariant.Required(
                                         field.DeclaringType,
                                         "a selected CLR field has a declaring type",
@@ -885,20 +947,43 @@ internal partial class MethodBodyEmitter {
         containingTypeSymbol TypeSymbol? = nil,
         methodReference EntityHandle? = nil
     ) {
-        this.il.OpCode(ILOpCode.Ldtoken)
-        this.il.Token(methodReference ?? this.outer.memberRefs.GetMethodEntityHandle(method, containingTypeSymbol))
         // The CLR requires the 2-arg GetMethodFromHandle(RuntimeMethodHandle,
         // RuntimeTypeHandle) overload whenever the declaring type is a
         // generic instantiation (e.g. a user operator on `Money<Currency>`);
         // the 1-arg overload throws ArgumentException at run time for those.
         // Symbolic owners supply their constructed TypeSpec below.
-        if containingTypeSymbol != nil {
-            this.il.OpCode(ILOpCode.Ldtoken)
-            this.il.Token(this.ResolveTypeOfToken(containingTypeSymbol))
-            this.il.Call(this.outer.wellKnown.GetMethodFromHandleWithDeclaringTypeReference())
+        let owner EntityHandle? = if containingTypeSymbol != nil {
+            this.ResolveTypeOfToken(containingTypeSymbol)
         } else if method.DeclaringType is {IsGenericType: true} declaringType {
+            this.outer.memberRefs.GetTypeHandleForMember(declaringType)
+        } else {
+            nil
+        }
+        this.EmitMethodInfoLiteral(
+            methodReference ?? this.outer.memberRefs.GetMethodEntityHandle(method, containingTypeSymbol),
+            owner
+        )
+    }
+
+    private func EmitUserMethodInfoLiteral(token EntityHandle, owner TypeSymbol?) {
+        let ownerToken EntityHandle? = if owner != nil &&
+            (
+                ReflectionMetadataEmitter.IsUserGenericTypeReference(owner as StructSymbol) ||
+                    ReflectionMetadataEmitter.IsUserGenericInterfaceReference(owner as InterfaceSymbol)
+            ) {
+            this.outer.memberRefs.GetExactTypeToken(owner)
+        } else {
+            nil
+        }
+        this.EmitMethodInfoLiteral(token, ownerToken)
+    }
+
+    private func EmitMethodInfoLiteral(token EntityHandle, owner EntityHandle?) {
+        this.il.OpCode(ILOpCode.Ldtoken)
+        this.il.Token(token)
+        if owner is {} ownerToken {
             this.il.OpCode(ILOpCode.Ldtoken)
-            this.il.Token(this.outer.memberRefs.GetTypeReference(declaringType))
+            this.il.Token(ownerToken)
             this.il.Call(this.outer.wellKnown.GetMethodFromHandleWithDeclaringTypeReference())
         } else {
             this.il.Call(this.outer.wellKnown.GetMethodFromHandleReference())
@@ -1353,10 +1438,8 @@ internal partial class MethodBodyEmitter {
                 if callsPrimary {
                     this.EmitStructLiteralPrimaryArguments(literal, primaryValues)
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForPrimary(literal.StructType)
-                } else if isGeneric {
+                } else if !MetadataTypeSymbolQueries.IsImportedAggregate(literal.StructType) || isGeneric {
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForDefault(literal.StructType)
-                } else if this.outer.cache.ClassCtorHandles.TryGetValue(literal.StructType, out var ctorDef) {
-                    ctorHandle = ctorDef
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(
                     literal.StructType,
                     out var importedDataClassClr
@@ -1781,6 +1864,13 @@ internal partial class MethodBodyEmitter {
 
     private func EmitTupleLiteral(tuple BoundTupleLiteralExpression) {
         let arity = tuple.TupleType.Arity
+        for var index = 0; index < arity; index++ {
+            this.RejectExpressionTreeStorageMismatch(
+                tuple.Elements[index],
+                tuple.TupleType.ElementTypes[index],
+                tuple.Syntax
+            )
+        }
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(tuple.TupleType) ||
             !MetadataTypeSymbolQueries.TryGetLegacyClrType(tuple.TupleType, out var clrType) {
             this.EmitSymbolicTupleLiteral(tuple.Elements, tuple.TupleType, 0, arity)
@@ -1916,6 +2006,15 @@ internal partial class MethodBodyEmitter {
         if call.IsConditionalElided {
             return
         }
+        this.RejectExpressionTreeArgumentMismatch(
+            call,
+            call.Function,
+            call.StaticGenericInterfaceOwnerType as TypeSymbol ??
+                call.StaticGenericOwnerType ??
+                call.Function.StaticOwnerType,
+            call.MethodTypeArguments,
+            0
+        )
         // Issue #3226: an unconstrained `T?` slot (e.g. the receiver of
         // `func (self T?) MyOrElse[T](fb T) T`) erases to the bare MVAR
         // `!!T`, so a value-type instantiation must be lifted to
@@ -1972,6 +2071,20 @@ internal partial class MethodBodyEmitter {
                 this.EmitUnconstrainedNullableLiftWrap(liftWrap)
             }
         }
+        let callTokenToEmit = this.ResolveUserStaticCallToken(call, nullableLift)
+        this.il.OpCode(ILOpCode.Call)
+        this.il.Token(callTokenToEmit)
+        // Issue #3226: a lifted call whose declared return is the bare
+        // lifted T leaves Nullable<X> on the stack; unwrap it back to the X the bound tree types the call as.
+        if nullableLift?.ReturnUnwrap is {} liftUnwrap {
+            this.EmitUnconstrainedNullableLiftUnwrap(liftUnwrap)
+        }
+    }
+
+    private func ResolveUserStaticCallToken(
+        call BoundCallExpression,
+        nullableLift UnconstrainedNullableLiftPlan?
+    ) EntityHandle {
         // The OWNER token: which entity the call names. Three shapes —
         // a `shared` method on a constructed generic INTERFACE
         // (`IBox[int32].Make()`, issue #1433) or on a constructed
@@ -2032,14 +2145,7 @@ internal partial class MethodBodyEmitter {
                 this.outer.userTokens.BuildMethodSpecForGenericCall(callTokenToEmit, call)
             }
         }
-        this.il.OpCode(ILOpCode.Call)
-        this.il.Token(callTokenToEmit)
-        // Issue #3226: a lifted call whose declared return is the bare
-        // lifted T leaves Nullable<X> on the stack; unwrap it back to
-        // the X the bound tree types the call as.
-        if nullableLift?.ReturnUnwrap is {} liftUnwrap {
-            this.EmitUnconstrainedNullableLiftUnwrap(liftUnwrap)
-        }
+        return callTokenToEmit
     }
 
     /// ADR-0039: Emits address-of by dispatching on the operand shape.

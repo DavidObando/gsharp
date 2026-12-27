@@ -15,6 +15,13 @@ import Xunit
 
 class GSharpFormatterTests {
     @Fact
+    func Format_DistinguishesDiscardAndEscapedName() {
+        let result = GSharpFormatter.Format(SourceText.From("func Drop(_ []int32,$$_ int32){\n_=$$_\n}\n"))
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("func Drop(_ []int32, $$_ int32) {\n    _ = $$_\n}\n", result.Text!!.ToString())
+    }
+
+    @Fact
     func Issue5983_FormatPreservesSegmentedAliasTarget() {
         let once = GSharpFormatter.Format(
             SourceText.From("type Parent=Outer[ int32 ].Middle[ string ].Base[ int64 ]\n")

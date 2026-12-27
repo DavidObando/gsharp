@@ -415,7 +415,11 @@ open class Program {
                 )
                 let buffer = [1]uint8
                 let _ = stream.ReadAsync(buffer, 0, 1).GetAwaiter().GetResult()
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* Without the I/O warm-up, the worker can retire earlier. */
+            } catch (UnauthorizedAccessException) {
+                /* Without the I/O warm-up, the worker can retire earlier. */
+            }
         }
 
         // On Windows the first assembly that is loaded from memory, as every analyzer is, initializes the
@@ -429,7 +433,11 @@ open class Program {
             try {
                 using let image = MemoryStream(File.ReadAllBytes(location), writable: false)
                 let _ = context.LoadFromStream(image)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { } finally {
+            } catch (IOException) {
+                /* Without the assembly-load warm-up, the worker can retire earlier. */
+            } catch (UnauthorizedAccessException) {
+                /* Without the assembly-load warm-up, the worker can retire earlier. */
+            } finally {
                 context.Unload()
             }
         }
@@ -900,7 +908,9 @@ open class Program {
             } catch (IOException) {
                 // Best effort: the program is still correct; only a direct-driver
                 // run from that folder would need the assembly placed manually.
-            } catch (UnauthorizedAccessException) { }
+            } catch (UnauthorizedAccessException) {
+                /* A direct driver run can place the runtime beside the output manually. */
+            }
         }
 
         /// Gives the bundled runtime directory of one request (ADR-0223 D4): the /sdktoolsdir: switch, else
@@ -964,7 +974,13 @@ open class Program {
                     candidates[asmName] = candidatePath
                     overridden.Add(asmName)
                 }
-            } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* An unreadable candidate cannot replace a bundled runtime reference. */
+            } catch (BadImageFormatException) {
+                /* An unreadable candidate cannot replace a bundled runtime reference. */
+            } catch (UnauthorizedAccessException) {
+                /* An unreadable candidate cannot replace a bundled runtime reference. */
+            }
         }
 
         private func AddBundledCandidate(candidates Dictionary[string, string], bundled string?) {
@@ -1228,7 +1244,9 @@ open class Program {
                 File.Delete(path)
             } catch (IOException) {
                 // Best-effort cleanup; ignore.
-            } catch (UnauthorizedAccessException) { }
+            } catch (UnauthorizedAccessException) {
+                /* The operation does not depend on removing this file. */
+            }
         }
 
         private func WriteRuntimeConfig(assemblyPath string, targetFramework string?) {

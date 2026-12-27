@@ -327,7 +327,9 @@ shared class GsgenProgram {
                     File.Delete(existing)
                 } catch (IOException) {
                     // A locked orphan is not fatal; the next clean build removes it.
-                } catch (UnauthorizedAccessException) { }
+                } catch (UnauthorizedAccessException) {
+                    /* An undeletable orphan does not prevent writing the current generated files. */
+                }
             }
         }
     }

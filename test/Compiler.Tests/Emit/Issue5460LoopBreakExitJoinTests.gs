@@ -472,7 +472,7 @@ func RunNestedLambdaLoop() int32 {
             return 0
         }
         let ignored = Take(Clear(), func() {
-            while false { }
+            while false { /* The loop condition is under test. */ }
         }, {
             break
             0
@@ -639,7 +639,7 @@ func RunForInitBreakSkipsHeaderMutatingCall() int32 {
         for var i = 0 + ({
             break outer
             0
-        }); Clear() > 0; {
+        }); Clear() > 0; { /* The loop header is under test. */
         }
         return 0
     }
@@ -797,7 +797,7 @@ func RunForPostBreak() int32 {
     for ; true; Consume(g != nil && (ClearBool() && {
         break
         true
-    })) { }
+    })) { /* The loop header is under test. */ }
     return g.Length
 }
 func RunForPostCallableReassigned(cb () -> int32) int32 {
@@ -810,7 +810,7 @@ func RunForPostCallableReassigned(cb () -> int32) int32 {
         f = cb
         break
         0
-    }) > 0) { }
+    }) > 0) { /* The loop header is under test. */ }
     return s.Length
 }
 func RunCustomHandlerFirstHole() int32 {
@@ -965,7 +965,7 @@ func RunForAssignmentInit(cb () -> int32) int32 {
         for f = clear; s != nil && (f() + {
             break outer
             0
-        }) > 0; {
+        }) > 0; { /* The loop header is under test. */
         }
         return 0
     }
@@ -1026,7 +1026,7 @@ func RunForInitBreakSkipsHeaderAliasAssign(cb () -> int32) int32 {
         }); ({
             f = cb
             false
-        }); {
+        }); { /* The loop header is under test. */
         }
         return 0
     }
@@ -1049,7 +1049,9 @@ Console.WriteLine(RunPatternGetter(PatternTarget{}) + RunDataStructCtor() + RunF
             if !process.WaitForExit(RunTimeout) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 return (-1, "", "timed out after ${RunTimeout / 1000}s.")
             }
             return (process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult())

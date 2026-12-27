@@ -790,9 +790,9 @@ open class Compilation : IDisposable {
         using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
         try {
             return GetBoundProgram(cancellationToken)
-        } catch (_ ObjectDisposedException) {
+        } catch (ObjectDisposedException) {
             return nil
-        } catch (_ OperationCanceledException) {
+        } catch (OperationCanceledException) {
             return nil
         }
     }
@@ -1598,7 +1598,7 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     try {
                         declarations = BuildGlobalScope_Locked()
-                    } catch (_ OperationCanceledException) {
+                    } catch (OperationCanceledException) {
                         declarations = nil
                     }
                 }
@@ -2931,7 +2931,10 @@ open class Compilation : IDisposable {
         // conversions into ordinary bound calls to System.Linq.Expressions
         // factory methods.
         using let expressionTreePhase = CompilationMeasurements.BeginPhase("lowering.expression-trees")
-        program = ExpressionTreeLowerer.Lower(program)
+        program = ExpressionTreeLowerer.Lower(
+            program,
+            effectiveReferences.GetTypeProjector(EffectiveConsumerAssemblyName)
+        )
         expressionTreePhase?.Dispose()
         let (lowered, loweredProgram, lowerDiagnostics) = LowerForEmit(
             program,

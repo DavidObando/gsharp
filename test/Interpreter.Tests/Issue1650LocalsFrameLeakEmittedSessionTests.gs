@@ -21,7 +21,7 @@ func run() string {
     let name = "orig"
     try {
         boom()
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     return name
 }
@@ -62,7 +62,7 @@ func run() string {
     let b = Boom{}
     try {
         var x = b.Value
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     return name
 }
@@ -90,7 +90,7 @@ func run() string {
     let b = Boom{}
     try {
         b.Value = 5
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     return name
 }
@@ -112,7 +112,7 @@ func run() string {
     let b = Boom{}
     try {
         b.Detonate()
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     return name
 }
@@ -131,7 +131,7 @@ Console.WriteLine(run())`
     }
     try {
         boom()
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     return name
 }
@@ -159,7 +159,7 @@ func run() string {
     let name = "orig"
     try {
         middle()
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     let after = "after"
     return name + "-" + after

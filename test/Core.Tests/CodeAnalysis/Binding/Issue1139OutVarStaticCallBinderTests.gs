@@ -119,7 +119,10 @@ class C {
 }
 `
         let diagnostics = GetDiagnostics(source).ToList()
-        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Contains(
+            diagnostics,
+            (d Diagnostic) -> d.Id == "GS0703" && d.Location.Span.Start == source.LastIndexOf('_')
+        )
     }
 
     @Fact

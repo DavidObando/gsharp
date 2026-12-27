@@ -376,7 +376,7 @@ internal class LambdaBinder {
             // C# allows repeated `_` discard parameters (e.g. `(_, _) => ...`).
             // Skip the uniqueness check for `_` so a second discard is not a
             // duplicate; each `_` still occupies its positional slot below.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let refKind = conversions.BindAndValidateParameterRefKind(
@@ -559,7 +559,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1662,7 +1662,7 @@ internal class LambdaBinder {
             // Issue #1262: skip the uniqueness check for the discard `_` so a
             // second discard parameter is permitted (C# `(_, _) => ...`). Each
             // `_` still occupies its positional slot.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let retriedVariables = binderCtx.RetriedValueVariables
@@ -1762,7 +1762,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1788,7 +1788,7 @@ internal class LambdaBinder {
                     // "requires a tuple or data struct" diagnostic on top.
                     for element in pattern.Elements {
                         let elementIdentifier = element.Identifier!!
-                        if elementIdentifier.ValueText != "_" {
+                        if elementIdentifier.Kind != SyntaxKind.UnderscoreKeyword {
                             bindLocalVariable(elementIdentifier, true, TypeSymbol.Error)
                         }
                     }

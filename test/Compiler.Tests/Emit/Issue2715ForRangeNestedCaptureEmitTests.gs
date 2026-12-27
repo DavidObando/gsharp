@@ -51,8 +51,8 @@ class PlainOutputWriter {
         private func SafeWrite(action () -> void) {
             try {
                 action()
-            } catch (ex IOException) {
-            } catch (ex ObjectDisposedException) {
+            } catch (ex IOException) { /* This handler leaves the tested state unchanged. */
+            } catch (ex ObjectDisposedException) { /* This handler leaves the tested state unchanged. */
             }
         }
 

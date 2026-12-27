@@ -775,6 +775,20 @@ internal partial class ExpressionBinder {
         anchor SyntaxNode
     ) BoundExpression? {
         let propertyName = memberIdentifier.ValueText
+        if receiverType is TypeParameterSymbol {
+            let tree = anchor.SyntaxTree
+            let position = memberIdentifier.Span.Start
+            return BindFieldAssignmentExpression(
+                FieldAssignmentExpressionSyntax(
+                    tree,
+                    SyntaxToken(tree, SyntaxKind.IdentifierToken, position, receiverLocal.Name, nil),
+                    SyntaxToken(tree, SyntaxKind.DotToken, position, ".", nil),
+                    memberIdentifier,
+                    separator,
+                    valueSyntax
+                )
+            )
+        }
         if receiverType is InterfaceSymbol interfaceSymbol {
             if !TypeMemberModel.TryGetPropertyWithOwner(
                 interfaceSymbol,
@@ -1307,6 +1321,27 @@ internal partial class ExpressionBinder {
                     syntax.Value
                 )
             )
+        }
+        if binderCtx.CurrentTypeParameters is {} parameters &&
+            parameters.TryGetValue(receiverName, out var typeParameter) &&
+            $scope.TryLookupSymbol(receiverName) is not VariableSymbol {
+            let name = syntax.FieldIdentifier.ValueText
+            let (property, owner) = FindTypeParameterStaticProperty(typeParameter, name)
+            if property == nil || owner == nil {
+                Diagnostics.ReportStaticVirtualMemberNotFoundOnTypeParameter(
+                    syntax.FieldIdentifier.Location,
+                    receiverName,
+                    name
+                )
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+            }
+            if property.SetterSymbol is not{} setter || property.IsInitOnly {
+                Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+            }
+            let type = GetConstrainedStaticPropertyType(property, owner)
+            let value = conversions.BindConversion(syntax.Value.Location, BindAssignmentRhs(syntax.Value, type), type)
+            return BindConstrainedStaticPropertyWrite(syntax, typeParameter, owner, setter, type, value)
         }
         let variable VariableSymbol? = BindVariableReference(receiverName, syntax.Receiver.Location)
         if variable == nil {
@@ -2849,6 +2884,80 @@ internal partial class ExpressionBinder {
         }
         result = nil
         return false
+    }
+
+    private func GetConstrainedStaticPropertyType(property PropertySymbol, owner InterfaceSymbol) TypeSymbol {
+        let substitutions = DeclarationBinder.BuildInterfaceTypeParameterMap(owner) ??
+            Dictionary[TypeParameterSymbol, TypeSymbol]()
+        return DeclarationBinder.GetInterfacePropertyExpectedType(property.Type, substitutions)
+    }
+
+    private func BindConstrainedStaticPropertyWrite(
+        syntax SyntaxNode,
+        parameter TypeParameterSymbol,
+        owner InterfaceSymbol,
+        setter FunctionSymbol,
+        type TypeSymbol,
+        value BoundExpression
+    ) BoundExpression {
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let local = DeclareRangeTemp("staticWrite", type, value, statements)
+        let read = BoundVariableExpression(nil, local)
+        let call = BoundConstrainedStaticCallExpression(
+            syntax,
+            parameter,
+            setter,
+            ImmutableArray.Create[BoundExpression](read),
+            TypeSymbol.Void,
+            owner
+        )
+        statements.Add(BoundExpressionStatement(nil, call))
+        return BoundBlockExpression(syntax, statements.ToImmutable(), read)
+    }
+
+    private func BindConstrainedStaticPropertyCompound(
+        parameter TypeParameterSymbol,
+        member NameExpressionSyntax,
+        syntax EventSubscriptionExpressionSyntax,
+        baseOperator SyntaxKind
+    ) BoundExpression {
+        let name = member.IdentifierToken.ValueText
+        let (property, owner) = FindTypeParameterStaticProperty(parameter, name)
+        if property == nil || owner == nil {
+            Diagnostics.ReportStaticVirtualMemberNotFoundOnTypeParameter(member.Location, parameter.Name, name)
+            return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+        }
+        let getter = property.GetterSymbol
+        let setter = property.SetterSymbol
+        if getter == nil || setter == nil || property.IsInitOnly {
+            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
+            return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
+        }
+        let type = GetConstrainedStaticPropertyType(property, owner)
+        var read BoundExpression = BoundConstrainedStaticCallExpression(
+            member,
+            parameter,
+            getter,
+            ImmutableArray[BoundExpression].Empty,
+            type,
+            owner
+        )
+        ApplySubExpressionNarrowingEffects(member, read)
+        let rhs = BindExpression(syntax.Value)
+        let previous = CapturePostfixCompoundValue(syntax.ReturnsPreviousValue, syntax, &read, out var declaration)
+        let binary = TryBindCompoundBinaryOperation(baseOperator, read, rhs, syntax.Value.Location)
+        if binary == nil {
+            Diagnostics.ReportUndefinedBinaryOperator(
+                syntax.OperatorToken.Location,
+                syntax.OperatorToken.Text,
+                type,
+                rhs.Type
+            )
+            return BoundErrorExpression.WithFailedOperands(declaration?.Initializer ?? read, rhs)
+        }
+        let value = conversions.BindConversion(syntax.Value.Location, binary, type)
+        let write = BindConstrainedStaticPropertyWrite(syntax, parameter, owner, setter, type, value)
+        return FinishPostfixCompoundAssignment(syntax, declaration, previous, write)
     }
 
     /// ADR-0089 / issue #1030 (generalized by issue #2154): binds
@@ -4671,6 +4780,21 @@ internal partial class ExpressionBinder {
                 syntax.TargetIdentifier.Location
             )
         }
+        if variable is ImplicitFieldVariableSymbol or
+            ImplicitStaticFieldVariableSymbol &&
+            variable.Type.StripTopLevelPlatform() is TypeParameterSymbol {
+            return BindIndexedWriteThroughChain(
+                chainBase: nil,
+                remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
+                indexSyntax: syntax.Index,
+                valueSyntax: syntax.Value,
+                boundValueOverride: nil,
+                compoundOperatorToken: nil,
+                compoundRhsSyntax: nil,
+                diagnosticLocation: syntax.TargetIdentifier.Location,
+                outerSyntax: syntax
+            )
+        }
         // Issue #674: when the target resolves to an implicit field on `this`,
         // the raw ImplicitFieldVariableSymbol has no local slot in the emitter.
         // Rewrite to a temp-local initialized from the proper field access
@@ -4877,7 +5001,7 @@ internal partial class ExpressionBinder {
             TryBindMultiIndexUserAssignment(
                 target,
                 indexSyntaxes,
-                (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
                     valueSyntax,
                     elementType
                 ),
@@ -4975,7 +5099,7 @@ internal partial class ExpressionBinder {
                 TryBindMultiIndexUserAssignment(
                     target,
                     syntax.Target.Indices,
-                    (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                    (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
                         syntax.Value,
                         elementType
                     ),

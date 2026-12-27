@@ -147,7 +147,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
 

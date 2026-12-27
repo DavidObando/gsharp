@@ -79,7 +79,11 @@ class Issue4656CommittedCompilerSourceTests {
                     if Directory.Exists(root) {
                         Directory.Delete(root, recursive: true)
                     }
-                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on deleting its temporary directory. */
+                } catch (UnauthorizedAccessException) {
+                    /* Keep the test result if permissions prevent removing its files. */
+                }
             }
         }
 

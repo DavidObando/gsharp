@@ -195,7 +195,9 @@ internal shared class ClosedTypeMetadata {
             if definition.IsValueTypeSafe() {
                 return nil
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            /* Continue type classification without the reflection value-type flag. */
+        }
         return definition
     }
 

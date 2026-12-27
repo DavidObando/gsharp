@@ -316,7 +316,9 @@ internal shared class MetadataOverrideAndPatternComparison {
                     CompareAwaitablePair(set, label, sym, closedClr, result)
                     CompareAsyncMethodBuilderPair(resolver, set, label, sym, closedClr, result)
                     CompareAsyncEnumerablePair(set, label, sym, closedClr, result)
-                } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) || ex is ArgumentException { }
+                } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) || ex is ArgumentException {
+                    /* A type that reflection cannot construct supplies no closed pattern oracle. */
+                }
             }
         }
 
@@ -334,7 +336,9 @@ internal shared class MetadataOverrideAndPatternComparison {
             try {
                 let closedDictClr = openDictClr.MakeGenericType([]Type{stringClr, int32Clr})
                 CompareEnumerablePair(set, "bcl:Dictionary<string,int32>", dictSym, closedDictClr, result)
-            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) || ex is ArgumentException { }
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) || ex is ArgumentException {
+                /* A dictionary that reflection cannot construct supplies no closed pattern oracle. */
+            }
         }
     }
 

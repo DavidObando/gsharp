@@ -71,7 +71,8 @@ partial class SemanticModel {
     /// tokens, type clauses, nodes inside unbound declarations, and nodes the
     /// binder does not anchor (it threads (cref:BoundNode.Syntax) onto
     /// statements and the expressions diagnostics need, not onto every
-    /// expression).
+    /// expression). A value that the binder copies to a temporary for an `in`
+    /// parameter answers itself, not the temporary or its address.
     /// @param node The syntax node to look up.
     /// @param cancellationToken Cancels index construction on first use.
     /// @returns The bound node, or null.
@@ -96,6 +97,11 @@ partial class SemanticModel {
         index.Get(cancellationToken)
         if GetDirectBoundNode(node) is {} direct {
             return direct
+        }
+        if node is AssignmentExpressionSyntax assignment &&
+            assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword &&
+            assignment.Parent is ExpressionStatementSyntax statement {
+            return GetBoundNodeCore(statement, cancellationToken)
         }
         if EnsureReusedBodyIndexedForSpan(node.Span, cancellationToken) {
             if GetDirectBoundNode(node) is {} reboundDirect {
@@ -725,6 +731,11 @@ partial class SemanticModel {
         if GetBoundNodeCore(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
         }
+        if node is AssignmentExpressionSyntax assignment &&
+            assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword &&
+            GetBoundNodeCore(node, cancellationToken) is BoundVariableDeclaration declaration {
+            return TypeInfo(declaration.Variable.Type)
+        }
         if node is DefinedExpressionSyntax {
             return TypeInfo(TypeSymbol.Bool)
         }
@@ -964,6 +975,12 @@ partial class SemanticModel {
         }
 
         override func VisitExpression(node BoundExpression?) {
+            // The temporary of an `in` argument is the binder's own and shares the argument's syntax,
+            // so the value it holds answers for that syntax.
+            if node != nil && OverloadResolver.TryGetImplicitInSpilledValue(node, out var spilled) {
+                VisitExpression(spilled)
+                return
+            }
             Record(node)
             base.VisitExpression(node)
             // The walker treats a function literal as a leaf. Its body is walked here for the

@@ -497,11 +497,11 @@ let items = []int32{10, 20}
 var badIndex = 5
 try {
     idx[in items[badIndex]] = SideEffect()
-} catch (ex IndexOutOfRangeException) {
+} catch (ex IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
 }
 try {
     idx[in items[badIndex], SideEffect()] = 1
-} catch (ex IndexOutOfRangeException) {
+} catch (ex IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
 }
 aliasObserved * 10 + sideEffects
 `)

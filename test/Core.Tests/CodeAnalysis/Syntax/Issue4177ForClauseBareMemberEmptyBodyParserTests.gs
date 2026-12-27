@@ -37,7 +37,7 @@ open class Issue4177ForClauseBareMemberEmptyBodyParserTests {
         // already inserted `!!`).
         const source = `
 package p
-class C { func M(s C) { for var c C? = s; c != nil; c = c!!.Next { } } var Next C }
+class C { func M(s C) { for var c C? = s; c != nil; c = c!!.Next { /* Only the loop header is under test. */ } } var Next C }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -55,7 +55,7 @@ class C { func M(s C) { for var c C? = s; c != nil; c = c!!.Next { } } var Next 
         // about a bare member name directly abutting `{ }`, not about `!!`.
         const source = `
 package p
-class C { func M(s C) { for var c = s; c != nil; c = c.Next { } } var Next C }
+class C { func M(s C) { for var c = s; c != nil; c = c.Next { /* Only the loop header is under test. */ } } var Next C }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -90,7 +90,7 @@ class C { func M(s C) { for var c = s; c != nil; c = c.Next { Console.WriteLine(
         const source = `
 package p
 class Pt { var X int32 }
-class C { func M() { for var i = 0; i < 3; result = Pt{X: i} { } } var result Pt }
+class C { func M() { for var i = 0; i < 3; result = Pt{X: i} { /* Only the loop header is under test. */ } } var result Pt }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -114,7 +114,7 @@ class C { func M() { for var i = 0; i < 3; result = Pt{X: i} { } } var result Pt
         const source = `
 package p
 class Pt { var X int32 }
-class C { func M() { for var i = 0; i < 3; result = Pt{} { } } var result Pt }
+class C { func M() { for var i = 0; i < 3; result = Pt{} { /* Only the loop header is under test. */ } } var result Pt }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
