@@ -421,7 +421,7 @@ partial class CSharpToGSharpTranslator {
                             let indexed = this.TranslateNonNullableConditionalIndex(
                                 conditionalAccess.WhenNotNull,
                                 conditionalIndexBinding,
-                                this.TranslateExpression(conditionalAccess.Expression)
+                                this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
                             )
                             let conditionalType = this.context.GetRawCSharpExpressionType(
                                 conditionalAccess,
@@ -452,7 +452,7 @@ partial class CSharpToGSharpTranslator {
                             return this.TranslateNonNullableConditionalIndex(
                                 conditionalAccess.WhenNotNull,
                                 conditionalIndexBinding,
-                                this.TranslateExpression(conditionalAccess.Expression)
+                                this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
                             )
                         }
                     }
@@ -467,7 +467,7 @@ partial class CSharpToGSharpTranslator {
                         return this.TranslateConditionalIndexWithContinuation(conditionalAccess, chainedIndexBinding)
                     }
                     return ConditionalAccessExpression(
-                        this.TranslateExpression(conditionalAccess.Expression),
+                        this.TranslateConditionalStorageReceiver(conditionalAccess.Expression),
                         this.TranslateWithConditionalReceiver(conditionalAccess.WhenNotNull, nil)
                     )
                 }
@@ -864,7 +864,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let translatedReceiver = this.TranslateExpression(conditionalAccess.Expression)
+            let translatedReceiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             let staticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(
                 conditionalAccess.Expression,
                 translatedReceiver
@@ -942,7 +942,7 @@ partial class CSharpToGSharpTranslator {
             conditionalAccess ConditionalAccessExpressionSyntax,
             elementBinding ElementBindingExpressionSyntax?
         ) GExpression {
-            let receiver GExpression? = this.TranslateExpression(conditionalAccess.Expression)
+            let receiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             // Translate the index step first, while the binding still renders as
             // the index itself; it becomes the inner seam's target.
             let indexStep GExpression? = this.TranslateExpression(elementBinding)
@@ -7513,18 +7513,27 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
-            private func FindLeadingElementBinding(
+            private func FindLeadingElementBinding(expression ExpressionSyntax) ElementBindingExpressionSyntax? ->
+            FindLeadingConditionalBinding(expression) as ElementBindingExpressionSyntax
+
+            private func FindLeadingConditionalBinding(
                 expression ExpressionSyntax
-            ) ElementBindingExpressionSyntax? -> switch expression {
-                case elementBinding is ElementBindingExpressionSyntax: elementBinding
-                case parenthesized is ParenthesizedExpressionSyntax: FindLeadingElementBinding(parenthesized.Expression)
-                case invocation is InvocationExpressionSyntax: FindLeadingElementBinding(invocation.Expression)
-                case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingElementBinding(
+            ) ExpressionSyntax? -> switch expression {
+                case ElementBindingExpressionSyntax or MemberBindingExpressionSyntax: expression
+                case parenthesized is ParenthesizedExpressionSyntax: FindLeadingConditionalBinding(
+                    parenthesized.Expression
+                )
+                case invocation is InvocationExpressionSyntax: FindLeadingConditionalBinding(invocation.Expression)
+                case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingConditionalBinding(
                     conditionalAccess.Expression
                 )
-                case memberAccess is MemberAccessExpressionSyntax: FindLeadingElementBinding(memberAccess.Expression)
-                case elementAccess is ElementAccessExpressionSyntax: FindLeadingElementBinding(elementAccess.Expression)
-                default: default(ElementBindingExpressionSyntax?)
+                case memberAccess is MemberAccessExpressionSyntax: FindLeadingConditionalBinding(
+                    memberAccess.Expression
+                )
+                case elementAccess is ElementAccessExpressionSyntax: FindLeadingConditionalBinding(
+                    elementAccess.Expression
+                )
+                default: default(ExpressionSyntax?)
             }
 
             /// Issue #3700: matches a conditional-access continuation that is rooted

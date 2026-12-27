@@ -8320,6 +8320,18 @@ partial class CSharpToGSharpTranslator {
         /// literal, retype the literal to the other operand's G# type; otherwise
         /// convert each C#-promoted operand to the common (promoted) type.
         private func TranslateBinaryExpression(binary BinaryExpressionSyntax) GExpression? {
+            if this
+                .context
+                .GetSymbolInfo(binary)
+                .Symbol is IMethodSymbol{IsStatic: true, ContainingType: {TypeKind: TypeKind.Interface}} selected &&
+                (selected.IsAbstract || selected.IsVirtual) &&
+                selected.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                this.context.ReportUnsupported(
+                    binary,
+                    "static interface 'operator ${binary.OperatorToken.Text}' has no G# constraint dispatch (issue #6926).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+            }
             if this.TryGetInterpolatedStringHandlerCreation(binary, out var handlerOp) {
                 return this.TranslateInterpolatedStringHandlerCreation(handlerOp!!)
             }
@@ -10700,7 +10712,7 @@ partial class CSharpToGSharpTranslator {
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(
             conditionalAccess ConditionalAccessExpressionSyntax
         ) GStatement {
-            let translatedReceiver = this.TranslateExpression(conditionalAccess.Expression)
+            let translatedReceiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             let staticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(
                 conditionalAccess.Expression,
                 translatedReceiver

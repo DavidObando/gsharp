@@ -440,7 +440,7 @@ internal partial class MethodBodyEmitter {
         // call.ClrMethod was ruled out above, so this is the source-interface
         // shape and InterfaceMethod is guaranteed non-null.
         let interfaceMethod = call.InterfaceMethod!!
-        let constraintIface InterfaceSymbol? = call.TypeParameter.InterfaceConstraint
+        let constraintIface = call.ConstrainedInterfaceType as InterfaceSymbol ?? call.TypeParameter.InterfaceConstraint
         var slotHandle EntityHandle
         if constraintIface != nil && ReflectionMetadataEmitter.IsUserGenericInterfaceReference(constraintIface) {
             let openSlot = ResolveOpenInterfaceMethod(constraintIface, interfaceMethod)
