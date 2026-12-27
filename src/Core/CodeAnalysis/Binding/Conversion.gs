@@ -649,6 +649,9 @@ class Conversion {
         ) Conversion {
             var from = ConversionMetadataHelpers.StripModifiers(from)
             var to = ConversionMetadataHelpers.StripModifiers(to)
+            if from != nil && to != nil && MemberLookup.HasExpressionTreeRepresentationMismatch(from, to) {
+                return Conversion.None
+            }
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return Conversion.None
             }

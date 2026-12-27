@@ -15,6 +15,143 @@ import Xunit
 /// zero-value branch.
 class Issue6248NonNullableValueNullConditionalEmitTests {
     @Fact
+    func GenericConditionalCalls_MutateByValueParameterAndLet() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+interface ICounter {
+    func Bump(n int32);
+    func Apply(amount () -> Task[int32]);
+    func Read() int32;
+}
+struct Counter : ICounter {
+    var count int32
+    init(n int32) { count = n }
+    func Bump(n int32) { count += n }
+    func Apply(amount () -> Task[int32]) { count += amount().GetAwaiter().GetResult() }
+    func Read() int32 -> count
+}
+async func Two() Task[int32] {
+    await Task.Yield()
+    return 2
+}
+func Check[T ICounter](parameter T, initial T) {
+    let local = initial
+    parameter?.Bump(2)
+    local?.Apply(async () -> await Two())
+    Console.Write("${parameter.Read()}:${local.Read()}")
+}
+Check(Counter(1), Counter(1))
+`, "ConditionalReceiverStorage", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("3:3"), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func GenericFieldIndexerAndConditionalCall_PreserveStructStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+interface IBump {
+    func Bump(by int32);
+    prop this[i int32] int32 { get; set }
+    prop P int32 { get; set }
+}
+struct Step : IBump {
+    prop P int32
+    prop this[i int32] int32 {
+        get -> P - i
+        set -> P = value + i
+    }
+    func Bump(by int32) { P += by }
+}
+class ReferenceStep : IBump {
+    prop P int32
+    prop this[i int32] int32 {
+        get -> P - i
+        set -> P = value + i
+    }
+    init(p int32) { P = p }
+    func Bump(by int32) { P += by }
+}
+class Box[T IBump] {
+    var F T
+    init(t T) { F = t }
+    func Run() {
+        F[1] = 3
+        Console.Write(F.P)
+        F[1] += 4
+        Console.Write(F.P)
+        F?.Bump(2)
+        Console.Write(F.P)
+    }
+}
+func Replace[T](ref slot T, next T) int32 {
+    slot = next
+    return 2
+}
+func Apply[T IBump](ref slot T, next T) {
+    slot?.Bump(Replace(&slot, next))
+}
+Box[Step](Step{}).Run()
+var value = Step{P: 1}
+Apply(&value, Step{P: 10})
+let original = ReferenceStep(1)
+var reference = original
+Apply(&reference, ReferenceStep(10))
+var absent = default(ReferenceStep)
+Apply(&absent, ReferenceStep(10))
+Console.WriteLine("|${value.P}:${original.P}:${reference.P}:${absent == nil}")
+`, "GenericField6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("4810|12:3:10:True" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ConditionalReceiver_AcceptsCovariantArrayWithoutLosingValueStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Show[T](items []T) {
+    for var i = 0; i < items.Length; i++ {
+        Console.Write(items[i]?.ToString() ?? "")
+        Console.Write(";")
+    }
+}
+let names = []string?{"a", nil, "b"}
+let widened = cast[[]object?](names)
+Show(widened)
+`, "ConditionalCovariantArray6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("a;;b;"), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ConditionalReceiver_ReadsTemporarySpanOnce() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Show[T](items []T) {
+    var calls = 0
+    let get = () -> {
+        calls++
+        return items
+    }
+    let span = Span[T](items)
+    let a = get().AsSpan()[1]?.ToString()
+    let b = Span[T](get())[1]?.ToString()
+    let c = span.Slice(1)[0]?.ToString()
+    let d = get().AsMemory().Span[1]?.ToString()
+    let e = ReadOnlySpan[T](items)[1]?.ToString()
+    let f = span[1]?.ToString()
+    Console.Write("${a ?? "-"}:${b ?? "-"}:${c ?? "-"}:${d ?? "-"}:${e ?? "-"}:${f ?? "-"}:$calls;")
+}
+Show([]string?{"a", "b"})
+Show([]string?{"a", nil})
+Show([]int32{1, 2})
+`, "ConditionalTemporarySpan6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("b:b:b:b:b:b:3;-:-:-:-:-:-:3;2:2:2:2:2:2:3;"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func Repro_NonNullableNativeSliceVoidExtension_VerifiesAndRuns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System

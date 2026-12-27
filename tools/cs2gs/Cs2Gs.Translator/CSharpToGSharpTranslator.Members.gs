@@ -2204,6 +2204,16 @@ partial class CSharpToGSharpTranslator {
                 )
                 return (nil, false)
             }
+            if node.Parent is InterfaceDeclarationSyntax &&
+                (node.Modifiers.Any(SyntaxKind.AbstractKeyword) || node.Modifiers.Any(SyntaxKind.VirtualKeyword)) {
+                let spelling = FormatOperatorDeclarationSpelling(node)
+                this.context.ReportUnsupported(
+                    node,
+                    "static interface '$spelling' has no G# declaration form (issue #6926).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+                return (nil, false)
+            }
             let operatorToken = node.OperatorToken.Text
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             if IsCompoundAssignmentOperatorToken(operatorKind) {
