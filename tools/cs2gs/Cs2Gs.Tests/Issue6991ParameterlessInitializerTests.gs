@@ -8,6 +8,33 @@ import Xunit
 
 class Issue6991ParameterlessInitializerTests {
     @Fact
+    func ImplicitZeroConstructionSkipsPrimaryParameterConversions() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Wrapper {
+    public static int Calls;
+    public int Value;
+    public static implicit operator Wrapper(int value) {
+        Calls++;
+        return new Wrapper { Value = value + 1 };
+    }
+}
+public struct Field(int x) { public int? X = x; public int V; }
+public struct Property(int x) { public int? X { get; set; } = x; public int V; }
+public struct Boxed(int x) { public object X = x; public int V; }
+public struct Converted(int x) { public Wrapper X = x; public int V; }
+public static class Demo {
+    public static string Run() {
+        var field = new Field { V = 5 };
+        var property = new Property { V = 6 };
+        var boxed = new Boxed { V = 7 };
+        var converted = new Converted { V = 8 };
+        return $"{field.X.HasValue}:{property.X.HasValue}:{object.ReferenceEquals(boxed.X, null)}:" +
+               $"{converted.X.Value}:{Wrapper.Calls}:{field.V + property.V + boxed.V + converted.V}";
+    }
+}
+`, strictIl: true, expectedOutput: "False:False:True:0:0:26")
+    }
+
+    @Fact
     func ImplicitZeroPrimaryParametersKeepInitOnlyLiterals() {
         let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Item(int x) {
     public int X = x;

@@ -4163,8 +4163,15 @@ partial class CSharpToGSharpTranslator {
                             }
                             let model = TranslationContext.GetSemanticModel(compilation, value.SyntaxTree)
                             if model.GetSymbolInfo(value).Symbol is IParameterSymbol parameter {
-                                return !assigned.Contains(member.OriginalDefinition) &&
-                                    PrimaryParameterHasNonzeroDefault(parameter)
+                                let conversion = model.GetConversion(value)
+                                let preservesZero = conversion.IsIdentity ||
+                                    conversion.IsNumeric ||
+                                    conversion.IsReference
+                                return !preservesZero ||
+                                    (
+                                        !assigned.Contains(member.OriginalDefinition) &&
+                                            PrimaryParameterHasNonzeroDefault(parameter)
+                                    )
                             }
                             // An overwritten initializer can still run user code before the write.
                             return !assigned.Contains(member.OriginalDefinition) ||
