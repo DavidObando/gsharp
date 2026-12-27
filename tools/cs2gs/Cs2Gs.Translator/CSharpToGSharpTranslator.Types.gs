@@ -3954,18 +3954,48 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private func ApplyQueryRangeCast(
+            clause FromClauseSyntax,
+            source GExpression?,
+            rangeType GTypeReference? = nil
+        ) GExpression? {
+            if clause.Type == nil ||
+                source == nil ||
+                this.context.SemanticModel.GetQueryClauseInfo(clause).CastInfo.Symbol is not IMethodSymbol castMethod {
+                return source
+            }
+            let target = rangeType ?? this.ResolveRangeVariableType(clause.Type, clause.Expression, clause, out _)
+            if target == nil {
+                return source
+            }
+            let owner = castMethod.ContainingType.ToDisplayString()
+            if owner == "System.Linq.Queryable" || owner == "System.Linq.Enumerable" {
+                return InvocationExpression(
+                    MemberAccessExpression(IdentifierExpression(owner), "Cast"),
+                    []GExpression{source},
+                    []GTypeReference{target}
+                )
+            }
+            return InvocationExpression(
+                MemberAccessExpression(source, this.EmittedName(castMethod, castMethod.Name)),
+                []GExpression{},
+                []GTypeReference{target}
+            )
+        }
+
         private func TranslateQuery(query QueryExpressionSyntax) GExpression? {
             // G# has no query-comprehension syntax; lower the C# query to the
             // equivalent System.Linq method chain (`from … where … orderby …
             // select …` → `.Where(…).OrderBy(…).Select(…)`, ADR-0115 §B LINQ).
             let from = query.FromClause
-            var current GExpression? = this.TranslateExpression(from.Expression)
+            let source GExpression? = this.TranslateExpression(from.Expression)
             let rangeType GTypeReference? = this.ResolveRangeVariableType(
                 from.Type,
                 from.Expression,
                 from,
                 out var rangeTypeSymbol
             )
+            var current GExpression? = this.ApplyQueryRangeCast(from, source, rangeType)
             let rangeSymbol ISymbol? = this.context.GetDeclaredSymbol(from)
             this.RecordProjectedQueryBinding(rangeSymbol, rangeTypeSymbol)
             // The query's "scope" is the set of range variables in play, in
@@ -4780,7 +4810,11 @@ partial class CSharpToGSharpTranslator {
                 let result GExpression? = this.TranslateConditionWithHoist(lambdaBody, prologue)
                 let bodyArgument = this.effectiveTypes.GetArgumentType(lambdaBody)
                 effectiveType = bodyArgument.StructuralProjectedRoslynType ?? bodyArgument.BaselineRoslynType
-                return result
+                return if lambdaBody.Parent is FromClauseSyntax from {
+                    this.ApplyQueryRangeCast(from, result)
+                } else {
+                    result
+                }
             } finally {
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
                 for symbol in addedNullableBindings {

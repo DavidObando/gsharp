@@ -1911,7 +1911,8 @@ partial class CSharpToGSharpTranslator {
                 switch member.Name.Identifier.Text {
                     case "Value" {
                         let nullableValue GExpression? = this.TranslateExpression(member.Expression)
-                        return if this.IsWithinExpressionTreeLambda(member.Expression) {
+                        return if this.IsWithinExpressionTreeLambda(member.Expression) ||
+                            this.IsWithinQuotedQueryClause(member) {
                             cast[GExpression](MemberAccessExpression(nullableValue, "Value"))
                         } else {
                             EnsureNonNullAssertion(nullableValue)
