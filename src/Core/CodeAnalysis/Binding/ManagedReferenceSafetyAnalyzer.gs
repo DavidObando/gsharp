@@ -200,7 +200,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 this.CheckArguments(pointer.Arguments)
             }
             case conditional is BoundNullConditionalAccessExpression {
-                this.CheckSuspendingLocation(conditional.Receiver, conditional.WhenNotNull)
+                // Reference receivers and Nullable<T> payloads are read before the arguments.
+                if !conditional.Receiver.Type.IsValueTypeNullable &&
+                    !Binder.IsReferenceTypeForConstraint(conditional.Capture.Type) {
+                    this.CheckSuspendingLocation(conditional.Receiver, conditional.WhenNotNull)
+                }
             }
             case BoundMethodGroupExpression{Receiver: {} receiver} {
                 this.CheckDelegateTarget(receiver)

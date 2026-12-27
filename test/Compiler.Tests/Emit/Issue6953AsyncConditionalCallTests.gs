@@ -30,6 +30,49 @@ async func Run[T IBump](holder Holder[T]) Task[int32] {
     }
 
     @Fact
+    func BorrowedClassReceiversAreReadBeforeSuspending() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+
+class Node {
+    var count int32
+    func Bump(n int32) int32 {
+        this.count += n
+        return this.count
+    }
+}
+
+class Holder[T] {
+    private var items []T
+    init(value T) { this.items = []T{value} }
+    func At() ref T { return ref this.items[0] }
+    prop Slot ref T { get { return ref this.items[0] } }
+    prop this[index int32] ref T -> this.items[index]
+}
+
+async func Arg() Task[int32] {
+    Console.Write("a")
+    await Task.Yield()
+    return 2
+}
+
+async func Run() Task {
+    let node = Node()
+    let known = Holder[Node](node)
+    let nullable = Holder[Node?](node)
+    let absent = Holder[Node?](nil)
+    Console.Write(known.At()?.Bump(await Arg()) ?? -1)
+    Console.Write(nullable.Slot?.Bump(await Arg()) ?? -1)
+    Console.Write(nullable[0]?.Bump(await Arg()) ?? -1)
+    Console.Write(absent.Slot?.Bump(await Arg()) ?? -1)
+}
+Run().GetAwaiter().GetResult()
+`, "BorrowedClassReceiver", executable: true)
+        Assert.Equal(Encoding.UTF8.GetBytes("a2a4a6-1"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func GenericReceiversPreserveStorageAndShortCircuitAcrossAwait() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let oracle = fixture.CompileCSharpExecutable(CSharpSource, "ConditionalCallOracle")
