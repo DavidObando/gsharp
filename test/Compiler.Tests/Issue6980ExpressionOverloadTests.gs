@@ -13,6 +13,81 @@ import System.Text
 import Xunit
 
 class Issue6980ExpressionOverloadTests {
+    @Theory
+    @InlineData("int64")
+    @InlineData("string")
+    @InlineData("object")
+    @InlineData("int32?")
+    func ExplicitTreeLambdaInputsMustMatchBeforeOutputInference(parameterType string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `import System
+import System.Linq.Expressions
+class Api {
+    shared { func G[R](e Expression[Func[int32, R]]) string -> "value" }
+}
+Console.WriteLine(Api.G((q TYPE) -> q))
+`.Replace("TYPE", parameterType)
+        let (code, output) = fixture.TryCompile(source, "TypedTreeInput6980", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(6,23,6,24): error GS0151:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ExplicitTreeInputCannotUseANumericParameterAdapter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+let e Expression[Func[int32, int64]] = (q int64) -> q
+`, "TypedTreeConversion6980", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,40,3,54): error GS0155:", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("x -> x.V(), (x Svc) -> x.V()", false)
+    @InlineData("(x Svc) -> x.V(), x -> x.V()", false)
+    @InlineData("h: x -> x.V(), f: (x Svc) -> x.V()", false)
+    @InlineData("f: (x Svc) -> x.V(), h: x -> x.V()", false)
+    @InlineData("x -> x.V(), (x Svc) -> x.V()", true)
+    @InlineData("h: x -> x.V(), f: (x Svc) -> x.V()", true)
+    func TypedAndUntypedTreeLambdasRankTogether(arguments string, extraOverload bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+class Svc { func V() int32 -> 1 }
+class Api { shared {
+    func F[R](f Expression[Action[Svc]], h Expression[Func[Svc, R]]) string -> "af"
+    func F[R](f Expression[Func[Svc, R]], h Expression[Action[Svc]]) string -> "fa"
+` + (
+            if extraOverload {
+                "    func F(f Expression[Func[Svc, int32]], h Expression[Func[Svc, int32]], required int32) string -> \"other\"\n"
+            } else {
+                ""
+            }
+        ) + "} }\nConsole.WriteLine(Api.F(" + arguments + "))\n", "MixedTreePair6980", true)
+        Assert.NotEqual(0, code)
+        let line = if extraOverload { 9 } else { 8 }
+        Assert.Contains("(${line},23,${line},24): error GS0160:", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("x.Nope()", "(5,32,5,38): error GS0159:")
+    @InlineData("missing", "(5,30,5,37): error GS0125:")
+    @InlineData("x.V(\"text\")", "(5,34,5,40): error GS0154:")
+    @InlineData("x.V(x.Nope())", "(5,36,5,42): error GS0159:")
+    func FailedTreeInferenceRetainsBodyDiagnostic(body string, diagnostic string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+class Svc { func V(n int32) int32 -> n }
+class Api { shared { func F[R](e Expression[Func[Svc, R]]) string -> "value" } }
+Console.WriteLine(Api.F(x -> BODY))
+`.Replace("BODY", body), "TreeInferenceDiagnostics6980", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(5,23,5,24): error GS0151:", output, StringComparison.Ordinal)
+        Assert.Contains(diagnostic, output, StringComparison.Ordinal)
+    }
+
     @Fact
     func MissingActionTreeBodyReportsTheUnresolvedMember() {
         using let fixture = NativeSliceLanguageTests.Fixture()

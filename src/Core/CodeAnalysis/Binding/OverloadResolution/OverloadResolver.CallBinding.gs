@@ -95,16 +95,20 @@ internal partial class OverloadResolver {
     private func InferFromUserLambdaArgument(
         parameterType TypeSymbol,
         argument BoundExpression,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        keepBodyDiagnostics bool = false
     ) {
         let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
         if lambdaSyntax != nil &&
-            argument is BoundFunctionLiteralExpression &&
+            argument is BoundFunctionLiteralExpression literal &&
             argument.Type is FunctionTypeSymbol typed &&
             !TypeSymbol.ContainsTypeParameter(typed) &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate) &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeTarget) {
-            inferTypeArguments(treeTarget, typed, substitution)
+            let closed = substituteType(treeTarget, substitution) as FunctionTypeSymbol
+            if closed != nil && CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, typed, closed) {
+                inferTypeArguments(treeTarget.ReturnType, typed.ReturnType, substitution)
+            }
             return
         }
         if bindLambdaInferringReturn == nil ||
@@ -136,7 +140,9 @@ internal partial class OverloadResolver {
                 inferTypeArguments(target.ReturnType, inferredReturn, substitution)
             }
         } finally {
-            Diagnostics.TruncateTo(diagnosticMark)
+            if !keepBodyDiagnostics {
+                Diagnostics.TruncateTo(diagnosticMark)
+            }
         }
     }
 
@@ -197,6 +203,15 @@ internal partial class OverloadResolver {
             },
             substitution
         )
+        if HasUnboundTypeParameter(typeParameters, substitution) {
+            for var i = 0; i < arguments.Length && i + parameterOffset < parameters.Length; i++ {
+                let parameter = parameters[i + parameterOffset].Type
+                if arguments[i] is BoundErrorExpression &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter, out _) {
+                    InferFromUserLambdaArgument(parameter, arguments[i], substitution, keepBodyDiagnostics: true)
+                }
+            }
+        }
     }
 
     private func CountBound(

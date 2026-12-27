@@ -1425,7 +1425,11 @@ internal class ConversionClassifier {
                 return BoundErrorExpression(nil)
             }
             if expressionTreeLiteral.FunctionType is FunctionTypeSymbol boundShape &&
-                boundShape.Arity != expressionTreeTargetFunction.Arity {
+                !CallBindingHandleQueries.HasExactExpressionTreeInputs(
+                    expressionTreeLiteral,
+                    boundShape,
+                    expressionTreeTargetFunction
+                ) {
                 Diagnostics.ReportCannotConvert(diagnosticLocation, boundShape, type!!)
                 return BoundErrorExpression(expressionTreeLiteral.Syntax)
             }

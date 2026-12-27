@@ -1270,12 +1270,19 @@ internal partial class OverloadResolver {
         }
         let currentFunction = getCurrentFunction()
         let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
+        let arityApplicable = if candidates.Length > 2 {
+            candidates
+                .Where((candidate FunctionSymbol) -> IsApplicableUserCallable(candidate, argumentCount, argumentNames))
+                .ToImmutableArray()
+        } else {
+            candidates
+        }
         let treePair = !validateRecoveryUnresolvedTypeParameters &&
-            candidates.Length == 2 &&
+            arityApplicable.Length == 2 &&
             effectiveArgIndex < arguments.Length &&
             IsExpressionTreeOverloadPair(
-                candidates[0],
-                candidates[1],
+                arityApplicable[0],
+                arityApplicable[1],
                 arguments[effectiveArgIndex],
                 argumentNames,
                 effectiveArgIndex
@@ -1406,7 +1413,8 @@ internal partial class OverloadResolver {
                 combinedSubstitution,
                 ce,
                 receiverPrepended,
-                skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck
+                skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
+                deferExpressionTreeLambdas: treePair
             ) {
                 continue
             }
@@ -1515,18 +1523,30 @@ internal partial class OverloadResolver {
         receiverType TypeSymbol? = nil
     ) {
         let bindNatural = bindLambdaInferringReturn
-        if candidates.Length != 2 || call.TypeArgumentList != nil || bindNatural == nil {
+        if candidates.Length < 2 || call.TypeArgumentList != nil || bindNatural == nil {
+            return
+        }
+        let pair = if candidates.Length == 2 {
+            candidates
+        } else {
+            candidates
+                .Where(
+                    (candidate FunctionSymbol) -> IsApplicableUserCallable(candidate, arguments.Count, argumentNames)
+                )
+                .ToImmutableArray()
+        }
+        if pair.Length != 2 {
             return
         }
         // Resolve every contextual input against the same original argument vector.
         let originalArguments = arguments.ToImmutable()
         for var i = 0; i < arguments.Count; i++ {
             if !(arguments[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambda}) ||
-                !IsExpressionTreeOverloadPair(candidates[0], candidates[1], arguments[i], argumentNames, i) {
+                !IsExpressionTreeOverloadPair(pair[0], pair[1], arguments[i], argumentNames, i) {
                 continue
             }
             if TryResolveDeferredLambdaTargetFromUserCandidatesCore(
-                candidates,
+                pair,
                 originalArguments,
                 call,
                 argumentNames,
@@ -2696,7 +2716,8 @@ internal partial class OverloadResolver {
         callSyntax CallExpressionSyntax? = nil,
         receiverPrepended bool = false,
         skipContextualAsyncLambdaPlaceholderCheck bool = false,
-        compareExpressionTreeTargets bool = false
+        compareExpressionTreeTargets bool = false,
+        deferExpressionTreeLambdas bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -2789,6 +2810,11 @@ internal partial class OverloadResolver {
                 GetLambdaArgumentSyntax(rawCallArgSyntax)
             } else {
                 default(LambdaExpressionSyntax?)
+            }
+            if deferExpressionTreeLambdas &&
+                lambdaSyntax != nil &&
+                MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
+                continue
             }
             if !IsLambdaReturnShapeCompatible(boundArguments[i], paramType!!, lambdaSyntax) {
                 return false
