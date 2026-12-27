@@ -141,6 +141,44 @@ internal shared class ByRefStorageMatching {
         )
     }
 
+    internal func ResolveExplicitInArgument(
+        argument BoundExpression,
+        parameterType TypeSymbol,
+        refKind RefKind
+    ) BoundExpression {
+        if RefCapabilities.IsReadOnlyParameterKind(refKind) &&
+            argument is BoundAddressOfExpression{DeclaredInStorage: {} declared} &&
+            TryGetStorageType(argument, refKind) is {} storageType &&
+            IsExactStorageMatch(storageType, parameterType) == nil &&
+            TryGetStorageType(declared, refKind) is {} declaredType &&
+            IsExactStorageMatch(declaredType, parameterType) != nil {
+            return declared
+        }
+        return argument
+    }
+
+    internal func IsApplicableStorage(
+        argument BoundExpression?,
+        storageType TypeSymbol,
+        parameterType TypeSymbol,
+        refKind RefKind
+    ) bool -> IsExactStorageMatch(storageType, parameterType) != nil ||
+        (
+            argument != nil &&
+                !object.ReferenceEquals(argument, ResolveExplicitInArgument(argument, parameterType, refKind))
+        )
+
+    internal func WithDeclaredInStorage(arguments ImmutableArray[BoundExpression]) ImmutableArray[BoundExpression] {
+        var result ImmutableArray[BoundExpression].Builder? = nil
+        for var i = 0; i < arguments.Length; i++ {
+            if arguments[i] is BoundAddressOfExpression{DeclaredInStorage: {} declared} {
+                result ??= arguments.ToBuilder()
+                result[i] = declared
+            }
+        }
+        return result?.ToImmutable() ?? arguments
+    }
+
     /// Whether [`storage`](paramref) and [`parameter`](paramref), both
     /// already stripped of a top-level reference-nullability wrapper, denote
     /// one runtime type.
