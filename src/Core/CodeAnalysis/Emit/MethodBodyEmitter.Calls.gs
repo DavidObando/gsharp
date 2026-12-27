@@ -76,6 +76,13 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitUserInstanceCall(call BoundUserInstanceCallExpression) {
+        this.RejectExpressionTreeArgumentMismatch(
+            call,
+            call.Method,
+            call.ConstrainedInterfaceType ?? call.Receiver.Type,
+            call.MethodTypeArguments,
+            if call.Method.ExplicitReceiverParameter == nil { 0 } else { 1 }
+        )
         // Issue #1052: a call dispatched through a type parameter's
         // user-declared interface constraint (e.g. `x.Area()` with
         // `T : IShape`) emits a verifiable
@@ -126,6 +133,44 @@ internal partial class MethodBodyEmitter {
         let receiverIsValueType = call.Method.ReceiverType is StructSymbol receiverStruct && !receiverStruct.IsClass
         this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
         this.il.Token(methodHandle)
+    }
+
+    private func RejectExpressionTreeArgumentMismatch(
+        call BoundCallOperationExpression,
+        method FunctionSymbol,
+        owner TypeSymbol?,
+        methodTypeArguments ImmutableArray[TypeSymbol],
+        parameterOffset int32
+    ) {
+        let ownerArguments = switch owner {
+            case aggregate is StructSymbol: Conversion.GetEffectiveStructTypeArguments(aggregate)
+            case iface is InterfaceSymbol: Conversion.GetEffectiveInterfaceTypeArguments(iface)
+            default: ImmutableArray[TypeSymbol].Empty
+        }
+        let needsSubstitution = (
+            !methodTypeArguments.IsDefaultOrEmpty && methodTypeArguments.Any(MemberLookup.ContainsExpressionTree)
+        ) ||
+            (!ownerArguments.IsDefaultOrEmpty && ownerArguments.Any(MemberLookup.ContainsExpressionTree))
+        let types = if needsSubstitution {
+            ExpressionTreeLowerer.GetCallableParameterTypes(
+                method,
+                owner,
+                methodTypeArguments,
+                this.outer.emitCtx.References.GetTypeProjector(this.outer.emitCtx.ConsumerAssemblyName),
+                parameterOffset
+            )
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        for var index = 0;
+            index < call.Arguments.Length && index + parameterOffset < method.Parameters.Length;
+            index++ {
+            this.RejectExpressionTreeStorageMismatch(
+                call.Arguments[index],
+                if types.IsDefault { method.Parameters[index + parameterOffset].Type } else { types[index] },
+                call.Syntax
+            )
+        }
     }
 
     private func ResolveUserInstanceCallToken(call BoundUserInstanceCallExpression)(EntityHandle, TypeSymbol?) {

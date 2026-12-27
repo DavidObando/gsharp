@@ -3010,6 +3010,15 @@ internal partial class OverloadResolver {
                     expectedType
                 )
             )
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(argument, expectedType, out var targetedTuple) {
+                boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                    conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                } else {
+                    targetedTuple
+                }
+                continue
+            }
             // bound against the resolved parameter's delegate target so its
             // omitted parameter type(s) and inferred return type are filled in
             // from the parameter shape (e.g. `func F(f Func[int32, int32])`

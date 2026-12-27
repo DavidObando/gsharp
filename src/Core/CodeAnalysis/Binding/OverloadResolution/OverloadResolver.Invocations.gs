@@ -1827,6 +1827,11 @@ internal partial class OverloadResolver {
                 )
             }
             let permutedArgument = conversions.ResolveReboundSibling(permutedArguments[i])
+            if extension.Parameters[i + 1].RefKind == RefKind.None &&
+                conversions.TryBindExpressionTreeTupleArgument(permutedArgument, expectedType, out var targetedTuple) {
+                convertedArgs.Add(targetedTuple)
+                continue
+            }
             if substitution != nil && TypeSymbol.ContainsTypeParameter(paramType) {
                 if paramType is FunctionTypeSymbol openFunctionParameter &&
                     tryGetFunctionLiteral(permutedArgument, out var functionLiteralArgument) {
@@ -2426,6 +2431,21 @@ internal partial class OverloadResolver {
                     convertedArgs.Add(reboundOutVar)
                     continue
                 }
+            }
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(
+                    permutedArguments[i],
+                    expectedType,
+                    out var targetedTuple
+                ) {
+                convertedArgs.Add(
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                        conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                    } else {
+                        targetedTuple
+                    }
+                )
+                continue
             }
             // An argument bound to an open type parameter is left untouched —
             // the emitter boxes value types at the call boundary (the parameter

@@ -1434,7 +1434,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                             call.Method,
                             call.ConstrainedInterfaceType ?? call.Receiver.Type,
                             call.MethodTypeArguments,
-                            this.mapClrType
+                            this.mapClrType,
+                            if call.Method.ExplicitReceiverParameter == nil { 0 } else { 1 }
                         ),
                         parameterMap
                     )
@@ -1462,7 +1463,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                                 call.StaticGenericOwnerType ??
                                 call.Function.StaticOwnerType,
                             call.MethodTypeArguments,
-                            this.mapClrType
+                            this.mapClrType,
+                            if call.Function.ExplicitReceiverParameter == nil { 0 } else { 1 }
                         ),
                         parameterMap
                     )
@@ -2562,11 +2564,12 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             return builder.MoveToImmutable()
         }
 
-        private func GetCallableParameterTypes(
+        internal func GetCallableParameterTypes(
             function FunctionSymbol,
             owner TypeSymbol?,
             methodTypeArguments ImmutableArray[TypeSymbol],
-            mapClrType((Type) -> Type)?
+            mapClrType((Type) -> Type)?,
+            parameterOffset int32
         ) ImmutableArray[TypeSymbol] {
             let substitution = (
                 if owner != nil { OverloadResolver.TryBuildReceiverSubstitution(owner) } else { nil }
@@ -2574,13 +2577,14 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 Dictionary[TypeParameterSymbol, TypeSymbol]()
             OverloadResolver.SeedFixedOwnerTypeParameters(owner, substitution)
             if !methodTypeArguments.IsDefaultOrEmpty {
-                for var index = 0; index < methodTypeArguments.Length; index++ {
+                for var index = 0;
+                    index < methodTypeArguments.Length && index < function.TypeParameters.Length;
+                    index++ {
                     substitution[function.TypeParameters[index]] = methodTypeArguments[index]
                 }
             }
-            let offset = if function.ExplicitReceiverParameter == nil { 0 } else { 1 }
-            let types = ImmutableArray.CreateBuilder[TypeSymbol](function.Parameters.Length - offset)
-            for var index = offset; index < function.Parameters.Length; index++ {
+            let types = ImmutableArray.CreateBuilder[TypeSymbol](function.Parameters.Length - parameterOffset)
+            for var index = parameterOffset; index < function.Parameters.Length; index++ {
                 types.Add(LanguageBinder.SubstituteType(function.Parameters[index].Type, substitution, mapClrType))
             }
             return types.MoveToImmutable()

@@ -1866,6 +1866,13 @@ internal partial class MethodBodyEmitter {
 
     private func EmitTupleLiteral(tuple BoundTupleLiteralExpression) {
         let arity = tuple.TupleType.Arity
+        for var index = 0; index < arity; index++ {
+            this.RejectExpressionTreeStorageMismatch(
+                tuple.Elements[index],
+                tuple.TupleType.ElementTypes[index],
+                tuple.Syntax
+            )
+        }
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(tuple.TupleType) ||
             !MetadataTypeSymbolQueries.TryGetLegacyClrType(tuple.TupleType, out var clrType) {
             this.EmitSymbolicTupleLiteral(tuple.Elements, tuple.TupleType, 0, arity)
@@ -2001,6 +2008,15 @@ internal partial class MethodBodyEmitter {
         if call.IsConditionalElided {
             return
         }
+        this.RejectExpressionTreeArgumentMismatch(
+            call,
+            call.Function,
+            call.StaticGenericInterfaceOwnerType as TypeSymbol ??
+                call.StaticGenericOwnerType ??
+                call.Function.StaticOwnerType,
+            call.MethodTypeArguments,
+            0
+        )
         // Issue #3226: an unconstrained `T?` slot (e.g. the receiver of
         // `func (self T?) MyOrElse[T](fb T) T`) erases to the bare MVAR
         // `!!T`, so a value-type instantiation must be lifted to

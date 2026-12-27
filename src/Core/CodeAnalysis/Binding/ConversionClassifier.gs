@@ -1420,6 +1420,7 @@ internal class ConversionClassifier {
             }
             if expressionTreeLiteral.FunctionType is FunctionTypeSymbol treeFunction &&
                 treeFunction.ReturnType != TypeSymbol.Error &&
+                expressionTreeTargetFunction.ReturnType != TypeSymbol.Void &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                     treeFunction.ReturnType,
                     expressionTreeTargetFunction.ReturnType
@@ -1443,6 +1444,9 @@ internal class ConversionClassifier {
             return BoundConversionExpression(nil, type!!, expressionTreeLiteral)
         }
         if type != nil && MemberLookup.HasExpressionTreeRepresentationMismatch(expression.Type, type) {
+            if TryBindExpressionTreeTupleArgument(expression, type, out var tuple) {
+                return tuple
+            }
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type)
             return BoundErrorExpression(expression.Syntax)
         }
@@ -6084,6 +6088,24 @@ internal class ConversionClassifier {
             )
             default: false
         }
+    }
+
+    internal func TryBindExpressionTreeTupleArgument(
+        argument BoundExpression,
+        target TypeSymbol?,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        if argument is not BoundTupleLiteralExpression literal ||
+            literal.Syntax is not TupleLiteralExpressionSyntax syntax ||
+            target is not TupleTypeSymbol tuple ||
+            literal.TupleType.Arity != tuple.Arity ||
+            !MemberLookup.HasExpressionTreeRepresentationMismatch(literal.Type, tuple) ||
+            !ContainsNestedLambdaSyntax(syntax) {
+            return false
+        }
+        result = BindTupleConversion(syntax.Location, literal, literal.TupleType, tuple, allowExplicit: false)
+        return true
     }
 
     /// Issue #1256: lowers a non-identity implicit tuple-to-tuple conversion

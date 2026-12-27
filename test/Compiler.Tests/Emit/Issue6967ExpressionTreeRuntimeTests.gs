@@ -9,6 +9,113 @@ import Xunit
 
 class Issue6967ExpressionTreeRuntimeTests {
     @Fact
+    func VoidTreesMayDiscardTheValueOfACall() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package Repro
+import System
+import System.Linq.Expressions
+
+class Service {
+    func Do(value int32) int32 {
+        Console.WriteLine(value)
+        return value + 1
+    }
+}
+
+func Enqueue(job Expression[Action]) { job.Compile()() }
+
+class Scheduler {
+    func Run(job Expression[Action[Service]], service Service, marker int32 = 8) {
+        job.Compile()(service)
+        Console.WriteLine(marker)
+    }
+    shared {
+        func RunShared(job Expression[Action[Service]], service Service) { job.Compile()(service) }
+    }
+}
+
+func Pick(job Expression[Action[Service]]) string -> "action"
+func Pick(job Expression[Func[Service, int32]]) string -> "func"
+
+func Main() {
+    let s = Service()
+    Enqueue(() -> s.Do(1))
+    Scheduler().Run((service Service) -> service.Do(2), s)
+    Scheduler.RunShared((service Service) -> service.Do(3), s)
+    Console.WriteLine(Pick((service Service) -> service.Do(4)))
+}`, "VoidTreeArguments", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("1\n2\n8\n3\nfunc\n", fixture.Run(program))
+    }
+
+    @Fact
+    func UserCallsTargetTypeTupleElementsBeforeEmit() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package Repro
+import System
+import System.Linq.Expressions
+
+class H[T] {
+    func Instance(t (Expression[Func[T]], int32)) T -> t.Item1.Compile()()
+    shared {
+        func Static(t (Expression[Func[T]], int32)) T -> t.Item1.Compile()()
+    }
+}
+
+func Run[T](t (Expression[Func[T]], int32)) T -> t.Item1.Compile()()
+func Nested[T](t ((Expression[Func[T]], int32), int32)) T -> t.Item1.Item1.Compile()()
+func Factory[T](t (int32, Func[Expression[Func[T]]])) T -> t.Item2().Compile()()
+
+func Go[T](v T) {
+    Console.WriteLine(Run[T]((() -> v, 1)))
+    Console.WriteLine(Nested[T](((() -> v, 1), 2)))
+    Console.WriteLine(Factory[T]((1, () -> () -> v)))
+}
+
+func Main() {
+    Console.WriteLine(H[int32].Static((() -> 7, 1)))
+    Console.WriteLine(H[int32]().Instance((() -> 7, 1)))
+    Go[int32](7)
+}`, "TupleTreeArguments", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("7\n7\n7\n7\n7\n", fixture.Run(program))
+    }
+
+    @Fact
+    func MaterializedTupleCannotReinterpretADelegateAsATree() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package Repro
+import System
+import System.Linq.Expressions
+func Run[T](t (Expression[Func[T]], int32)) T -> t.Item1.Compile()()
+func Go[T](v T) T {
+    let value = (() -> v, 1)
+    return Run[T](value)
+}
+`, "MaterializedTuple", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(7,19,7,24): error GS0155:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func EmitRejectsMaterializedTupleAtASubstitutedParameter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package Repro
+import System
+import System.Linq.Expressions
+func Identity[T](value T) T -> value
+func Go[T](v T) (Expression[Func[T]], int32) {
+    let value = (() -> v, 1)
+    return Identity[(Expression[Func[T]], int32)](value)
+}
+`, "MaterializedTupleAtSubstitutedParameter", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(7,51,7,56): error GS0155:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func TreeReturningDelegatesRunInASeparateProcess() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`package Repro

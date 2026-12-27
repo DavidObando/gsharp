@@ -141,6 +141,8 @@ returns an expression tree binds its returned lambda to that tree type,
 including when the type uses a parameter of the enclosing function.
 This also applies through a nested delegate, tuple, or async result. A runtime
 delegate value does not substitute for a tree at any of these positions.
+The elements of a tuple literal use the selected parameter's element types.
+A void-returning tree can discard the result of a call.
 
 Field access uses the exact bound field, including its declaring type.
 A complete struct literal uses `New` and `MemberInit` without calling an
