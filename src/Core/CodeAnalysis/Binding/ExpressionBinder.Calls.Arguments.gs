@@ -3795,8 +3795,21 @@ internal partial class ExpressionBinder {
                 LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
                 hasTargetFunctionType &&
                 !(
-                    targetFunctionType?.ReturnType == TypeSymbol.Void &&
-                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterTargetSymbol, out _)
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterTargetSymbol, out _) &&
+                        targetFunctionType is {} treeTarget &&
+                        (
+                            treeTarget.ReturnType == TypeSymbol.Void ||
+                                literal.FunctionType is FunctionTypeSymbol natural &&
+                                natural.Arity == treeTarget.Arity &&
+                                Enumerable
+                                    .Range(0, natural.Arity)
+                                    .All(
+                                        (p int32) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            natural.ParameterTypes[p],
+                                            treeTarget.ParameterTypes[p]
+                                        )
+                                    )
+                        )
                 ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
                 literal.FunctionType != targetFunctionType {

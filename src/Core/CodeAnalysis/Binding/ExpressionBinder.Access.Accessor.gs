@@ -5528,6 +5528,11 @@ internal partial class ExpressionBinder {
                 staticMethodGroup,
                 out var originalMethods
             )
+            if deferredStaticLambdaIndices != nil {
+                let prepared = arguments.ToBuilder()
+                overloads.BindDeferredExpressionTreeArguments(selectionGroup, prepared, ce, argumentNames, ownerType)
+                arguments = prepared.ToImmutable()
+            }
             var method FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
                 selectionGroup,
                 arguments,

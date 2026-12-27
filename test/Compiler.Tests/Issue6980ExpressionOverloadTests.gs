@@ -4,11 +4,160 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.IO
+import System.Linq
 import System.Text
 import Xunit
 
 class Issue6980ExpressionOverloadTests {
+    @Fact
+    func NestedInferredAndImportedCallsBuildValidTrees() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+class S {
+    public var L List[int32] = List[int32]{1, 2}
+    public var Name string = "n"
+}
+class Api {
+    shared {
+        public func F[T, R](value T, f Expression[Func[T, R]]) R -> f.Compile()(value)
+        func Each(f Expression[Func[S, IEnumerable[int32]]]) int32 -> f.Compile()(S()).Single()
+        func H(f Expression[Func[S, string]]) string -> f.Compile()(S())
+    }
+}
+Console.WriteLine(Api.F(3, q -> Api.F(q, r -> r)))
+Console.WriteLine(Api.Each(x -> x.L.Where(y -> y > 1)))
+Console.WriteLine(Api.H(x -> string.Concat(x.Name, "a")))
+`, "NestedRuntime6980", true, "/r:" + typeof(Enumerable).Assembly.Location)
+        Assert.Equal("3\n2\nna\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedChainedCallsStillConvertToActionTrees() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+namespace Chains6980;
+public class Service {
+    public string Name => "name";
+    public Child C { get; } = new Child();
+    public List<int> L { get; } = new List<int> { 2 };
+    public List<int> GL() => L;
+}
+public class Child { public string CN => "child"; }
+public static class Api {
+    public static string Verify(Expression<Action<Service>> f) { f.Compile()(new Service()); return "action"; }
+    public static string Verify<R>(Expression<Func<Service, Task<R>>> f) => "task";
+    public static string Enqueue(Expression<Action> f) { f.Compile()(); return "action"; }
+    public static string Enqueue(Expression<Func<Task>> f) => "task";
+}
+`, "Chains6980")
+        let program = fixture.Compile(`import System
+import Chains6980
+Console.WriteLine(Api.Verify(x -> x.Name.ToString()))
+Console.WriteLine(Api.Verify(x -> x.L.Exists(y -> y > 1)))
+Console.WriteLine(Api.Verify(x -> x.L[0].ToString()))
+Console.WriteLine(Api.Verify(x -> x.GL().GetRange(0, 1).Count.ToString()))
+let s = Service()
+Console.WriteLine(Api.Enqueue(() -> s.C.CN.ToString()))
+`, "ChainsConsumer6980", true, "/r:" + api)
+        Assert.Equal("action\naction\naction\naction\naction\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedVerifyRanksOnlyOverloadsThatCanTakeTheLambda() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+namespace Verify6980;
+public class Service {
+    public int Value() => 1;
+    public Task<int> Work() => Task.FromResult(2);
+}
+public class Api {
+    public string Verify(Expression<Action<Service>> f) => "action";
+    public string Verify(Expression<Action<Service>> f, string error) => "message";
+    public string Verify<R>(Expression<Func<Service, R>> f) => "func";
+    public string Verify<R>(Expression<Func<Service, Task<R>>> f) => "task";
+}
+`, "Verify6980")
+        let program = fixture.Compile(`import System
+import Verify6980
+let api = Api()
+Console.WriteLine(api.Verify(x -> x.Value()))
+Console.WriteLine(api.Verify(x -> x.Work()))
+Console.WriteLine(api.Verify((x Service) -> x.Value()))
+Console.WriteLine(api.Verify((x Service) -> x.Work()))
+`, "VerifyConsumer6980", true, "/r:" + api)
+        Assert.Equal("func\ntask\nfunc\ntask\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(2, 0)
+    @InlineData(4, 0)
+    @InlineData(6, 0)
+    @InlineData(8, 0)
+    @InlineData(2, 1)
+    @InlineData(4, 1)
+    @InlineData(6, 1)
+    @InlineData(8, 1)
+    @InlineData(2, 2)
+    @InlineData(4, 2)
+    @InlineData(6, 2)
+    @InlineData(8, 2)
+    func NestedSourceTreeOverloadsBindEachBodyOnce(depth int32, shape int32) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let overloads = switch shape {
+            case 0: `func Pick(f Expression[Func[int64]]) int32 -> 2
+func Pick(f Expression[Func[int32]]) int32 -> 1`
+            case 1: `func Pick(f Expression[Action]) int32 -> 2
+func Pick(f Expression[Func[int32]]) int32 -> 1`
+            default: `func Pick[T](v T, f Expression[Action[T]]) int32 -> 2
+func Pick[T, R](v T, f Expression[Func[T, R]]) int32 -> 1`
+        }
+        var expression = "0"
+        for var i = 0; i < depth; i++ {
+            expression = if shape == 2 {
+                "Api.Pick(0, q -> " + expression + ")"
+            } else {
+                "Api.Pick(() -> " + expression + ")"
+            }
+        }
+        let path = Path.Combine(fixture.Directory, "Nested6980.gs")
+        var binds = 0
+        LambdaBinder.LiteralBodyBound = (lambda LambdaExpressionSyntax) -> {
+            if lambda.Location.FileName == path {
+                binds++
+            }
+        }
+        try {
+            let program = fixture.Compile(
+                "import System\nimport System.Linq.Expressions\nclass Api { shared {\n" +
+                    overloads +
+                    "\n} }\nConsole.WriteLine(" +
+                    expression +
+                    ")\n",
+                "Nested6980",
+                true
+            )
+            Assert.Equal("1\n", fixture.Run(program))
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        Assert.Equal(depth, binds)
+    }
+
     @Fact
     func ReducedExtensionDoesNotDiscardAnUnresolvedLambdaResult() {
         using let fixture = NativeSliceLanguageTests.Fixture()

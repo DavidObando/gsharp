@@ -2647,6 +2647,7 @@ internal partial class OverloadResolver {
                 ) {
                 return BoundErrorExpression(nil)
             }
+            BindDeferredExpressionTreeArguments(overloadSet, boundArguments, syntax, argumentNames)
             let selected FunctionSymbol? = SelectBestUserOverload(
                 overloadSet,
                 syntax.Arguments.Count,
@@ -3061,7 +3062,8 @@ internal partial class OverloadResolver {
             // If the parameter is not a delegate type, fall back to binding the
             // lambda with no target, which surfaces the established GS0304
             // diagnostic through the regular conversion checks below.
-            if deferredArrowLambdas != nil &&
+            if argument is BoundErrorExpression &&
+                deferredArrowLambdas != nil &&
                 i < parameterSyntax.Length &&
                 parameterSyntax[i] is {} deferredArgument &&
                 GetLambdaArgumentSyntax(deferredArgument) is {} deferredLambda &&
