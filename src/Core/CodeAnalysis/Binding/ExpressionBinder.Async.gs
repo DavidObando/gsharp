@@ -1452,8 +1452,9 @@ internal partial class ExpressionBinder {
     /// Returns the storage whose address a branch of a conditional `in`
     /// argument passes. A constant has none, so it is copied to a temporary, as
     /// for a plain `in` argument; the copy stays inside the branch, so only the
-    /// chosen branch makes it. Every other branch passes its own storage, also
-    /// when it is narrowed, so the callee sees later writes to it.
+    /// chosen branch makes it. The copy has the type by which the branches were
+    /// compared (cref:AddressedLeafStorageType). Every other branch passes its own
+    /// storage, also when it is narrowed, so the callee sees later writes to it.
     /// O(n) time in the number of nested branches and blocks.
     /// @param branch The bound branch, an lvalue.
     /// @returns The branch, with a temporary in place of each constant.
@@ -1471,7 +1472,7 @@ internal partial class ExpressionBinder {
             GetReadOnlyBranchStorage(block.Expression)
         ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
         case _ when RefCapabilities.IsConstantRead(branch): conversions
-            .CreateImplicitInReference(branch, branch.Type)
+            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
             .Operand
         default: branch
     }

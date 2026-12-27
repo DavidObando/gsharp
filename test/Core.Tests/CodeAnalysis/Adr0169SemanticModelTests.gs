@@ -62,6 +62,72 @@ func Run() {
         Assert.IsType[BoundVariableExpression](authored.Arguments[0])
     }
 
+    /// A constant at an `in` parameter is copied to a temporary of the binder. The
+    /// queries answer with the constant that the source names, not with the copy.
+    /// @param argument The argument of the call.
+    /// @param name The constant that the argument names.
+    @Theory
+    @InlineData("in c ? a : Top", "Top")
+    @InlineData("in c ? Local : a", "Local")
+    @InlineData("in c ? a : Limits.Max", "Max")
+    @InlineData("in c ? a : (d ? Top : a)", "Top")
+    @InlineData("in Top", "Top")
+    @InlineData("in Limits.Max", "Max")
+    @InlineData("Top", "Top")
+    @InlineData("Local", "Local")
+    func InArgument_CopiedConstant_AnswersTheConstant(argument string, name string) {
+        let (model, tree) = CreateModel(`package Query
+class Limits {
+    shared {
+        const Max = 5
+    }
+}
+const Top = 1
+func Show(in x int32) {}
+func Run(c bool, d bool, a int32) {
+    const Local = 2
+    Show(ARGUMENT)
+}
+`.Replace("ARGUMENT", argument))
+        let read = NodesOfType[NameExpressionSyntax](tree).Single(
+            (node NameExpressionSyntax) -> node.IdentifierToken.Text == name
+        )
+        let symbol = model.GetSymbolInfo(read).Symbol
+        Assert.Equal(name, symbol?.Name)
+        Assert.Same(symbol, model.GetSymbolInfo(read.IdentifierToken).Symbol)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(read).Type)
+    }
+
+    /// Every value that an `in` parameter gets through a temporary answers itself:
+    /// a call its function, a narrowed local its variable, a lambda its literal.
+    @Fact
+    func InArgument_CopiedValue_AnswersTheValue() {
+        let (model, tree) = CreateModel(`package Query
+func Number() int32 -> 3
+func Show(in x int32) {}
+func Apply(in f (int32) -> int32) {}
+func Run(n int32?) {
+    Show(Number())
+    if n != nil {
+        Show(n)
+    }
+    Apply((v int32) -> v + 1)
+}
+`)
+        let call = NodesOfType[CallExpressionSyntax](tree).Single(
+            (node CallExpressionSyntax) -> node.Identifier.Text == "Number"
+        )
+        Assert.Equal("Number", model.GetSymbolInfo(call).Symbol?.Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(call).Type)
+        let local = NodesOfType[NameExpressionSyntax](tree).Last(
+            (node NameExpressionSyntax) -> node.IdentifierToken.Text == "n"
+        )
+        Assert.Equal("n", model.GetSymbolInfo(local).Symbol?.Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(local).Type)
+        let lambda = NodesOfType[LambdaExpressionSyntax](tree).Single()
+        Assert.IsType[BoundFunctionLiteralExpression](model.GetBoundNode(lambda))
+    }
+
     @Theory
     @InlineData(0)
     @InlineData(1)

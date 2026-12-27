@@ -1439,6 +1439,31 @@ func Run(c bool, a int32?, t string?) {
     }
 }
 Run(false, 1, "t")`, []string{"5", "s"}}
+            // The constant is nil, so the narrowed calls never run; they must still compile.
+            yield []object{"narrowed-constant", `package NarrowedConstant
+
+import System
+
+func Show(in x object?) {
+    Console.WriteLine(x ?? "nil")
+}
+func ShowNumber(in x int32) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a object?, i int32) {
+    const N object? = nil
+    Show(in c ? a : N)
+    if N is string {
+        Show(in c ? a : N)
+        Show(in c ? N : N)
+        Show(in c ? a : (c ? N : a))
+    }
+    if N is int32 {
+        ShowNumber(in c ? i : N)
+    }
+}
+Run(true, "a", 1)
+Run(false, "a", 1)`, []string{"a", "nil"}}
             yield []object{"named-arguments-await-and-base-initializer", `package NamedArguments
 
 import System
