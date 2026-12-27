@@ -601,7 +601,9 @@ abstract class BoundTreeRewriter {
         if expression == node.Expression {
             return node
         }
-        return BoundAssignmentExpression(node.Syntax, node.Variable, expression)
+        return BoundAssignmentExpression(node.Syntax, node.Variable, expression){
+            MayClearNonNilCapture = node.MayClearNonNilCapture
+        }
     }
 
     /// Rewrites a unary expression.

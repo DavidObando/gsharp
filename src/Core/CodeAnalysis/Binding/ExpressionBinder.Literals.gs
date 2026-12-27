@@ -1910,7 +1910,13 @@ internal partial class ExpressionBinder {
             if argSyntax is InterpolatedStringExpressionSyntax interpolated &&
                 ClrOverloadResolution.IsFormattableStringTarget(targetType) {
                 builder ??= arguments.ToBuilder()
-                builder[i] = BindInterpolatedStringAsFormattable(interpolated, targetType: nil)
+                let rebound = BindInterpolatedStringAsFormattable(interpolated, targetType: nil)
+                if isExpanded &&
+                    paramIndex == paramsIndex &&
+                    VariadicCarriers.IsAddCollection(parameters[paramIndex].ParameterType) {
+                    rebound.ImplicitConversionOperand = arguments[i]
+                }
+                builder[i] = rebound
             }
         }
         return builder?.ToImmutable() ?? arguments

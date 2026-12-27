@@ -76,6 +76,12 @@ storage. For a reference variable narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to
 the original box keep its previous value.
 
+A call can invalidate a non-nil proof for a variable captured by an already
+bound closure if the closure's compound assignment can store an explicitly
+nullable value. An oblivious result does not by itself invalidate the proof.
+A lifted operator does not invalidate it if its result is non-nil whenever
+the left operand is non-nil.
+
 ### Integer literals
 
 Integer literals may be decimal, hexadecimal, octal, or binary. Underscores may appear in digit bodies, including immediately after a base prefix, but not as the final digit and not as the only digit after a prefix.
@@ -1057,7 +1063,7 @@ A `ref`, `out` or `in` argument (`&x`) passes the storage location itself, so th
 
 A function declared `func f(name ...T)` is **variadic**: the source-level element type is `T`, the parameter is seen inside the body as a slice `[]T`, and the call site may supply either *N* trailing positional arguments (packed into a freshly allocated `[]T`) or exactly one trailing `[]T` value (forwarded unwrapped — array identity is preserved). **Generalized carriers**: when the type written after `...` is itself a supported collection shape, it is the parameter's CARRIER — mirroring C#13 params collections — and its single type argument is the element type: `...[]T` ≡ C# `params T[]`, `...List[T]` ≡ `params List<T>`, the five `IEnumerable`-family interfaces likewise, and `...Span[T]`/`...ReadOnlySpan[T]` ≡ `params (ReadOnly)Span<T>`. The callee's body sees the carrier itself; expanded call-site arguments are element-coerced and packed into the carrier (array upcast for interfaces, `new List<T>(T[])`, the span's `T[]` constructor), and a single trailing argument implicitly convertible to the carrier passes through. Any non-carrier type after `...` keeps the element interpretation above. A List/span carrier over a same-compilation element that cannot be constructed at the call site reports `GS0544`. At most one variadic parameter is allowed per signature (`GS0364`) and it must be the last parameter (`GS0145`). Variadic declarations are accepted on top-level `func`, class instance / static methods, interface methods (including default-body methods), constructors, lambdas (function-literal and arrow form), named delegate declarations, and primary-constructor parameter lists on `class` / `struct` / `data class` / `data struct` / `inline struct`. On a primary-constructor parameter list the trailing variadic promotes to a `[]T` auto-field with the same name, exactly as the explicit `init(…)` lowering would. The emitter stamps `[System.ParamArrayAttribute]` on an array-carrier last parameter — and C#13's `[System.Runtime.CompilerServices.ParamCollectionAttribute]` on a collection-carrier one — so the method is consumable by C# / F# / VB callers using their native variadic syntax. The C# `params` keyword is not recognised in G# source; encountering it reports `GS0363` pointing at the canonical `...T` form.
 
-Imported CLR params collections support expanded calls for spans, `List[T]`, the five generic collection interfaces, and single-parameter generic collection builders such as `ImmutableArray[T]`. A single argument convertible to the carrier uses normal form. Expanded calls create array-backed spans, arrays for read-only interfaces, and lists for mutable interfaces. Other builder forms and arbitrary Add-based carriers are tracked by [#6626](https://github.com/DavidObando/gsharp/issues/6626) and [#6625](https://github.com/DavidObando/gsharp/issues/6625). When two imported params overloads tie on their other parameters, two array carriers with reference element types rank by CLR array covariance, as in C#: `[]List[T]` beats `[]IEnumerable[T]`, and `[][]string` beats `[][]object`. Elements count as related only through identity, inheritance or interface implementation; value-type and type-parameter elements are excluded. This rule only ranks imported overloads. G# arrays remain invariant (#2516), and no conversion changes.
+Imported CLR params collections support expanded calls for spans, `List[T]`, the five generic collection interfaces, imported collection builders, and Add-based enumerable classes and structs. A single argument convertible to the carrier uses normal form. Expanded calls create array-backed spans, arrays for read-only interfaces, and lists for mutable interfaces. For Add-based carriers, G# checks each element against the iteration type, selects `Add` using the original argument, and evaluates the constructor followed by each argument and `Add` call in source order. When two imported params overloads tie on their other parameters, two array carriers with reference element types rank by CLR array covariance, as in C#: `[]List[T]` beats `[]IEnumerable[T]`, and `[][]string` beats `[][]object`. Elements count as related only through identity, inheritance or interface implementation; value-type and type-parameter elements are excluded. This rule only ranks imported overloads. G# arrays remain invariant (#2516), and no conversion changes.
 
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
 
@@ -1299,10 +1305,11 @@ reports `GS0160` and an access no indexer accepts reports `GS0267`. A second
 indexer with the same signature still reports `GS0102`. A derived type's
 indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared
-`this[System.Index]` indexer. Writes and compound assignments through a
-multi-parameter indexer evaluate the receiver and each argument once, then
-store through the setter, or through a writable `ref` getter when there is no
-setter.
+`this[System.Index]` indexer. Writes and compound assignments through an
+indexer evaluate the receiver and each argument once, then store through the
+setter, or through a writable `ref` getter when there is no setter. A
+writable struct field is updated in place whether the field name is
+qualified or unqualified.
 
 A property declared on a **generic** type whose type mentions a class type
 parameter (`prop Value T`, or a constructed form such as `prop Items []T`) is
