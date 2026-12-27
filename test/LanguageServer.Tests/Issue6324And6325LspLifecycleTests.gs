@@ -127,7 +127,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -191,7 +193,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -264,7 +268,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -309,7 +315,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -417,7 +425,9 @@ func Use() int32 {
                                 }
                                 let _ = lease.Compilation.GetDiagnostics()
                             }
-                        } catch (OperationCanceledException) { } catch (ex Exception) {
+                        } catch (OperationCanceledException) {
+                            /* Cancellation is expected when the concurrent lease loop is stopped. */
+                        } catch (ex Exception) {
                             errors.Enqueue(ex)
                         }
                     }
@@ -494,7 +504,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -548,7 +560,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -638,7 +652,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -720,7 +736,9 @@ func Use() int32 {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

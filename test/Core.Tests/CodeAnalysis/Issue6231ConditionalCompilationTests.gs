@@ -716,7 +716,7 @@ class Child : Parent {
 
     @Theory
     @InlineData(`if true @If(false) { Missing() }`)
-    @InlineData(`if false {} else @If(false) { Missing() }`)
+    @InlineData(`if false { /* Only the condition affects the tested path. */ } else @If(false) { Missing() }`)
     @InlineData(`for false @If(false) { Missing() }`)
     @InlineData(`for var i = 0; i < 1; i++ @If(false) { Missing() }`)
     @InlineData(`for item in []int32{1} @If(false) { Missing() }`)
@@ -1110,7 +1110,7 @@ func Disabled() { let outside = 0 }
     @InlineData("intrinsic", false)
     func PrefixLaterType_PremisesUseTheSuccessorsActivity(shape string, suppress bool) {
         let statement = if shape == "statement" {
-            "@If(@defined(\"ACTIVE\")) { if s == System.Text.StringBuilder().ToString() { } }\n"
+            "@If(@defined(\"ACTIVE\")) { if s == System.Text.StringBuilder().ToString() { /* Only the condition affects the tested path. */ } }\n"
         } else {
             ""
         }

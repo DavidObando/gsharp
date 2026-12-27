@@ -290,7 +290,7 @@ internal partial class OverloadResolver {
         if !openGenericPrimary {
             CallCandidateRecorder.RecordSourcePrimaryConstructor(classType)
         }
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].CallSiteName
         var boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
         for argument in syntax.Arguments {
             // Issue #343: bind the value behind any named-argument wrapper.
@@ -569,7 +569,7 @@ internal partial class OverloadResolver {
                 boundArguments.ToImmutable(),
                 parameters.Length,
                 (p int32) -> {
-                    return parameters[p].Name
+                    return parameters[p].CallSiteName
                 },
                 classType.Name,
                 out parameterSyntax,
@@ -933,7 +933,7 @@ internal partial class OverloadResolver {
                 if !argumentNames.IsDefault && ai < argumentNames.Length && argumentNames[ai] is {} argumentName {
                     parameterIndex = -1
                     for var pi = 0; pi < ctorOverloads[0].Parameters.Length; pi++ {
-                        if ctorOverloads[0].Parameters[pi].Name == argumentName {
+                        if ctorOverloads[0].Parameters[pi].CallSiteName == argumentName {
                             parameterIndex = pi
                             break
                         }
@@ -1116,7 +1116,7 @@ internal partial class OverloadResolver {
             )
         )
         let parameters = selectedCtor.Parameters
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].CallSiteName
         // Issue #1214: for a closed generic construction, surface the
         // constructor's parameter types with the construction's type arguments
         // substituted (`init(v T)` on `Box[int32]` → `init(v int32)`), so the
@@ -2586,7 +2586,7 @@ internal partial class OverloadResolver {
             let name = named.NameToken.ValueText
             var matched = false
             for var p = 0; p < parameters.Length; p++ {
-                if parameters[p].Name == name {
+                if parameters[p].CallSiteName == name {
                     if (filled[p]) {
                         Diagnostics.ReportDuplicateNamedArgument(named.NameToken.Location, name)
                         permutedBound = ImmutableArray[BoundExpression].Empty
@@ -2798,7 +2798,7 @@ internal partial class OverloadResolver {
 
         private func FindParameterIndex(parameters ImmutableArray[ParameterSymbol], name string) int32 {
             for var i = 0; i < parameters.Length; i++ {
-                if parameters[i].Name == name {
+                if parameters[i].CallSiteName == name {
                     return i
                 }
             }

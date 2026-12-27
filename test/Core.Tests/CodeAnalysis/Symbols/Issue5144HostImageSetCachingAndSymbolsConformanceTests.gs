@@ -575,7 +575,11 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 if Directory.Exists(directory) {
                     Directory.Delete(directory, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -623,7 +627,11 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 if Directory.Exists(directory) {
                     Directory.Delete(directory, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -961,7 +969,9 @@ return 0;
             if !process.WaitForExit(30_000) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch { }
+                } catch {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 Assert.Fail("Issue #6543 probe child timed out")
             }
             let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
@@ -974,7 +984,11 @@ return 0;
                 if Directory.Exists(directory) {
                     Directory.Delete(directory, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 

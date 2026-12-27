@@ -111,7 +111,9 @@ func native_set_flag(@MarshalAs(UnmanagedType.Bool) ref flag bool) int32;
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -146,7 +148,9 @@ func native_set_flag(@MarshalAs(UnmanagedType.Bool) ref flag bool) int32;
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -291,7 +295,9 @@ func native_x(@MarshalAs(UnmanagedType.LPWStr) s string) void;
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -374,7 +380,9 @@ Marshal.FreeHGlobal(dest)`
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -396,7 +404,9 @@ Marshal.FreeHGlobal(dest)`
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -452,7 +462,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

@@ -1294,7 +1294,7 @@ func Check[T IComparer[int32]](comparer T, token Token) int32 -> !(n == nil) ? c
         "GS0158:Length"
     )
     @InlineData(
-        "return dict.TryGetValue(\"missing\", out value) ? 0 : ({\n if dict.TryGetValue(\"other\", out value) || flag {\n } else {\n }\n value.Length\n})",
+        "return dict.TryGetValue(\"missing\", out value) ? 0 : ({\n if dict.TryGetValue(\"other\", out value) || flag { /* Only the condition affects the tested path. */\n } else { /* This path leaves the tested state unchanged. */\n }\n value.Length\n})",
         "GS0158:Length"
     )
     @InlineData(
@@ -1649,7 +1649,9 @@ func d() int32 {
         } finally {
             try {
                 Directory.Delete(isolatedDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1737,7 +1739,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
     }

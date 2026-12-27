@@ -293,7 +293,7 @@ func F(s string, optObj object?, flag bool) {
     let te = flag ? 1 : throw s
     lock optObj { }
     try {
-    } catch (e Exception) when s {
+    } catch (e Exception) when s { /* This handler leaves the tested state unchanged. */
     }
 }
 `
@@ -342,16 +342,16 @@ import System
 
 func F(s string, flag bool) {
     try {
-    } catch (e Exception) when 1 {
-    } catch (e FormatException) {
+    } catch (e Exception) when 1 { /* This handler leaves the tested state unchanged. */
+    } catch (e FormatException) { /* This handler leaves the tested state unchanged. */
     }
     try {
-    } catch (e Exception) when s {
-    } catch (e Exception) {
+    } catch (e Exception) when s { /* This handler leaves the tested state unchanged. */
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     try {
-    } catch (e Exception) when flag {
-    } catch (e FormatException) {
+    } catch (e Exception) when flag { /* This handler leaves the tested state unchanged. */
+    } catch (e FormatException) { /* This handler leaves the tested state unchanged. */
     }
 }
 `
@@ -401,7 +401,7 @@ async func F(arr []int32) Task[int32] {
     var s ReadOnlySpan[int32] = arr
     try {
         await Task.Yield()
-    } catch (e Exception) when 1 {
+    } catch (e Exception) when 1 { /* This handler leaves the tested state unchanged. */
     } catch (e FormatException) {
         return s.Length
     }
@@ -440,7 +440,7 @@ async func F(arr []int32, flag bool) Task[int32] {
     var s ReadOnlySpan[int32] = arr
     try {
         await Task.Yield()
-    } catch (e Exception) when flag {
+    } catch (e Exception) when flag { /* This handler leaves the tested state unchanged. */
     } catch (e FormatException) {
         return s.Length
     }

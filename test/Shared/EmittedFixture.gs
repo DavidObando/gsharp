@@ -157,7 +157,13 @@ shared class EmittedFixture {
             if fromHost != nil {
                 return fromHost
             }
-        } catch (FileNotFoundException) { } catch (FileLoadException) { } catch (BadImageFormatException) { }
+        } catch (FileNotFoundException) {
+            /* Try the fixture-specific resolver when the default load context cannot resolve the name. */
+        } catch (FileLoadException) {
+            /* Try the fixture-specific resolver when the default load context cannot resolve the name. */
+        } catch (BadImageFormatException) {
+            /* Try the fixture-specific resolver when the default load context cannot resolve the name. */
+        }
         if assemblyName.Name == nil {
             return nil
         }

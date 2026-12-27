@@ -194,10 +194,10 @@ open partial class Parser {
         // un-flagged single-parameter case `(x + y) -> foo` already does
         // today (same one-token scrutiny level, applied uniformly).
         if Peek(j).Kind == SyntaxKind.OpenParenthesisToken {
-            if Peek(j + 1).Kind != SyntaxKind.IdentifierToken {
+            if !IsBindingName(Peek(j + 1)) {
                 return false
             }
-        } else if Peek(j).Kind != SyntaxKind.IdentifierToken {
+        } else if !IsBindingName(Peek(j)) {
             // Anything else (e.g. `(42)`, `(x + y)`) is treated as a
             // parenthesized expression / tuple even though `->` follows —
             // the parser surfaces a better diagnostic from the expression
@@ -307,7 +307,7 @@ open partial class Parser {
     // type from the target delegate exactly as it does for `(x) -> body` (or
     // reports GS0304 when no target type is in scope).
     private func ParseSingleIdentifierLambdaExpression() LambdaExpressionSyntax {
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         let parameter = ParameterSyntax(syntaxTree, identifier, ellipsisToken: nil, type: nil)
         let parameters = SeparatedSyntaxList[ParameterSyntax](ImmutableArray.Create[SyntaxNode](parameter))
         let arrow = MatchToken(SyntaxKind.RightArrowToken)
@@ -370,19 +370,17 @@ open partial class Parser {
         }
         // ADR-0058 / issue #376: optional `scoped` contextual modifier.
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "scoped" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && IsBindingName(Peek(1)) {
             scopedModifier = NextToken()
         }
         // ADR-0060: optional `ref`/`out`/`in` contextual modifier.
         var refKindModifier SyntaxToken? = nil
         if Current.Kind == SyntaxKind.IdentifierToken &&
             (Current.Text == "ref" || Current.Text == "out" || Current.Text == "in") &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+            IsBindingName(Peek(1)) {
             refKindModifier = NextToken()
         }
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         var ellipsis SyntaxToken? = nil
         if Current.Kind == SyntaxKind.EllipsisToken {
             ellipsis = MatchToken(SyntaxKind.EllipsisToken)
@@ -437,7 +435,7 @@ open partial class Parser {
         while parseNextElement &&
             Current.Kind != SyntaxKind.CloseParenthesisToken &&
             Current.Kind != SyntaxKind.EndOfFileToken {
-            let elementIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+            let elementIdentifier = MatchBindingName()
             let elementType = ParseTypeClause()
             nodesAndSeparators.Add(ParameterSyntax(syntaxTree, elementIdentifier, ellipsisToken: nil, elementType))
             if Current.Kind == SyntaxKind.CommaToken {

@@ -90,7 +90,7 @@ let nums = List[Number]()
 nums.Add(Number(1))
 nums.Add(Number(2))
 
-for value in nums.Where((x int32) -> x > 0 && x % 2 == 0) {
+for value in nums.Where((x int32) -> x > 0 && x % 2 == 0) { /* The loop header is under test. */
 }`
         Assert.Equal("convert${Environment.NewLine}convert${Environment.NewLine}", CompileAndRun(Source))
     }

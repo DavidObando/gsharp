@@ -4299,8 +4299,10 @@ internal partial class StatementBinder {
                     } else {
                         initExpr.Type
                     }
-                    let local = LocalVariableSymbol(binding.Identifier.ValueText, true, valueType)
-                    $scope.TryDeclareVariable(local)
+                    if !IsDiscard(binding.Identifier) {
+                        let local = LocalVariableSymbol(binding.Identifier.ValueText, true, valueType)
+                        $scope.TryDeclareVariable(local)
+                    }
                 }
                 if ifLetExpr.Guard != nil {
                     ApplyDeferredBlockArgumentNarrowingEffects(ifLetExpr.Guard)
@@ -5767,8 +5769,8 @@ internal partial class StatementBinder {
             }
             let built = Dictionary[string, List[VariableDeclarationSyntax]](StringComparer.Ordinal)
             for child in container.GetChildren() {
-                if child is VariableDeclarationSyntax variable {
-                    let key = variable.Identifier.ValueText
+                if child is VariableDeclarationSyntax variable &&
+                    SyntaxFacts.BindingName(variable.Identifier) is {} key {
                     if !built.TryGetValue(key, out var list) {
                         list = List[VariableDeclarationSyntax]()
                         built[key] = list
@@ -5795,8 +5797,8 @@ internal partial class StatementBinder {
 
         private func CollectParameters(node SyntaxNode, names HashSet[string]) {
             for child in node.GetChildren() {
-                if child is ParameterSyntax{Identifier: {} identifier} {
-                    names.Add(identifier.ValueText)
+                if child is ParameterSyntax parameter && SyntaxFacts.BindingName(parameter.Identifier) is {} name {
+                    names.Add(name)
                 }
                 if !StatementBinder.IsScopeOwner(child) {
                     CollectParameters(child, names)
@@ -10261,7 +10263,10 @@ internal partial class StatementBinder {
         return BindOrdinaryVariableDeclaration(syntax)
     }
 
-    private func BindOrdinaryVariableDeclaration(syntax VariableDeclarationSyntax) BoundStatement {
+    private func BindOrdinaryVariableDeclaration(
+        syntax VariableDeclarationSyntax,
+        sourceStatement StatementSyntax? = nil
+    ) BoundStatement {
         // Issue #491 (ADR-0060 follow-up): a `let ref` / `var ref` declaration introduces a
         // ref-aliasing local. The local's IL slot stores a managed pointer (`T&`) into the
         // initializer's lvalue; the symbol's static type remains `T` and reads/writes through
@@ -10442,7 +10447,7 @@ internal partial class StatementBinder {
                             if !fn.Parameters.IsDefaultOrEmpty && !binderCtx.IsPreservedTopLevelGlobal(declaredSelf) {
                                 let selfNames = ImmutableArray.CreateBuilder[string](fn.Parameters.Length)
                                 for parameter in fn.Parameters {
-                                    selfNames.Add(parameter.Name)
+                                    selfNames.Add(parameter.CallSiteName)
                                 }
                                 declaredSelf.CallableParameterNames = selfNames.MoveToImmutable()
                                 if isReadOnly &&
@@ -10768,7 +10773,7 @@ internal partial class StatementBinder {
                 )
             }
         }
-        return BoundVariableDeclaration(syntax, declaredVariable, convertedInitializer, constValue)
+        return BoundVariableDeclaration(sourceStatement ?? syntax, declaredVariable, convertedInitializer, constValue)
     }
 
     private func IsExternalCallableSource(expression BoundExpression) bool -> IsExternalCallableSource(
@@ -11909,7 +11914,9 @@ internal partial class StatementBinder {
                             typeArguments[i]
                     }
                     closedCandidates.Add(candidate.MakeGenericMethod(typeArguments))
-                } catch (ArgumentException) { }
+                } catch (ArgumentException) {
+                    /* An invalid construction is not a Deconstruct candidate. */
+                }
             }
             candidates = closedCandidates
             if candidates.Count == 0 {
@@ -12368,7 +12375,7 @@ internal partial class StatementBinder {
                     mayMutateMemberPaths = true
                     assigned.Add(fa.FieldIdentifier.ValueText)
                 }
-                case a is AssignmentExpressionSyntax {
+                case a is AssignmentExpressionSyntax when !IsDiscard(a.IdentifierToken) {
                     assigned.Add(a.IdentifierToken.ValueText)
                 }
                 case coalescing is NullCoalescingAssignmentExpressionSyntax {
@@ -12390,8 +12397,8 @@ internal partial class StatementBinder {
                 }
                 case m is MultiAssignmentStatementSyntax {
                     for t in m.Targets {
-                        if t is NameExpressionSyntax ne {
-                            assigned.Add(ne.IdentifierToken.ValueText)
+                        if t is NameExpressionSyntax ne && SyntaxFacts.BindingName(ne.IdentifierToken) is {} name {
+                            assigned.Add(name)
                         } else if t is MultiAssignmentDeclarationExpressionSyntax {
                             // Fresh locals do not mutate pre-existing storage.
                         } else {
@@ -12729,7 +12736,7 @@ internal partial class StatementBinder {
             ancestors List[SyntaxNode]
         ) {
             switch node {
-                case a is AssignmentExpressionSyntax {
+                case a is AssignmentExpressionSyntax when !IsDiscard(a.IdentifierToken) {
                     AddIfEscaping(a.IdentifierToken.ValueText, a, names, index, ancestors)
                 }
                 case EventSubscriptionExpressionSyntax{LeftHandSide: NameExpressionSyntax target} compound {
@@ -12744,8 +12751,8 @@ internal partial class StatementBinder {
                 case m is MultiAssignmentStatementSyntax {
                     ancestors.Add(m)
                     for t in m.Targets {
-                        if t is NameExpressionSyntax ne {
-                            AddIfEscaping(ne.IdentifierToken.ValueText, ne, names, index, ancestors)
+                        if t is NameExpressionSyntax ne && SyntaxFacts.BindingName(ne.IdentifierToken) is {} name {
+                            AddIfEscaping(name, ne, names, index, ancestors)
                         }
                     }
                     ancestors.RemoveAt(ancestors.Count - 1)
@@ -14368,7 +14375,7 @@ internal partial class StatementBinder {
                 } else {
                     let builder = ImmutableArray.CreateBuilder[string](parameters.Length)
                     for parameter in parameters {
-                        builder.Add(parameter.Name)
+                        builder.Add(parameter.CallSiteName)
                     }
                     builder.MoveToImmutable()
                 }
@@ -14385,7 +14392,7 @@ internal partial class StatementBinder {
                 }
                 let names = ImmutableArray.CreateBuilder[string](parameters.Length)
                 for parameter in parameters {
-                    names.Add(parameter.Name)
+                    names.Add(parameter.CallSiteName)
                 }
                 return CallableParameterNameNode(names.MoveToImmutable())
             }

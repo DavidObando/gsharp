@@ -40,7 +40,7 @@ class Derived : Broken {}`)
 import Issue2822.Library
 
 func Consume(value Derived) {
-    for item in value {}
+    for item in value { /* The loop header is under test. */ }
 }`)
             let consumerResult = RunCompiler(
                 []string{
@@ -62,7 +62,9 @@ func Consume(value Derived) {
         } finally {
             try {
                 Directory.Delete(directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -98,7 +100,9 @@ func Consume(value Issue2822LegalEnumerable) int32 {
         } finally {
             try {
                 Directory.Delete(directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

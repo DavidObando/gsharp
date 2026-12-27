@@ -68,16 +68,18 @@ class Issue5041WorkBudgetTests {
     }
 
     @Theory
-    @InlineData("return _ == _")
-    @InlineData("_ = 0\nreturn true")
+    @InlineData("return $$_ == $$_")
+    @InlineData("_ = 0\n    return $$_ == $$_")
     func DiscardReferencesCannotProveAnEnclosingMemberPrimitive(body string) {
-        let compilation = Compilation(
-            SyntaxTree.Parse(
-                "package Discards\nclass Marker { }\nclass Holder {\nvar _ Marker = Marker()\nfunc Same() bool {\nlet _ = 0\n" +
-                    body +
-                    "\n}\n}"
-            )
-        )
+        let compilation = Compilation(SyntaxTree.Parse(`package Discards
+class Marker { }
+class Holder {
+    var $_ Marker = Marker()
+    func Same(_ int32) bool {
+        let _ = 0
+        ` + body + `
+    }
+}`))
         Assert.Empty(compilation.GlobalScope.Diagnostics)
         let holder = Assert.Single(compilation.GlobalScope.Structs, (type StructSymbol) -> type.Name == "Holder")
         Assert.False(IndependentBodyClassifier.CanBind(Assert.Single(holder.Methods)))

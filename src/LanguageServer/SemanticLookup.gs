@@ -1700,7 +1700,9 @@ shared class SemanticLookup {
         // bodies are bound before the model answers its first query, as every request expects.
         try {
             let _ = compilation.GetDiagnostics(ct)
-        } catch (InvalidOperationException) { }
+        } catch (InvalidOperationException) {
+            /* A failed warm-up does not prevent constructing the semantic model. */
+        }
         let coreModels = Dictionary[SyntaxTree, GSharp.Core.CodeAnalysis.SemanticModel](trees.Length)
         for tree in trees {
             if BoundSemantics.GetModel(compilation, tree) is {} coreModel {
@@ -2002,7 +2004,7 @@ shared class SemanticLookup {
         for syntaxParam in syntaxParameters {
             if syntaxParam.Identifier is {} identifier && !identifier.IsMissing {
                 let name = identifier.ValueText
-                if name == "_" || seenNames.Add(name) {
+                if identifier.Kind == SyntaxKind.UnderscoreKeyword || seenNames.Add(name) {
                     survivingSyntax.Add(identifier)
                 }
             }

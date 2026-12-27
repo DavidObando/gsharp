@@ -84,7 +84,7 @@ func StringIf(x string) int32 {
 func ProtectedReturn() int32 {
     try {
         return 88
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }
 
@@ -101,7 +101,7 @@ func ExpressionSwitch(x E) int32 {
 }
 
 func InfiniteLoop() int32 {
-    for {
+    for { /* The loop must not complete. */
     }
 }
 
@@ -291,7 +291,7 @@ func F(x DateTimeKind) int32 {
             case DateTimeKind.Utc { return 22 }
             case DateTimeKind.Local { return 33 }
         }
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }
 

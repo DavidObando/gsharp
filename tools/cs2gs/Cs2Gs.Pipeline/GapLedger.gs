@@ -194,7 +194,11 @@ class GapLedger {
                         if artifact?.Fingerprint != nil {
                             artifacts.Add(artifact)
                         }
-                    } catch (JsonException) { } catch (IOException) { }
+                    } catch (JsonException) {
+                        /* An unreadable artifact cannot contribute a triage fingerprint. */
+                    } catch (IOException) {
+                        /* An unreadable artifact cannot contribute a triage fingerprint. */
+                    }
                 }
             }
             return artifacts

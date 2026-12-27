@@ -310,7 +310,7 @@ func F(flag bool, point Point) int32 {
         for var i = 0; i < length; i++ {
             chain.Append(" && ok")
         }
-        let source = "package P\nfunc F(maybe string?, ok bool) {\n    if let x = maybe${chain} {\n    }\n}\n"
+        let source = "package P\nfunc F(maybe string?, ok bool) {\n    if let x = maybe${chain} { /* Only the guard parser is under test. */ }\n}\n"
         let tree = SyntaxTree.Parse(source)
         Assert.DoesNotContain(tree.Diagnostics, (d Diagnostic) -> d.Id != "GS0417")
         let stmt = FindFirst[IfLetStatementSyntax](tree)
@@ -366,6 +366,7 @@ func F(a string?) {
     }
 }`
         let tree = SyntaxTree.Parse(source)
+        Assert.Equal([]string{"GS0702@3:5"}, Ids(tree))
         let stmt = FindFirst[IfLetStatementSyntax](tree)
         let kinds = stmt.GetChildren().Select((n SyntaxNode) -> n.Kind).ToList()
         Assert.Equal(

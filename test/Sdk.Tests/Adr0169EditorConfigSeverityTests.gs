@@ -27,7 +27,9 @@ open class Adr0169EditorConfigSeverityTests : IDisposable {
     func Dispose() {
         try {
             root.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     @Fact

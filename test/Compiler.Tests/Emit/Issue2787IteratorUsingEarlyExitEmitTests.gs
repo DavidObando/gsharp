@@ -430,7 +430,7 @@ async func run() {
     }
     trace = trace + "|"
     try {
-        await for value in values(1) {
+        await for value in values(1) { /* The loop header is under test. */
         }
     } catch (ex Exception) {
         trace = trace + "!"
@@ -564,7 +564,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -597,7 +599,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

@@ -159,7 +159,7 @@ func caller() {
         const Source = `package TryDA1
 
 func ok(out a int32) {
-    try { a = 1 } finally { }
+    try { a = 1 } finally { /* This finally leaves the tested state unchanged. */ }
 }
 `
         let result = Compile(Source)
@@ -192,7 +192,7 @@ import System
 func bad(out a int32) {
     try {
         a = 1
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
 }
 `
@@ -297,7 +297,7 @@ func bad(out a int32, cond bool) {
         }
 
         a = 1
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }
 `

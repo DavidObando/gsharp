@@ -5118,7 +5118,9 @@ internal shared class ClrOverloadResolution {
                     CollectMethodGenericParameterPositions(arg, positions)
                 }
             }
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            /* A type whose metadata is unavailable adds no parameter positions. */
+        }
     }
 
     /// Issue #4026: the per-position genuineness flags for a call site's
@@ -9682,7 +9684,9 @@ internal shared class ClrOverloadResolution {
         try {
             a = GetOpenMethodDefinition(a) ?? a
             b = GetOpenMethodDefinition(b) ?? b
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            /* Compare the original methods if their open definitions are unavailable. */
+        }
         var pa = a.GetParameters()
         var pb = b.GetParameters()
         if trailingParametersToIgnoreFromA > 0 {
@@ -11091,7 +11095,9 @@ internal shared class ClrOverloadResolution {
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 return true
-            } catch (_ NotSupportedException) { }
+            } catch (NotSupportedException) {
+                /* Continue with the definition without inspecting its arguments. */
+            }
         }
         // Expand each open definition's base/interface closure at most once so
         // CRTP (`class SelfBag : List<SelfBag>`) and expansive recursive generics
@@ -11113,7 +11119,7 @@ internal shared class ClrOverloadResolution {
             return false
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
-        } catch (_ NotSupportedException) {
+        } catch (NotSupportedException) {
             return false
         }
     }
@@ -12044,7 +12050,9 @@ internal shared class ClrOverloadResolution {
                     return DefaultConstructorConstraintFailure(i, parameters[i].Name, arguments[i], symbol)
                 }
             }
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            /* An unreadable signature does not prove a new() constraint failure. */
+        }
         return nil
     }
 
@@ -13346,7 +13354,9 @@ internal shared class ClrOverloadResolution {
                 ) {
                 return true
             }
-        } catch (InvalidOperationException) { }
+        } catch (InvalidOperationException) {
+            /* Use the remaining conversion checks if reflection assignability is unavailable. */
+        }
         return IsExtensionReceiverBoundPromotion(target, source)
     }
 
@@ -13363,7 +13373,9 @@ internal shared class ClrOverloadResolution {
                 upper.IsAssignableFrom(candidate) {
                 return true
             }
-        } catch (InvalidOperationException) { }
+        } catch (InvalidOperationException) {
+            /* Use the remaining constraint checks if reflection assignability is unavailable. */
+        }
         return IsExtensionReceiverBoundPromotion(upper, candidate)
     }
 

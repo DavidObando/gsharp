@@ -664,7 +664,7 @@ class Holder {
                 } else {
                     throw Exception("no")
                 }
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
 
             return true
@@ -802,7 +802,7 @@ class Holder : Base {
             yield SourceCase("InfiniteLoop", `class Holder {
     shared {
         func NeverReturns(out r int32) {
-            for {
+            for { /* The loop must not complete. */
             }
         }
     }

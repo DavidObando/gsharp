@@ -58,7 +58,7 @@ internal class ExpressionTreeRestrictionValidator {
             }
         }
         for parameter in literal.Function.Parameters {
-            if parameter.Name == "_" {
+            if parameter.IsDiscard {
                 diagnostics.ReportExpressionTreeUnsupported(
                     parameter.DeclaringSyntax?.Location ?? literal.Syntax?.Location ?? default(TextLocation),
                     "a discard parameter"

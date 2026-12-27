@@ -1574,7 +1574,9 @@ namespace ClosedFixture6361 {
                 if Directory.Exists(DirectoryPath) {
                     Directory.Delete(DirectoryPath, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         private func WriteRuntimeConfig(assemblyPath string) {

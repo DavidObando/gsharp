@@ -354,7 +354,7 @@ shared class SemanticTokensComputer {
             case typeAlias is TypeAliasDeclarationSyntax {
                 positions.Add(typeAlias.Identifier.Span.Start)
             }
-            case varPattern is VarPatternSyntax when varPattern.Designation.Text != "_" {
+            case varPattern is VarPatternSyntax when varPattern.Designation.Kind != SyntaxKind.UnderscoreKeyword {
                 positions.Add(varPattern.Designation.Span.Start)
             }
             case typePattern is TypePatternSyntax when typePattern.BindingIdentifier is {

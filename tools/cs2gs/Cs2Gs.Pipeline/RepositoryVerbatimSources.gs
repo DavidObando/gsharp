@@ -100,7 +100,9 @@ internal shared class RepositoryVerbatimSources {
                         unconditional.Add(source)
                     }
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* An unreadable script contributes no verbatim-source paths. */
+            }
         }
         let documents = List[(Path RelativePath, Document XDocument)]()
         let sharedByPath = Dictionary[RelativePath, (Path RelativePath, Document XDocument)]()

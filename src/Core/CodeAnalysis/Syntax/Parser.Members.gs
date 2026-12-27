@@ -1127,7 +1127,7 @@ open partial class Parser {
                 if (accessorKeyword.Text == "set" || accessorKeyword.Text == "init") &&
                     Current.Kind == SyntaxKind.OpenParenthesisToken {
                     openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-                    paramIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+                    paramIdentifier = MatchBindingName()
                     closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
                 }
                 // Optional body or semicolon
@@ -1339,9 +1339,7 @@ open partial class Parser {
         // function body — disambiguated by the field position inside a struct
         // body). The element type and count are captured as the `[N]T` array
         // type clause; the field decays to a `*T` to the first element.
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "fixed" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "fixed" && IsBindingName(Peek(1)) {
             let fixedKeyword = NextToken()
             let fbIdentifier = MatchToken(SyntaxKind.IdentifierToken)
             let fbType = ParseTypeClause()
@@ -2165,7 +2163,7 @@ open partial class Parser {
             return false
         }
         var ahead = 2
-        if !TryScanParameterAnnotations(&ahead) || Peek(ahead).Kind != SyntaxKind.IdentifierToken {
+        if !TryScanParameterAnnotations(&ahead) || !IsBindingName(Peek(ahead)) {
             return false
         }
         ahead++
@@ -2212,7 +2210,7 @@ open partial class Parser {
             return false
         }
         var ahead = 1
-        if !TryScanParameterAnnotations(&ahead) || Peek(ahead).Kind != SyntaxKind.IdentifierToken {
+        if !TryScanParameterAnnotations(&ahead) || !IsBindingName(Peek(ahead)) {
             return false
         }
         ahead++
@@ -2356,9 +2354,7 @@ open partial class Parser {
         // parameter name). If the current token IS the parameter name (no following identifier),
         // treat it as the identifier, not as a modifier.
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "scoped" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && IsBindingName(Peek(1)) {
             scopedModifier = NextToken()
         }
         // ADR-0060: optional `ref`/`out`/`in` contextual modifier immediately precedes the
@@ -2369,7 +2365,7 @@ open partial class Parser {
         var refKindModifier SyntaxToken? = nil
         if Current.Kind == SyntaxKind.IdentifierToken &&
             (Current.Text == "ref" || Current.Text == "out" || Current.Text == "in") &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+            IsBindingName(Peek(1)) {
             refKindModifier = NextToken()
         }
         // ADR-0101 / issue #799: the C# `params` keyword is intentionally NOT
@@ -2381,11 +2377,11 @@ open partial class Parser {
         // identifier" error and points them at the canonical spelling.
         if Current.Kind == SyntaxKind.IdentifierToken &&
             SyntaxFacts.IsParamsKeyword(Current.Text) &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+            IsBindingName(Peek(1)) {
             let paramsToken = NextToken()
             Diagnostics.ReportParamsKeywordNotSupported(paramsToken.Location)
         }
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         var ellipsis SyntaxToken? = nil
         if Current.Kind == SyntaxKind.EllipsisToken {
             ellipsis = MatchToken(SyntaxKind.EllipsisToken)

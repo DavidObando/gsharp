@@ -118,7 +118,9 @@ open class Issue5124TypeNameIndexTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         // Valid acyclic control reads every definition before and after the nested pair plus forwarders.
@@ -219,7 +221,9 @@ open class Issue5124TypeNameIndexTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

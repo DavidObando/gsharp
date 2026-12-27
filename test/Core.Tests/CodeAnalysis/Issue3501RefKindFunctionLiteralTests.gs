@@ -232,11 +232,11 @@ func useGenericNamedInDelegate[T](v T) T {
     let throwInWithVal = (in x T, y T) -> throw InvalidOperationException("${x}|${y}")
     try {
         throwIn(v)
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
     try {
         throwInWithVal(v, v)
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
     return h(g(f(v)))
 }

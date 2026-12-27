@@ -111,7 +111,9 @@ class Host {
         private func DeleteDirectory(path string) {
             try {
                 Directory.Delete(path, recursive: true)
-            } catch { }
+            } catch {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

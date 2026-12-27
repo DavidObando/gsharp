@@ -48,6 +48,21 @@ open class Adr0212ScopeQueryTests {
     }
 
     @Fact
+    func EscapedUnderscore_IsListedWithoutTheDiscardParameter() {
+        let parameter = Assert.IsType[ParameterSymbol](Single("PUnderscoreEscape", "_"))
+        Assert.Same(TypeSymbol.String, parameter.Type)
+        let declaration = Compiled
+            .Tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "EscapedUnderscore")
+        let type = Assert.IsType[TypeClauseSyntax](declaration.Parameters[1].Type)
+        let identifier = Assert.IsType[SyntaxToken](type.Identifier)
+        Assert.Same(TypeSymbol.String, Compiled.Model.GetSymbolInfo(identifier).Symbol)
+    }
+
+    @Fact
     func Parameter_IsNotVisibleOutsideItsFunction() {
         Assert.DoesNotContain("seed", Names("PTop"))
     }
@@ -125,7 +140,7 @@ open class Adr0212ScopeQueryTests {
     } else {
         return 0 // PElseExitElse
     }
-    if x == nil {
+    if x == nil { /* Only the scope of the later pattern variable is under test. */
     } else if !(x is string elseIfNoLeak) {
         return 0
     }
@@ -959,6 +974,11 @@ func Shadow(Total int32, maybe string?, items []int32) int32 {
     }
     let later = 2
     return Total + fact(3) + first("x", 2) + g(1) + d((1, 2))
+}
+
+func EscapedUnderscore(_ int32, $_ string) {
+    // PUnderscoreEscape
+    let _ = $_.Length
 }
 `
 

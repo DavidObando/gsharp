@@ -200,17 +200,14 @@ open partial class Parser {
     private func ParsePrimaryPattern() PatternSyntax {
         if Current.Kind == SyntaxKind.VarKeyword {
             let varKeyword = MatchToken(SyntaxKind.VarKeyword)
-            let designation = MatchToken(SyntaxKind.IdentifierToken)
+            let designation = MatchBindingName()
             return VarPatternSyntax(syntaxTree, varKeyword, designation)
         }
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.IsKeyword {
+        if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.IsKeyword {
             return ParseTypePattern()
         }
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "_" &&
-            Peek(1).Kind != SyntaxKind.OpenParenthesisToken &&
-            Peek(1).Kind != SyntaxKind.DotToken {
-            return DiscardPatternSyntax(syntaxTree, MatchToken(SyntaxKind.IdentifierToken))
+        if Current.Kind == SyntaxKind.UnderscoreKeyword {
+            return DiscardPatternSyntax(syntaxTree, NextToken())
         }
         let typePattern PatternSyntax? = TryParseBareTypePattern()
         if typePattern != nil {
@@ -248,7 +245,7 @@ open partial class Parser {
     }
 
     private func ParseTypePattern() PatternSyntax {
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         let isKeyword = MatchToken(SyntaxKind.IsKeyword)
         let type = ParsePatternTypeClause()
         let propertyPattern = TryParseTypePropertyPattern(type)
@@ -497,7 +494,7 @@ open partial class Parser {
 
     private func IsPatternDesignationCandidateAt(offset int32, precedingNode SyntaxNode) bool {
         let token = Peek(offset)
-        if token.Kind != SyntaxKind.IdentifierToken {
+        if !IsBindingName(token) {
             return false
         }
         if (token.Text is "and" or "or" or "when") {
@@ -546,10 +543,10 @@ open partial class Parser {
         let dotDot = MatchToken(SyntaxKind.DotDotToken)
         var captureIdentifier SyntaxToken? = nil
         var pattern PatternSyntax? = nil
-        let isBareIdentifier = Current.Kind == SyntaxKind.IdentifierToken &&
+        let isBareIdentifier = IsBindingName(Current) &&
             Peek(1).Kind != SyntaxKind.IsKeyword &&
             (Peek(1).Kind == SyntaxKind.CommaToken || Peek(1).Kind == SyntaxKind.CloseSquareBracketToken)
-        if isBareIdentifier && Current.Text != "_" {
+        if isBareIdentifier && Current.Kind != SyntaxKind.UnderscoreKeyword {
             captureIdentifier = NextToken()
         } else if isBareIdentifier {
             // `.._` — an explicit discard of the slice; consume the `_` and
@@ -752,6 +749,7 @@ open partial class Parser {
         if Current.Kind == SyntaxKind.FinallyKeyword {
             let finallyKeyword = NextToken()
             let body = ParseBlockStatement()
+            ReportEmptyStatementBlock(finallyKeyword, body)
             finallyClause = FinallyClauseSyntax(syntaxTree, finallyKeyword, body)
         }
         return TryStatementSyntax(syntaxTree, tryKeyword, tryBlock, catchClauses.ToImmutable(), finallyClause)
@@ -779,8 +777,8 @@ open partial class Parser {
         var closeParen SyntaxToken? = nil
         if Current.Kind == SyntaxKind.OpenParenthesisToken {
             openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-            if Current.Kind == SyntaxKind.IdentifierToken && CanStartTypeClause(Peek(1)) {
-                identifier = MatchToken(SyntaxKind.IdentifierToken)
+            if IsBindingName(Current) && CanStartTypeClause(Peek(1)) {
+                identifier = MatchBindingName()
             }
             typeClause = ParseTypeClause()
             closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
@@ -790,6 +788,7 @@ open partial class Parser {
         // an object-creation brace — the same rule switch arms use (issue #991).
         let (whenKeyword, filter) = ParseOptionalWhenGuard(bodyFollows: true)
         let body = ParseBlockStatement()
+        ReportEmptyStatementBlock(catchKeyword, body)
         return CatchClauseSyntax(
             syntaxTree,
             catchKeyword,
@@ -916,7 +915,7 @@ open partial class Parser {
         // when the parser still encounters it.
         let awaitKeyword = MatchToken(SyntaxKind.AwaitKeyword)
         let forKeyword = MatchToken(SyntaxKind.ForKeyword)
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         var typeClause TypeClauseSyntax? = nil
         if !(Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "in") &&
             Current.Kind != SyntaxKind.ColonEqualsToken {
@@ -937,6 +936,7 @@ open partial class Parser {
         }
         let stream = ParseExpressionInBodyHeader()
         let body = ParseBlockStatement()
+        ReportEmptyStatementBlock(forKeyword, body)
         return AwaitForRangeStatementSyntax(
             syntaxTree,
             awaitKeyword,
@@ -1028,11 +1028,11 @@ open partial class Parser {
         }
         // case let v = await task { ... } — a Task[T] arm.
         if Current.Kind == SyntaxKind.LetKeyword &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.AwaitKeyword {
             NextToken() // consume `let`
-            let awaitIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+            let awaitIdentifier = MatchBindingName()
             MatchToken(SyntaxKind.EqualsToken)
             MatchToken(SyntaxKind.AwaitKeyword)
             let task = ParseArmOperand()
@@ -1070,11 +1070,11 @@ open partial class Parser {
         }
         // case let v = <-ch { ... } — receive, bind (ADR-0077).
         if Current.Kind == SyntaxKind.LetKeyword &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.LeftArrowToken {
             NextToken() // consume `let`
-            let identifier = MatchToken(SyntaxKind.IdentifierToken)
+            let identifier = MatchBindingName()
             MatchToken(SyntaxKind.EqualsToken)
             MatchToken(SyntaxKind.LeftArrowToken)
             let channel = ParseArmOperand()
@@ -1154,6 +1154,14 @@ open partial class Parser {
     }
 
     private func ParseExpressionStatement() StatementSyntax {
+        if Current.Kind == SyntaxKind.UnderscoreKeyword && Peek(1).Kind == SyntaxKind.EqualsToken {
+            let discard = NextToken()
+            let equals = NextToken()
+            return ExpressionStatementSyntax(
+                syntaxTree,
+                AssignmentExpressionSyntax(syntaxTree, discard, equals, ParseExpression())
+            )
+        }
         // ADR-0072 / issue #4967: `target ??= value` is an expression, so a
         // `??=` statement (including one in a for-header or other
         // simple-statement context) is an ordinary expression statement.

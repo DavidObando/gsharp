@@ -2117,7 +2117,9 @@ class ReferenceResolver : IDisposable {
                     assembly = candidate
                     return true
                 }
-            } catch (ex Exception) when IsProjectionFailure(ex) { }
+            } catch (ex Exception) when IsProjectionFailure(ex) {
+                /* A failed metadata load does not add an assembly to the loaded set. */
+            }
         }
         return false
     }
@@ -2161,7 +2163,9 @@ class ReferenceResolver : IDisposable {
                         return true
                     }
                 }
-            } catch (ex Exception) when IsProjectionFailure(ex) { }
+            } catch (ex Exception) when IsProjectionFailure(ex) {
+                /* Continue type resolution when this load does not find the referenced assembly. */
+            }
             return false
         }
         if string.Equals(assemblySimpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
@@ -2294,7 +2298,9 @@ class ReferenceResolver : IDisposable {
                     if loaded != nil {
                         return loaded.GetType(fullName)
                     }
-                } catch (ex Exception) when IsProjectionFailure(ex) { }
+                } catch (ex Exception) when IsProjectionFailure(ex) {
+                    /* The comparison can continue without a type from this runtime context. */
+                }
             }
             for asm in AppDomain.CurrentDomain.GetAssemblies() {
                 if asm.IsDynamic || (AssemblyLoadContext.GetLoadContext(asm)?.IsCollectible ?? false) {
@@ -3600,7 +3606,11 @@ class ReferenceResolver : IDisposable {
                                 metadata = AssemblyMetadataImage(File.ReadAllBytes(beside), isRawMetadata: false)
                                 resolvedOrigin = origin
                                 return true
-                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            } catch (IOException) {
+                                /* Try the remaining assembly locations if the adjacent file cannot be read. */
+                            } catch (UnauthorizedAccessException) {
+                                /* Try the remaining assembly locations if the adjacent file cannot be read. */
+                            }
                         }
                     }
                     let inDefault = AssemblyLoadContext
@@ -3628,7 +3638,11 @@ class ReferenceResolver : IDisposable {
                                 )
                                 resolvedOrigin = origin
                                 return true
-                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            } catch (IOException) {
+                                /* Continue searching if this runtime image cannot be read. */
+                            } catch (UnauthorizedAccessException) {
+                                /* Continue searching if this runtime image cannot be read. */
+                            }
                         }
                     }
                 }
@@ -4016,9 +4030,13 @@ class ReferenceResolver : IDisposable {
                     }
                 }
                 directories.AddRange(paths)
-            } catch (error System.Xml.XmlException) { } catch (error IOException) { } catch (
-                error UnauthorizedAccessException
-            ) { }
+            } catch (error System.Xml.XmlException) {
+                /* Do not trust the reference pack if its framework manifest is unreadable. */
+            } catch (error IOException) {
+                /* Do not trust the reference pack if its framework manifest is unreadable. */
+            } catch (error UnauthorizedAccessException) {
+                /* Do not trust the reference pack if its framework manifest is unreadable. */
+            }
         }
 
         private func BuildTrustedEffectImages() Dictionary[string, HashSet[string]] {
@@ -4081,9 +4099,13 @@ class ReferenceResolver : IDisposable {
                     result[identity] = hashes
                 }
                 hashes.Add(hash)
-            } catch (error IOException) { } catch (error BadImageFormatException) { } catch (
-                error UnauthorizedAccessException
-            ) { }
+            } catch (error IOException) {
+                /* An unreadable assembly cannot contribute a trusted effect image hash. */
+            } catch (error BadImageFormatException) {
+                /* An unreadable assembly cannot contribute a trusted effect image hash. */
+            } catch (error UnauthorizedAccessException) {
+                /* An unreadable assembly cannot contribute a trusted effect image hash. */
+            }
         }
 
         internal func TryAddTrustedEffectImageHashFromBytes(
@@ -4111,9 +4133,13 @@ class ReferenceResolver : IDisposable {
                     result[identity] = hashes
                 }
                 hashes.Add(sha256)
-            } catch (error IOException) { } catch (error BadImageFormatException) { } catch (
-                error UnauthorizedAccessException
-            ) { }
+            } catch (error IOException) {
+                /* An unreadable assembly image cannot contribute a trusted effect hash. */
+            } catch (error BadImageFormatException) {
+                /* An unreadable assembly image cannot contribute a trusted effect hash. */
+            } catch (error UnauthorizedAccessException) {
+                /* An unreadable assembly image cannot contribute a trusted effect hash. */
+            }
         }
 
         internal func DiscoverTrustedEffectReferencePacks(
@@ -4128,7 +4154,11 @@ class ReferenceResolver : IDisposable {
                 for version in versions {
                     AddTrustedEffectReferencePack(version, supported, directories)
                 }
-            } catch (error IOException) { } catch (error UnauthorizedAccessException) { }
+            } catch (error IOException) {
+                /* An inaccessible pack directory contributes no compiler-trusted references. */
+            } catch (error UnauthorizedAccessException) {
+                /* An inaccessible pack directory contributes no compiler-trusted references. */
+            }
         }
 
         internal func TryAddRuntimeEffectManifest(path string, supported HashSet[string]) bool {
@@ -4753,7 +4783,11 @@ class ReferenceResolver : IDisposable {
                     if asm != nil && seen.Add(asm.GetName().FullName) {
                         builder.Add(asm)
                     }
-                } catch (FileNotFoundException) { } catch (BadImageFormatException) { }
+                } catch (FileNotFoundException) {
+                    /* An unresolved reference does not enter the metadata context closure. */
+                } catch (BadImageFormatException) {
+                    /* An unresolved reference does not enter the metadata context closure. */
+                }
             }
             let explicitAssemblies = if fallbackToDefault {
                 ImmutableHashSet.Create[Assembly](ReferenceEqualityComparer.Instance)
@@ -4805,7 +4839,11 @@ class ReferenceResolver : IDisposable {
                         if asm != nil && seen.Add(asm.GetName().FullName) {
                             builder.Add(asm)
                         }
-                    } catch (FileNotFoundException) { } catch (BadImageFormatException) { }
+                    } catch (FileNotFoundException) {
+                        /* An unavailable host assembly does not enter the metadata context closure. */
+                    } catch (BadImageFormatException) {
+                        /* An unavailable host assembly does not enter the metadata context closure. */
+                    }
                 }
             }
             let loaded = builder.ToImmutable()
@@ -6358,7 +6396,11 @@ class ReferenceResolver : IDisposable {
                         if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
                             return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                         }
-                    } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    } catch (IOException) {
+                        /* Continue collecting type names without the unreadable external image. */
+                    } catch (UnauthorizedAccessException) {
+                        /* Continue collecting type names without the unreadable external image. */
+                    }
                 }
                 return AssemblyTypeNames(
                     List[string](),
@@ -6635,7 +6677,13 @@ class ReferenceResolver : IDisposable {
             for name in WellKnownBclAssemblyNames.Append("System.Reflection.MetadataLoadContext") {
                 try {
                     let _ = Assembly.Load(AssemblyName(name))
-                } catch (FileNotFoundException) { } catch (FileLoadException) { } catch (BadImageFormatException) { }
+                } catch (FileNotFoundException) {
+                    /* An optional host assembly may be absent from this runtime installation. */
+                } catch (FileLoadException) {
+                    /* An optional host assembly may be absent from this runtime installation. */
+                } catch (BadImageFormatException) {
+                    /* An optional host assembly may be absent from this runtime installation. */
+                }
             }
             let builder = ImmutableArray.CreateBuilder[Assembly]()
             let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
@@ -6728,7 +6776,9 @@ class ReferenceResolver : IDisposable {
                         return true
                     }
                 }
-            } catch (BadImageFormatException) { }
+            } catch (BadImageFormatException) {
+                /* Unreadable metadata does not prove the image declares System.Object. */
+            }
             return false
         }
 
@@ -6990,7 +7040,9 @@ class ReferenceResolver : IDisposable {
                 }
             } catch (ex Exception) when ex is IOException ||
                 ex is BadImageFormatException ||
-                ex is UnauthorizedAccessException { }
+                ex is UnauthorizedAccessException {
+                /* An unreadable public key cannot establish framework assembly identity. */
+            }
             return false
         }
 
@@ -7026,7 +7078,9 @@ class ReferenceResolver : IDisposable {
                 for depsFile in Directory.EnumerateFiles(runtimeDir, "*.deps.json") {
                     let _ = TryAddSelfContainedRuntimePackAssemblies(depsFile, names)
                 }
-            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException { }
+            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
+                /* Other runtime identity checks do not require a readable dependency manifest. */
+            }
             return if names.Count > 0 { names } else { default(HashSet[string]?) }
         }
 
