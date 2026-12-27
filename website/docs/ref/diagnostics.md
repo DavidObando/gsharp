@@ -2092,25 +2092,27 @@ Cause/fix:
   constructor at the CLR level. The emitter sets both flag bits
   whenever it sees `struct`, so the explicit `init()` adds nothing.
 
-## Target-typed bare `default` literal diagnostic (GS0362)
+## Value requires a target type (GS0362)
 
 The bare `default` literal (without an
 accompanying `(T)` type clause) takes its type from the surrounding
 target-typed position: the initializer of `let`/`var` with an explicit
 type clause, the value of `return` when the enclosing function has a
 known return type, an argument to a parameter of known type, and a
-conditional branch typed by its sibling. When no target type is
-available, GS0362 fires.
+conditional branch typed by its sibling. A lambda that returns only
+`nil` likewise needs a function or delegate signature that fixes its
+return type. When no suitable type is available, GS0362 fires.
 
 | Code | Severity | Message |
 |----|----------|-------------|
-| GS0362 | Error | The bare `default` literal can only be used where its type is known from context. Use `default(T)` to spell the default value of an explicit type. |
+| GS0362 | Error | A value needs a type from context. For a bare `default` literal, write `default(T)` or supply a target type. For a lambda that returns only `nil`, supply a function or delegate type, or give a result an explicit type. |
 
 Cause/fix:
 
 - **`var x = default` with no type clause and no initializer-typed sibling.** Either add a type clause (`var x int32 = default`) or use the typed form (`var x = default(int32)`).
 - **`Console.WriteLine(default)` against an overloaded method.** Pick the overload by writing `default(T)`, where `T` matches the parameter type you want, or assign the value to a typed local first.
 - **`return default` from a function whose return type cannot be inferred.** Annotate the function's return type, or use `return default(T)` directly.
+- **`let f = () -> nil`.** Supply a signature (`let f () -> string? = () -> nil`) or type the result (`let f = () -> default(string?)`). `object` and `Delegate` alone do not specify a return type.
 
 ## Variadic-parameter diagnostics (GS0363, GS0364, GS0365)
 

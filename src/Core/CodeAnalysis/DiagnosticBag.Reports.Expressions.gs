@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -1526,9 +1527,48 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// branch. Outside these contexts, write the explicit form
     /// `default(T)`.
     /// @param location The offending bare-`default` location.
-    func ReportBareDefaultNoTargetType(location TextLocation) -> Report(
+    func ReportBareDefaultNoTargetType(location TextLocation) -> ReportContextualTypeRequired(
         location,
-        DiagnosticDescriptors.BareDefaultNoTargetType
+        "Bare 'default' has no target type in this context. Write 'default(T)' with an explicit type clause, or use the bare form in a target-typed position (let/var initializer with explicit type, 'return' when the return type is known, an argument to a typed parameter, or a branch of '?:' typed by the sibling branch)."
+    )
+
+    internal func ReportNilLambdaNoTargetType(syntax LambdaExpressionSyntax) {
+        let location = syntax.Location
+        if diagnostics.Any(
+            (d Diagnostic) -> IsNilLambdaNoTarget(d) &&
+                object.ReferenceEquals(d.Location.Text, location.Text) &&
+                d.Location.Span.Start == location.Span.Start &&
+                d.Location.Span.End == location.Span.End
+        ) {
+            return
+        }
+        let mark = Count
+        ReportContextualTypeRequired(location, NilLambdaNoTargetMessage)
+        // Only a direct lambda argument's unresolved result can explain the call's inference failure.
+        if Count > mark &&
+            syntax.Parent is LambdaExpressionSyntax outer &&
+            object.ReferenceEquals(outer.Body, syntax) &&
+            outer.Ancestors().OfType[CallExpressionSyntax]().FirstOrDefault() is {} call &&
+            call.Arguments.Any(
+                (argument ExpressionSyntax) -> object.ReferenceEquals(
+                    OverloadResolver.GetLambdaArgumentSyntax(argument),
+                    outer
+                )
+            ) {
+            NilLambdaTargetFailures.AddOrUpdate(diagnostics[mark], call.Location)
+        }
+    }
+
+    internal func HasNilLambdaNoTargetSince(mark int32) bool ->
+    VisibleSince(mark).Any(IsNilLambdaNoTarget)
+
+    private func IsNilLambdaNoTarget(diagnostic Diagnostic) bool ->
+    diagnostic.Id == DiagnosticDescriptors.ContextualTypeRequired.Id && diagnostic.Message == NilLambdaNoTargetMessage
+
+    private func ReportContextualTypeRequired(location TextLocation, message string) -> Report(
+        location,
+        DiagnosticDescriptors.ContextualTypeRequired,
+        message
     )
 
     /// Reports GS0333 — ADR-0089 / issue #755: the dispatch expression

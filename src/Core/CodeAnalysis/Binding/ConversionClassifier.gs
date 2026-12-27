@@ -1475,6 +1475,9 @@ internal class ConversionClassifier {
                 active.Remove(nilLambda)
             }
         }
+        if type != nil && RejectUntargetedLambdaResult(expression, type) {
+            return BoundErrorExpression(nil)
+        }
         if expression is BoundFunctionLiteralExpression expressionTreeLiteral &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(type, out var expressionTreeDelegateType) {
             if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
@@ -5879,6 +5882,13 @@ internal class ConversionClassifier {
         return BindConversion(diagnosticLocation, call, targetType, allowExplicit, trackNarrowing: false)
     }
 
+    internal func RejectUntargetedLambdaResult(expression BoundExpression, targetType TypeSymbol) bool ->
+    targetType != TypeSymbol.Error &&
+        expression.Type is (FunctionTypeSymbol or TupleTypeSymbol) &&
+        targetType.StripToBareShape() is not TupleTypeSymbol &&
+        !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _) &&
+        LambdaBinder.ReportUntargetedNilLambdas(expression, Diagnostics)
+
     internal func TryGetOpenNilLambda(
         expression BoundExpression,
         targetType TypeSymbol?,
@@ -5888,16 +5898,14 @@ internal class ConversionClassifier {
         syntax = nil
         target = nil
         if targetType == nil ||
-            !LambdaBinder.TryGetFunctionLiteral(expression, out var literal) ||
-            literal.Function.Type != TypeSymbol.Null ||
-            literal.Syntax is not LambdaExpressionSyntax lambda ||
+            !LambdaBinder.TryGetNilOnlyLambda(expression, out var lambda) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var functionType) ||
             functionType.ReturnType == TypeSymbol.Error ||
             ConversionMetadataHelpers.ContainsOpenGenericParameters(functionType) ||
             TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
             return false
         }
-        let effectiveReturn = if literal.Function.IsAsync &&
+        let effectiveReturn = if lambda.IsAsync &&
             AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited) {
             awaited
         } else {
