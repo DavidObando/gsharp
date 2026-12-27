@@ -3034,7 +3034,14 @@ internal partial class ExpressionBinder {
                 )
                 return BoundBinaryExpression(nil, boundLeft, referenceOperator, boundRight, binderCtx.IsCheckedContext)
             }
-            Diagnostics.ReportUndefinedBinaryOperator(operatorLocation, operatorText, boundLeft.Type, boundRight.Type)
+            if boundLeft is not BoundErrorExpression && boundRight is not BoundErrorExpression {
+                Diagnostics.ReportUndefinedBinaryOperator(
+                    operatorLocation,
+                    operatorText,
+                    boundLeft.Type,
+                    boundRight.Type
+                )
+            }
             return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         // Issue #1239 / C# §12.15: when `??` computes a best common type that

@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -1525,9 +1526,28 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     )
 
     internal func ReportNilLambdaNoTargetType(syntax LambdaExpressionSyntax) {
+        let location = syntax.Location
+        if diagnostics.Any(
+            (d Diagnostic) -> IsNilLambdaNoTarget(d) &&
+                object.ReferenceEquals(d.Location.Text, location.Text) &&
+                d.Location.Span.Start == location.Span.Start &&
+                d.Location.Span.End == location.Span.End
+        ) {
+            return
+        }
         let mark = Count
-        ReportContextualTypeRequired(syntax.Location, NilLambdaNoTargetMessage)
-        if Count > mark && syntax.Ancestors().OfType[CallExpressionSyntax]().FirstOrDefault() is {} call {
+        ReportContextualTypeRequired(location, NilLambdaNoTargetMessage)
+        // Only a direct lambda argument's unresolved result can explain the call's inference failure.
+        if Count > mark &&
+            syntax.Parent is LambdaExpressionSyntax outer &&
+            object.ReferenceEquals(outer.Body, syntax) &&
+            outer.Ancestors().OfType[CallExpressionSyntax]().FirstOrDefault() is {} call &&
+            call.Arguments.Any(
+                (argument ExpressionSyntax) -> object.ReferenceEquals(
+                    OverloadResolver.GetLambdaArgumentSyntax(argument),
+                    outer
+                )
+            ) {
             NilLambdaTargetFailures.AddOrUpdate(diagnostics[mark], call.Location)
         }
     }

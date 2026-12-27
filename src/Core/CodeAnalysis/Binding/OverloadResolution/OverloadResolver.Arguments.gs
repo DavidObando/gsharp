@@ -335,7 +335,7 @@ internal partial class OverloadResolver {
     ) bool {
         result = nil
         if expectedType != nil && conversions.RejectUntargetedLambdaResult(argument, expectedType) {
-            result = BoundErrorExpression(nil)
+            result = BoundErrorExpression.WithFailedOperands(argument)
             return true
         }
         let lambda LambdaExpressionSyntax? = lambdaSyntax ??

@@ -311,6 +311,43 @@ let result = q.Select((x) -> () -> nil)`, "(5,30,5,39)")
         Assert.DoesNotContain("GS9998", output)
     }
 
+    @Theory
+    @InlineData(`let f () -> string? = () -> nil
+let r = f == (() -> nil)`, "(2,15,2,24)")
+    @InlineData(`let o object = "a"
+let r = o == (() -> nil)`, "(2,15,2,24)")
+    func EqualityReportsOneErrorForTheNilLambda(source string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(source, "NilLambdaEquality", true)
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs$span: error GS0362", line)
+    }
+
+    @Fact
+    func UnresolvedParameterDoesNotAlsoReportAnUnresolvedResult() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile("let f = (x) -> nil", "UntypedNilLambda", true)
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(1,10,1,11): error GS0304", line)
+    }
+
+    @Fact
+    func NilLambdaInACollectionDoesNotHideAMissingMember() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            `"a".Missing(1, []object{ () -> nil })`,
+            "MissingMemberWithNilLambda",
+            true
+        )
+        Assert.NotEqual(0, code)
+        let lines = output.Split('\n').Where((line string) -> line.Contains(": error ")).ToArray()
+        Assert.Equal(2, lines.Length)
+        Assert.Contains(lines, (line string) -> line.Contains("error GS0159: Cannot find function Missing."))
+        Assert.Contains(lines, (line string) -> line.Contains(".gs(1,26,1,35): error GS0362"))
+    }
+
     @Fact
     func MultipleNilOnlyLambdasInAnArrayReportOneErrorEach() {
         using let fixture = NativeSliceLanguageTests.Fixture()

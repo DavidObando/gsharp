@@ -4441,6 +4441,10 @@ internal class LambdaBinder {
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression literal {
                 if literal.Function.Type == TypeSymbol.Null &&
+                    !literal
+                        .Function
+                        .Parameters
+                        .Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) &&
                     literal.Syntax is LambdaExpressionSyntax syntax &&
                     reported.Add(syntax) {
                     diagnostics.ReportNilLambdaNoTargetType(syntax)
@@ -5562,6 +5566,7 @@ internal class LambdaBinder {
             syntax = nil
             if !TryGetFunctionLiteral(expression, out var literal) ||
                 literal.Function.Type != TypeSymbol.Null ||
+                literal.Function.Parameters.Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) ||
                 literal.Syntax is not LambdaExpressionSyntax lambda {
                 return false
             }
