@@ -2109,8 +2109,8 @@ internal partial class ExpressionBinder {
         allowProtectedInherited bool = false
     ) bool {
         result = nil
-        if receiver.Type is InterfaceSymbol {
-            return TryBindImportedInterfaceOrConstraintCall(
+        if receiver.Type is InterfaceSymbol &&
+            TryBindImportedInterfaceOrConstraintCall(
                 receiver,
                 nil,
                 methodName,
@@ -2120,7 +2120,8 @@ internal partial class ExpressionBinder {
                 out result,
                 explicitTypeArgs,
                 typeArgSymbols
-            )
+            ) {
+            return true
         }
         if importedBaseClr == nil {
             return false
@@ -5800,6 +5801,23 @@ internal partial class ExpressionBinder {
                 return true
             }
             if ReportMissingMemberReference(true, nil) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if candidates.Count != 0 &&
+                ownerCollisions.Count == 0 &&
+                MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(typeof(object), methodName).Count == 0 &&
+                !HasAnyExtensionCandidateForName(receiver.Type, methodName) &&
+                TryReportSoleClrCandidateMismatch(
+                    candidates,
+                    arguments,
+                    ce,
+                    methodName,
+                    argumentNames,
+                    nil,
+                    requireSubstitutedParameter: true,
+                    getCandidateOwner: (method MethodInfo) -> GetOwner(method)
+                ) {
                 result = BoundErrorExpression(ce)
                 return true
             }

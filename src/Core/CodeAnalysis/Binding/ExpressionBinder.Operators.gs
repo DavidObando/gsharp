@@ -5420,16 +5420,40 @@ internal partial class ExpressionBinder {
                 if conversion.IsStructuralProjection {
                     return ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
                 }
+                let referenceTarget = target.StripReferenceNullability(deep: false)
                 if Conversion.OneDimensionalArrayElement(source) is {} element &&
-                    Conversion.IsInterfaceLikeType(target) &&
-                    !Conversion.ArrayElementConvertsToInterfaceSymbolically(element, target, nominalOnly: true) {
+                    Conversion.IsInterfaceLikeType(referenceTarget) &&
+                    !Conversion.ArrayElementConvertsToInterfaceSymbolically(
+                        element,
+                        referenceTarget,
+                        nominalOnly: true
+                    ) {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 if Conversion.IsReferenceLikeTarget(source.StripToBareShape()) &&
-                    !ConversionMetadataHelpers.GetElementPositions(target).IsDefaultOrEmpty &&
-                    !Conversion.ProvesNominalReference(source, target) &&
-                    !Conversion.HasClrArgumentRuntimeRelation(source, target) &&
+                    !ConversionMetadataHelpers.GetElementPositions(referenceTarget).IsDefaultOrEmpty &&
+                    !Conversion.ProvesNominalReference(source, referenceTarget) &&
+                    !Conversion.HasClrArgumentRuntimeRelation(source, referenceTarget) &&
                     argument is not BoundFunctionLiteralExpression {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                let boxedSource = if ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                    source,
+                    out var underlying
+                ) {
+                    underlying
+                } else {
+                    source
+                }
+                if ConversionMetadataHelpers.IsValueType(boxedSource) &&
+                    Conversion.IsInterfaceLikeType(referenceTarget) &&
+                    Conversion.IsConstructedImportedReferenceTarget(referenceTarget) &&
+                    !Conversion.TryClassifyConstructedImportedReferenceConversion(
+                        boxedSource,
+                        referenceTarget,
+                        nominalOnly: true
+                    ) &&
+                    boxedSource.StripToBareShape() is not StructSymbol {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 if target.IsValueTypeNullable && !source.IsValueTypeNullable {

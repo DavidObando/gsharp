@@ -170,7 +170,7 @@ func ReadInherited[E, T IRead[E]](items T) {
         Assert.NotEqual(0, code)
         Assert.Contains("wrong-slots.gs(3,65,3,87): error GS0159:", output)
         Assert.Contains("wrong-slots.gs(6,11,6,40): error GS0159:", output)
-        Assert.Contains("wrong-slots.gs(9,65,9,75): error GS0159:", output)
+        Assert.Contains("wrong-slots.gs(9,69,9,74): error GS0154:", output)
         Assert.Contains("wrong-slots.gs(13,11,13,40): error GS0159:", output)
     }
 
@@ -283,10 +283,60 @@ func Reverse[E, T ICollection[IEnumerable[E]]](probe T, value []object) { probe.
         Assert.NotEqual(0, code)
         Assert.Contains("concrete-erased-slots.gs(5,55,5,71): error GS0159:", output)
         Assert.Contains("concrete-erased-slots.gs(6,90,6,95): error GS0154:", output)
-        Assert.Contains("concrete-erased-slots.gs(7,96,7,106): error GS0159:", output)
-        Assert.Contains("concrete-erased-slots.gs(8,86,8,96): error GS0159:", output)
-        Assert.Contains("concrete-erased-slots.gs(9,72,9,82): error GS0159:", output)
-        Assert.Contains("concrete-erased-slots.gs(10,81,10,91): error GS0159:", output)
+        Assert.Contains("concrete-erased-slots.gs(7,100,7,105): error GS0154:", output)
+        Assert.Contains("concrete-erased-slots.gs(8,90,8,95): error GS0154:", output)
+        Assert.Contains("concrete-erased-slots.gs(9,76,9,81): error GS0154:", output)
+        Assert.Contains("concrete-erased-slots.gs(10,85,10,90): error GS0154:", output)
+    }
+
+    @Fact
+    func ArrayArgumentsKeepTheirNullableSequenceInterfaceConversions() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+enum K { A }
+class D {}
+func Compare[E](c IComparer[IEnumerable[E]], a []E, b []E) int32 -> c.Compare(a, b)
+func Equal[E](c IEqualityComparer[IReadOnlyList[E]], a []E, b []E) bool -> c.Equals(a, b)
+func EnumEqual(c IEqualityComparer[IEnumerable[K]], a []K, b []K) bool -> c.Equals(a, b)
+func Optional(c ICollection[IEnumerable[D]?], a []D) { c.Add(a) }
+func Write[E, T IDictionary[string, IEnumerable[E]?]](c T, a []E) { c.Add("a", a) }
+func Main() {
+    let a = []int32{1}
+    let k = []K{K.A}
+    let d = []D{D()}
+    let c = List[IEnumerable[D]?]()
+    Optional(c, d)
+    let m = Dictionary[string, IEnumerable[int32]?]()
+    Write[int32, Dictionary[string, IEnumerable[int32]?]](m, a)
+    Console.WriteLine(c.Count)
+    Console.WriteLine(m.Count)
+    Console.WriteLine(Equal[int32](EqualityComparer[IReadOnlyList[int32]].Default, a, a))
+    Console.WriteLine(EnumEqual(EqualityComparer[IEnumerable[K]].Default, k, k))
+}`, "nullable-sequence-arguments", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("1\n1\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func RejectedArrayAndValueTypeViewsReportEveryBadArgument() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package P
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+func Nested[E](c ICollection[IEnumerable[IEnumerable[E]]], values [][]object) { c.Add(values) }
+func Segment[E](c ICollection[IEnumerable[object]?], values ArraySegment[E]) { c.Add(values) }
+func Immutable[E](c ICollection[IEnumerable[object]?], values ImmutableArray[E]) { c.Add(values) }
+func Compare[E](c IComparer[E], a object, b object) int32 -> c.Compare(a, b)
+func Set[E, T IDictionary[E, E]](c T, a object, b object) { c.Add(a, b) }`, "rejected-sequence-arguments", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(7, output.Split("error GS0154:").Length - 1)
+        Assert.Contains("rejected-sequence-arguments.gs(5,87,5,93): error GS0154:", output)
+        Assert.Contains("rejected-sequence-arguments.gs(6,86,6,92): error GS0154:", output)
+        Assert.Contains("rejected-sequence-arguments.gs(7,90,7,96): error GS0154:", output)
+        Assert.Contains("requires a value of type 'E!' but was given a value of type 'object'", output)
     }
 
     @Fact

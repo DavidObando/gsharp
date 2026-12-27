@@ -2831,6 +2831,11 @@ class Conversion {
             if !IsReferenceLikeTarget(sourceShape) || !IsReferenceLikeTarget(targetShape) {
                 return false
             }
+            if OneDimensionalArrayElement(sourceShape) is {} element &&
+                IsInterfaceLikeType(targetShape) &&
+                IsConstructedImportedReferenceTarget(targetShape) {
+                return ArrayElementConvertsToInterfaceSymbolically(element, targetShape, nominalOnly: true)
+            }
             // The caller classified the contracts, so one runtime type is the same reference (#5544).
             // Reference annotations have no runtime type, also inside a tuple argument. A `Nullable<V>` stays distinct.
             if AreTypeArgumentsEquivalent(sourceShape, targetShape) ||
@@ -4697,7 +4702,11 @@ class Conversion {
         @ThreadStatic
         private var activeConstructedReferenceConversions List[ActiveConversionPair]?
 
-        private func TryClassifyConstructedImportedReferenceConversion(
+        internal func IsConstructedImportedReferenceTarget(target TypeSymbol) bool ->
+        TryGetConstructedGenericShape(target, out _, out _) ||
+            ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out _, out _)
+
+        internal func TryClassifyConstructedImportedReferenceConversion(
             from TypeSymbol?,
             to TypeSymbol?,
             clrArgumentBoundary bool = false,

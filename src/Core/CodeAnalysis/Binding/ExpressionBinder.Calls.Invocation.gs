@@ -6874,7 +6874,8 @@ internal partial class ExpressionBinder {
             ce,
             methodName,
             argumentNames,
-            receiver?.Type ?? effectiveReceiverType
+            receiver?.Type ?? effectiveReceiverType,
+            requireSubstitutedParameter: effectiveReceiverClr.IsInterface
         ) {
             return BoundErrorExpression(nil)
         }
@@ -6899,8 +6900,8 @@ internal partial class ExpressionBinder {
 
     /// Issue #6795: before an imported CLR call falls back to GS0159 ("Cannot
     /// find function"), reports what a G# method call reports. When exactly one
-    /// candidate takes the argument count, the first argument that it rejects
-    /// gets GS0154, naming the parameter and both types. When more than one
+    /// candidate takes the argument count, report GS0154 with the parameter and
+    /// argument types. When more than one
     /// candidate takes the count, the call gets GS0267. When the only
     /// candidate takes a fixed, different count, the call gets GS0144. A
     /// generic candidate leaves the call to GS0159.
@@ -6910,7 +6911,9 @@ internal partial class ExpressionBinder {
         ce CallExpressionSyntax,
         methodName string,
         argumentNames ImmutableArray[string],
-        receiverType TypeSymbol?
+        receiverType TypeSymbol?,
+        requireSubstitutedParameter bool = false,
+        getCandidateOwner((MethodInfo) -> TypeSymbol)? = nil
     ) bool {
         let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
         var sole MethodInfo? = nil
@@ -6937,7 +6940,10 @@ internal partial class ExpressionBinder {
             }
         }
         if matches == 0 {
-            if candidates.Count != 1 || hasNamedArguments || candidates[0].ContainsGenericParameters {
+            if getCandidateOwner != nil ||
+                candidates.Count != 1 ||
+                hasNamedArguments ||
+                candidates[0].ContainsGenericParameters {
                 return false
             }
             let parameters = candidates[0].GetParameters()
@@ -6957,13 +6963,28 @@ internal partial class ExpressionBinder {
             }
         }
         if matches > 1 {
+            if getCandidateOwner != nil {
+                return false
+            }
             Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
             return true
         }
         if sole == nil {
             return false
         }
+        let receiverType = getCandidateOwner?(sole) ?? receiverType
         let parameters = sole.GetParameters()
+        var reported = false
+        let symbolicCheck = if requireSubstitutedParameter {
+            MakeSymbolicArgumentConversionClassifier(
+                arguments,
+                nativeConversions: conversions,
+                receiverType: receiverType,
+                requireSubstitutedParameter: true
+            )
+        } else {
+            nil
+        }
         for var i = 0; i < arguments.Length; i++ {
             let paramIndex = soleMapping?[i] ?? i
             if paramIndex < 0 || paramIndex >= parameters.Length || i >= ce.Arguments.Count {
@@ -6972,27 +6993,36 @@ internal partial class ExpressionBinder {
             let parameter = parameters[paramIndex]
             let argument = arguments[i]
             if parameter.ParameterType.IsByRef {
-                return false
+                if requireSubstitutedParameter {
+                    continue
+                }
+                return reported
             }
             let target = if receiverType != nil {
                 MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, sole, paramIndex)
             } else {
                 ClrNullability.GetParameterTypeSymbol(parameter)
             }
-            if target == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(target) {
-                return false
+            if target == TypeSymbol.Error ||
+                (!requireSubstitutedParameter && TypeSymbol.ContainsTypeParameter(target)) {
+                return reported
             }
-            if !IsNonDeferredClrArgumentApplicable(argument, parameter, target) {
+            let opinion = symbolicCheck?(i, parameter.ParameterType, parameter, default(ImmutableArray[TypeSymbol?]))
+            if opinion == ClrOverloadResolution.ImplicitConversionKind.None ||
+                (opinion == nil && !IsNonDeferredClrArgumentApplicable(argument, parameter, target)) {
                 Diagnostics.ReportWrongArgumentType(
                     ce.Arguments[i].Location,
                     parameter.Name ?? string.Empty,
                     target,
                     argument.Type
                 )
-                return true
+                if !requireSubstitutedParameter {
+                    return true
+                }
+                reported = true
             }
         }
-        return false
+        return reported
     }
 
     /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot
