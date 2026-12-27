@@ -6149,7 +6149,13 @@ internal partial class ExpressionBinder {
                         continue
                     }
                 }
-                packed.Add(conversions.BindConversion(argLoc, rawArg, elemType))
+                packed.Add(
+                    VariadicCarriers.KeepOriginalAddElement(
+                        paramsInfo.ParameterType,
+                        rawArg,
+                        conversions.BindConversion(argLoc, rawArg, elemType)
+                    )
+                )
             }
             let packedArray = BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable())
             argsBuilder.Add(
