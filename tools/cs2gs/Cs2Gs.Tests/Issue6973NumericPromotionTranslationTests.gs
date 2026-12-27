@@ -318,6 +318,42 @@ receiver
     }
 
     @Fact
+    func AwaitedNarrowIndexer_WritesUnqualifiedStructFields() {
+        let printed = Render(`
+using System;
+using System.Threading.Tasks;
+public struct Slot {
+    public byte Number;
+    public byte this[byte index] { get => Number; set => Number = value; }
+}
+public class Holder {
+    Slot Field = new Slot { Number = 200 };
+    static Slot Shared = new Slot { Number = 200 };
+    async Task<byte> Change() {
+        await Task.Yield();
+        Field = new Slot { Number = 10 };
+        return 1;
+    }
+    public async Task RunAsync() {
+        var value = checked(Field[(byte)0] += (byte)await Change());
+        Console.WriteLine($"{value}:{Field.Number}");
+        Shared[(byte)0] += (byte)await Change();
+        Console.WriteLine(Shared.Number);
+    }
+}
+public static class Probe {
+    public static void Run() => new Holder().RunAsync().GetAwaiter().GetResult();
+}
+`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "201:201\n201",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
     func UnsignedCompoundUpdates_KeepNativeFormAndStableTargets() {
         let printed = Render(`
 using System;
