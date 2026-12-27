@@ -1213,10 +1213,18 @@ internal partial class StatementBinder {
                 }
             }
         }
-        if statement is BoundExpressionStatement expressionStatement &&
-            TryClassifyNestedAssignmentNarrowings(expressionStatement.Expression, aliasesAtEntry) is {} assignments {
+        let nestedAssignments = switch statement {
+            case expressionStatement is BoundExpressionStatement: expressionStatement.Expression
+            case BoundVariableDeclaration{Initializer: {} initializer} when IsDirectCompoundWrite(initializer):
+            initializer
+            default: default(BoundExpression?)
+        }
+        if nestedAssignments != nil &&
+            TryClassifyNestedAssignmentNarrowings(nestedAssignments, aliasesAtEntry) is {} assignments {
             for entry in assignments {
-                SetPersistentNarrowing(persistentFrame, entry.Key, entry.Value)
+                if statement is BoundExpressionStatement || entry.Key.Root.Type.IsValueTypeNullable {
+                    SetPersistentNarrowing(persistentFrame, entry.Key, entry.Value)
+                }
             }
         }
         if statement is BoundExpressionStatement outCallStmt && !ContainsUserLabel(outCallStmt) {
@@ -1368,14 +1376,17 @@ internal partial class StatementBinder {
                 value = conversion.Expression
             }
         }
-        if value is not(
-            BoundAssignmentExpression or
-                BoundIndexAssignmentExpression or
-                BoundClrIndexAssignmentExpression or
-                BoundFieldAssignmentExpression or
-                BoundPropertyAssignmentExpression or
-                BoundClrPropertyAssignmentExpression or
-                BoundBlockExpression
+        if (
+            !IsDirectCompoundWrite(expression) &&
+                value is not(
+                    BoundAssignmentExpression or
+                        BoundIndexAssignmentExpression or
+                        BoundClrIndexAssignmentExpression or
+                        BoundFieldAssignmentExpression or
+                        BoundPropertyAssignmentExpression or
+                        BoundClrPropertyAssignmentExpression or
+                        BoundBlockExpression
+                )
         ) ||
             ContainsUserLabel(expression) {
             return nil
@@ -1386,6 +1397,19 @@ internal partial class StatementBinder {
             entryAliases = recordedEntry
         }
         return TryClassifyConditionNonNullAssignments(expression, entryAliases)
+    }
+
+    private func IsDirectCompoundWrite(expression BoundExpression) bool {
+        var expression = expression
+        while expression is BoundConversionExpression conversion {
+            expression = conversion.Expression
+        }
+        if expression is BoundUnaryExpression{IsNarrowingUnwrap: true} prefix {
+            expression = prefix.Operand
+        }
+        return expression.Syntax is EventSubscriptionExpressionSyntax &&
+            expression is BoundAssignmentExpression or
+            BoundBlockExpression
     }
 
     /// Issue #4519 / ADR-0213 section 11: joins the current narrowing state with forward jumps that
@@ -1737,7 +1761,7 @@ internal partial class StatementBinder {
             return false
         }
         let u = nullableUnderlying ?? assign.Variable.Type
-        if !IsReferenceLikeType(u) {
+        if !IsReferenceLikeType(u) && !IsNonNilCompoundValueStore(assign, u) {
             return false
         }
         if !AssignmentTypePreservesNarrowing(assign.AssignedValueType, u) &&
@@ -2037,8 +2061,16 @@ internal partial class StatementBinder {
             AssignmentTypePreservesNarrowing(assignment.AssignedValueType, narrowedType) ||
                 (narrowedType is TypeParameterSymbol && assignment.AssignedValueType == narrowedType)
         ) &&
-            IsDefinitelyNonNullValue(assignment.Expression)
+            (IsNonNilCompoundValueStore(assignment, narrowedType) || IsDefinitelyNonNullValue(assignment.Expression))
     }
+
+    private func IsNonNilCompoundValueStore(assignment BoundAssignmentExpression, underlying TypeSymbol) bool ->
+    assignment.Syntax is EventSubscriptionExpressionSyntax &&
+        assignment.AssignedValueType == underlying &&
+        assignment.Variable.Type.IsValueTypeNullable &&
+        assignment.Expression is BoundConversionExpression lift &&
+        lift.Type == assignment.Variable.Type &&
+        lift.Expression.Type == underlying
 
     private func IsDefinitelyNonNullValue(expression BoundExpression) bool {
         var expression = expression
@@ -5541,7 +5573,7 @@ internal partial class StatementBinder {
     }
 
     private func EnsureClosureAssignedNames(anchor SyntaxNode) -> binderCtx.EnsureClosureAssignedNames(
-        () -> ComputeClosureAssignedNames(anchor, binderCtx)
+        (compoundNames HashSet[string]) -> ComputeClosureAssignedNames(anchor, compoundNames, binderCtx)
     )
 
     private func ClearAssignedRootsAndUpdateAliases(
@@ -10781,7 +10813,7 @@ internal partial class StatementBinder {
             )
             return BoundVariableDeclaration(syntax, errorVar, BoundErrorExpression(nil))
         }
-        let initializer = bindExpression(syntax.Initializer, false)
+        let initializer = ExpressionBinder.UnwrapTerminalLvalueStorage(bindExpression(syntax.Initializer, false))
         if initializer is BoundErrorExpression {
             let errorVar = bindLocalVariableWithAccessibility(
                 syntax.Identifier,
@@ -12615,7 +12647,11 @@ internal partial class StatementBinder {
         // Returns null (any name may be assigned) when the anchor is not inside a
         // function: a binder that spans several syntax trees (top-level code,
         // merged static initializers) cannot be scanned from one anchor.
-        private func ComputeClosureAssignedNames(anchor SyntaxNode, binderCtx BinderContext? = nil) HashSet[string]? {
+        private func ComputeClosureAssignedNames(
+            anchor SyntaxNode,
+            compoundNames HashSet[string],
+            binderCtx BinderContext? = nil
+        ) HashSet[string]? {
             var root SyntaxNode? = binderCtx?.EnclosingMemberDeclaration
             if root == nil {
                 for var current SyntaxNode? = cast[SyntaxNode?](anchor); current != nil; current = current!!.Parent {
@@ -12635,7 +12671,7 @@ internal partial class StatementBinder {
             }
             let names = HashSet[string]()
             let ancestors = List[SyntaxNode]()
-            CollectClosureAssignedNames(root, root, names, ClosureScopeIndex(), ancestors)
+            CollectClosureAssignedNames(root, root, names, compoundNames, ClosureScopeIndex(), ancestors)
             let knownUnsafe = binderCtx != nil && (binderCtx.InUnsafeContext || binderCtx.EnclosingMemberInUnsafeType)
             let unsafeKnownFromRoot = knownUnsafe || binderCtx?.EnclosingMemberDeclaration != nil
             CollectAddressTakenNames(
@@ -12654,6 +12690,7 @@ internal partial class StatementBinder {
             node SyntaxNode,
             root SyntaxNode,
             names HashSet[string],
+            compoundNames HashSet[string],
             index ClosureScopeIndex,
             ancestors List[SyntaxNode]
         ) {
@@ -12661,7 +12698,7 @@ internal partial class StatementBinder {
                 node is LambdaExpressionSyntax ||
                 node is AnonymousClassExpressionSyntax ||
                 (node is FunctionDeclarationSyntax && !object.ReferenceEquals(node, root)) {
-                CollectEscapingAssignedNames(node, names, index, ancestors)
+                CollectEscapingAssignedNames(node, names, compoundNames, index, ancestors)
                 CollectRefArgumentNames(node, names)
                 CollectAddressOfNames(node, names)
                 return
@@ -12671,7 +12708,7 @@ internal partial class StatementBinder {
             for var i = 0; i < count; i++ {
                 let child = node.GetChild(i)
                 if !(child is SyntaxToken) {
-                    CollectClosureAssignedNames(child, root, names, index, ancestors)
+                    CollectClosureAssignedNames(child, root, names, compoundNames, index, ancestors)
                 }
             }
             ancestors.RemoveAt(ancestors.Count - 1)
@@ -12684,6 +12721,7 @@ internal partial class StatementBinder {
         private func CollectEscapingAssignedNames(
             node SyntaxNode,
             names HashSet[string],
+            compoundNames HashSet[string],
             index ClosureScopeIndex,
             ancestors List[SyntaxNode]
         ) {
@@ -12691,11 +12729,14 @@ internal partial class StatementBinder {
                 case a is AssignmentExpressionSyntax {
                     AddIfEscaping(a.IdentifierToken.ValueText, a, names, index, ancestors)
                 }
-                case EventSubscriptionExpressionSyntax{
-                    IsIncrementDecrement: true,
-                    LeftHandSide: NameExpressionSyntax incName
-                } inc {
-                    AddIfEscaping(incName.IdentifierToken.ValueText, inc, names, index, ancestors)
+                case EventSubscriptionExpressionSyntax{LeftHandSide: NameExpressionSyntax target} compound {
+                    AddIfEscaping(
+                        target.IdentifierToken.ValueText,
+                        compound,
+                        if compound.IsIncrementDecrement { names } else { compoundNames },
+                        index,
+                        ancestors
+                    )
                 }
                 case m is MultiAssignmentStatementSyntax {
                     ancestors.Add(m)
@@ -12720,7 +12761,7 @@ internal partial class StatementBinder {
             for var i = 0; i < count; i++ {
                 let child = node.GetChild(i)
                 if !(child is SyntaxToken) {
-                    CollectEscapingAssignedNames(child, names, index, ancestors)
+                    CollectEscapingAssignedNames(child, names, compoundNames, index, ancestors)
                 }
             }
             ancestors.RemoveAt(ancestors.Count - 1)

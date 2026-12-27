@@ -1330,24 +1330,6 @@ internal partial class ExpressionBinder {
         return (condition, whenTrue, whenFalse)
     }
 
-    private func UnwrapTerminalLvalueStorage(expression BoundExpression) BoundExpression {
-        switch expression {
-            case unwrap is BoundUnaryExpression when unwrap.IsNarrowingUnwrap {
-                return UnwrapTerminalLvalueStorage(unwrap.Operand)
-            }
-            case block is BoundBlockExpression {
-                let inner = UnwrapTerminalLvalueStorage(block.Expression)
-                if !object.ReferenceEquals(inner, block.Expression) {
-                    return BoundBlockExpression(block.Syntax, block.Statements, inner)
-                }
-                return block
-            }
-            default {
-                return expression
-            }
-        }
-    }
-
     /// ADR-0062: binds a general conditional expression as a conditional
     /// address-of when used as the payload of a ref-kind modifier or as the
     /// operand of `&`. Reuses the same validation rules as
@@ -1632,6 +1614,24 @@ internal partial class ExpressionBinder {
     }
 
     shared {
+        internal func UnwrapTerminalLvalueStorage(expression BoundExpression) BoundExpression {
+            switch expression {
+                case unwrap is BoundUnaryExpression when unwrap.IsNarrowingUnwrap {
+                    return UnwrapTerminalLvalueStorage(unwrap.Operand)
+                }
+                case block is BoundBlockExpression {
+                    let inner = UnwrapTerminalLvalueStorage(block.Expression)
+                    if !object.ReferenceEquals(inner, block.Expression) {
+                        return BoundBlockExpression(block.Syntax, block.Statements, inner)
+                    }
+                    return block
+                }
+                default {
+                    return expression
+                }
+            }
+        }
+
         private func IsSameOrDerivedClrType(type Type, ancestor Type) bool {
             let ancestorDefinition = if ancestor.IsGenericType { ancestor.GetGenericTypeDefinition() } else { ancestor }
             for var current Type? = type; current != nil; current = current!!.BaseType {

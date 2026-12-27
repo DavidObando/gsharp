@@ -28,6 +28,159 @@ import Xunit
 /// `FunctionTypeSymbol` cache is name-keyed for user types.
 open class Issue1554CompoundAssignOperatorEmitTests {
     @Fact
+    func NarrowedNullableCompoundWritesLiftBackToStorage() {
+        const source = `package i6972storage
+import System
+
+func Check(input int64?, branch bool) {
+    var number = input
+    if number != nil {
+        let old int64 = (number++)
+        let next int64 = --number
+        checked { number += 2 }
+        if branch { number += 3 } else { number -= 3 }
+        let joined int64 = number
+        Console.WriteLine("$old,$next,$joined")
+        number = nil
+        Console.WriteLine(number ?? -1L)
+    }
+}
+
+func Loop(input int32?) {
+    var number = input
+    var count = 0
+    while number != nil && count < 2 {
+        number += 2
+        let result int32 = number
+        Console.WriteLine(result)
+        count++
+    }
+}
+
+var n int32? = 3
+if n != nil {
+    n += 4
+    n -= 2
+    n *= 5
+    n /= 2
+    n %= 10
+    n &= 6
+    n |= 8
+    n ^= 1
+    n &^= 8
+    n <<= 3
+    n >>= 1
+    n >>>= 1
+    Console.WriteLine("$n")
+}
+Check(20L, true)
+Check(20L, false)
+Loop(10)`
+        let nl = Environment.NewLine
+        Assert.Equal("6${nl}20,20,25${nl}-1${nl}20,20,19${nl}-1${nl}12${nl}14${nl}", CompileAndRun(source))
+    }
+
+    @Fact
+    func NarrowedNullableUsesDeclaredTypeForCoalescingAndAddress() {
+        const source = `package i6972address
+import System
+
+func Change(ref n int32?) {
+    if n != nil { n += 1 }
+}
+func Reset(out n int32?) { n = nil }
+func Read(in n int32?) int32 -> n ?? -1
+func NoFallback() int32 -> throw InvalidOperationException()
+
+func Check(input int32?) {
+    var n = input
+    if n != nil {
+        let keep = n ??= NoFallback()
+        if n != nil { n ??= NoFallback() }
+        Console.WriteLine("$keep")
+        if n != nil {
+            var ref alias int32? = n
+            alias += 1
+        }
+        Console.WriteLine(Read(in n))
+        if n != nil {
+            let address = &n
+            *address = 12
+        }
+        Console.WriteLine(Read(in n))
+        Change(ref n)
+        Console.WriteLine(Read(in n))
+        Reset(out n)
+        Console.WriteLine(Read(in n))
+    }
+}
+Check(10)`
+        let nl = Environment.NewLine
+        Assert.Equal("10${nl}11${nl}12${nl}13${nl}-1${nl}", CompileAndRun(source))
+    }
+
+    @Fact
+    func NarrowedNullableCompoundWritesBackUserAndClrOperatorResults() {
+        const source = `package i6972operators
+import System
+
+struct Counter {
+    var Total int32
+    func operator +=(amount int32) { Total = Total + amount }
+}
+
+class Calendar {
+    let Date DateTime?
+    init() {
+        Date = DateTime(2026, 12, 25)
+        if this.Date != nil { this.Date += TimeSpan.FromDays(2.0) }
+    }
+}
+
+var counter Counter? = Counter{Total: 8}
+if counter != nil {
+    counter += 5
+}
+if counter != nil {
+    let old = counter++
+    let current int32 = counter.Total
+    Console.WriteLine(old.Total)
+    Console.WriteLine(current)
+}
+var date DateTime? = DateTime(2026, 12, 25)
+if date != nil {
+    date += TimeSpan.FromDays(1.0)
+    Console.WriteLine(date.Day)
+}
+let calendar = Calendar()
+Console.WriteLine((calendar.Date ?? DateTime(1, 1, 1)).Day)`
+        let nl = Environment.NewLine
+        Assert.Equal("13${nl}14${nl}26${nl}27${nl}", CompileAndRun(source))
+    }
+
+    @Fact
+    func NarrowedNullableCompoundClosureWriteInvalidatesNonNilProof() {
+        const source = `package i6972closure
+import System
+struct Counter { var Total int32 }
+func (counter Counter) operator +(drop bool) Counter? -> nil
+func Main() {
+    var counter Counter? = Counter{Total: 8}
+    let clear = () -> {
+        if counter != nil { counter += true }
+    }
+    if counter != nil {
+        clear()
+        Console.WriteLine(counter.Total)
+    }
+}`
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(12,35,12,40): error GS0158:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("error GS0155:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func EndToEnd_TimeSpanPlusEquals_Local_Runs() {
         const source = `package i1554tsadd
 import System

@@ -44,7 +44,10 @@ internal partial class ExpressionBinder {
         // on the write side, and surfaces the type to validate nullability.
         var boundRead = BindExpression(syntax.Target)
         var incomingTargetNarrowedType TypeSymbol? = nil
-        if boundRead is BoundVariableExpression{NarrowedType: not nil} narrowedVar &&
+        if boundRead is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedValue {
+            incomingTargetNarrowedType = narrowedValue.Type
+            boundRead = narrowedValue.Operand
+        } else if boundRead is BoundVariableExpression{NarrowedType: not nil} narrowedVar &&
             (
                 narrowedVar.Variable.Type.IsStatedNullable ||
                     narrowedVar.Variable.Type.ReferenceNullability == ReferenceNullabilityKind.Platform

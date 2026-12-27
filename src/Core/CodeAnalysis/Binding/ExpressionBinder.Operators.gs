@@ -228,7 +228,7 @@ internal partial class ExpressionBinder {
             if rawOperand is ConditionalExpressionSyntax generalCond {
                 return BindConditionalAddressFromGeneral(generalCond, outerModifier: nil)
             }
-            operand = BindExpression(syntax.Operand)
+            operand = UnwrapTerminalLvalueStorage(BindExpression(syntax.Operand))
         } finally {
             binderCtx.SuppressedMovableFixedBufferIndexSyntaxes = previousSuppressedIndices
         }

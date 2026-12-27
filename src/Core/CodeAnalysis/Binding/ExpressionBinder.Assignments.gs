@@ -2502,6 +2502,21 @@ internal partial class ExpressionBinder {
             syntax.Value.Location
         )
         if userCompound != nil {
+            if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedTarget &&
+                userCompound is BoundUserInstanceCallExpression valueOperator {
+                return BindNarrowedValueCompoundOperator(
+                    syntax,
+                    narrowedTarget,
+                    valueOperator,
+                    (value BoundExpression) -> BindBareCompoundStore(
+                        syntax,
+                        variable,
+                        value,
+                        narrowedTarget.Type,
+                        narrowedValue: true
+                    )
+                )
+            }
             if syntax.IsIncrementDecrement &&
                 (variable is ImplicitPropertyVariableSymbol or ImplicitStaticPropertyVariableSymbol) {
                 return BindPropertyUserCompoundIncrement(syntax, compoundTarget, boundRhs)
@@ -2545,31 +2560,103 @@ internal partial class ExpressionBinder {
             // The target and the value keep their answers in the semantic model (#6187).
             return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftExpr, boundRhs)
         }
-        // Issue #3792: a preceding assignment may smart-cast a nullable
-        // delegate read to its non-nullable underlying type. Compound
-        // assignment still stores into the variable's declared slot type;
-        // Delegate.Remove can produce nil, so converting through the narrowed
-        // read type would incorrectly reject a valid `D? -= handler`.
-        let storeType = if binaryResult is BoundBinaryExpression && binaryResult.Op.IsDelegateCombination == true {
+        let narrowedValue = compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true}
+        // Use the storage type for a narrowed value or a delegate combination.
+        // Delegate.Remove can return nil even when its receiver is non-nil.
+        let storeType = if narrowedValue ||
+            (binaryResult is BoundBinaryExpression && binaryResult.Op.IsDelegateCombination == true) {
             GetAssignmentTargetType(variable) ?? leftType
         } else {
             leftType
         }
         let convertedResult = conversions.BindConversion(syntax.Value.Location, binaryResult, storeType)
+        let assignedValueType = if narrowedValue &&
+            convertedResult is BoundConversionExpression lift &&
+            lift.Expression.Type == leftType {
+            leftType
+        } else {
+            convertedResult.Type
+        }
+        let assignment = BindBareCompoundStore(syntax, variable, convertedResult, assignedValueType, narrowedValue)
+        let result = FinishNarrowedPrefixValue(syntax, compoundTarget, convertedResult, assignment)
+        return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, result)
+    }
+
+    private func FinishNarrowedPrefixValue(
+        syntax EventSubscriptionExpressionSyntax,
+        read BoundExpression,
+        converted BoundExpression,
+        assignment BoundExpression
+    ) BoundExpression {
+        if syntax.IsIncrementDecrement &&
+            !syntax.ReturnsPreviousValue &&
+            read is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowed &&
+            converted is BoundConversionExpression lift &&
+            lift.Expression.Type == narrowed.Type &&
+            assignment.Type == narrowed.Operand.Type {
+            return BuildNarrowedRead(assignment, assignment.Type, narrowed.Type, (_ TypeSymbol) -> assignment)
+        }
+        return assignment
+    }
+
+    private func BindNarrowedValueCompoundOperator(
+        syntax EventSubscriptionExpressionSyntax,
+        read BoundUnaryExpression,
+        op BoundUserInstanceCallExpression,
+        createAssignment(BoundExpression) -> BoundExpression
+    ) BoundExpression {
+        // Change a saved value, then put it back in the nullable storage.
+        let saved = LocalVariableSymbol(
+            "<compoundValue${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
+            isReadOnly: false,
+            read.Type
+        )
+        let savedRead = BoundVariableExpression(nil, saved)
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        statements.Add(BoundVariableDeclaration(syntax, saved, read))
+        var previousRead BoundExpression = savedRead
+        let previousValue = CapturePostfixCompoundValue(
+            syntax.ReturnsPreviousValue,
+            syntax,
+            &previousRead,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
+        }
+        let invoke = BoundUserInstanceCallExpression(nil, savedRead, op.Method, op.Arguments, TypeSymbol.Void)
+        statements.Add(BoundExpressionStatement(syntax, invoke))
+        let converted = conversions.BindConversion(syntax.Value.Location, savedRead, read.Operand.Type)
+        statements.Add(BoundExpressionStatement(syntax, createAssignment(converted)))
+        let result = if syntax.IsIncrementDecrement {
+            previousValue ?? savedRead
+        } else {
+            BoundLiteralExpression(syntax, value: 0, TypeSymbol.Void)
+        }
+        return BoundBlockExpression(syntax, statements.ToImmutable(), result)
+    }
+
+    private func BindBareCompoundStore(
+        syntax EventSubscriptionExpressionSyntax,
+        variable VariableSymbol,
+        convertedResult BoundExpression,
+        assignedValueType TypeSymbol,
+        narrowedValue bool
+    ) BoundExpression {
+        let name = variable.Name
         // Route through the correct assignment path depending on variable kind.
         if variable is ImplicitFieldVariableSymbol implicitField {
             if implicitField.Field.IsReadOnly &&
                 !IsReadOnlyFieldAssignmentAllowed(implicitField.Field, implicitField.StructType, receiverIsThis: true) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
             }
-            let fieldAssignment = BoundFieldAssignmentExpression(
+            return BoundFieldAssignmentExpression(
                 nil,
                 implicitField.Receiver,
                 implicitField.StructType,
                 implicitField.Field,
                 convertedResult
             )
-            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, fieldAssignment)
         }
         if variable is ImplicitStaticFieldVariableSymbol implicitStaticField {
             if implicitStaticField.Field.IsReadOnly &&
@@ -2581,33 +2668,10 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
             }
             if implicitStaticField.InterfaceType is InterfaceSymbol interfaceType {
-                let interfaceFieldAssignment = BoundFieldAssignmentExpression(
-                    nil,
-                    implicitStaticField.Field,
-                    interfaceType,
-                    convertedResult
-                )
-                return FinishPostfixCompoundAssignment(
-                    syntax,
-                    previousDeclaration,
-                    previousValue,
-                    interfaceFieldAssignment
-                )
+                return BoundFieldAssignmentExpression(nil, implicitStaticField.Field, interfaceType, convertedResult)
             }
             if implicitStaticField.StructType is StructSymbol structType {
-                let staticFieldAssignment = BoundFieldAssignmentExpression(
-                    nil,
-                    nil,
-                    structType,
-                    implicitStaticField.Field,
-                    convertedResult
-                )
-                return FinishPostfixCompoundAssignment(
-                    syntax,
-                    previousDeclaration,
-                    previousValue,
-                    staticFieldAssignment
-                )
+                return BoundFieldAssignmentExpression(nil, nil, structType, implicitStaticField.Field, convertedResult)
             }
             throw InvalidOperationException("Static field symbol has no owning type.")
         }
@@ -2620,14 +2684,13 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
                 return BoundErrorExpression(nil)
             }
-            let staticPropertyAssignment = BoundPropertyAssignmentExpression(
+            return BoundPropertyAssignmentExpression(
                 nil,
                 receiver: nil,
                 implicitStaticProp.StructType,
                 implicitStaticProp.Property,
                 convertedResult
             )
-            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, staticPropertyAssignment)
         }
         if variable is ImplicitPropertyVariableSymbol implicitProp {
             if !implicitProp.Property.HasSetter &&
@@ -2635,22 +2698,25 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
             }
             EnforceInitOnlyAssignment(implicitProp.Property, receiver: nil, syntax.OperatorToken.Location)
-            let propertyAssignment = BoundPropertyAssignmentExpression(
+            return BoundPropertyAssignmentExpression(
                 nil,
                 BoundVariableExpression(nil, implicitProp.Receiver),
                 implicitProp.StructType,
                 implicitProp.Property,
                 convertedResult
             )
-            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, propertyAssignment)
         }
         if variable is ParameterSymbol inParameter && RefCapabilities.IsReadOnlyParameterKind(inParameter.RefKind) {
             Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParameter.Name)
         } else if variable.IsReadOnly {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
         }
-        let assignment = BoundAssignmentExpression(nil, variable, convertedResult)
-        return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, assignment)
+        return BoundAssignmentExpression(
+            if narrowedValue { syntax } else { nil },
+            variable,
+            convertedResult,
+            assignedValueType
+        )
     }
 
     /// ADR-0053 / issue #2154: bind `Type.StaticField op= rhs` or
@@ -3283,6 +3349,12 @@ internal partial class ExpressionBinder {
             }
         }
         if hasCompoundField {
+            let declaredTarget BoundExpression = BoundFieldAccessExpression(nil, boundReceiver, declaringType, field!!)
+            let compoundTarget = if declaredTarget.Type.IsValueTypeNullable {
+                ApplyMemberNarrowing(declaredTarget, memberNameSyntax.Location)
+            } else {
+                declaredTarget
+            }
             let boundRhs = BindExpression(syntax.Value)
             if field!!.IsReadOnly &&
                 !IsReadOnlyFieldAssignmentAllowed(field, declaringType, ReceiverExpressionIsThis(boundReceiver)) {
@@ -3313,7 +3385,15 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(syntax)
             }
-            let compoundTarget BoundExpression = BoundFieldAccessExpression(nil, boundReceiver, declaringType, field!!)
+            let createAssignment = (value BoundExpression) -> cast[BoundExpression](
+                BoundFieldAssignmentExpression.WithExpressionReceiver(
+                    nil,
+                    boundReceiver,
+                    declaringType!!,
+                    field!!,
+                    value
+                )
+            )
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
                 syntax.ReturnsPreviousValue,
@@ -3330,6 +3410,10 @@ internal partial class ExpressionBinder {
                 syntax.Value.Location
             )
             if userCompound != nil {
+                if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} selected &&
+                    userCompound is BoundUserInstanceCallExpression valueOperator {
+                    return BindNarrowedValueCompoundOperator(syntax, selected, valueOperator, createAssignment)
+                }
                 return FinishUserCompoundIncrement(
                     syntax,
                     compoundTarget,
@@ -3355,14 +3439,13 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
             }
             let converted = conversions.BindConversion(syntax.Value.Location, binary, field!!.Type)
-            let assignment = BoundFieldAssignmentExpression.WithExpressionReceiver(
-                nil,
-                boundReceiver,
-                declaringType!!,
-                field!!,
-                converted
+            let assignment = createAssignment(converted)
+            return FinishPostfixCompoundAssignment(
+                syntax,
+                previousDeclaration,
+                previousValue,
+                FinishNarrowedPrefixValue(syntax, compoundTarget, converted, assignment)
             )
-            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, assignment)
         }
         // ADR-0051: check properties.
         if hasCompoundProperty {
@@ -3372,26 +3455,33 @@ internal partial class ExpressionBinder {
                 "a user-defined struct property has a declaring type",
                 expression: "compoundPropertyDeclaringType"
             )
-            let compoundTarget BoundExpression = BoundPropertyAccessExpression(nil, boundReceiver, structSym, prop)
+            let declaredTarget BoundExpression = BoundPropertyAccessExpression(nil, boundReceiver, structSym, prop)
+            let compoundTarget = if declaredTarget.Type.IsValueTypeNullable {
+                ApplyMemberNarrowing(declaredTarget, memberNameSyntax.Location)
+            } else {
+                declaredTarget
+            }
             ApplySubExpressionNarrowingEffects(memberNameSyntax, compoundTarget)
             let boundRhs = BindExpression(syntax.Value)
             // Issue #2834: a user-defined compound-assignment operator mutates
             // the property's *value* in place, so it needs only a getter — no
             // setter, no accessibility-of-setter check, and no write-back. This
             // is resolved before the read/binary/write checks below.
-            if prop.HasGetter {
-                let userPropCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
+            let userPropCompound = if prop.HasGetter {
+                TryBindUserCompoundAssignmentOperator(
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
                     syntax.Value.Location
                 )
-                if userPropCompound != nil {
-                    return if syntax.IsIncrementDecrement {
-                        BindPropertyUserCompoundIncrement(syntax, compoundTarget, boundRhs)
-                    } else {
-                        userPropCompound
-                    }
+            } else {
+                default(BoundExpression?)
+            }
+            if userPropCompound != nil && compoundTarget is not BoundUnaryExpression{IsNarrowingUnwrap: true} {
+                return if syntax.IsIncrementDecrement {
+                    BindPropertyUserCompoundIncrement(syntax, compoundTarget, boundRhs)
+                } else {
+                    userPropCompound
                 }
             }
             if !prop.HasGetter ||
@@ -3423,6 +3513,14 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(syntax)
             }
+            let createAssignment = (value BoundExpression) -> cast[BoundExpression](
+                BoundPropertyAssignmentExpression(nil, boundReceiver, structSym, prop, value)
+            )
+            if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} selected &&
+                userPropCompound is BoundUserInstanceCallExpression valueOperator {
+                EnforceInitOnlyAssignment(prop, boundReceiver, syntax.OperatorToken.Location)
+                return BindNarrowedValueCompoundOperator(syntax, selected, valueOperator, createAssignment)
+            }
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
                 syntax.ReturnsPreviousValue,
@@ -3448,8 +3546,13 @@ internal partial class ExpressionBinder {
             }
             let converted = conversions.BindConversion(syntax.Value.Location, binary, prop.Type)
             EnforceInitOnlyAssignment(prop, boundReceiver, syntax.OperatorToken.Location)
-            let propertyAssignment = BoundPropertyAssignmentExpression(nil, boundReceiver, structSym, prop, converted)
-            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, propertyAssignment)
+            let propertyAssignment = createAssignment(converted)
+            return FinishPostfixCompoundAssignment(
+                syntax,
+                previousDeclaration,
+                previousValue,
+                FinishNarrowedPrefixValue(syntax, compoundTarget, converted, propertyAssignment)
+            )
         }
         // Inherited CLR base member fallback (issue #1582: resolve through the
         // user base chain and include inherited protected members).
