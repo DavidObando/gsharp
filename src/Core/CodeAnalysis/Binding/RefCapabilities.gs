@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -2008,6 +2009,11 @@ internal shared class RefCapabilities {
         default: false
     }
 
+    internal func IsBoxedValueView(declaredType TypeSymbol, readType TypeSymbol) bool ->
+    declaredType != readType &&
+        Binder.IsReferenceTypeForConstraint(declaredType.StripToBareShape()) &&
+        ReflectionMetadataEmitter.IsValueTypeSymbol(readType)
+
     internal func IsReadOnlyStorage(expression BoundExpression) bool -> switch expression {
         case {} wrapped when GSharp
             .Core
@@ -2020,7 +2026,8 @@ internal shared class RefCapabilities {
             .Variable
             .IsReadOnly &&
             Binder.IsReferenceTypeForConstraint(receiver.Type)
-        case variable is BoundVariableExpression: variable.Variable.IsReadOnly ||
+        case variable is BoundVariableExpression: IsBoxedValueView(variable.Variable.Type, variable.Type) ||
+            variable.Variable.IsReadOnly ||
             variable.Variable is LocalVariableSymbol{RefKind: RefKind.RefReadOnly or RefKind.In}
         case tuple is BoundTupleElementAccessExpression: IsReadOnlyValueReceiver(tuple.Receiver)
         case block is BoundBlockExpression: IsReadOnlyStorage(block.Expression)
@@ -2028,7 +2035,12 @@ internal shared class RefCapabilities {
             IsReadOnlyStorage(conditional.WhenFalse)
         case conditional is BoundConditionalAddressExpression: IsReadOnlyStorage(conditional.WhenTrueOperand) ||
             IsReadOnlyStorage(conditional.WhenFalseOperand)
-        case field is BoundFieldAccessExpression: field.Field.IsReadOnly || IsReadOnlyValueReceiver(field.Receiver)
+        case field is BoundFieldAccessExpression: IsBoxedValueView(
+            field.SubstitutedType ?? field.Field.Type,
+            field.Type
+        ) ||
+            field.Field.IsReadOnly ||
+            IsReadOnlyValueReceiver(field.Receiver)
         case address is BoundAddressOfExpression: address.IsReadOnly
         case dereference is BoundDereferenceExpression: IsReadOnlyReference(dereference.Operand)
         case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.RefReadOnly ||
@@ -2060,7 +2072,9 @@ internal shared class RefCapabilities {
         case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
             property
         ) == RefKind.RefReadOnly
-        case BoundClrPropertyAccessExpression{Member: FieldInfo field} access: field.IsInitOnly ||
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field} access:
+        IsBoxedValueView(access.EffectiveDeclaredType, access.Type) ||
+            field.IsInitOnly ||
             field.IsLiteral ||
             access.IsReadOnlySubmissionGlobal ||
             IsReadOnlyValueReceiver(access.Receiver)

@@ -28,6 +28,110 @@ import Xunit
 /// `FunctionTypeSymbol` cache is name-keyed for user types.
 open class Issue1554CompoundAssignOperatorEmitTests {
     @Fact
+    func NarrowedReferenceCompoundValueKeepsItsResultType() {
+        const source = `package i6972string
+import System
+func Check(input string?) {
+    var text = input
+    if text != nil {
+        let updated string = (text += "b")
+        Console.WriteLine(updated)
+    }
+}
+Check("a")`
+        Assert.Equal("ab${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
+    func BoxedCompoundWritesReplaceTheDeclaredSlot() {
+        const source = `package i6972boxed
+import System
+
+class Holder {
+    let Count object
+    init() {
+        Count = 10
+        if Count is int32 { Count += 2 }
+        if this.Count is int32 { ++this.Count }
+    }
+}
+func Replace(ref value object) { value = 9 }
+func Check() {
+    var boxed object = 5
+    let original = boxed
+    if boxed is int32 {
+        let updated int32 = ++boxed
+        Console.WriteLine(updated)
+    }
+    switch boxed {
+        case _ is int32 {
+            let previous int32 = boxed--
+            Console.WriteLine(previous)
+        }
+    }
+    Console.WriteLine(boxed)
+    Console.WriteLine(original)
+    if boxed is int32 { Replace(ref boxed) }
+    Console.WriteLine(boxed)
+
+    var comparable IComparable = 3.5
+    let increase = () -> {
+        if comparable is float64 { comparable *= 2.0 }
+    }
+    increase()
+    Console.WriteLine(comparable)
+
+    var days object = TimeSpan.FromDays(1.0)
+    if days is TimeSpan { days += TimeSpan.FromDays(2.0) }
+    Console.WriteLine(days)
+    Console.WriteLine(Holder().Count)
+}
+Check()`
+        let nl = Environment.NewLine
+        Assert.Equal("6${nl}6${nl}5${nl}5${nl}9${nl}7${nl}3.00:00:00${nl}13${nl}", CompileAndRun(source))
+    }
+
+    @Fact
+    func BoxedCompoundWritesCannotBorrowTheWritablePayload() {
+        const source = `package i6972boxAddress
+func Set(ref value int32) { value = 3 }
+func Check() {
+    var boxed object = 5
+    if boxed is int32 {
+        let address = &boxed
+        Set(ref boxed)
+        var ref alias = boxed
+    }
+}
+Check()`
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(6,23,6,24): error GS9005:", output, StringComparison.Ordinal)
+        Assert.Contains("(7,13,7,22): error GS0154:", output, StringComparison.Ordinal)
+        Assert.Contains("(8,13,8,16): error GS9005:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CoalescingReadsDeclaredNullableStorageAfterNarrowing() {
+        const source = `package i6972coalesce
+import System
+func Fallback() int64 -> throw InvalidOperationException()
+func Check() {
+    var n int32? = 3
+    if n != nil {
+        let first int64 = n ?? Fallback()
+        Console.WriteLine(first)
+        n += 1
+        let second int64 = n ?? Fallback()
+        Console.WriteLine(second)
+    }
+}
+Check()`
+        let nl = Environment.NewLine
+        Assert.Equal("3${nl}4${nl}", CompileAndRun(source))
+    }
+
+    @Fact
     func NarrowedNullableCompoundWritesLiftBackToStorage() {
         const source = `package i6972storage
 import System

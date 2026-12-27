@@ -75,6 +75,16 @@ increment or decrement read the `T` value and write back to the declared `T?`
 storage. Storing a known non-nil value preserves narrowing for a plain
 variable, but not for a by-reference local or parameter. An address or ref
 alias of the variable still refers to `T?`, not to its unwrapped value.
+When a reference variable is narrowed to a boxed value type, compound
+assignment boxes a value-type result before storing it. Other references to
+the original box keep its previous value. A boxed view cannot supply writable storage for
+`&`, `ref`, or `out`. A `ref` or `out` parameter of the declared reference
+type can still receive the variable's reference slot.
+
+A call through a closure that can compound-assign a captured nullable value
+variable invalidates the caller's narrowing, even if the operation cannot
+store `nil`. A method call on the value read from a narrowed nullable struct
+acts on a copy, not on the nullable variable.
 
 ### Integer literals
 
@@ -1451,6 +1461,9 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 ### Null-coalescing operator `??`
 
 The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand must be of a nullable type (a nullable reference type `T?` or a `Nullable<T>` value type); for a value-type `T?`, "is nil" is `HasValue == false`. The result type is the best common type of the operands: when both sides share an underlying type `T`, the result is `T` (when `b` is non-nullable) or `T?` (when `b` is itself nullable).
+
+When a nullable value variable has been narrowed to its underlying type,
+`??` still uses the declared nullable type of the left operand.
 
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 

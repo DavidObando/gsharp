@@ -2452,6 +2452,9 @@ internal partial class ExpressionBinder {
                 }
             }
         }
+        if isCoalesce {
+            boundLeft = UnwrapTerminalLvalueStorage(boundLeft, recoverBoxedStorage: true)
+        }
         // ADR-0069 / issue #700: `&&` short-circuits — the right operand is
         // only evaluated when the left operand was true. Thread any
         // narrowing implied by the left operand into the right-operand

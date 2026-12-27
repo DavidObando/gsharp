@@ -1361,7 +1361,10 @@ internal partial class ExpressionBinder {
         location TextLocation,
         outerModifier SyntaxToken?
     ) BoundExpression {
-        let (condition, whenTrue, whenFalse) = BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax)
+        let (condition, trueRead, falseRead) = BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax)
+        let usesDeclaredStorage = outerModifier?.Text is "ref" or "out"
+        let whenTrue = if usesDeclaredStorage { UnwrapTerminalLvalueStorage(trueRead, true) } else { trueRead }
+        let whenFalse = if usesDeclaredStorage { UnwrapTerminalLvalueStorage(falseRead, true) } else { falseRead }
         if whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression || condition is BoundErrorExpression {
             return FailedConditional(condition, whenTrue, whenFalse)
         }
@@ -1614,19 +1617,28 @@ internal partial class ExpressionBinder {
     }
 
     shared {
-        internal func UnwrapTerminalLvalueStorage(expression BoundExpression) BoundExpression {
+        internal func UnwrapTerminalLvalueStorage(
+            expression BoundExpression,
+            recoverBoxedStorage bool = false
+        ) BoundExpression {
             switch expression {
                 case unwrap is BoundUnaryExpression when unwrap.IsNarrowingUnwrap {
-                    return UnwrapTerminalLvalueStorage(unwrap.Operand)
+                    return UnwrapTerminalLvalueStorage(unwrap.Operand, recoverBoxedStorage)
                 }
                 case block is BoundBlockExpression {
-                    let inner = UnwrapTerminalLvalueStorage(block.Expression)
+                    let inner = UnwrapTerminalLvalueStorage(block.Expression, recoverBoxedStorage)
                     if !object.ReferenceEquals(inner, block.Expression) {
                         return BoundBlockExpression(block.Syntax, block.Statements, inner)
                     }
                     return block
                 }
                 default {
+                    if recoverBoxedStorage {
+                        let storage = SideEffectSpiller.GetReceiverStorageView(expression)
+                        if RefCapabilities.IsBoxedValueView(storage.Type, expression.Type) {
+                            return storage
+                        }
+                    }
                     return expression
                 }
             }
