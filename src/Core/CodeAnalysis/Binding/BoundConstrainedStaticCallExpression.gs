@@ -30,17 +30,29 @@ class BoundConstrainedStaticCallExpression : BoundCallOperationExpression {
     /// @param interfaceMethod The static-virtual interface method symbol that supplies the slot.
     /// @param arguments The bound argument expressions in declared order.
     /// @param returnType The call-site (post-substitution) return type.
-    init(
+    convenience init(
         syntax SyntaxNode?,
         typeParameter TypeParameterSymbol,
         interfaceMethod FunctionSymbol,
         arguments ImmutableArray[BoundExpression],
         returnType TypeSymbol
+    ) {
+        init(syntax, typeParameter, interfaceMethod, arguments, returnType, constrainedInterfaceType: nil)
+    }
+
+    internal init(
+        syntax SyntaxNode?,
+        typeParameter TypeParameterSymbol,
+        interfaceMethod FunctionSymbol,
+        arguments ImmutableArray[BoundExpression],
+        returnType TypeSymbol,
+        constrainedInterfaceType TypeSymbol?
     ) : base(syntax) {
         TypeParameter = typeParameter
         InterfaceMethod = interfaceMethod
         _arguments = arguments
         ReturnType = returnType
+        ConstrainedInterfaceType = constrainedInterfaceType
     }
 
     /// Initializes a new instance of the (cref:BoundConstrainedStaticCallExpression) class for a
@@ -152,10 +164,7 @@ class BoundConstrainedStaticCallExpression : BoundCallOperationExpression {
         get;
     }
 
-    /// Gets the (possibly constructed generic) imported interface type that
-    /// parents the emitted `MemberRef` for the (cref:ClrMethod)
-    /// shape (issue #3525) — e.g. `System.IParsable[T]`. `null` for
-    /// the source-interface shape.
+    /// Gets the interface construction that owns the selected accessor or imported method.
     prop ConstrainedInterfaceType TypeSymbol? {
         get;
     }

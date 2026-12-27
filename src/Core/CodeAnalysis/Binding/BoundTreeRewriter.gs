@@ -763,7 +763,8 @@ abstract class BoundTreeRewriter {
                 node.TypeParameter,
                 node.InterfaceMethod,
                 builder.MoveToImmutable(),
-                node.ReturnType
+                node.ReturnType,
+                node.ConstrainedInterfaceType
             )
         } else {
             BoundConstrainedStaticCallExpression(
