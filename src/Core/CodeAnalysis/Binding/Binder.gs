@@ -4873,9 +4873,7 @@ partial class Binder {
                         BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
                     }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
-                } else if !identifierToken.IsMissing {
-                    // The parser synthesized a missing type name token and
-                    // already reported GS0005 for it. GS0113 "Type ''" would repeat it.
+                } else {
                     Diagnostics.ReportUndefinedType(identifierToken.Location, identifierToken.ValueText)
                 }
                 return nil
@@ -7089,7 +7087,8 @@ partial class Binder {
         Context FunctionSymbol?,
         Owner TypeSymbol?,
         Premise PrefixPremise?,
-        Call BoundCallOperationExpression?
+        Call BoundCallOperationExpression?,
+        DirectCall bool
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
@@ -7204,7 +7203,15 @@ partial class Binder {
             )
     }
 
-    private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {
+    private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) ->
+    ReportObsoleteUseIfApplicable(location, candidate, displayName, directCall: false)
+
+    private func ReportObsoleteUseIfApplicable(
+        location TextLocation,
+        candidate object?,
+        displayName string,
+        directCall bool
+    ) {
         if candidate == nil {
             return
         }
@@ -7282,7 +7289,8 @@ partial class Binder {
             UseSiteAttributeKind.RequiresUnreferencedCode,
             "IL2026",
             options.EnableTrimAnalyzer,
-            "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming."
+            "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming.",
+            directCall: directCall
         )
         ReportRequiresUseIfApplicable(
             location,
@@ -7345,13 +7353,20 @@ partial class Binder {
         kind UseSiteAttributeKind,
         diagnosticId string,
         enabled bool,
-        messageFormat string
+        messageFormat string,
+        directCall bool = false
     ) {
         if !enabled ||
             !TryGetUseSiteAttribute(target, kind, out var info) ||
             CallerHasUseSiteAttribute(kind, nil) ||
             CallerSuppresses(diagnosticId) ||
             AttributeUseSiteIsSuppressed(location, diagnosticId) {
+            return
+        }
+        if directCall &&
+            kind == UseSiteAttributeKind.RequiresUnreferencedCode &&
+            target is MethodInfo method &&
+            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method) {
             return
         }
         ReportAttributeUse(
@@ -7547,7 +7562,7 @@ partial class Binder {
         return symbols
     }
 
-    private func QueueUseSite(location TextLocation, target object, displayName string) {
+    private func QueueUseSite(location TextLocation, target object, displayName string, directCall bool = false) {
         let pendingTarget = switch target {
             case imported is ImportedFunctionSymbol: imported.Method
             case imported is ImportedConstructorSymbol: imported.Constructor
@@ -7580,7 +7595,8 @@ partial class Binder {
             function,
             binderCtx.CurrentContainingType,
             captured,
-            recordingUseSiteCall
+            recordingUseSiteCall,
+            directCall
         )
         if recordingExpressionSelection {
             recordingExpressionSites ??= ImmutableArray.CreateBuilder[PendingUseSite]()
@@ -7641,7 +7657,12 @@ partial class Binder {
                     }
                 }
                 useSitePremise = pending.Premise
-                ReportObsoleteUseIfApplicable(pending.Location, pending.Target, pending.DisplayName)
+                ReportObsoleteUseIfApplicable(
+                    pending.Location,
+                    pending.Target,
+                    pending.DisplayName,
+                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true
+                )
             }
             pendingUseSites.Clear()
         } finally {
@@ -7710,7 +7731,12 @@ partial class Binder {
         }
     }
 
-    private func RecordUseSiteSelection(location TextLocation, target object?, displayName string?) {
+    private func RecordUseSiteSelection(
+        location TextLocation,
+        target object?,
+        displayName string?,
+        directCall bool = false
+    ) {
         if target == nil {
             return
         }
@@ -7719,7 +7745,7 @@ partial class Binder {
             case member is MemberInfo: member.Name
             default: string.Empty
         }
-        QueueUseSite(location, target, displayName ?? name)
+        QueueUseSite(location, target, displayName ?? name, directCall: directCall)
         if target is FunctionSymbol selected {
             let properties = switch (selected.ReceiverType ?? selected.StaticOwnerType) {
                 case owner is StructSymbol: owner.Properties.AddRange(owner.StaticProperties)
