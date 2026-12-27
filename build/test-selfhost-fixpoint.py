@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 BUILD = Path(__file__).resolve().parent
@@ -129,6 +130,11 @@ class SelfhostFixpointTests(unittest.TestCase):
 
     def test_build_retains_evidence_only_on_failure(self) -> None:
         repo = self.temp_dir
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "commit", "-qm", "fixture", "--allow-empty"], cwd=repo, check=True,
+        )
         fake_dotnet = repo / "dotnet"
         fake_dotnet.write_text(
             f"#!{sys.executable}\n"
@@ -224,6 +230,25 @@ for name, assembly in [("Core", "GSharp.Core.dll"), ("Compiler", "gsc.dll")]:
             (mismatched_run / "stage3/GSharp.Core.dll").read_bytes(),
             self.sample_pe.read_bytes(),
         )
+
+
+class CheckoutStateTests(unittest.TestCase):
+    def test_checkout_changes_stop_before_assembly_comparison(self) -> None:
+        for end, message in [
+            (("new", b""), "HEAD original -> new; tracked status changed: False"),
+            (("original", b" M version.json\0"), "HEAD original -> original; tracked status changed: True"),
+        ]:
+            with self.subTest(end=end), patch.object(fixpoint, "_checkout_state", side_effect=[("original", b""), end]), \
+                patch.object(fixpoint, "_compiler_output_dirs", return_value=()), \
+                patch.object(fixpoint, "_run"), patch.object(fixpoint, "_build_compiler"), \
+                patch.object(fixpoint, "_snapshot_stage"), patch.object(fixpoint, "compare_stage_directories") as compare:
+                work = BUILD.parent / "out" / "obj" / "fixpoint-checkout-state-test"
+                try:
+                    with self.assertRaisesRegex(fixpoint.FixpointError, message):
+                        fixpoint.run_fixpoint(work_dir=work)
+                    compare.assert_not_called()
+                finally:
+                    shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
