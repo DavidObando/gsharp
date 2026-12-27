@@ -1602,6 +1602,10 @@ internal partial class ExpressionBinder {
             targetFunctionType,
             isExpressionTreeTarget: isExpressionTreeTarget
         )
+        if Diagnostics.HasNilLambdaNoTargetSince(mark) {
+            bound = BoundErrorExpression.WithFailedOperands(candidate)
+            return true
+        }
         if targetType.IsStatedNullable &&
             (candidate is BoundErrorExpression || lambda.Parameters.Count != targetFunctionType.Arity) {
             Diagnostics.TruncateTo(mark)
