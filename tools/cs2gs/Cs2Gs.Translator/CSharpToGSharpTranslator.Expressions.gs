@@ -3632,6 +3632,7 @@ partial class CSharpToGSharpTranslator {
             let operation = this.context.SemanticModel.GetOperation(storage)
             if method.MethodKind == MethodKind.PropertyGet &&
                 operation is IFieldReferenceOperation{Instance: {} owner} &&
+                owner is not IInstanceReferenceOperation &&
                 TranslationContext
                     .GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)
                     ?.IsReferenceType != true &&
@@ -3654,7 +3655,8 @@ partial class CSharpToGSharpTranslator {
                 storage,
                 genericReceiver && suppressed,
                 mayMutate && MayTranslateAsConstrainedStorage(operation) && !writable && !conditionalPropertyValue,
-                mayMutate &&
+                genericReceiver &&
+                    mayMutate &&
                     writable &&
                     operation is IFieldReferenceOperation{Field: {IsReadOnly: true}} field &&
                     (

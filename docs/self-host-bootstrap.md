@@ -46,7 +46,7 @@ A cheap two-build fixpoint comparison in CI is tracked in
 
 Run `python3 build/selfhost-fixpoint.py` after restoring the compiler graph.
 Do not commit, switch branches, or edit tracked files during the run.
-If HEAD or the tracked-file status changes, the script stops before comparing
+If HEAD, the tracked-file status, or tracked contents change, the script stops before comparing
 assemblies because different stages may embed different versions.
 The script cleans the Core and Compiler outputs before each stage and always
 rebuilds stage 1 with the pinned SDK. Do not run another build in the same checkout

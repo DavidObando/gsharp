@@ -235,10 +235,11 @@ for name, assembly in [("Core", "GSharp.Core.dll"), ("Compiler", "gsc.dll")]:
 class CheckoutStateTests(unittest.TestCase):
     def test_checkout_changes_stop_before_assembly_comparison(self) -> None:
         for end, message in [
-            (("new", b""), "HEAD original -> new; tracked status changed: False"),
-            (("original", b" M version.json\0"), "HEAD original -> original; tracked status changed: True"),
+            (("new", b"", b"diff"), "HEAD original -> new; tracked status changed: False"),
+            (("original", b" M version.json\0", b"diff"), "HEAD original -> original; tracked status changed: True"),
+            (("original", b"", b"new diff"), "tracked status changed: False; tracked contents changed: True"),
         ]:
-            with self.subTest(end=end), patch.object(fixpoint, "_checkout_state", side_effect=[("original", b""), end]), \
+            with self.subTest(end=end), patch.object(fixpoint, "_checkout_state", side_effect=[("original", b"", b"diff"), end]), \
                 patch.object(fixpoint, "_compiler_output_dirs", return_value=()), \
                 patch.object(fixpoint, "_run"), patch.object(fixpoint, "_build_compiler"), \
                 patch.object(fixpoint, "_snapshot_stage"), patch.object(fixpoint, "compare_stage_directories") as compare:

@@ -12,6 +12,7 @@ validated ``Module.Mvid`` slot).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -149,20 +150,23 @@ def compare_stage_directories(stage2_dir: Path, stage3_dir: Path) -> list[dict[s
     return results
 
 
-def _checkout_state(repo: Path) -> tuple[str, bytes]:
+def _checkout_state(repo: Path) -> tuple[str, bytes, bytes]:
     try:
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo).decode().strip()
         # Build outputs and caller-selected evidence directories may be untracked.
         status = subprocess.check_output(
             ["git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=no"], cwd=repo
         )
+        changes = subprocess.check_output(
+            ["git", "--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"], cwd=repo
+        )
     except subprocess.CalledProcessError as error:
         raise FixpointError("could not read the Git checkout state") from error
-    return head, status
+    return head, status, hashlib.sha256(changes).digest()
 
 
 def run_fixpoint(repo: Path = REPO, config: str = "Release", work_dir: Path | None = None) -> list[dict[str, object]]:
-    start_head, start_status = _checkout_state(repo)
+    start_head, start_status, start_diff = _checkout_state(repo)
     work_parent = work_dir or (Path.home() / ".cache" / "gsharp-fixpoint")
     scratch = work_parent.resolve() / f"run-{uuid4().hex}"
     outputs = tuple(_compiler_output_dirs(repo, config))
@@ -195,11 +199,12 @@ def run_fixpoint(repo: Path = REPO, config: str = "Release", work_dir: Path | No
             _build_compiler(repo, config, stage, env, compiler)
             compiler = _snapshot_stage(repo, config, stage)
         stage = None
-        end_head, end_status = _checkout_state(repo)
-        if (end_head, end_status) != (start_head, start_status):
+        end_head, end_status, end_diff = _checkout_state(repo)
+        if (end_head, end_status, end_diff) != (start_head, start_status, start_diff):
             raise FixpointError(
                 f"Git checkout changed during the build (HEAD {start_head} -> {end_head}; "
-                f"tracked status changed: {start_status != end_status}). "
+                f"tracked status changed: {start_status != end_status}; "
+                f"tracked contents changed: {start_diff != end_diff}). "
                 "Stage versions may differ. Rerun without changing the checkout."
             )
         results = compare_stage_directories(scratch / "stage2", scratch / "stage3")

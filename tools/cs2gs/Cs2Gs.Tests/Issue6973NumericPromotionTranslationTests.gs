@@ -429,6 +429,58 @@ public static class Probe {
     }
 
     @Fact
+    func StructOwnFields_GettersRespectReadonlyStorage() {
+        let printed = Render(`
+using System;
+public interface ISlot { int G { get; } int this[int i] { get; } }
+public struct Slot : ISlot {
+    public int Seen;
+    public int G { get { return ++Seen; } }
+    public int this[int i] { get { return ++Seen; } }
+}
+public class ClassHolder {
+    readonly Slot Ro;
+    Slot W;
+    public void Run() {
+        Console.WriteLine($"{Ro.G + this.Ro.G}:{Ro[1]}:{Ro.Seen}:{W.G + W.G}:{W.Seen}");
+    }
+}
+public struct StructHolder {
+    readonly Slot Ro;
+    Slot W;
+    public readonly void Read() {
+        Console.WriteLine($"{Ro.G + this.Ro.G}:{Ro[1]}:{Ro.Seen}:{W.G + W.G}:{W[1]}:{W.Seen}");
+    }
+    public void Write() { Console.WriteLine($"{W.G + W.G}:{W[1]}:{W.Seen}"); }
+}
+public readonly struct ReadonlyHolder {
+    readonly Slot F;
+    public void Read() { Console.WriteLine($"{F.G + F.G}:{F[1]}:{F.Seen}"); }
+}
+public struct GenericHolder<T> where T : struct, ISlot {
+    T W;
+    public readonly int RI() => W[1] + W[1];
+    public readonly int RP() => W.G + W.G;
+    public int WI() => W[1] + W[1];
+}
+public static class Probe {
+    public static void Run() {
+        new ClassHolder().Run();
+        var h = new StructHolder(); h.Read(); h.Write();
+        new ReadonlyHolder().Read();
+        var g = new GenericHolder<Slot>();
+        Console.WriteLine($"{g.RI()}:{g.RP()}:{g.WI()}");
+    }
+}
+`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `2:1:0:3:2
+2:1:0:2:1:0
+3:3:3
+2:1:0
+2:2:3`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
     func ReadonlyStaticReceivers_KeepStorageOnlyInDeclaringStaticInitializers() {
         let printed = Render(`
 using System;
@@ -456,6 +508,7 @@ public static class Probe {
     public static void Run() { new Box().Run(); Generic<M>.Run(); }
 }
 `)
+        Assert.Contains("First int32 = Next.Mv()", printed)
         LocalFunctionHoistTranslationTests.CompileAndRun(
             printed,
             "Probe.Run()",
