@@ -1229,6 +1229,30 @@ Check()`, fixture.AssemblyPath, boxedReceiverScope: "<Program>\\.Check$$")
     }
 
     @Fact
+    func CapturedNullableOperatorResultEndsNonNilProof() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Fixture4986 {
+    public sealed class Payload {
+        public int Count => 3;
+        public static Payload? operator +(Payload? left, Payload right) => null;
+    }
+}`)
+        let result = Compile(`package i6997NullableOperator
+import Fixture4986
+func Check(input Payload?) int32 {
+    var item = input
+    let update = () -> { item += Payload() }
+    if item != nil {
+        update()
+        return item.Count
+    }
+    return 0
+}`, fixture.AssemblyPath)
+        Assert.NotEqual(0, result.ExitCode)
+        Assert.Contains("(8,21,8,26): error GS0158:", result.Output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func CapturedObliviousOperatorKeepsExistingNarrowing() {
         using let fixture = CSharpFixture(`#nullable disable
 namespace Fixture4986 {
@@ -1244,7 +1268,7 @@ import Fixture4986
 func Read(value On) int32 -> value.Payload
 func Check() {
     var x On? = On(3)
-    let update = () -> { x += On(5) }
+    let update = () -> { if x != nil { x += On(5) } }
     if x != nil {
         update()
         Console.WriteLine(Read(x))

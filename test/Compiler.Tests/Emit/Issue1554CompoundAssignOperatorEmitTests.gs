@@ -303,6 +303,67 @@ if date != nil { Console.WriteLine(date.Day) }`
         Assert.Equal("13${nl}14${nl}26${nl}", CompileAndRun(source))
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func CapturedCompoundStoreCanEndNonNilProof(localFunction bool) {
+        let source = `package i6997lifted
+func Null() int32? -> nil
+func Use(value int32) int32 -> value
+func Check(input int32?) int32 {
+    var number = input
+    let clear = CLOSURE { number *= Null() }
+    if number != nil {
+        clear()
+        return Use(number)
+    }
+    return 0
+}
+Check(nil)`.Replace("CLOSURE", if localFunction { "func()" } else { "() ->" })
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(9,20,9,26): error GS0154:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CapturedDelegateRemovalCanEndNonNilProof() {
+        const source = `package i6997delegate
+import System
+func Check() {
+    let handler Action = () -> Console.WriteLine("handler")
+    var d Action? = handler
+    let clear = () -> { d -= handler }
+    if d != nil {
+        clear()
+        d()
+    }
+}
+Check()`
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(9,9,9,10): error GS0503:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CapturedDelegateOperationsThatCannotClearTheTargetKeepItsProof() {
+        const source = `package i6997combine
+import System
+func Check(extra Action?) {
+    let handler Action = () -> Console.WriteLine("handler")
+    var d Action? = handler
+    let add = () -> {
+        d += extra
+        d -= nil
+    }
+    if d != nil {
+        add()
+        d()
+    }
+}
+Check(nil)`
+        Assert.Equal("handler${Environment.NewLine}", CompileAndRun(source))
+    }
+
     @Fact
     func CapturedLiftedOperatorsKeepExistingNarrowing() {
         const source = `package i6972liftedCapture
