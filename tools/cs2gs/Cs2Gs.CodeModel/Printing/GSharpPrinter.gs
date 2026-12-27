@@ -773,9 +773,10 @@ shared class GSharpPrinter {
                 let anonymousMembers = string.Join(
                     "; ",
                     anonymousClass.Members.Select(
-                        (
-                            f AnonymousClassMemberInitializer
-                        ) -> "let ${f.Name} ${RenderType(f.Type)} = ${RenderExpression(f.Value, indent)}"
+                        (f AnonymousClassMemberInitializer) -> {
+                            let type = if f.Type == nil { string.Empty } else { " ${RenderType(f.Type)}" }
+                            return "let ${f.Name}$type = ${RenderExpression(f.Value, indent)}"
+                        }
                     )
                 )
                 return "object { $anonymousMembers }"
@@ -1239,7 +1240,20 @@ shared class GSharpPrinter {
 
     private func RenderLambda(lambda LambdaExpression, indent int32) string {
         let asyncPrefix = if lambda.IsAsync { "async " } else { string.Empty }
-        let parameters = RenderParameterList(lambda.Parameters)
+        let parameters = if lambda.IsFunctionLiteral {
+            RenderParameterList(lambda.Parameters)
+        } else {
+            string.Join(
+                ", ",
+                lambda.Parameters.Select(
+                    (parameter Parameter) -> if !parameter.IsDestructured && parameter.Type == nil {
+                        parameter.Name
+                    } else {
+                        RenderParameter(parameter)
+                    }
+                )
+            )
+        }
         if lambda.BlockBody != nil {
             // ADR-0128 / issue #1172: a block-bodied arrow lambda renders as the
             // idiomatic G# arrow form `(params) -> { … }`. The arrow lambda's block

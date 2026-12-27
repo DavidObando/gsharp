@@ -345,17 +345,13 @@ class ObjectCreationInitializerExpression : GExpression {
 }
 
 /// A single member of an (cref:AnonymousClassLiteralExpression):
-/// `let Name Type = value` (issue #2224, redesigned to the
-/// `object { let ... }` syntax). Unlike a plain (cref:FieldInitializer),
-/// this carries a mandatory type — G# requires an explicit type annotation on
-/// each anonymous-class member since (unlike C#) there is no
-/// initializer-expression type inference at this syntax position.
+/// `let Name [Type] = value` in an `object { let ... }` literal.
 class AnonymousClassMemberInitializer : GNode {
     /// Initializes a new instance of the (cref:AnonymousClassMemberInitializer) class.
     /// @param name The member name.
-    /// @param type The member's explicit type annotation.
+    /// @param type The member's explicit type annotation, if any.
     /// @param value The member value.
-    init(name string, type GTypeReference, value GExpression) {
+    init(name string, type GTypeReference?, value GExpression) {
         Name = name
         Type = type
         Value = value
@@ -366,8 +362,8 @@ class AnonymousClassMemberInitializer : GNode {
         get;
     }
 
-    /// Gets the member's explicit type annotation.
-    prop Type GTypeReference {
+    /// Gets the member's explicit type annotation, if any.
+    prop Type GTypeReference? {
         get;
     }
 
@@ -382,10 +378,7 @@ class AnonymousClassMemberInitializer : GNode {
 /// `new { Name = value, ... }` — gsc synthesizes a real backing type per
 /// distinct member shape (structural typing, like Roslyn's anonymous types),
 /// so, unlike a positional tuple, named-member access (`x.Name`) is
-/// preserved and the literal is legal inside expression-tree lambdas. Each
-/// member carries an explicit type annotation (the C# compiler's own inferred
-/// anonymous-type property type), since G# has no type inference at this
-/// syntax position.
+/// preserved and the literal is legal inside expression-tree lambdas.
 class AnonymousClassLiteralExpression : GExpression {
     /// Initializes a new instance of the (cref:AnonymousClassLiteralExpression) class.
     /// @param members The member name/type/value initializers, in declaration order.

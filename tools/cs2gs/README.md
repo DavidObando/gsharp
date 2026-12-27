@@ -42,6 +42,15 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+Reassigned setter `value` parameters use a mutable local, like reassigned
+method parameters. A null literal stored by deconstruction into an oblivious
+reference property uses `default(T)` when its emitted setter requires `T`.
+This does not change the property's signature or metadata.
+
+LINQ query syntax uses anonymous scope objects in quoted selectors so
+`IQueryable` queries stay expression trees. Unquoted selectors keep the
+existing tuple lowering.
+
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
 overload. Void delegates still discard the result.
