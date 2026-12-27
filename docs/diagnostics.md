@@ -1018,12 +1018,12 @@ variadic COLLECTION carrier (`...List[T]`, `...ReadOnlySpan[T]`) packs its
 expanded call-site arguments via the carrier's CLR construction form
 (`new List<T>(T[])`, the span's `T[]` constructor). Source-declared elements
 and generic type parameters use symbolic constructor emission.
-GS0544 reports an unavailable carrier representation or supported constructor.
-Use the array carrier (`...T`) instead, or pass an existing collection directly.
+GS0544 reports an unavailable carrier representation, constructor, or collection builder.
+For a source variadic declaration, use an array carrier (`...T`). For an imported API, pass an existing collection directly.
 
 | ID | Severity | Message | Example |
 |---|---|---|---|
-| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded List/span carrier without a supported constructor |
+| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded carrier without a supported constructor, or an inaccessible imported collection builder |
 
 ## Interpolated-string handler missing from the target framework (GS0545)
 

@@ -315,6 +315,87 @@ Console.WriteLine(Contracts.NullableSecond(nil, "ok"))
     }
 
     @Fact
+    func AddUsesOriginalExpressionsAndOptionalDefaults() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.Original("x", Object(), "y"))
+Console.WriteLine(Contracts.Optional())
+Console.WriteLine(Contracts.Optional(7))
+Console.WriteLine(Contracts.Untyped("x"))
+`, "string,object,string\nctor\nctor:7:add\nstring\n")
+    }
+
+    @Fact
+    func AddUsesApplicableDerivedMethodsAndOriginalInterpolations() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.DerivedAdds("a", 1))
+Console.WriteLine(Contracts.InterpolatedAdds("value ${Contracts.Trace(4)}"))
+`, "derived;derived;\n4\nstring:value 4;\n")
+    }
+
+    @Fact
+    func AddOverridesUseTheOriginalSlotOwnerForOverloadResolution() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.OverrideAdds("a"))
+Console.WriteLine(Contracts.OverrideBothAdds("a", 1))
+Console.WriteLine(Contracts.MiddleOverrideAdds("a", 1))
+`, "base.str;\nboth.str;base.int;\nbase.str;leaf.long;\n")
+    }
+
+    @Fact
+    func AddAndConstructorCanExpandArrayParameters() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ArrayAdd(3, 4))
+Console.WriteLine(Contracts.FixedArrayAdd(3, 4))
+Console.WriteLine(Contracts.ArrayCtor())
+Console.WriteLine(Contracts.ArrayCtor(3, 4))
+`, "1:3;1:4;\n3:0;4:0;\nctor:0;\nctor:0;3;4;\n")
+    }
+
+    @Fact
+    func BuilderSuppliesParamsButNotCollectionInitializers() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.BothForms(1, 2))
+Console.WriteLine(BothForms[int32]{1, 2}.Text)
+Console.WriteLine(BothForms[int32](){1, 2}.Text)
+`, "builder:1,2\nctor:add 1:add 2\nctor:add 1:add 2\n")
+    }
+
+    @Fact
+    func GeneralBuildersConstructExpandedParams() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.LineItems(Contracts.GetLine()))
+Console.WriteLine(Contracts.LineItems())
+Console.WriteLine(Contracts.LineItems('x', 'y'))
+Console.WriteLine(Contracts.PairItems[int32, string]())
+Console.WriteLine(Contracts.PairItems[int32, string]("x", "y"))
+Console.WriteLine(Contracts.NullablePair(nil, "x"))
+Console.WriteLine(Contracts.ViewItems(1, 2))
+Console.WriteLine(Symbolic(Local()))
+func Symbolic[T](x T) string -> Contracts.PairItems[int32, T](x)
+class Local { }
+`, "normal\n\nxy\nInt32:String:0\nInt32:String:2\nString:String:2\nview:2\nInt32:Local:1\n")
+    }
+
+    @Fact
+    func MultiArgumentBuilderChecksTheActualElementNullability() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() string -> Contracts.NonNullablePair(nil, "x")
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(2,46,2,49): error GS0155", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
     func MutableInterfacesWorkWithTargetingPack() {
         using let fixture = Fixture(referencePack: true)
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1323,6 +1404,43 @@ namespace Probe {
    public T this[int index] => values[index];
  }
  public static class BagBuilder { public static Bag<T> Create<T>(ReadOnlySpan<T> items) => new(items.ToArray()); }
+ [CollectionBuilder(typeof(GeneralBuilders), "Create")]
+ public class Line : IEnumerable<char> {
+   internal Line(string text) => Text = text;
+   public string Text { get; }
+   public IEnumerator<char> GetEnumerator() => ((IEnumerable<char>)Text).GetEnumerator();
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ [CollectionBuilder(typeof(GeneralBuilders), "Create")]
+ public class BuiltPair<T,U> : IEnumerable<U> {
+   internal BuiltPair(string text) => Text = text;
+   public string Text { get; }
+   public IEnumerator<U> GetEnumerator() { yield break; }
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ [CollectionBuilder(typeof(GeneralBuilders), "CreateView")]
+ public interface BuiltView : IEnumerable<int> { string Text { get; } }
+ public struct ViewValue(string text) : BuiltView {
+   public string Text => text;
+   public IEnumerator<int> GetEnumerator() { yield break; }
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public static class GeneralBuilders {
+   public static Line Create(ReadOnlySpan<char> items) => new(items.ToString());
+   public static Line Create(ReadOnlySpan<string> items) => throw new InvalidOperationException();
+   public static BuiltPair<T,U> Create<T,U>(ReadOnlySpan<T> items) => throw new InvalidOperationException();
+   public static BuiltPair<T,U> Create<T,U>(ReadOnlySpan<U> items) =>
+      new(typeof(T).Name + ":" + typeof(U).Name + ":" + items.Length);
+   public static ViewValue CreateView(ReadOnlySpan<int> items) => new("view:" + items.Length);
+   public static BothForms<T> CreateBoth<T>(ReadOnlySpan<T> items) => new() { Text = "builder:" + string.Join(",", items.ToArray()) };
+ }
+ [CollectionBuilder(typeof(GeneralBuilders), "CreateBoth")]
+ public class BothForms<T> : IEnumerable<T> {
+   public string Text = "ctor";
+   public void Add(T value) => Text += ":add " + value;
+   public IEnumerator<T> GetEnumerator() { yield break; }
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  [CollectionBuilder(typeof(RetainedBuilder), "Create")]
  public readonly ref struct Retained<T> : IEnumerable<T> {
   private readonly ReadOnlySpan<T> values;
@@ -1399,6 +1517,83 @@ namespace Probe {
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
   public int Count => values.Count;
  }
+ public class OriginalAdd : IEnumerable<object> {
+  public readonly List<string> Items = new();
+  public void Add(object x) => Items.Add("object");
+  public void Add(string x) => Items.Add("string");
+  public IEnumerator<object> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class OptionalAdd : IEnumerable<int> {
+  public string Last;
+  public OptionalAdd(string prefix = "ctor") => Last = prefix;
+  public void Add(int item, string suffix = "add") => Last += ":" + item + ":" + suffix;
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class UntypedAdd : IEnumerable {
+  public string Last = "";
+  public void Add(object x) => Last = "object";
+  public void Add(string x) => Last = "string";
+  IEnumerator IEnumerable.GetEnumerator() { yield break; }
+ }
+ public class BaseAdds : IEnumerable<object> {
+  public string Text = "";
+  public void Add(string value) => Text += "base;";
+  public IEnumerator<object> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class DerivedAdds : BaseAdds {
+  public void Add(object value) => Text += "derived;";
+ }
+ public class SlotAdds<T> : IEnumerable<object> {
+  public string Text = "";
+  public virtual void Add(object value) => Text += "base.obj;";
+  public virtual void Add(string value) => Text += "base.str;";
+  public void Add(int value) => Text += "base.int;";
+  public IEnumerator<object> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class OverrideAdds : SlotAdds<int> {
+  public override void Add(object value) => Text += "override.obj;";
+ }
+ public abstract class IntermediateAdds : SlotAdds<int> { }
+ public class OverrideBothAdds : IntermediateAdds {
+  public override void Add(object value) => Text += "both.obj;";
+  public override void Add(string value) => Text += "both.str;";
+ }
+ public class MiddleAdds<T> : SlotAdds<T> {
+  public override void Add(object value) => Text += "middle.obj;";
+ }
+ public class MiddleOverrideAdds : MiddleAdds<int> {
+  public void Add(long value) => Text += "leaf.long;";
+ }
+ public class InterpolatedAdds : IEnumerable<IFormattable> {
+  public string Text = "";
+  public void Add(string value) => Text += "string:" + value + ";";
+  public void Add(IFormattable value) => Text += "formattable:" + value + ";";
+  public IEnumerator<IFormattable> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class ArrayAdd : IEnumerable<int> {
+  public string Text = "";
+  public void Add(params int[] values) => Text += values.Length + ":" + values[0] + ";";
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class FixedArrayAdd : IEnumerable<int> {
+  public string Text = "";
+  public void Add(int value, params string[] rest) => Text += value + ":" + rest.Length + ";";
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public class ArrayCtor : IEnumerable<int> {
+  public string Text;
+  public ArrayCtor(params string[] values) => Text = "ctor:" + values.Length + ";";
+  public void Add(int value) => Text += value + ";";
+  public IEnumerator<int> GetEnumerator() { yield break; }
+  IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
  public class AddWide : IEnumerable<int> {
   public readonly List<string> Items = new();
   public void Add(object value) { Items.Add(value == null ? "null" : value.ToString()); }
@@ -1463,6 +1658,24 @@ namespace Probe {
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
  public static class Contracts {
+  public static string Original(params OriginalAdd xs) => string.Join(",", xs.Items);
+  public static string Optional(params OptionalAdd xs) => xs.Last;
+  public static string Untyped(params UntypedAdd xs) => xs.Last;
+  public static Line GetLine() => new("normal");
+  public static string LineItems(params Line xs) => xs.Text;
+  public static string PairItems<T,U>(params BuiltPair<T,U> xs) => xs.Text;
+  public static string NullablePair(params BuiltPair<string,string?> xs) => xs.Text;
+  public static string NonNullablePair(params BuiltPair<string?,string> xs) => xs.Text;
+  public static string ViewItems(params BuiltView xs) => xs.Text;
+  public static string DerivedAdds(params DerivedAdds xs) => xs.Text;
+  public static string OverrideAdds(params OverrideAdds xs) => xs.Text;
+  public static string OverrideBothAdds(params OverrideBothAdds xs) => xs.Text;
+  public static string MiddleOverrideAdds(params MiddleOverrideAdds xs) => xs.Text;
+  public static string InterpolatedAdds(params InterpolatedAdds xs) => xs.Text;
+  public static string ArrayAdd(params ArrayAdd xs) => xs.Text;
+  public static string FixedArrayAdd(params FixedArrayAdd xs) => xs.Text;
+  public static string ArrayCtor(params ArrayCtor xs) => xs.Text;
+  public static string BothForms(params BothForms<int> xs) => xs.Text;
   public static string RequiredFixed(object x) => "object";
   public static string AddItems(params AddBag<int> xs) => xs.Count + ":" + string.Join(",", xs);
   public static string AddStrings(params AddBag<string> xs) => string.Join(",", xs);

@@ -103,9 +103,9 @@ unchanged.
 ## Out of scope (recorded follow-ups)
 
 - Import-side expansion supports the carriers listed in the interop reference,
-  including single-parameter generic collection builders and span-preferred
-  overload selection. General Add-based carriers and other builder forms remain
-  in #6625 and #6626.
+  including Add-based carriers and collection builders. The remaining Add
+  shapes are tracked in [#6999](https://github.com/DavidObando/gsharp/issues/6999).
+  Collection builder support for G# literals remains in #6626.
 - A first-class `span` magic type (`span T` / read-only modifier) — design
   discussion lives in #3627.
 - Widening the carrier allowlist toward C#'s open collection-expression
