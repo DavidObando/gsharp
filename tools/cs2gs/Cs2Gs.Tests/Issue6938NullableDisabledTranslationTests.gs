@@ -84,6 +84,35 @@ public static class Demo {
     }
 
     @Fact
+    func NullableImportedIndexerLeavesNullLiteralsUntyped() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Collections.Generic;
+public static class Demo {
+    public static string Run() {
+        var response = new Dictionary<string, object?> {
+            ["init"] = null,
+            ["initSuppressed"] = (null)!
+        };
+        var nested = new Dictionary<string, Dictionary<string, object?>> {
+            ["outer"] = new Dictionary<string, object?> { ["nestedInit"] = null! }
+        };
+#nullable disable
+        response["plain"] = null;
+        response["suppressed"] = (null)!;
+        nested["outer"]["nested"] = null;
+        return response["init"] == null && response["initSuppressed"] == null &&
+               response["plain"] == null && response["suppressed"] == null &&
+               nested["outer"]["nestedInit"] == null && nested["outer"]["nested"] == null ? "nil" : "not nil";
+    }
+}
+`, expectedOutput: "nil")
+        Assert.DoesNotContain("default(object", printed)
+        Assert.Contains(`response["plain"] = nil`, printed)
+        Assert.Contains(`nested["outer"]["nested"] = nil`, printed)
+    }
+
+    @Fact
     func Control_SourceIndexerAlreadyStoresNullOnMain() {
         let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable disable

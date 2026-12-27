@@ -46,8 +46,9 @@ Reassigned setter `value` parameters use a mutable local, like reassigned
 method parameters. A null literal stored by deconstruction into an oblivious
 reference property uses `default(T)` when its emitted setter requires `T`.
 This does not change the property's signature or metadata.
-Null literals written to imported indexers in nullable-disabled code also use
-`default(T)` when the imported setter requires `T`.
+Plain assignments to imported indexers in nullable-disabled code also use
+`default(T)` for null literals when the emitted setter requires `T`.
+Nullable setter values and dictionary initializers keep `nil`.
 
 LINQ query syntax uses anonymous scope objects when the selected operator
 quotes its selectors. A `let` reference member can infer its nullable type
