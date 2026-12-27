@@ -3771,9 +3771,40 @@ partial class CSharpToGSharpTranslator {
         // (type-parameter) parameter.
         private func CoerceNumericArgumentToConverted(argument ArgumentSyntax, translated GExpression?) GExpression? {
             let expression = argument.Expression
-            // gsc performs this implicit numeric conversion at the call site
-            // itself — the explicit conversion would be redundant.
-            if this.GSharpAcceptsImplicitNumericArgument(argument) {
+            let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let convertedType = this.context.GetRawCSharpConvertedType(
+                expression,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if NarrowEnumUnderlying(sourceType) != nil &&
+                convertedType?.SpecialType == SpecialType.System_Object &&
+                argument.Parent?.Parent is InvocationExpressionSyntax call &&
+                this.context.SemanticModel.GetMemberGroup(call.Expression).Length > 1 {
+                // G# may prefer a numeric overload of a narrow C# enum argument.
+                return ConversionExpression(
+                    this.typeMapper.Map(convertedType, this.context, expression.GetLocation()),
+                    translated
+                )
+            }
+            return this.CoerceNumericArgumentToConverted(
+                expression,
+                translated,
+                convertedType,
+                this.TargetsConcreteNumericParameter(argument)
+            )
+        }
+
+        private func CoerceNumericArgumentToConverted(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            convertedType ITypeSymbol?,
+            targetsConcrete bool
+        ) GExpression? {
+            let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let changesNumericType = TryGetNumericKind(sourceType, out var source) &&
+                TryGetNumericKind(convertedType, out var target) &&
+                source != target
+            if changesNumericType && GSharpAcceptsImplicitNumericArgument(expression, source, target, targetsConcrete) {
                 return translated
             }
             // A numeric literal is already retyped to its C# converted type by the
@@ -3783,41 +3814,13 @@ partial class CSharpToGSharpTranslator {
             // applied below for integer targets.
             if expression is Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax literal &&
                 literal.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NumericLiteralExpression) {
-                let literalInfoType = this.context.GetRawCSharpExpressionType(
-                    expression,
-                    RawRoslynTypeReason.OverloadResolution
-                )
-                let literalInfoConvertedType = this.context.GetRawCSharpConvertedType(
-                    expression,
-                    RawRoslynTypeReason.OverloadResolution
-                )
-                if TryGetNumericKind(literalInfoType, out var literalSource) &&
-                    TryGetNumericKind(literalInfoConvertedType, out var literalTarget) &&
-                    literalSource != literalTarget &&
-                    !this.TargetsConcreteNumericParameter(argument) {
-                    return this.CoerceOperandTo(translated, literalInfoConvertedType, expression.GetLocation())
+                if changesNumericType && !targetsConcrete {
+                    return this.CoerceOperandTo(translated, convertedType, expression.GetLocation())
                 }
                 return this.CoerceConstantToUnsigned(expression, translated)
             }
-            let infoType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
-            let infoConvertedType = this.context.GetRawCSharpConvertedType(
-                expression,
-                RawRoslynTypeReason.OverloadResolution
-            )
-            if NarrowEnumUnderlying(infoType) != nil &&
-                infoConvertedType?.SpecialType == SpecialType.System_Object &&
-                argument.Parent?.Parent is InvocationExpressionSyntax call &&
-                this.context.SemanticModel.GetMemberGroup(call.Expression).Length > 1 {
-                // G# may prefer a numeric overload of a narrow C# enum argument.
-                return ConversionExpression(
-                    this.typeMapper.Map(infoConvertedType, this.context, expression.GetLocation()),
-                    translated
-                )
-            }
-            if TryGetNumericKind(infoType, out var sourceUnderlying) &&
-                TryGetNumericKind(infoConvertedType, out var convertedUnderlying) &&
-                sourceUnderlying != convertedUnderlying {
-                return this.CoerceOperandTo(translated, infoConvertedType, expression.GetLocation())
+            if changesNumericType {
+                return this.CoerceOperandTo(translated, convertedType, expression.GetLocation())
             }
             return translated
         }
@@ -3843,17 +3846,21 @@ partial class CSharpToGSharpTranslator {
                 source == converted {
                 return false
             }
-            if !this.TargetsConcreteNumericParameter(argument) {
-                return false
-            }
-            if IsGSharpImplicitNumericWidening(source, converted) {
-                return true
-            }
-            // A non-widening (narrowing / cross-sign) conversion is implicit in gsc
-            // only for a constant integer literal (or unary +/- over one); C# already
-            // proved the value is in range by compiling the implicit conversion.
-            return IsFoldableIntegerLiteral(expression)
+            return GSharpAcceptsImplicitNumericArgument(
+                expression,
+                source,
+                converted,
+                this.TargetsConcreteNumericParameter(argument)
+            )
         }
+
+        private func GSharpAcceptsImplicitNumericArgument(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            source SpecialType,
+            target SpecialType,
+            targetsConcrete bool
+        ) bool -> targetsConcrete &&
+            (IsGSharpImplicitNumericWidening(source, target) || IsFoldableIntegerLiteral(expression))
 
         // Reports whether the argument binds to a parameter whose ORIGINAL-definition
         // type is a concrete numeric primitive. For a generic method the constructed
@@ -4838,24 +4845,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 let addArguments = List[GExpression]()
                 for var i = 0; i < valueSyntaxes.Count; i++ {
-                    var value GExpression? = this.TranslateExpression(valueSyntaxes[i])
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            valueSyntaxes[i],
-                            i,
-                            addMethod,
-                            boundAddMethod,
-                            out var targetType,
-                            out var targetParameter
-                        ) {
-                        value = this.ForgiveInitializerElementValue(
-                            valueSyntaxes[i],
-                            value,
-                            targetType,
-                            targetParameter
-                        )
-                    }
-                    addArguments.Add(value!!)
+                    addArguments.Add(
+                        this.TranslateCollectionAddArgument(valueSyntaxes[i], i, addMethod, boundAddMethod)!!
+                    )
                 }
                 statements.Add(
                     ExpressionStatement(
@@ -5000,39 +4992,13 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         this.GetProjectedMember(namedType, addMethod) as IMethodSymbol ?? addMethod
                     }
-                    var keyValue GExpression? = this.TranslateExpression(complex.Expressions[0])
-                    var pairValue GExpression? = this.TranslateExpression(complex.Expressions[1])
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            complex.Expressions[0],
-                            0,
-                            addMethod,
-                            boundAddMethod,
-                            out var keyTargetType,
-                            out var keyTargetParameter
-                        ) &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            complex.Expressions[1],
-                            1,
-                            addMethod,
-                            boundAddMethod,
-                            out var valueTargetType,
-                            out var valueTargetParameter
-                        ) {
-                        keyValue = this.ForgiveInitializerElementValue(
-                            complex.Expressions[0],
-                            keyValue,
-                            keyTargetType,
-                            keyTargetParameter
+                    elements.Add(
+                        CollectionInitializerElement(
+                            this.TranslateCollectionAddArgument(complex.Expressions[0], 0, addMethod, boundAddMethod),
+                            this.TranslateCollectionAddArgument(complex.Expressions[1], 1, addMethod, boundAddMethod),
+                            indexed: false
                         )
-                        pairValue = this.ForgiveInitializerElementValue(
-                            complex.Expressions[1],
-                            pairValue,
-                            valueTargetType,
-                            valueTargetParameter
-                        )
-                    }
-                    elements.Add(CollectionInitializerElement(keyValue, pairValue, indexed: false))
+                    )
                 } else {
                     // Bare element `e` → `Add(e)`. Same `Add`-overload resolution
                     // as the keyed shape above, keyed to the single value
@@ -5048,22 +5014,63 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         this.GetProjectedMember(namedType, addMethod) as IMethodSymbol ?? addMethod
                     }
-                    var bareValue GExpression? = this.TranslateExpression(element)
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            element,
-                            0,
-                            addMethod,
-                            boundAddMethod,
-                            out var targetType,
-                            out var targetParameter
-                        ) {
-                        bareValue = this.ForgiveInitializerElementValue(element, bareValue, targetType, targetParameter)
-                    }
-                    elements.Add(CollectionInitializerElement(bareValue))
+                    elements.Add(
+                        CollectionInitializerElement(
+                            this.TranslateCollectionAddArgument(element, 0, addMethod, boundAddMethod)
+                        )
+                    )
                 }
             }
             return elements
+        }
+
+        private func TranslateCollectionAddArgument(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            index int32,
+            projectedAdd IMethodSymbol?,
+            boundAdd IMethodSymbol?
+        ) GExpression? {
+            let translated = this.TranslateExpression(expression)
+            if projectedAdd == nil ||
+                !this.TryGetCollectionInitializerArgumentTarget(
+                    expression,
+                    index,
+                    projectedAdd,
+                    boundAdd,
+                    out var targetType,
+                    out var targetParameter
+                ) {
+                return translated
+            }
+            let value = this.CoerceCollectionAddValue(expression, translated, targetType)
+            return this.ForgiveInitializerElementValue(expression, value, targetType, targetParameter)
+        }
+
+        private func CoerceCollectionAddValue(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            targetType ITypeSymbol?,
+            explicitNumericTarget GTypeReference? = nil
+        ) GExpression? {
+            if targetType?.TypeKind == TypeKind.Enum &&
+                this.context.SemanticModel.GetConversion(expression).IsEnumeration {
+                return this.CoerceOperandTo(translated, targetType, expression.GetLocation())
+            }
+            if explicitNumericTarget != nil {
+                let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+                if sourceType != nil &&
+                    targetType != nil &&
+                    IsPrimitiveNumeric(sourceType) &&
+                    IsPrimitiveNumeric(targetType) &&
+                    !SymbolEqualityComparer.Default.Equals(sourceType, targetType) {
+                    return ConversionExpression(explicitNumericTarget, translated)
+                }
+            }
+            return this.CoerceCovariantArrayConversion(
+                expression,
+                this.CoerceNumericArgumentToConverted(expression, translated, targetType, targetsConcrete: true),
+                targetType
+            )
         }
 
         private func TryAnalyzeStructConstructor(

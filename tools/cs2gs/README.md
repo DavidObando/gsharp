@@ -105,6 +105,12 @@ conversion operator's input contract. Authored expression-tree suppressions
 retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
+Non-string reference operands and generic operands that can be null use `string.Concat(object?)`.
+Interpolated strings keep their native format holes, which also render null as empty.
+
+Collection initializers and collection expressions lowered to `Add` calls use
+the selected parameter types to preserve constant numeric conversions and array
+covariance. An array cast keeps the original array instance.
 
 Object initializers keep the literal form when it runs the same construction.
 If a literal would skip the selected parameterless constructor, cs2gs emits
