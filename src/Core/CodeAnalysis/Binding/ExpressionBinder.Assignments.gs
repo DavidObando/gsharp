@@ -2605,6 +2605,9 @@ internal partial class ExpressionBinder {
             result
         }
         let assignment = BindBareCompoundStore(syntax, variable, storedValue, result.Type)
+        if assignment is BoundAssignmentExpression store && !syntax.IsIncrementDecrement && MayStoreNil(storedValue) {
+            store.MayClearNonNilCapture = !OnlyPropagatesNilFromTarget(storedValue, variable, boundRhs)
+        }
         let expressionResult = if assignment.Type == declaredType && resultType != declaredType {
             if needsLift {
                 BuildNarrowedRead(assignment, declaredType, resultType, (_ TypeSymbol) -> assignment)
@@ -2617,6 +2620,55 @@ internal partial class ExpressionBinder {
             assignment
         }
         return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, expressionResult)
+    }
+
+    private func OnlyPropagatesNilFromTarget(
+        value BoundExpression,
+        target VariableSymbol,
+        rightOperand BoundExpression
+    ) bool {
+        let operation = StripStoreConversions(value)
+        if operation is not BoundBinaryOperationExpression binary ||
+            StripStoreConversions(binary.Left) is not BoundVariableExpression left ||
+            left.Variable != target {
+            return false
+        }
+        if binary is BoundBinaryExpression builtIn && builtIn.Op.IsDelegateCombination {
+            // Combination and removal of nil preserve a non-nil left operand.
+            return builtIn.Op.Kind == BoundBinaryOperatorKind.Sum ||
+                StripStoreConversions(binary.Right) is BoundLiteralExpression{Value: nil}
+        }
+        if !binary.Type.IsValueTypeNullable ||
+            !binary.Left.Type.IsValueTypeNullable ||
+            !binary.Right.Type.IsValueTypeNullable ||
+            MayStoreNil(rightOperand) {
+            return false
+        }
+        if binary is BoundClrBinaryOperatorExpression clr {
+            let resultType = if clr.Function is {} operatorFunction {
+                clr.FunctionOwnerType?.SubstituteMemberType(operatorFunction.Type) ?? operatorFunction.Type
+            } else if clr.Method is {} operatorMethod {
+                ClrNullability.GetReturnTypeSymbol(operatorMethod)
+            } else {
+                TypeSymbol.Error
+            }
+            return resultType != TypeSymbol.Error && !resultType.AdmitsNil
+        }
+        return binary is BoundBinaryExpression
+    }
+
+    private func MayStoreNil(value BoundExpression) bool {
+        let value = StripStoreConversions(value)
+        return (value.Type.IsStatedNullable || value.Type == TypeSymbol.Null) &&
+            value is not BoundLiteralExpression{Value: not nil}
+    }
+
+    private func StripStoreConversions(value BoundExpression) BoundExpression {
+        var value = value
+        while value.Type.AdmitsNil && value is BoundConversionExpression conversion {
+            value = conversion.Expression
+        }
+        return value
     }
 
     private func BindNullableValueCompoundOperator(
@@ -4701,6 +4753,12 @@ internal partial class ExpressionBinder {
         if syntax.RefKindModifier.Text == "in" && !RefCapabilities.IsDirectlyAddressableForImplicitIn(operand) {
             let spilledIn = conversions.CreateImplicitInReference(operand, operand.Type)
             spilledIn.AnchorSyntax(syntax)
+            let storage = ManagedReferenceOrigins.StorageLocation(operand)
+            if spilledIn is BoundAddressOfExpression copy &&
+                storage != operand &&
+                RefCapabilities.IsDirectlyAddressableForImplicitIn(storage) {
+                copy.DeclaredInStorage = BoundAddressOfExpression(syntax, storage, unmanaged: false, isReadOnly: true)
+            }
             return spilledIn
         }
         return BoundAddressOfExpression(
@@ -4827,7 +4885,12 @@ internal partial class ExpressionBinder {
         }
         if variable is ImplicitFieldVariableSymbol or
             ImplicitStaticFieldVariableSymbol &&
-            variable.Type.StripTopLevelPlatform() is TypeParameterSymbol {
+            (
+                variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
+                    ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
+            ) &&
+            !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}}) {
+            // Bind value receivers through their field storage, not a copy of the field.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,
                 remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
