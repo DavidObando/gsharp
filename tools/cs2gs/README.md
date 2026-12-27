@@ -53,7 +53,8 @@ keep a narrow operation. A literal shift widens a narrow count explicitly
 to keep the left operand's width. Updates that need the promoted value
 preserve the target and convert the result back to the storage type. If
 the right side awaits, the update keeps the receiver and indices, not a
-managed reference, across suspension.
+managed reference, across suspension. A value-type receiver keeps its
+storage; a reference-type receiver keeps the object selected before the update.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 
