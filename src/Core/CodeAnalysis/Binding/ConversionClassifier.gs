@@ -5918,7 +5918,11 @@ internal class ConversionClassifier {
         }
         if effectiveReturn == TypeSymbol.Void &&
             lambda.Body is BlockExpressionSyntax block &&
-            (!lambda.IsAsync || block.Expression == nil) {
+            (
+                !lambda.IsAsync ||
+                    block.Expression == nil ||
+                    OverloadResolver.EnumerateExplicitReturns(block, includeTail: true).Any()
+            ) {
             return false
         }
         syntax = lambda
@@ -5941,15 +5945,24 @@ internal class ConversionClassifier {
             !TypeSymbol.ContainsNullLiteralType(outer.Function.Type) ||
             outer.Body.Statements.Length != 1 ||
             targetType == nil ||
-            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetType, out _) ||
-            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(targetType, out var target) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var target) ||
             target.Arity != 0 ||
-            HasByRefDelegateReturn(targetType) ||
             ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+            return nil
+        }
+        let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetType, out var treeDelegate)
+        if HasByRefDelegateReturn(treeDelegate ?? targetType) {
             return nil
         }
         if outer.Body.Statements[0] is not BoundReturnStatement nestedReturn ||
             nestedReturn.Expression is not BoundFunctionLiteralExpression inner {
+            return nil
+        }
+        if isTree &&
+            (
+                inner.Function.IsAsync ||
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(target.ReturnType, out _)
+            ) {
             return nil
         }
         let result = if inner.HasTargetIndependentNilReturns &&

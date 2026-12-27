@@ -301,6 +301,54 @@ Task.Run(async () -> {
     }
 
     @Fact
+    func ExplicitNilInAsyncBlockWithATailKeepsTheValueReturningTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading
+import System.Threading.Tasks
+
+var c = true
+Task.Run(async () -> { if c { return nil } nil }).Wait()
+Task.Run(async () -> {
+    await Task.Yield()
+    if c { return nil }
+    c ? nil : nil
+}, CancellationToken.None).Wait()
+Console.WriteLine("done")
+`, "AsyncExplicitNilWithATail", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("done" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Theory
+    @InlineData(`let f Func[Task] = async () -> { if c { return nil } nil }`, "(5,48,5,51)")
+    @InlineData(`let f Func[Task] = async () -> { if c { return } return nil }`, "(5,57,5,60)")
+    @InlineData(`let f = () -> { if c { return } nil }`, "(5,33,5,36)")
+    @InlineData(`let f = () -> { if c { return } return 1 }`, "(5,40,5,41)")
+    @InlineData(`let f = () -> { if c { return } return default }`, "(5,40,5,47)")
+    @InlineData(`AppDomain.CurrentDomain.ProcessExit += (s, e) -> { if c { return } return nil }`, "(5,75,5,78)")
+    @InlineData(`Task.Run(async () -> { if c { return } return nil }).Wait()`, "(5,47,5,50)")
+    @InlineData(`let r = []int32{1}.Select((x) -> { if c { return } return nil })`, "(5,59,5,62)")
+    @InlineData(`func F(f () -> string?) {}
+F(() -> { if c { return } return nil })`, "(6,34,6,37)")
+    @InlineData(`Parallel.ForEach([]int32{1}, (x) -> { if c { return } return nil })`, "(5,62,5,65)")
+    @InlineData(`let f Action = () -> { if c { return } return nil }`, "(5,47,5,50)")
+    @InlineData(`var f Func[string?]? = nil
+let r = f ?? (() -> { if c { return } return nil })`, "(6,46,6,49)")
+    @InlineData(`let f Func[string?] = () -> nil
+let r = c ? f : (() -> { if c { return } return nil })`, "(6,49,6,52)")
+    func InvalidReturnShapesReportOnceAtTheValue(statement string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport System.Threading.Tasks\nimport System.Linq\nvar c = true\n" + statement,
+            "InvalidReturnShape",
+            true
+        )
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs$span: error GS0122", line)
+    }
+
+    @Fact
     func ClosedGenericReceiverSuppliesTheInnerLambdaResultType() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
@@ -356,6 +404,34 @@ namespace ContextualNestedNil {
         let many = CountBinds("Many")
         Assert.InRange(pair, 2, 4)
         Assert.Equal(pair, many)
+    }
+
+    @Fact
+    func ContextualNestedNilKeepsApplicableExpressionCandidates() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+using System.Linq.Expressions;
+namespace NestedNilTrees {
+    public static class Api {
+        public static string Best(Func<Func<object?>> f) => "wrong";
+        public static string Best(Expression<Func<Func<string?>>> f) => f.Compile()()() == null ? "tree" : "wrong";
+        public static string Tie(Func<Func<int?>> f) => "wrong";
+        public static string Tie(Expression<Func<Func<string?>>> f) => "wrong";
+    }
+}
+`, "NestedNilTrees")
+        let program = fixture.Compile(`import System
+import NestedNilTrees
+Console.WriteLine(Api.Best(() -> () -> nil))
+`, "NestedNilTreeBest", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("tree" + Environment.NewLine), fixture.RunBytes(program))
+        let (code, output) = fixture.TryCompile(`import NestedNilTrees
+Api.Tie(() -> () -> nil)
+`, "NestedNilTreeTie", true, "/r:" + api)
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,5,2,25): error GS0160", line)
     }
 
     @Theory
