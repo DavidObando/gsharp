@@ -76,6 +76,12 @@ storage. For a reference variable narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to
 the original box keep its previous value.
 
+A call can invalidate a non-nil proof for a variable captured by an already
+bound closure if the closure's compound assignment can store an explicitly
+nullable value. An oblivious result does not by itself invalidate the proof.
+A lifted operator does not invalidate it if its result is non-nil whenever
+the left operand is non-nil.
+
 ### Integer literals
 
 Integer literals may be decimal, hexadecimal, octal, or binary. Underscores may appear in digit bodies, including immediately after a base prefix, but not as the final digit and not as the only digit after a prefix.
