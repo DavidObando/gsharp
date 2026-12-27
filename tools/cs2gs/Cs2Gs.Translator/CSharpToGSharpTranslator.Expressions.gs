@@ -3603,10 +3603,8 @@ partial class CSharpToGSharpTranslator {
                         }
                         default: default(IMethodSymbol?)
                     }
-                } else if member is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax {
-                    (symbol as IPropertySymbol)?.GetMethod
                 } else {
-                    default(IMethodSymbol?)
+                    (symbol as IPropertySymbol)?.GetMethod
                 }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
@@ -3620,12 +3618,21 @@ partial class CSharpToGSharpTranslator {
                 storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
+            if method.MethodKind == MethodKind.PropertyGet &&
+                operation is IFieldReferenceOperation{Instance: {} owner} &&
+                TranslationContext
+                    .GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true &&
+                !MayTranslateAsConstrainedStorage(owner) {
+                return (nil, false, false, false)
+            }
             if !genericReceiver &&
                 operation is not IFieldReferenceOperation &&
                 !DependsOnEnclosingConditionalReceiver(storage) {
                 return (nil, false, false, false)
             }
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            let mayMutate = !method.IsReadOnly && method.ContainingType?.IsReadOnly != true
             // By-value properties are temporaries unless the translation can address readonly auto-property storage.
             let conditionalPropertyValue = operation is IPropertyReferenceOperation{
                 Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
@@ -3635,12 +3642,9 @@ partial class CSharpToGSharpTranslator {
             return (
                 storage,
                 genericReceiver && suppressed,
-                !method.IsReadOnly &&
-                    MayTranslateAsConstrainedStorage(operation) &&
-                    !writable &&
-                    !conditionalPropertyValue,
+                mayMutate && MayTranslateAsConstrainedStorage(operation) && !writable && !conditionalPropertyValue,
                 genericReceiver &&
-                    !method.IsReadOnly &&
+                    mayMutate &&
                     writable &&
                     (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
                     operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}

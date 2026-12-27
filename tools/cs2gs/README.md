@@ -723,8 +723,8 @@ an initializer, conversion, or trailing function literal. The same rule applies
 to source blocks and generated spill blocks.
 
 A constrained call or setter uses writable receiver storage when its type
-parameter can be a value type. A mutating call uses a separate copy when C#
-reads a value but the translated receiver could alias storage. The translator
+parameter can be a value type. Mutating calls and getters use a separate copy
+when C# reads a value but the translated receiver could alias storage. The translator
 applies the same rule to a `?.` receiver, including fields of a readonly
 struct receiver. It captures each enclosing conditional receiver before it
 copies readonly storage inside the continuation, including get-only and init-only auto-properties.

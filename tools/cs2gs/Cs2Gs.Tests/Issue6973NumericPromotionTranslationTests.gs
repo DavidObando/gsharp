@@ -384,6 +384,45 @@ O1I2M3I5MG5:6:6
     }
 
     @Fact
+    func ReadonlyStructGetters_DoNotMutateOriginalStorage() {
+        let printed = Render(`
+using System;
+public struct S {
+    public int Seen;
+    public int Changing { get { return ++Seen; } }
+    public int this[int i] { get { return ++Seen + i; } }
+    public readonly int Pure => Seen;
+    public int Auto { get; set; }
+}
+public readonly struct ReadonlyS {
+    public int Pure => 1;
+}
+public class Home { public readonly S R; public S W; public readonly ReadonlyS Q; }
+public class Outer { public Home Home = new Home(); }
+public static class Probe {
+    public static void Run() {
+        Outer h = new Outer();
+        Console.WriteLine($"{h?.Home?.R.Changing}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h.Home.R.Changing}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h?.Home?.R[2]}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h.Home.R[2]}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h?.Home?.W.Changing}:{h.Home.W.Seen}");
+        Console.WriteLine($"{h.Home.R.Pure}:{h.Home.R.Auto}:{h.Home.Q.Pure}");
+    }
+}
+`)
+        Assert.Contains(".Home.R.Pure", printed)
+        Assert.Contains(".Home.R.Auto", printed)
+        Assert.Contains(".Home.Q.Pure", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `1:0
+1:0
+3:0
+3:0
+1:1
+0:0:1`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
     func SimpleGenericReceivers_KeepNativeMutationSpelling() {
         let printed = Render(`
 using System;
