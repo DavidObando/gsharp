@@ -12,6 +12,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
 import System.Linq
@@ -2012,6 +2013,70 @@ namespace Demo
             "a/P/a!/a" + Environment.NewLine,
             CompileAndRun([]string{printed, FixedStringSinkStandIn}, "Demo.Probe.Run()", "System.Linq.Queryable.dll")
         )
+    }
+
+    @Fact
+    func PinnedPropertyQuotedThroughASiblingKeepsWiderMemberSelectorShape() {
+        let external = CompileFixedStringSink()
+        let (library, image) = Compile(`namespace Demo
+{
+    public interface IHas { string P { get; } }
+    public class Conv : IHas { public string P { get; set; } }
+}`, "QuotedLibrary", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
+        let (writer, _) = Compile(`namespace Demo.Tests
+{
+    public static class Writer
+    {
+        public static bool Pin(Demo.Conv c) { c.P = null; return Demo.FixedStringSink.Accept(c.P); }
+    }
+}`, "QuotedWriter", NullableContextOptions.Disable, []MetadataReference{image, external})
+        let (app, _) = Compile(`using System;
+using System.Linq.Expressions;
+namespace Demo.App
+{
+    public static class Probe
+    {
+        private static string Name<T>(Expression<Func<Demo.Conv, T>> e) => ((MemberExpression)e.Body).Member.Name;
+        private static string ExplicitName(Expression<Func<Demo.Conv, object>> e)
+        {
+            var cast = (UnaryExpression)e.Body;
+            return $"{cast.NodeType}:{((MemberExpression)cast.Operand).Member.Name}";
+        }
+        public static string Run() => Name<object>(c => c.P) + "/" + Name<IComparable>(c => c.P) +
+            "/" + ExplicitName(c => (object)c.P);
+    }
+}`, "QuotedApp", NullableContextOptions.Disable, []MetadataReference{image})
+        let repository = []CSharpCompilation{library, writer, app}
+        let printed = repository.Select((compilation CSharpCompilation) -> Translate(compilation, repository)).ToList()
+        printed.Add(FixedStringSinkStandIn)
+        let trees = printed
+            .Select(
+                (source string, index int32) -> GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(source, "Unit" + index.ToString()))
+            )
+            .ToImmutableArray()
+        let scope_ = GSharp.Core.CodeAnalysis.Binding.Binder.BindGlobalScope(previous: nil, trees)
+        let errors = scope_
+            .Diagnostics
+            .Concat(GSharp.Core.CodeAnalysis.Binding.Binder.BindProgram(scope_).Diagnostics)
+            .Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.IsError)
+            .OrderBy((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(3, errors.Length)
+        var offset = 0
+        for error in errors {
+            let propertyStart = printed[2].IndexOf("c.P", offset, StringComparison.Ordinal)
+            Assert.True(propertyStart >= 0, printed[2])
+            Assert.Equal("GS0473", error.Id)
+            Assert.Equal("Unit2", error.Location.FileName)
+            Assert.Equal(propertyStart, error.Location.Span.Start)
+            Assert.Equal("c.P".Length, error.Location.Span.Length)
+            offset = propertyStart + "c.P".Length
+        }
     }
 
     shared {

@@ -766,6 +766,8 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   expression tree, use this conversion when the property feeds a non-null
   argument, receiver, initializer, or result slot. Leave comparisons, ordering,
   and inferred projections unchanged when they accept the platform value.
+  If a quoted selector returns a wider type than the property, do not add a
+  cast. The extra conversion would change the expression tree seen by callers.
   The same rule keeps the `Queryable` overload for non-null group keys.
 
   Two construct-specific rules take precedence. Event subscription accepts a

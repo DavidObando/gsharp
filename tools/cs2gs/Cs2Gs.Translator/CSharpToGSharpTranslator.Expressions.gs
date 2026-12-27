@@ -648,13 +648,16 @@ partial class CSharpToGSharpTranslator {
                                     ?.ContainingSymbol is IMethodSymbol{IsGenericMethod: true} method &&
                                 !this.InvocationEmitsTypeArguments(call, method)
                             if !inferred && IsExpressionTreeType(converted) {
-                                return Requires(
-                                    TranslationContext.GetRawCSharpReturnType(
-                                        invoke,
-                                        RawRoslynTypeReason.SyntaxDispatch
-                                    ),
-                                    invoke
+                                let returnType = TranslationContext.GetRawCSharpReturnType(
+                                    invoke,
+                                    RawRoslynTypeReason.SyntaxDispatch
                                 )
+                                // Keep the member-access shape when the selector returns a wider type.
+                                return SymbolEqualityComparer.Default.Equals(
+                                    returnType,
+                                    this.GetDeclaredValueType(source)
+                                ) &&
+                                    Requires(returnType, invoke)
                             }
                         }
                         return false
