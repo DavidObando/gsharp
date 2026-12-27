@@ -8,6 +8,56 @@ import Xunit
 
 class Issue6986ConstantArgumentSelectionTests {
     @Fact
+    func CastsAndOtherArgumentSlotsCannotStealTheSelectedOverload() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
+using System.Collections;
+using System.Collections.Generic;
+
+public class Bag : IEnumerable {
+    public string Result = "";
+    public void Add(byte x) { Result += "byte"; }
+    public void Add(int x) { Result += "int"; }
+    public void Add(long x) { Result += "long"; }
+    public void Add(object x) { Result += x.GetType().Name; }
+    public IEnumerator GetEnumerator() => new List<int>().GetEnumerator();
+}
+public enum EL : long { A = 1 }
+public interface INarrow { string this[int x] { get; } }
+public interface IWide { string this[long x] { get; } }
+public interface IBoth : INarrow, IWide {}
+public class Lookup : IBoth {
+    public string this[int x] => "int";
+    public string this[long x] => "long";
+}
+public static class Demo {
+    static string A(byte x) => "byte";
+    static string A(object x) => x.GetType().Name;
+    static string B(int x) => "int";
+    static string B(long x) => "long";
+    static string O(int x, out int y) { y = 0; return "int"; }
+    static string O(long x, out int y) { y = 1; return "long"; }
+    static string I(in int x) => "int";
+    static string I(in long x) => "long";
+    static string N(nint x) => "native";
+    static string N(object x) => x.GetType().Name;
+    static string Index(IBoth x) => x[1u];
+    static string G<T>(IList<T> x, int y) => "int";
+    static string G<T>(IList<T> x, long y) => "long";
+    static string Gl<T>(byte x, List<T> y) => "byte";
+    static string Gl<T>(object x, List<T> y) => x.GetType().Name;
+    public static string Run() {
+        var list = new List<int>();
+        var o = O(1u, out var y);
+        Bag bag = [1UL, 2u];
+        return $"{A((uint)1)}:{A(unchecked((ulong)1))}:{B((uint)1)}:{(Math.Max(1L, 2) << 40)}:" +
+               $"{(Math.Clamp(5L, 1, 9) << 40)}:{o}:{y}:{I(1u)}:{G(list, 1u)}:{Gl(1L, list)}:{bag.Result}:{A(EL.A)}:" +
+               $"{N(1L)}:{Index(new Lookup())}";
+    }
+}
+`, strictIl: true, expectedOutput: "UInt32:UInt64:long:2199023255552:5497558138880:long:1:long:long:Int64:UInt64long:EL:Int64:long")
+    }
+
+    @Fact
     func ImportedBoxingAndExtensionReceiversKeepTheirOriginalForm() {
         let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using ImportedLib;
 public static class Demo {

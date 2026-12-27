@@ -115,10 +115,15 @@ covariance. An array cast keeps the original array instance.
 Object initializers keep the literal form when it runs the same construction.
 If a literal would skip the selected parameterless constructor, cs2gs emits
 `T() { Member = value }` so the constructor runs before the member writes.
+In control-flow heads, parentheses separate this initializer from the body.
+For implicit parameterless construction of a primary-constructor struct, the
+translator starts from `default(T)` and applies the member writes; unsupported
+writes get a translation diagnostic instead of running the primary constructor.
 
 Calls and initializers pin a wide integer constant to the C# parameter type
-when G# would prefer a narrower overload. A reference conversion preserves the
-original integer type when the value is boxed.
+when a narrower G# overload could change selection, including where a different
+argument makes the narrower overload competitive. A reference conversion
+preserves the original integer type when the value is boxed.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded

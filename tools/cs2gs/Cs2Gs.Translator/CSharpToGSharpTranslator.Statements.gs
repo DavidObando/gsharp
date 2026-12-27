@@ -10000,8 +10000,10 @@ partial class CSharpToGSharpTranslator {
                 case SpecialType.System_Char: value >= decimal(char.MinValue) && value <= decimal(char.MaxValue)
                 case SpecialType.System_Int32: value >= decimal(int32.MinValue) && value <= decimal(int32.MaxValue)
                 case SpecialType.System_UInt32: value >= decimal(uint32.MinValue) && value <= decimal(uint32.MaxValue)
-                case SpecialType.System_Int64: value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
-                case SpecialType.System_UInt64: value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
+                case SpecialType.System_Int64 or SpecialType.System_IntPtr:
+                value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
+                case SpecialType.System_UInt64 or SpecialType.System_UIntPtr:
+                value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
                 default: false
             }
         }

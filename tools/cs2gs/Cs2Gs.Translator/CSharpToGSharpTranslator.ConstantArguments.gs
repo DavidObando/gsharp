@@ -11,6 +11,7 @@ import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Globalization
 import System.Linq
 
 partial class CSharpToGSharpTranslator {
@@ -69,6 +70,13 @@ partial class CSharpToGSharpTranslator {
             ) as INamedTypeSymbol
             let candidates = List[ISymbol]()
             var owner = type ?? fallback
+            if owner != nil && owner.TypeKind == TypeKind.Interface {
+                for baseInterface in owner.AllInterfaces {
+                    candidates.AddRange(
+                        baseInterface.GetMembers().Where((symbol ISymbol) -> symbol is IPropertySymbol{IsIndexer: true})
+                    )
+                }
+            }
             while owner != nil {
                 candidates.AddRange(
                     owner.GetMembers().Where((symbol ISymbol) -> symbol is IPropertySymbol{IsIndexer: true})
@@ -84,16 +92,20 @@ partial class CSharpToGSharpTranslator {
             target ITypeSymbol?,
             parameter IParameterSymbol
         ) GExpression? {
-            if !this.IsAdaptableWideConstant(source, value) ||
-                source.Parent is not InitializerExpressionSyntax initializer {
+            if !this.IsAdaptableWideConstant(source, value) {
                 return value
             }
-            let complex = initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression)
-            let outer = if complex { initializer.Parent } else { initializer }
+            let initializer = source.Parent as InitializerExpressionSyntax
+            let complex = if initializer?.IsKind(SyntaxKind.ComplexElementInitializerExpression) == true {
+                initializer
+            } else {
+                nil
+            }
+            let outer = complex?.Parent ?? initializer
             let collection = switch outer?.Parent {
                 case creation is BaseObjectCreationExpressionSyntax: cast[ExpressionSyntax](creation)
                 case assignment is AssignmentExpressionSyntax: assignment.Left
-                default: default(ExpressionSyntax?)
+                default: source.Parent?.Parent as CollectionExpressionSyntax
             }
             let selected = parameter.ContainingSymbol as IMethodSymbol
             let receiver = this.context.GetRawCSharpExpressionType(
@@ -108,10 +120,10 @@ partial class CSharpToGSharpTranslator {
                 .context
                 .SemanticModel
                 .LookupSymbols(source.SpanStart, receiver, "Add", includeReducedExtensionMethods: true)
-            let arguments = if complex { initializer.Expressions.ToArray() } else { []ExpressionSyntax{source} }
+            let arguments = if complex != nil { complex.Expressions.ToArray() } else { []ExpressionSyntax{source} }
             return this.PreserveWideConstantSelection(
                 arguments,
-                if complex { initializer.Expressions.IndexOf(source) } else { 0 },
+                if complex != nil { complex.Expressions.IndexOf(source) } else { 0 },
                 selected,
                 target,
                 value,
@@ -160,10 +172,19 @@ partial class CSharpToGSharpTranslator {
         private func IsAdaptableWideConstant(source ExpressionSyntax, value GExpression?) bool {
             let value = UnwrapTranslatedValue(value)
             let expression = UnwrapParenthesesAndSuppressions(source)
-            if value is ConversionExpression converted &&
-                expression is CastExpressionSyntax conversion &&
-                this.context.SemanticModel.GetConversion(conversion.Expression).IsIdentity {
-                return this.IsAdaptableWideConstant(conversion.Expression, converted.Operand)
+            let own = this.context.GetRawCSharpExpressionType(source, RawRoslynTypeReason.OverloadResolution)
+            if own?.SpecialType is not(
+                SpecialType.System_Int64 or
+                    SpecialType.System_UInt32 or
+                    SpecialType.System_UInt64 or
+                    SpecialType.System_IntPtr or
+                    SpecialType.System_UIntPtr
+            ) ||
+                this.context.SemanticModel.GetConstantValue(source).Value is not(int64 or uint32 or uint64 or int32) {
+                return false
+            }
+            if value is ConversionExpression && expression is CastExpressionSyntax {
+                return true
             }
             if value is CheckedExpression checkedValue && expression is CheckedExpressionSyntax checkedSource {
                 return this.IsAdaptableWideConstant(checkedSource.Expression, checkedValue.Inner)
@@ -176,7 +197,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            return this.context.SemanticModel.GetConstantValue(source).Value is int64 or uint32 or uint64
+            return true
         }
 
         private func PreserveWideConstantSelection(
@@ -194,9 +215,10 @@ partial class CSharpToGSharpTranslator {
             }
             let source = arguments[index]
             let sourceType = this.context.GetRawCSharpExpressionType(source, RawRoslynTypeReason.OverloadResolution)
-            if sourceType == nil || (!operatorCall && SymbolEqualityComparer.Default.Equals(sourceType, target)) {
+            if sourceType == nil {
                 return nil
             }
+            let exactTarget = SymbolEqualityComparer.Default.Equals(sourceType, target)
             let model = this.context.SemanticModel
             let within ISymbol = (model.GetEnclosingSymbol(source.SpanStart)?.ContainingType as ISymbol) ??
                 this.context.Compilation.Assembly
@@ -215,6 +237,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let used = HashSet[int32]()
                 var applies = true
+                var competesWithExactTarget = operatorCall
                 for var i = 0; i < arguments.Length; i++ {
                     let arg = arguments[i]
                     let name = syntax?.Arguments[i].NameColon?.Name.Identifier.ValueText
@@ -225,7 +248,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         default(IParameterSymbol?)
                     }
-                    if parameter == nil || parameter.RefKind != RefKind.None {
+                    if parameter == nil || !MatchesWideCandidateRefKind(syntax?.Arguments[i], parameter.RefKind) {
                         applies = false
                         break
                     }
@@ -237,6 +260,9 @@ partial class CSharpToGSharpTranslator {
                         parameter,
                         RawRoslynTypeReason.OverloadResolution
                     )
+                    if i != index && parameter.RefKind is RefKind.Out or RefKind.Ref {
+                        continue
+                    }
                     let conversion = model.ClassifyConversion(arg, parameterType)
                     let destination = if parameter.IsParams && name == nil && !conversion.IsImplicit {
                         GetParamsElementType(parameter) ?? parameterType
@@ -256,20 +282,28 @@ partial class CSharpToGSharpTranslator {
                         this.IntegralConstantFits(arg, scalar)
                     if i == index {
                         applies = adapts &&
-                            this.WideConstantPrefersAlternative(
-                                destination,
-                                scalar,
-                                target,
-                                imported: selected.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                            (
+                                exactTarget ||
+                                    this.WideConstantPrefersAlternative(
+                                        destination,
+                                        scalar,
+                                        target,
+                                        imported: selected.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                                    )
                             )
                     } else {
-                        applies = implicitInCSharp || adapts || destination is ITypeParameterSymbol
+                        let unbound = ContainsUnboundArgumentType(destination)
+                        applies = implicitInCSharp || adapts || unbound
+                        let chosen = this.context.GetRawCSharpConvertedType(arg, RawRoslynTypeReason.OverloadResolution)
+                        competesWithExactTarget |= unbound ||
+                            !SymbolEqualityComparer.Default.Equals(chosen, destination)
                     }
                     if !applies {
                         break
                     }
                 }
                 if applies &&
+                    (!exactTarget || competesWithExactTarget) &&
                     parameters.All((p IParameterSymbol) -> used.Contains(p.Ordinal) || p.IsOptional || p.IsParams) {
                     // Pin the C# parameter type, not the literal's type: an identity cast still narrows in G#.
                     if target.IsReferenceType {
@@ -279,10 +313,61 @@ partial class CSharpToGSharpTranslator {
                             isCheckedReferenceCast: true
                         )
                     }
-                    return this.CoerceOperandTo(value, target, source.GetLocation())
+                    return if exactTarget {
+                        this.PinExactWideConstant(source, value, target)
+                    } else {
+                        this.CoerceOperandTo(value, target, source.GetLocation())
+                    }
                 }
             }
             return nil
+        }
+
+        private func PinExactWideConstant(source ExpressionSyntax, value GExpression?, target ITypeSymbol) GExpression {
+            // An identity conversion keeps constant narrowing enabled. Convert from a different integer type.
+            if this.IntegralConstantFits(source, SpecialType.System_Int32) {
+                let raw = this.context.SemanticModel.GetConstantValue(source).Value
+                return this.CoerceOperandTo(
+                    LiteralExpression.Int(
+                        Convert.ToInt32(raw, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)
+                    ),
+                    target,
+                    source.GetLocation()
+                )
+            }
+            let other = this
+                .context
+                .Compilation
+                .GetSpecialType(
+                    if target.SpecialType == SpecialType.System_Int64 {
+                        SpecialType.System_UInt64
+                    } else {
+                        SpecialType.System_Int64
+                    }
+                )
+            return CheckedExpression(
+                this.CoerceOperandTo(
+                    this.CoerceOperandTo(value, other, source.GetLocation()),
+                    target,
+                    source.GetLocation()
+                ),
+                isChecked: false
+            )
+        }
+
+        private func ContainsUnboundArgumentType(type ITypeSymbol?) bool -> switch type {
+            case ITypeParameterSymbol: true
+            case array is IArrayTypeSymbol: ContainsUnboundArgumentType(array.ElementType)
+            case named is INamedTypeSymbol: named.TypeArguments.Any(ContainsUnboundArgumentType)
+            default: false
+        }
+
+        private func MatchesWideCandidateRefKind(argument ArgumentSyntax?, kind RefKind) bool ->
+        switch argument?.RefKindKeyword.Kind() {
+            case SyntaxKind.OutKeyword: kind == RefKind.Out
+            case SyntaxKind.RefKeyword: kind == RefKind.Ref || kind == RefKind.RefReadOnlyParameter
+            case SyntaxKind.InKeyword: kind == RefKind.In || kind == RefKind.RefReadOnlyParameter
+            default: kind == RefKind.None || kind == RefKind.In || kind == RefKind.RefReadOnlyParameter
         }
 
         private func IsOtherAdaptableIntegerArgument(argument ExpressionSyntax) bool {

@@ -2567,6 +2567,12 @@ partial class CSharpToGSharpTranslator {
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword ||
                 this.TargetsSourceDeclaredInParameter(argument) {
                 let translatedValue GExpression? = this.TranslateExpression(argument.Expression)
+                if refKind != Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword {
+                    let pinned = this.PreserveWideConstantArgument(argument, translatedValue)
+                    if !object.ReferenceEquals(pinned, translatedValue) {
+                        return pinned
+                    }
+                }
                 let translatedIn GExpression? = WithoutNonNullAssertion(translatedValue)
                 if translatedIn is IdentifierExpression inIdentifier &&
                     (
@@ -4008,6 +4014,14 @@ partial class CSharpToGSharpTranslator {
                     initializer == nil ||
                         initializer.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ObjectInitializerExpression)
                 ) {
+                if initializer != nil &&
+                    GetPrimaryConstructorParameterList(valueType) != nil &&
+                    this
+                        .context
+                        .GetSymbolInfo(creationNode)
+                        .Symbol is IMethodSymbol{Parameters: {Length: 0}, DeclaringSyntaxReferences: {IsEmpty: true}} {
+                    return this.BuildZeroedPrimaryStructInitializer(initializer, valueType, type)
+                }
                 let builtStructFields = this.TryBuildSourceStructConstructorFields(
                     creationNode,
                     valueType,
@@ -4108,6 +4122,54 @@ partial class CSharpToGSharpTranslator {
             }
             return ctor.ContainingType.TypeKind != TypeKind.Struct &&
                 GetPrimaryConstructorParameterList(ctor.ContainingType) == nil
+        }
+
+        private func BuildZeroedPrimaryStructInitializer(
+            initializer InitializerExpressionSyntax,
+            constructedType INamedTypeSymbol?,
+            type GTypeReference?
+        ) GExpression? {
+            let zero = DefaultValueExpression(type)
+            if initializer.Expressions.Count == 0 {
+                return zero
+            }
+            let record = constructedType?.IsRecord == true
+            if this.IsWithinExpressionTreeLambda(initializer) ||
+                !initializer.Expressions.All(
+                    (element Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                    element is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AssignmentExpressionSyntax{
+                            Left: IdentifierNameSyntax,
+                            Right: not InitializerExpressionSyntax
+                        } assignment &&
+                        (
+                            this.GetProjectedInitializerMember(assignment, constructedType) is IFieldSymbol ||
+                                record &&
+                                this.GetProjectedInitializerMember(assignment, constructedType) is IPropertySymbol{
+                                    SetMethod: {IsImplicitlyDeclared: true}
+                                }
+                        )
+                ) {
+                this.context.ReportUnsupported(
+                    initializer,
+                    "this object initializer requires zero-initialized struct storage and has no equivalent G# member writes (issue #6991)."
+                )
+                return zero
+            }
+            let fields = this.TranslateObjectInitializerFields(initializer, constructedType)
+            if record {
+                return WithExpression(zero, fields)
+            }
+            let name = this.NewSpillName()
+            let local = IdentifierExpression(name)
+            let statements = List[GStatement]{LocalDeclarationStatement(BindingKind.Var, name, nil, zero)}
+            for field in fields {
+                statements.Add(AssignmentStatement(MemberAccessExpression(local, field.Name), field.Value))
+            }
+            return BlockExpression(statements, local)
         }
 
         private func InitializerAssignsImportedBaseField(
@@ -4381,11 +4443,7 @@ partial class CSharpToGSharpTranslator {
                 valueExpression,
                 this.ForgiveInitializerElementValueCore(
                     valueExpression,
-                    if targetSymbolForPromotionCheck is IParameterSymbol parameter {
-                        this.PreserveWideCollectionAddArgument(valueExpression, translatedValue, targetType, parameter)
-                    } else {
-                        translatedValue
-                    },
+                    translatedValue,
                     targetType,
                     targetSymbolForPromotionCheck
                 ),
@@ -5042,7 +5100,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return translated
             }
-            let value = this.CoerceCollectionAddValue(expression, translated, targetType)
+            let value = this.CoerceCollectionAddValue(expression, translated, targetType, addParameter: targetParameter)
             return this.ForgiveInitializerElementValue(expression, value, targetType, targetParameter)
         }
 
@@ -5050,8 +5108,15 @@ partial class CSharpToGSharpTranslator {
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?,
             targetType ITypeSymbol?,
-            explicitNumericTarget GTypeReference? = nil
+            explicitNumericTarget GTypeReference? = nil,
+            addParameter IParameterSymbol? = nil
         ) GExpression? {
+            if addParameter != nil {
+                let pinned = this.PreserveWideCollectionAddArgument(expression, translated, targetType, addParameter)
+                if !object.ReferenceEquals(pinned, translated) {
+                    return pinned
+                }
+            }
             if targetType?.TypeKind == TypeKind.Enum &&
                 this.context.SemanticModel.GetConversion(expression).IsEnumeration {
                 return this.CoerceOperandTo(translated, targetType, expression.GetLocation())

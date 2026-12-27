@@ -8,6 +8,64 @@ import Xunit
 
 class Issue6991ParameterlessInitializerTests {
     @Fact
+    func ImplicitParameterlessConstructionStartsFromZeroForPrimaryStructs() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct S(int a) {
+    public int A = a + 5;
+    public int F = 6;
+    public int V;
+}
+public record struct R(int A) { public int V = 9; }
+public static class Demo {
+    public static string Run() {
+        var s = new S { V = 5 };
+        var r = new R { A = 5 };
+        return $"{s.A}:{s.F}:{s.V}:{r.A}:{r.V}";
+    }
+}
+`, strictIl: true, expectedOutput: "0:0:5:5:0")
+    }
+
+    @Fact
+    func InitializerSuffixesRemainExpressionsInControlHeads() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System.Collections.Generic;
+
+public struct S {
+    public int V;
+    public S() { V = -1; }
+    public S(int ignored) { V = -2; }
+    public int this[int offset] => V + offset;
+}
+public class Bag {
+    public int Count;
+    public Bag(int ignored) {}
+    public IEnumerator<int> GetEnumerator() {
+        for (int i = 0; i < Count; i++) yield return 1;
+    }
+}
+public static class Demo {
+    public static string Run() {
+        int n = 0;
+        if (new S { V = 0 }.V == 1) { n += 100; }
+        if (n == 0 ? new S { V = 2 }[3] == 5 : new S { V = 2 }.V == 3) { n++; }
+        while (1 == new S { V = 0 }.V) { n += 100; break; }
+        for (int i = 0; i < 2; i = new S(0) { V = i + 1 }.V) { n++; }
+        foreach (int i in new Bag(0) { Count = 3 }) { n += i; }
+        switch (new S { V = 2 }.V) {
+            case 2 when new S(0) { V = 3 }.V == 3: n += 4; break;
+            default: n += 100; break;
+        }
+        int value = new S { V = 5 }.V switch {
+            5 when new S { V = 1 }.V == 1 => 7,
+            _ => 100
+        };
+        n += new S(0) { V = 1 }.V == 1 ? 8 : 100;
+        return $"{n}:{value}";
+    }
+}
+`, strictIl: true, expectedOutput: "18:7")
+    }
+
+    @Fact
     func InitializersRunTheSelectedConstructorBeforeWritingMembers() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System.Collections.Generic;
 
