@@ -185,7 +185,7 @@ sum`)
     func SendOnlyHandle_ReportsGS0550() {
         let (diagnostics, _) = Bind(`package P
 func f(w out chan[int32]) {
-    for v in w {
+    for v in w { /* The loop header is the only part under test. */
     }
 }`)
         let diagnostic = Assert.Single(diagnostics)
@@ -197,7 +197,7 @@ func f(w out chan[int32]) {
         let (diagnostics, _) = Bind(`package P
 func main() {
     let ch = chan[int32](1)
-    for k, v in ch {
+    for k, v in ch { /* The loop header is the only part under test. */
     }
 }`)
         let diagnostic = Assert.Single(diagnostics)

@@ -1280,7 +1280,7 @@ internal partial class ExpressionBinder {
         }
     }
 
-    internal func BindConditionalRefParts(
+    private func BindConditionalRefParts(
         conditionSyntax ExpressionSyntax,
         whenTrueSyntax ExpressionSyntax,
         whenFalseSyntax ExpressionSyntax
@@ -1350,17 +1350,12 @@ internal partial class ExpressionBinder {
 
     /// ADR-0062: binds a general conditional expression as a conditional
     /// address-of when used as the payload of a ref-kind modifier or as the
-    /// operand of `&`. Reuses the same validation rules as
-    /// (cref:ConversionClassifier.BindConditionalRefArgument) minus the inner-modifier
-    /// checks (which the generalized syntax does not carry).
+    /// operand of `&`. (cref:BindConditionalAddressCore) validates the branches, as
+    /// for a conditional ref argument; the general syntax carries no inner modifiers
+    /// to check.
     /// @param syntax The general conditional expression syntax.
     /// @param outerModifier The outer ref-kind modifier token (`null` for the bare `&` operand form).
     /// @returns The bound conditional address expression, or a (cref:BoundErrorExpression) on failure.
-    internal func BindConditionalRefArgumentWithNarrowing(
-        syntax ConditionalRefArgumentExpressionSyntax,
-        outerModifier SyntaxToken?
-    ) BoundExpression -> conversions.BindConditionalRefArgument(syntax, outerModifier)
-
     private func BindConditionalAddressFromGeneral(
         syntax ConditionalExpressionSyntax,
         outerModifier SyntaxToken?

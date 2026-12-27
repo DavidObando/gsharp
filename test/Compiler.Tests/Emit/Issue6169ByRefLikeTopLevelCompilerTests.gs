@@ -256,7 +256,7 @@ async func run() Task {
     var p = &c.Value
     try {
         p = &x
-    } finally { }
+    } finally { /* This finally leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -455,7 +455,7 @@ async func checkImpossiblePatterns(n int32) Task {
     if n is _ or > ({
         p = &c.Value
         0
-    }) { }
+    }) { /* Only the condition affects the tested path. */ }
     await Task.Delay(1)
     Console.WriteLine("${r},${*p}")
 }
@@ -469,7 +469,7 @@ try {
 } catch when ({
     topC = Counter{Value: 88}
     false
-}) { } catch {
+}) { /* This handler leaves the tested state unchanged. */ } catch {
     Console.WriteLine(topC.Value)
 }
 `, "top-level-filter-and-impossible-pattern-safe", executable: true)
@@ -501,7 +501,7 @@ async func checkThrowingAndFilterReseat(flag bool) Task {
     } catch when ({
         p = &x
         false
-    }) { } catch { }
+    }) { /* This handler leaves the tested state unchanged. */ } catch { /* This handler leaves the tested state unchanged. */ }
     var p2 = &x
     var q2 = &(if !flag {
         *p2
@@ -547,7 +547,7 @@ async func checkEarlyReturnAndArmGoto(flag bool, n int32) Task {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } finally {
+    }) { /* This handler leaves the tested state unchanged. */ } finally {
         Console.Write("${c.Value},")
     }
     var x = 9
@@ -627,7 +627,7 @@ async func checkReseatBeforeThrow() Task {
     try {
         p = &y
         throw InvalidOperationException()
-    } catch { }
+    } catch { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -664,7 +664,7 @@ async func checkHandledCatchAllAndWidening(n int32) Task {
         if wide >= 0 {
             throw InvalidOperationException()
         }
-    } catch { }
+    } catch { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p2)
 }
@@ -696,7 +696,7 @@ async func checkRound15SafeControls(n int32) Task {
         } finally {
             p1 = &x1
         }
-    } catch { }
+    } catch { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.Write("${*p1},")
 
@@ -726,7 +726,7 @@ async func checkRound15SafeControls(n int32) Task {
                 p3 = &x3
             }
         }
-    } catch { }
+    } catch { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p3)
 }
@@ -795,14 +795,14 @@ async func checkRound17SafeControls(a object?) Task {
                             try {
                                 try {
                                     Console.WriteLine(outVal)
-                                } finally { }
-                            } finally { }
-                        } finally { }
-                    } finally { }
-                } finally { }
-            } finally { }
-        } finally { }
-    } finally { }
+                                } finally { /* This finally leaves the tested state unchanged. */ }
+                            } finally { /* This finally leaves the tested state unchanged. */ }
+                        } finally { /* This finally leaves the tested state unchanged. */ }
+                    } finally { /* This finally leaves the tested state unchanged. */ }
+                } finally { /* This finally leaves the tested state unchanged. */ }
+            } finally { /* This finally leaves the tested state unchanged. */ }
+        } finally { /* This finally leaves the tested state unchanged. */ }
+    } finally { /* This finally leaves the tested state unchanged. */ }
 }
 
 checkRound17SafeControls("x").GetAwaiter().GetResult()
@@ -869,7 +869,7 @@ async func checkRound19SafeControls(readPtr bool) Task {
             }
             default: 0
         }
-    } catch { }
+    } catch { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     if readPtr {
         Console.WriteLine(*p)

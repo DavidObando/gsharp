@@ -674,6 +674,10 @@
     "keywords": {
       "patterns": [
         {
+          "name": "keyword.other.discard.gsharp",
+          "match": "(?<![\\p{L}\\p{Nd}_$])_(?![\\p{L}\\p{Nd}_])"
+        },
+        {
           "name": "keyword.control.gsharp",
           "match": "\\b(if|else|for|while|do|guard|switch|case|default|break|continue|return|goto|fallthrough|range|select|yield)\\b"
         },

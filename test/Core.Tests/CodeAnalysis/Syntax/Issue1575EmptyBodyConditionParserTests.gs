@@ -4,6 +4,7 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Syntax
 
+import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Generic
 import System.Linq
@@ -25,13 +26,35 @@ import Xunit
 /// `Foo(Pt{X: 1})` keep working inside a condition.
 open class Issue1575EmptyBodyConditionParserTests {
     @Fact
+    func EmptyStatementBodies_WarnUnlessTheyContainAComment() {
+        const source = `func Test(flag bool) {
+    if flag { } else { /* No work for this value. */ }
+    if flag { return } else { }
+    for { }
+    while flag { // Only the condition matters.
+    }
+    while flag { }
+    try { } catch { } finally { }
+    switch flag { case true { } default { } }
+}
+func Empty() { }
+`
+        let diagnostics = SyntaxTree.Parse(source).Diagnostics
+        Assert.Equal(
+            []string{"GS0702:1:4", "GS0702:2:23", "GS0702:3:4", "GS0702:6:4", "GS0702:7:12", "GS0702:7:22"},
+            diagnostics.Select((d Diagnostic) -> "${d.Id}:${d.Location.StartLine}:${d.Location.StartCharacter}")
+        )
+        Assert.All(diagnostics, (d Diagnostic) -> Assert.Equal(DiagnosticSeverity.Warning, d.Severity))
+    }
+
+    @Fact
     func If_With_BareIdentifier_Condition_And_EmptyBody_Parses_As_Condition() {
         const source = `
 package p
 class C { func F(disposing bool) { if disposing { } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let ifStatement = Descendants(tree.Root).OfType[IfStatementSyntax]().Single()
         // The condition must be a plain name reference, not a struct literal.
         Assert.Empty(Descendants(ifStatement.Condition).OfType[StructLiteralExpressionSyntax]())
@@ -45,7 +68,7 @@ package p
 class C { func F(disposing bool) { while disposing { } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let whileStatement = Descendants(tree.Root).OfType[WhileStatementSyntax]().Single()
         Assert.Empty(Descendants(whileStatement.Condition).OfType[StructLiteralExpressionSyntax]())
     }
@@ -61,7 +84,7 @@ package p
 class C { func F(disposing bool) { if disposing { } { var y = 2 } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let ifStatement = Descendants(tree.Root).OfType[IfStatementSyntax]().Single()
         Assert.Empty(Descendants(ifStatement.Condition).OfType[StructLiteralExpressionSyntax]())
     }
@@ -73,7 +96,7 @@ package p
 class C { func F(disposing bool) { while disposing { } { var y = 2 } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let whileStatement = Descendants(tree.Root).OfType[WhileStatementSyntax]().Single()
         Assert.Empty(Descendants(whileStatement.Condition).OfType[StructLiteralExpressionSyntax]())
     }
@@ -88,7 +111,7 @@ data struct Pt { let X int32 }
 class C { func F(p Pt) { if p == (Pt{X: 1}) { } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let structLiteral = Descendants(tree.Root).OfType[StructLiteralExpressionSyntax]().Single()
         Assert.Equal("Pt", structLiteral.TypeIdentifier.Text)
     }
@@ -103,7 +126,7 @@ class C {
  func F() { if Check(Pt{X: 1}) { } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let structLiteral = Descendants(tree.Root).OfType[StructLiteralExpressionSyntax]().Single()
         Assert.Equal("Pt", structLiteral.TypeIdentifier.Text)
     }
@@ -153,7 +176,7 @@ data struct Pt { let X int32 }
 class C { func F(p Pt) { if Pt{X: 1} == p { } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
-        Assert.Empty(tree.Diagnostics)
+        Assert.Equal("GS0702", Assert.Single(tree.Diagnostics).Id)
         let structLiteral = Descendants(tree.Root).OfType[StructLiteralExpressionSyntax]().Single()
         Assert.Equal("Pt", structLiteral.TypeIdentifier.Text)
     }

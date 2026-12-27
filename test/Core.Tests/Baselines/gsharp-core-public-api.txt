@@ -1271,6 +1271,7 @@ type enum GSharp.Core.CodeAnalysis.Syntax.SyntaxKind : Int32
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind TypePattern = 193
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UnaryExpression = 127
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UncheckedExpression = 131
+  field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UnderscoreKeyword = 286
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UnsignedShiftRightEqualsToken = 62
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UnsignedShiftRightToken = 61
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind UsingKeyword = 119

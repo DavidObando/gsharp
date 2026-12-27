@@ -62,7 +62,7 @@ struct Values {
     func GetEnumerator() Cursor -> default(Cursor)
 }
 func Main() {
-    for value in default(Values) { }
+    for value in default(Values) { /* The loop header is under test. */ }
 }`
         let diagnostic = Assert.Single(GetDiagnostics(source))
         Assert.Equal("GS0116", diagnostic.Id)

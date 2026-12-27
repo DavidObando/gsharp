@@ -297,7 +297,9 @@ import Issue4425.Library
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

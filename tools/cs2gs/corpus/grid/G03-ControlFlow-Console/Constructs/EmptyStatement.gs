@@ -10,7 +10,9 @@ shared class EmptyStatementFixture {
         counter++
         Console.WriteLine("EmptyStatement: counter after stray semicolons = $counter")
         var spins int32
-        for spins = 0; spins < 3; spins++ { }
+        for spins = 0; spins < 3; spins++ {
+            /* Only the increment updates the counter. */
+        }
         Console.WriteLine("EmptyStatement: loop with empty body spun to $spins")
     }
 }

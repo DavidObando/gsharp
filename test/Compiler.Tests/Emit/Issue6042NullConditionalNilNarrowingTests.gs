@@ -469,7 +469,7 @@ shared class P {
 class Box { var Text string? = "safe" }
 shared class P {
     func Check(value Box?) {
-        if value?.Text == nil { }
+        if value?.Text == nil { /* Only the condition affects the tested path. */ }
         Console.WriteLine(value.Text)
     }
 }`, 6)
@@ -477,7 +477,7 @@ shared class P {
 class Box { var Text string? = "safe" }
 shared class P {
     func Check(value Box?) {
-        if value?.Text != nil { }
+        if value?.Text != nil { /* Only the condition affects the tested path. */ }
         Console.WriteLine(value.Text)
     }
 }`, 6)
@@ -596,7 +596,7 @@ shared class P {
 class Box { var Item object? = 1 }
 shared class P {
     func Check[T](b Box?) {
-        if b?.Item is default(T) { } else {
+        if b?.Item is default(T) { /* Only the condition affects the tested path. */ } else {
             Console.WriteLine(b.Item)
         }
     }

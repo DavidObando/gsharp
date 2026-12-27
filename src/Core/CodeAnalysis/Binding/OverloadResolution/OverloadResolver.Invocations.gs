@@ -414,7 +414,7 @@ internal partial class OverloadResolver {
         var parameterSyntax []ExpressionSyntax?
         var permutedArgs = boundArguments
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if !parameters.IsDefaultOrEmpty {
-            parameters[parameterIndex].Name
+            parameters[parameterIndex].CallSiteName
         } else {
             parameterNames[parameterIndex]
         }
@@ -642,7 +642,7 @@ internal partial class OverloadResolver {
         } else if delegateType.Declaration == nil {
             string.Empty
         } else {
-            parameters[parameterIndex].Name
+            parameters[parameterIndex].CallSiteName
         }
         let parameterIsOptional(int32) -> bool = (parameterIndex int32) -> parameters[
             parameterIndex
@@ -1595,7 +1595,7 @@ internal partial class OverloadResolver {
         var permutedArguments ImmutableArray[BoundExpression]
         let extensionParameterNameAt(int32) -> string = (parameterIndex int32) -> extension
             .Parameters[parameterIndex + 1]
-            .Name
+            .CallSiteName
         let extensionParameterIsOptional(int32) -> bool = (parameterIndex int32) -> extension
             .Parameters[parameterIndex + 1]
             .HasExplicitDefaultValue
@@ -2078,7 +2078,7 @@ internal partial class OverloadResolver {
         }
         let callableParameterNameAt(int32) -> string = (parameterIndex int32) -> method
             .Parameters[parameterIndex + parameterOffset]
-            .Name
+            .CallSiteName
         let callableParameterIsOptional(int32) -> bool = (parameterIndex int32) -> method
             .Parameters[parameterIndex + parameterOffset]
             .HasExplicitDefaultValue

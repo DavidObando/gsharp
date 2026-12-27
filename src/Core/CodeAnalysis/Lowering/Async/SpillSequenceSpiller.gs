@@ -135,6 +135,25 @@ shared class SpillSequenceSpiller {
         }
     }
 
+    private class ConditionalReceiverSubstituter : BoundTreeRewriter {
+        private let capture VariableSymbol
+        private let receiver BoundExpression
+
+        init(capture VariableSymbol, receiver BoundExpression) {
+            this.capture = capture
+            this.receiver = receiver
+        }
+
+        func Replace(node BoundExpression) BoundExpression -> RewriteExpression(node)
+
+        protected override func RewriteExpression(node BoundExpression) BoundExpression {
+            if node is BoundVariableExpression read && object.ReferenceEquals(read.Variable, capture) {
+                return receiver
+            }
+            return base.RewriteExpression(node)
+        }
+    }
+
     private class Spiller {
         // Reference-keyed "does this subtree contain an await" cache shared by every
         // HasAwait probe this Spiller instance makes. RewriteStatementToList/SpillExpression
@@ -3119,8 +3138,17 @@ shared class SpillSequenceSpiller {
             let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
             let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
             var receiver = nc.Receiver
+            let preserveStorage = whenNotNullHasAwait &&
+                !isValueTypeNullableReceiver &&
+                nc.Capture.Type is TypeParameterSymbol parameter &&
+                !Binder.IsReferenceTypeForConstraint(parameter) &&
+                !RefCapabilities.IsReadOnlyCallReceiverStorage(receiver) &&
+                SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
+                !HasOpaqueStorageRoot(receiver)
             if receiverHasAwait {
-                let spilledReceiver = SpillExpression(nc.Receiver)
+                let spilledReceiver = SpillExpression(
+                    if preserveStorage { PreserveStorageReceiver(receiver) } else { receiver }
+                )
                 locals.AddRange(spilledReceiver.Locals)
                 sideEffects.AddRange(spilledReceiver.SideEffects)
                 receiver = spilledReceiver.Value
@@ -3140,12 +3168,20 @@ shared class SpillSequenceSpiller {
                 )
                 return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), rebuiltNc)
             }
+            var whenNotNull = nc.WhenNotNull
+            if preserveStorage {
+                // Save storage components, not a managed pointer. Reference instantiations use a snapshot.
+                receiver = CaptureReceiverAcrossSuspension(receiver, preserveStorage: true, locals, sideEffects)
+                whenNotNull = ConditionalReceiverSubstituter(nc.Capture, receiver).Replace(whenNotNull)
+            }
             // Issue #6248: a non-nullable value-type receiver cannot be nil,
             // so capture it once and spill WhenNotNull without a null branch.
             if isNonNullableValueTypeReceiver {
-                locals.Add(cast[LocalVariableSymbol](nc.Capture))
-                sideEffects.Add(BoundVariableDeclaration(nil, cast[LocalVariableSymbol](nc.Capture), receiver))
-                let spilledWhenNotNull = SpillExpression(nc.WhenNotNull)
+                if !preserveStorage {
+                    locals.Add(cast[LocalVariableSymbol](nc.Capture))
+                    sideEffects.Add(BoundVariableDeclaration(nil, cast[LocalVariableSymbol](nc.Capture), receiver))
+                }
+                let spilledWhenNotNull = SpillExpression(whenNotNull)
                 locals.AddRange(spilledWhenNotNull.Locals)
                 sideEffects.AddRange(spilledWhenNotNull.SideEffects)
                 if object.ReferenceEquals(nc.Type, TypeSymbol.Void) {
@@ -3211,6 +3247,8 @@ shared class SpillSequenceSpiller {
                     )
                 )
                 guardCondition = BoundVariableExpression(nil, wrapperLocal)
+            } else if preserveStorage {
+                guardCondition = receiver
             } else {
                 // Declare the capture with the real receiver value so the
                 // following null guard observes that value directly.
@@ -3244,7 +3282,7 @@ shared class SpillSequenceSpiller {
                 let unwrap = BoundUnaryExpression(nil, unwrapOp, BoundVariableExpression(nil, wrapperLocal))
                 sideEffects.Add(BoundExpressionStatement(nil, BoundAssignmentExpression(nil, nc.Capture, unwrap)))
             }
-            let spilledWhenNotNull = SpillExpression(nc.WhenNotNull)
+            let spilledWhenNotNull = SpillExpression(whenNotNull)
             locals.AddRange(spilledWhenNotNull.Locals)
             sideEffects.AddRange(spilledWhenNotNull.SideEffects)
             if resultLocal == nil {

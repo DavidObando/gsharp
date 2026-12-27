@@ -1621,7 +1621,9 @@ stderr:
                 if !proc.WaitForExit(30_000) {
                     try {
                         proc.Kill(entireProcessTree: true)
-                    } catch (InvalidOperationException) { }
+                    } catch (InvalidOperationException) {
+                        /* The timed-out child may exit before cleanup can terminate it. */
+                    }
                     Assert.Fail("dotnet exec timed out")
                 }
                 let stdout = stdoutTask.GetAwaiter().GetResult()
@@ -1635,7 +1637,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

@@ -1117,7 +1117,9 @@ internal shared class StructuralProjectionPlanner {
                 if ctor.MetadataToken == metadataToken {
                     return ctor
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Skip constructors whose metadata token cannot be read. */
+            }
         }
         return nil
     }
@@ -1128,7 +1130,9 @@ internal shared class StructuralProjectionPlanner {
                 if propInfo.MetadataToken == metadataToken {
                     return propInfo
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Skip properties whose metadata token cannot be read. */
+            }
         }
         return nil
     }
@@ -1139,7 +1143,9 @@ internal shared class StructuralProjectionPlanner {
                 if fieldInfo.MetadataToken == metadataToken {
                     return fieldInfo
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Skip fields whose metadata token cannot be read. */
+            }
         }
         return nil
     }

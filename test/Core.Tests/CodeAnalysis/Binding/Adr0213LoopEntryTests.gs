@@ -658,7 +658,7 @@ import System
 func Run() int32 {
     var s string? = nil
     var i = 0
-    for ; s == nil; i = 1 + { break 0 } {
+    for ; s == nil; i = 1 + { break 0 } { /* The loop header is under test. */
     }
     return s.Length
 }`, "GS0158@8:14")
@@ -700,7 +700,7 @@ func Replace() bool {
         } finally {
             throw InvalidOperationException("g")
         }
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
     return false
 }`, "GS0158@13:18")
@@ -789,7 +789,7 @@ func Run() int32 {
                 } finally {
                     throw InvalidOperationException("g")
                 }
-            } catch (InvalidOperationException) {
+            } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
             }
             false
         } {
@@ -1149,7 +1149,7 @@ func Run(b Box) string {
     for {
         if i > 0 { return g }
         i++
-        try { return b } catch (InvalidOperationException) { }
+        try { return b } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */ }
     }
 }
 func Main() { }`, "GS0155@13:27")
@@ -1206,7 +1206,7 @@ func Run(f Flag, s string?) string {
     while i < 2 {
         if i > 0 { return g }
         i++
-        if let v = s && f { }
+        if let v = s && f { /* Only the condition affects the tested path. */ }
     }
     return "end"
 }
@@ -1243,7 +1243,7 @@ func Run() Meters {
     for {
         if i > 0 { return g }
         i++
-        try { return 5 } catch (InvalidOperationException) { }
+        try { return 5 } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */ }
     }
 }
 func Main() { }`, "GS0155@13:27")
@@ -1296,7 +1296,7 @@ func Helper() {
         } finally {
             throw InvalidOperationException("g")
         }
-    } catch (InvalidOperationException) {
+    } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
     }
 }
 func Run() int32 {
@@ -1342,7 +1342,7 @@ func Run(b Box?) string {
     for {
         if i > 0 { return g }
         i++
-        try { return b!! } catch (InvalidOperationException) { }
+        try { return b!! } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */ }
     }
 }
 func Main() { }`, "GS0155@13:27")
@@ -1360,7 +1360,7 @@ class H {
         for {
             if flag == true { return g }
             if o is not string inner {
-                if inner is string { }
+                if inner is string { /* Only the condition affects the tested path. */ }
             }
         }
     }
@@ -1762,7 +1762,7 @@ func Run(ref text string?, o object, other object) int32 {
         if o is Holder { o.Count() }
         {
             let o = other
-            while false { }
+            while false { /* The loop condition is under test. */ }
         }
     }
     return n
@@ -2444,7 +2444,7 @@ func Run(ref text string?) ReadOnlySpan[char] {
         n++
         try {
             if n > 5 { return "ab" }
-        } catch (InvalidOperationException) { }
+        } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */ }
     }
     return ""
 }
@@ -3550,7 +3550,7 @@ func Run(ref text string?, o object, dt DateTime) int32 {
     var n = 0
     while text.Length > 0 && n < 3 {
         n++
-        if o is A { }
+        if o is A { /* Only the condition affects the tested path. */ }
         if o is B { o.Use(dt) }
     }
     return n
@@ -3569,7 +3569,7 @@ func Run(ref text string?, o object, dt DateTime) int32 {
     var n = 0
     while text.Length > 0 && n < 3 {
         n++
-        if o is A { }
+        if o is A { /* Only the condition affects the tested path. */ }
         if o is B { o.Use(dt) }
     }
     return n
@@ -3587,7 +3587,7 @@ func Run(ref text string?, o object, dt DateTime) int32 {
     var n = 0
     while text.Length > 0 && n < 3 {
         n++
-        if o is A { }
+        if o is A { /* Only the condition affects the tested path. */ }
         if o is B { o.Use(dt) }
     }
     return n
@@ -3604,7 +3604,7 @@ func Run(ref text string?, x IList[DateTimeOffset], dt DateTime) int32 {
     var n = 0
     while text.Length > 0 && n < 3 {
         n++
-        if x is A { }
+        if x is A { /* Only the condition affects the tested path. */ }
         x.Add(dt)
     }
     return n
@@ -3690,7 +3690,7 @@ func Run(ref text string?, x I, dt DateTime) int32 {
     var n = 0
     while text.Length > 0 && n < 3 {
         n++
-        if x is A { }
+        if x is A { /* Only the condition affects the tested path. */ }
         x.Add(dt)
     }
     return n
@@ -3770,7 +3770,7 @@ func Run(ref text string?, n int32, threshold Threshold) int32 {
     var k = 0
     while text.Length > 0 && k < 3 {
         k++
-        if n is > threshold { }
+        if n is > threshold { /* Only the condition affects the tested path. */ }
     }
     return k
 }

@@ -253,7 +253,7 @@ func run() int32 {
     var c chan[int32]
     try {
         c = chan[int32](1)
-    } catch (e Exception) {
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     c <- 1
     return 0

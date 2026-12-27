@@ -15,7 +15,7 @@ import type {Optional} from 'utility-types';
 const identifier = /\$?[\p{L}_][\p{L}\p{Nd}_]*/uy;
 // Reserved keywords recognized by the lexer (SyntaxFacts.GetKeywordKind).
 const keywords =
-  /\b(?:as|async|await|break|case|catch|chan|class|const|continue|default|defer|do|else|enum|fallthrough|finally|for|func|go|goto|guard|if|import|interface|internal|is|let|lock|map|open|operator|override|package|private|protected|public|range|rethrow|return|scope|sealed|select|sequence|struct|suspend|switch|throw|try|using|var|while|yield)\b/;
+  /\b(?:_|as|async|await|break|case|catch|chan|class|const|continue|default|defer|do|else|enum|fallthrough|finally|for|func|go|goto|guard|if|import|interface|internal|is|let|lock|map|open|operator|override|package|private|protected|public|range|rethrow|return|scope|sealed|select|sequence|struct|suspend|switch|throw|try|using|var|while|yield)\b/;
 
 function wordAt(source: string, index: number): string {
   identifier.lastIndex = index;

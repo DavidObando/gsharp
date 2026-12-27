@@ -683,7 +683,9 @@ open class WaikikiHoverAuditTests {
                     if !running.HasExited {
                         try {
                             running.Kill(entireProcessTree: true)
-                        } catch (InvalidOperationException) { }
+                        } catch (InvalidOperationException) {
+                            /* The language server process may already have stopped during handshake cleanup. */
+                        }
                         using let killWaitCts = CancellationTokenSource(TimeSpan.FromSeconds(15))
                         await running.WaitForExitAsync(killWaitCts.Token)
                     }

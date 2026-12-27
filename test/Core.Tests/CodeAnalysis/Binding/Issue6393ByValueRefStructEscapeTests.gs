@@ -441,7 +441,7 @@ func LoopTryContinue(safe readonly span[byte], scoped other readonly span[byte],
             if flag {
                 continue
             }
-        } finally {
+        } finally { /* This finally leaves the tracked span unchanged. */
         }
         s = safe
     }
@@ -909,7 +909,7 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte], flag bool) 
         } finally {
             s = other
         }
-    } catch {
+    } catch { /* The caught path does not alter the tracked span. */
     }
     if flag {
         return safe
@@ -1557,7 +1557,7 @@ func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly s
     try {
         s = other
         s = safe
-    } finally {
+    } finally { /* This finally leaves the tracked span unchanged. */
     }
     return s
 }`)
@@ -1787,7 +1787,7 @@ func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly s
     var s = other
     try {
         s = safe
-    } catch {
+    } catch { /* The caught path does not alter the tracked span. */
     }
     return s
 }`)
@@ -2415,7 +2415,9 @@ func Good(safe readonly span[byte], handler Action) readonly span[byte] {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

@@ -93,7 +93,7 @@ async func ReadAllAsync() IAsyncEnumerable[JobRecord] {
 }
 
 async func Run() {
-    await for rec in ReadAllAsync() {}
+    await for rec in ReadAllAsync() { /* The loop header is under test. */ }
     let invalid = () -> rec
 }`))
         let compilation = Compilation(syntax)

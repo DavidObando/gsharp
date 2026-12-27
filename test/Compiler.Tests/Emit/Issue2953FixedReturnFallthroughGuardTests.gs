@@ -60,7 +60,7 @@ import System
 func F() int32 {
     try {
         return 8
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }
 Console.WriteLine(F())`
@@ -79,7 +79,7 @@ func F(condition bool) {
         if condition {
             return
         }
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
     Console.WriteLine("done")
 }
@@ -109,7 +109,7 @@ func F(x int32) int32 {
         switch x {
             case 0 { return 1 }
         }
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }`}
         for source in sources {
@@ -212,7 +212,7 @@ Console.WriteLine(F(DateTimeKind(99), []int32{7}))`)
                         return *p
                     }
                 }
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
         case DateTimeKind.Utc { return 2 }
@@ -227,7 +227,7 @@ Console.WriteLine(F(DateTimeKind(99), []int32{7}))`)
                 fixed p *int32 = values {
                     try {
                         return *p
-                    } finally {
+                    } finally { /* This finally leaves the tested state unchanged. */
                     }
                 }
             }
@@ -244,7 +244,7 @@ Console.WriteLine(F(DateTimeKind(99), []int32{7}))`)
             case DateTimeKind.Utc { return 2 }
             case DateTimeKind.Local { return 3 }
         }
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }
 Console.WriteLine(F(DateTimeKind(99)))`)

@@ -87,7 +87,7 @@ Named-argument tails (ADR-0060 §4, issue #343) compose: `f(target: ref useA ? a
 
 ### 2. Binding
 
-`BindConditionalRefArgument` performs the following checks in order, emitting a diagnostic at the first failure:
+`BindConditionalRefArgument` rejects inner modifiers that do not match the outer one, and inline declarations in a branch. `BindConditionalAddressCore` then performs checks 1 to 4 in order, emitting a diagnostic at the first failure:
 
 1. **Condition is `bool`.** Standard expression type check. Otherwise the existing conversion diagnostic of a non-bool `if` condition is reported (GS0155 or GS0156).
 2. **Both branches are lvalues.** Each branch must satisfy `IsLvalue` (the same predicate used by `&x`, `BindRefArgumentExpression`, and `BindAddressOfExpression`). Otherwise GS9001 (existing "cannot take address of non-lvalue") is reported, with the branch's location.
