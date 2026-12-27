@@ -256,6 +256,14 @@ public static class Demo {
         calls.Add("values.Add(new ReadOnlyMembers<T>(make()).Property);")
         calls.Add("values.Add(int.Parse(new ReadOnlyRecord<T> { F = make() }.ToString()));")
         calls.Add("values.Add(new ReadOnlyMembers<T>(make()).GetHashCode());")
+        calls.Add("values.Add(new Box<T>(make()).ReadOnlyContinuation(make()));")
+        calls.Add("values.Add(new ReadOnlyInit<T>(make()).Initialized());")
+        calls.Add("values.Add(new ReadOnlyInit<T>(make()).InConstructorLambda());")
+        calls.Add("values.Add(new ReadOnlyInit<T>(make()) { Start = 1 }.Initialized());")
+        calls.Add("values.Add(ReadOnlyStatic<T>.Read());")
+        calls.Add("T readonlyInput = make();")
+        calls.Add("values.Add(new Box<T>(make()).Borrowed(in readonlyInput));")
+        calls.Add("values.Add(new Box<T>(make()).ReadOnlyAlias(in readonlyInput));")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -291,7 +299,37 @@ static int Read(T value) => value.Get();
 static async Task<int> Two() { await Task.Yield(); return 2; }
 void Do(Action action) => action();
 static int Invoke(Func<int> f) => f();
+public int ReadOnlyContinuation(T value) {
+    Nx = new Box<T>(value);
+    Nx?.ReadOnly.Bump(1);
+    return Nx.ReadOnly.Get();
+}
+public int Borrowed(in T value) { value?.Bump(1); return value.Get(); }
+public int ReadOnlyAlias(in T value) {
+    ref readonly T alias = ref value;
+    alias?.Bump(1);
+    return alias.Get();
+}
 METHODS
+}
+public class ReadOnlyInit<T> where T : IBump {
+    readonly T instanceField;
+    readonly T lambdaField;
+    public ReadOnlyInit(T value) {
+        instanceField = value;
+        instanceField?.Bump(1);
+        lambdaField = value;
+        Invoke(() => { lambdaField?.Bump(2); });
+    }
+    static void Invoke(Action action) => action();
+    public int Start { init { instanceField?.Bump(value); } }
+    public int Initialized() => instanceField.Get();
+    public int InConstructorLambda() => lambdaField.Get();
+}
+public static class ReadOnlyStatic<T> where T : IBump {
+    static readonly T field;
+    static ReadOnlyStatic() { field = default; field?.Bump(1); }
+    public static int Read() => field?.Get() ?? -1;
 }
 public struct ReadOnlyMembers<T> where T : IBump {
     public T F;
@@ -321,9 +359,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3", referenceQueryable: true)
     }
 
     @Fact

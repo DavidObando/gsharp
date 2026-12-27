@@ -10439,7 +10439,8 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpExpressionType(voidConditionalAccess, RawRoslynTypeReason.SyntaxDispatch)
                     ?.SpecialType == SpecialType.System_Void &&
                 (
-                    this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
+                    this.ConditionalContinuationNeedsReceiverCopy(voidConditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsFunctionArgumentSpillSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(voidConditionalAccess.WhenNotNull) ||
                         this.ConditionalIndexNeedsRuntimeGuard(voidConditionalAccess)
@@ -10726,11 +10727,7 @@ partial class CSharpToGSharpTranslator {
             let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
             let statements = List[GStatement]()
             let replacements = List[ExpressionSyntax]()
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             this.state.ConditionalReceiverReplacement = guardedReceiver
             this.state.PendingSpillPrologue = statements
             let embedded = this.HoistAssignmentsInOrder(
