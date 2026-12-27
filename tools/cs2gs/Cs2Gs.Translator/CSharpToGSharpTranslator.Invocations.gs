@@ -5720,9 +5720,7 @@ partial class CSharpToGSharpTranslator {
                     effectiveCastTargetType
                 )
             }
-            if StripParentheses(cast.Expression).IsKind(
-                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-            ) &&
+            if IsNullOrSuppressedNull(cast.Expression) &&
                 (targetSymbol != nil && targetSymbol.IsReferenceType == true || targetType!!.IsNullable) {
                 // Typed null keeps overload selection without an unparseable
                 // conversion such as `[]char(nil)` or `Guid?(nil)`.
@@ -5805,6 +5803,10 @@ partial class CSharpToGSharpTranslator {
             // The intrinsic form accepts any type clause and preserves the
             // explicit nullable value conversion.
             let unambiguous = this.CastUsesCheckedReferenceConversion(cast) ||
+                (
+                    (conversion.IsUserDefined || conversion.IsUnboxing) &&
+                        targetSymbol is INamedTypeSymbol{SpecialType: SpecialType.None}
+                ) ||
                 targetSymbol is INamedTypeSymbol &&
                 targetSymbol.IsTupleType == true ||
                 conversionTargetType is NativeSliceTypeReference ||
