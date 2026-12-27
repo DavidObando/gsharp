@@ -487,8 +487,13 @@ partial class CSharpToGSharpTranslator {
                     this.state.PendingSpillPrologue = savedSeam
                     this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
                 }
+                // A mutation can bind as a G# statement body. Preserve the C# result explicitly.
+                let needsValueReturn = lambdaSymbol != nil &&
+                    !IsVoidStatementLambda(lambdaSymbol, isAsync) &&
+                    this.LambdaCanAffectCallInference(lambda) &&
+                    IsMutationLambdaValue(expressionBody)
                 let hasParameterCell = this.HasSharedCaptureCellParameter(lambda)
-                if spillPrologue.Count == 0 && !hasParameterCell {
+                if spillPrologue.Count == 0 && !hasParameterCell && !needsValueReturn {
                     if exactTargetInvoke != nil {
                         return LambdaExpression(
                             parameters,
@@ -515,6 +520,31 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingSpillPrologue = outerSpillPrologue
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
                 this.state.CurrentBodyScope = previousBodyScope
+            }
+        }
+
+        private func IsMutationLambdaValue(expression GExpression?) bool -> switch expression {
+            case _ is IncrementDecrementExpression or AssignmentExpression: true
+            case paren is ParenthesizedExpression: IsMutationLambdaValue(paren.Inner)
+            case overflow is CheckedExpression: IsMutationLambdaValue(overflow.Inner)
+            case block is BlockExpression: IsMutationLambdaValue(block.Value)
+            default: false
+        }
+
+        private func LambdaCanAffectCallInference(lambda AnonymousFunctionExpressionSyntax) bool {
+            var outer ExpressionSyntax = lambda
+            while outer.Parent is ParenthesizedExpressionSyntax paren {
+                outer = paren
+            }
+            if outer.Parent is not ArgumentSyntax argument {
+                return false
+            }
+            return switch argument.Parent?.Parent {
+                case InvocationExpressionSyntax, ElementAccessExpressionSyntax, ConstructorInitializerSyntax: true
+                case creation is BaseObjectCreationExpressionSyntax:
+                this.context.GetRawCSharpExpressionType(creation, RawRoslynTypeReason.OverloadResolution)?.TypeKind !=
+                TypeKind.Delegate
+                default: false
             }
         }
 
