@@ -12806,12 +12806,6 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        private func IsCoordinatedElementAccessOperand(
-            operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
-        ) bool -> Unparenthesize(operand) is ElementAccessExpressionSyntax elementAccess &&
-            this.context.SemanticModel.GetOperation(elementAccess) is IPropertyReferenceOperation propOp &&
-            this.CallRequiresHandlerBlock(elementAccess, propOp.Arguments)
-
         private func GetCoordinatedElementAssignmentRhsType(
             leftElement ElementAccessExpressionSyntax,
             assignment Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax,

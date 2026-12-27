@@ -234,11 +234,8 @@ namespace Demo
         Assert.DoesNotContain("nil!!", printed)
     }
 
-    /// An embedded post-increment used as an expression (`a[i++] = v`) is
-    /// hoisted: the sub-expression reads the pre-increment value and the
-    /// mutation is appended as a trailing `i++` statement (ADR-0115 §B).
     @Fact
-    func PostIncrement_AsExpression_HoistedToTrailingStatement() {
+    func PostIncrement_InArrayAssignment_StaysInline() {
         let printed = TranslateUnit(`
 namespace Demo
 {
@@ -250,8 +247,49 @@ namespace Demo
         }
     }
 }`)
-        Assert.Contains("a[i] = 7", printed)
-        Assert.Contains("i++", printed)
+        Assert.Contains("a[i++] = 7", printed)
+    }
+
+    @Fact
+    func EmbeddedMutations_PreserveValuesAndEvaluationOrder() {
+        let printed = TranslateUnit(`
+using System;
+public sealed class Probe
+{
+    private int c;
+    private int I() => c++ % 2;
+    private int P => --c + 2;
+    private int this[int offset] => c-- + offset;
+    private static void Observe(int before, int after) => Console.WriteLine($"{before}:{after}");
+    private static int Fail() => throw new InvalidOperationException();
+
+    public static void Run()
+    {
+        var probe = new Probe();
+        Observe(probe.I(), probe.c);
+        Observe(probe.I(), probe.c);
+        Observe(probe.P, probe.c);
+        Observe(probe[4], probe.c);
+        var x = 0;
+        Observe(x++, x);
+        try { Observe(x++, Fail()); }
+        catch (InvalidOperationException) { Observe(x, probe.c); }
+        int y = 0;
+        Observe((y = x = 3) + 1, y);
+        while ((y = x--) > 1) { Observe(y, x); }
+        Observe(y, x);
+    }
+}`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `0:1
+1:2
+3:1
+5:0
+0:1
+2:0
+4:3
+3:2
+2:1
+1:0`, rejectRedundantAssertions: true)
     }
 
     /// Issue #4114: TWO postfix increments of the SAME target within one
