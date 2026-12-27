@@ -920,11 +920,6 @@ internal partial class ExpressionBinder {
         } else {
             propRead.Type
         }
-        let needsAddress = !ReceiverTypeIsReference(memberLocalType)
-        if needsAddress && !IsWritableStructFieldReceiver(propRead) {
-            Diagnostics.ReportFieldAssignmentThroughStructTemporary(anchor.Location, memberName, memberLocalType)
-            return true
-        }
         let nestedObjectAssignments = ImmutableArray.CreateBuilder[AssignmentExpressionSyntax?](braced.Elements.Count)
         var hasNonIndexedElement = false
         var hasSpreadElement = false
@@ -946,21 +941,26 @@ internal partial class ExpressionBinder {
             ) {
             return false
         }
+        let needsAddress = braced.Elements.Count != 0 && !ReceiverTypeIsReference(memberLocalType)
+        let lacksStorage = needsAddress && !IsWritableStructFieldReceiver(propRead)
+        let diagnosticStart = Diagnostics.Count
+        // Bind entries before reporting a storage error. Invalid entries keep their own diagnostics.
+        let body = if lacksStorage { ImmutableArray.CreateBuilder[BoundStatement]() } else { statements }
         let tempName = "$$collinit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let memberLocal = LocalVariableSymbol(tempName, isReadOnly: false, memberLocalType)
         var capture = propRead
-        if needsAddress {
+        if needsAddress && !lacksStorage {
             memberLocal.RefKind = RefKind.Ref
             while capture is BoundBlockExpression block {
-                statements.AddRange(block.Statements)
+                body.AddRange(block.Statements)
                 capture = block.Expression
             }
             memberLocal.ManagedReferenceOrigin = capture
             capture = BoundAddressOfExpression(braced, capture)
         }
         $scope.TryDeclareVariable(memberLocal)
-        statements.Add(BoundVariableDeclaration(braced, memberLocal, capture))
+        body.Add(BoundVariableDeclaration(braced, memberLocal, capture))
         if isNestedObjectInitializer {
             for assignment in nestedObjectAssignments {
                 let nonNullAssignment = Invariant.Required(
@@ -981,12 +981,15 @@ internal partial class ExpressionBinder {
                 )
                 if boundAssignment != nil {
                     ApplySubExpressionNarrowingEffects(initializer, boundAssignment)
-                    statements.Add(BoundExpressionStatement(initializer, boundAssignment))
+                    body.Add(BoundExpressionStatement(initializer, boundAssignment))
                 }
             }
-            return true
+        } else {
+            EmitCollectionElementAddStatements(memberLocal, braced.Elements, body)
         }
-        EmitCollectionElementAddStatements(memberLocal, braced.Elements, statements)
+        if lacksStorage && !Diagnostics.HasErrorSince(diagnosticStart) {
+            Diagnostics.ReportFieldAssignmentThroughStructTemporary(anchor.Location, memberName, memberLocalType)
+        }
         return true
     }
 

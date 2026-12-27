@@ -203,6 +203,8 @@ func Main() {
         "GS0499"
     )
     @InlineData("func Member() Cell -> Slot", "Member = { Value = 1 }", "9,22,9,28", "GS0582")
+    @InlineData("prop Member Cell -> Slot", "Member = { Missing = 1 }", "9,33,9,40", "GS0158")
+    @InlineData("prop Member Cell -> Slot", "Member = { [0] = 1 }", "9,37,9,38", "GS0116")
     func TargetsWithoutWritableStorageAreDiagnosed(
         declaration string,
         entry string,
@@ -223,5 +225,24 @@ func Make() Owner {
 `, "rejected6941", false)
         Assert.NotEqual(0, code)
         Assert.Contains("(${location}): error ${diagnostic}:", output)
+    }
+
+    @Fact
+    func EmptyBracedInitializerStillEvaluatesTheGetter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package Empty6941
+import System
+class Owner {
+    prop Member bool {
+        get {
+            Console.Write("get")
+            return true
+        }
+    }
+}
+let _ = Owner() { Member = {} }
+`, "empty6941", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal(Encoding.UTF8.GetBytes("get"), fixture.RunBytes(dll))
     }
 }
