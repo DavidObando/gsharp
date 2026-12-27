@@ -277,6 +277,11 @@ func Read(box Box[int32]) int32 { return box.Q }`))
     @InlineData("Calls.Add(ref Calls.Id(&h.Number), <-numbers)")
     @InlineData("Box[int32](&h.Number).F, q = 4, await Next()")
     @InlineData("Box[int32](&h.Number).F, q = 4, <-numbers")
+    @InlineData("Box(&h.Value).F[<-numbers] += 3")
+    @InlineData("Box(&h.Value).F[<-numbers]++")
+    @InlineData("Box(&h.Value).F[Receive(numbers)] += 3")
+    @InlineData("Box(&h.Value).F[await Next()] += 3")
+    @InlineData("Calls.IdCell(&h.Value)[<-numbers] += 3")
     @InlineData("Box[string?](&h.Text).F ??= {\n        select { case <-numbers { } }\n        \"fill\"\n    }")
     @InlineData(
         "Box[int32](&h.Number).F += {\n        var total = 0\n        for n in numbers { total += n }\n        total\n    }"
@@ -291,10 +296,48 @@ func Next() Task[int32] -> Task.FromResult(5)
 async func Run(h Holder, numbers chan[int32], texts chan[string?]) {
     var q = 0
     ` + operation + `
-}`, directory, "Consumer", imported)
+}
+func Receive(ch chan[int32]) int32 { return <-ch }`, directory, "Consumer", imported)
         Assert.NotEqual(0, result.ExitCode)
         Assert.Matches("\\(7,\\d+,\\d+,\\d+\\): error GS0604:", result.Diagnostics)
         Assert.DoesNotContain("error GS9998", result.Diagnostics, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedRefFieldMemberAndIndexerWritesKeepTheirAddressThroughProtectedBlocks() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let library = Compile(`package Consumer
+import Imported
+public class Driver {
+    shared {
+        public func Run() int32 {
+            let h = Holder()
+            let box = Box(&h.Value)
+            box.F.Value = {
+                var n = 0
+                try { n = 6 } finally { n += 0 }
+                n
+            }
+            let updated = (box.F[2] += {
+                var n = 0
+                lock h { n = 4 }
+                n
+            })
+            let previous = box.F[2]++
+            return 100 * updated + 10 * previous + h.Value.Value
+        }
+    }
+}`, directory, "Consumer", imported)
+        IlVerifier.Verify(library, []string{imported})
+        Assert.Equal(
+            1331,
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
+        )
     }
 
     @Fact
