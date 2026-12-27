@@ -975,6 +975,10 @@ partial class SemanticModel {
         }
 
         override func VisitExpression(node BoundExpression?) {
+            if node?.NamedArgumentSource is {} source {
+                VisitExpression(source)
+                return
+            }
             // The temporary of an `in` argument is the binder's own and shares the argument's syntax,
             // so the value it holds answers for that syntax.
             if node != nil && OverloadResolver.TryGetImplicitInSpilledValue(node, out var spilled) {
@@ -1044,7 +1048,7 @@ partial class SemanticModel {
         }
 
         private func Record(node BoundNode?) {
-            if node == nil {
+            if node == nil || node.IsNamedArgumentScaffolding || node.NamedArgumentSource != nil {
                 return
             }
             if node.Syntax is {} syntax &&
