@@ -341,6 +341,7 @@ class ImportedClassSymbol : Symbol {
         out _,
         out _,
         out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -361,6 +362,7 @@ class ImportedClassSymbol : Symbol {
         out missingArgumentHierarchyType Type?,
         out missingConstraintMethod MethodInfo?,
         out defaultConstructorConstraintFailure ClrOverloadResolution.DefaultConstructorConstraintFailure?,
+        out effectiveArguments ImmutableArray[BoundExpression],
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -382,6 +384,7 @@ class ImportedClassSymbol : Symbol {
         missingArgumentHierarchyType = nil
         missingConstraintMethod = nil
         defaultConstructorConstraintFailure = nil
+        effectiveArguments = arguments
         let nameMatches = List[MethodInfo]()
         for method in FindNearestNamedMemberLevel(
             text,
@@ -638,7 +641,14 @@ class ImportedClassSymbol : Symbol {
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(arguments),
-            boundArguments: arguments
+            boundArguments: if arguments.Count(
+                (argument BoundExpression) ->
+                argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+            ) > 1 {
+                arguments
+            } else {
+                nil
+            }
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -706,6 +716,35 @@ class ImportedClassSymbol : Symbol {
                 return false
             }
             default {
+                let declared = ByRefStorageMatching.WithDeclaredInStorage(arguments)
+                if !declared.Equals(arguments) &&
+                    TryLookupNativeFunction(
+                        text,
+                        callExpression,
+                        declared,
+                        out var retried,
+                        out var retryMapping,
+                        out _,
+                        out _,
+                        out var retryExpanded,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out var retryArguments,
+                        explicitTypeArgs,
+                        typeArgSymbols,
+                        projectTypeArgument,
+                        argumentNames,
+                        refineSymbolicMethodGroupArgs,
+                        nativeConversions
+                    ) {
+                    function = retried
+                    parameterMapping = retryMapping
+                    isExpanded = retryExpanded
+                    effectiveArguments = retryArguments
+                    return true
+                }
                 missingAssemblyReference = result.MissingAssemblyReference
                 missingArgumentHierarchyType = result.MissingArgumentHierarchyType
                 missingConstraintMethod = result.MissingConstraintMethod

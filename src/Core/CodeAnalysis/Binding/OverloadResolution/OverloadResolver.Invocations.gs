@@ -2039,6 +2039,7 @@ internal partial class OverloadResolver {
         explicitOwnerType TypeSymbol? = nil,
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(method, arguments, ce, argumentNames, receiver.Type)
         // Issue #950 / #2044 / #2058: enforce `protected`/`private` method
         // access — a `protected` method is only callable from the declaring
         // type and its derived types, and a `private` method is only

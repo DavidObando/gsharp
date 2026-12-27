@@ -1818,6 +1818,34 @@ internal partial class OverloadResolver {
         return true
     }
 
+    internal func RetrySingleUserCallArguments(
+        candidate FunctionSymbol,
+        arguments ImmutableArray[BoundExpression],
+        call CallExpressionSyntax,
+        names ImmutableArray[string],
+        receiverType TypeSymbol? = nil
+    ) ImmutableArray[BoundExpression] {
+        if !candidate.IsGeneric ||
+            call.TypeArgumentList != nil ||
+            !arguments.Any(
+                (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+            ) {
+            return arguments
+        }
+        let builder = arguments.ToBuilder()
+        let _ = SelectBestUserOverloadCore(
+            ImmutableArray.Create(candidate),
+            arguments.Length,
+            names,
+            builder,
+            call,
+            out _,
+            out _,
+            receiverType: receiverType
+        )
+        return builder.ToImmutable()
+    }
+
     private func SelectBestUserOverloadCore(
         candidates ImmutableArray[FunctionSymbol],
         argumentCount int32,
@@ -1906,7 +1934,7 @@ internal partial class OverloadResolver {
             (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
         )
         if requireApplicable || hasDeclaredAlternative {
-            let IsApplicable = func(candidate FunctionSymbol) bool {
+            let IsApplicable = func(candidate FunctionSymbol, allowMixed bool) bool {
                 let substitution = GetCandidateSubstitution(candidate)
                 return (
                     !candidate.IsGeneric ||
@@ -1934,12 +1962,13 @@ internal partial class OverloadResolver {
                         boundArguments,
                         substitution,
                         callSyntax,
-                        receiverPrepended
+                        receiverPrepended,
+                        allowMixedInStorage: allowMixed
                     )
             }
             if requireApplicable {
-                applicable = applicable.Where(IsApplicable).ToList()
-            } else if !applicable.Any(IsApplicable) {
+                applicable = applicable.Where((candidate FunctionSymbol) -> IsApplicable(candidate, false)).ToList()
+            } else if !applicable.Any((candidate FunctionSymbol) -> IsApplicable(candidate, false)) {
                 let declared = ByRefStorageMatching.WithDeclaredInStorage(boundArguments.ToImmutable())
                 let retry = SelectBestUserOverloadCore(
                     candidates,
@@ -1961,6 +1990,17 @@ internal partial class OverloadResolver {
                         boundArguments[i] = declared[i]
                     }
                     return retry
+                }
+                if boundArguments.Count(
+                    (argument BoundExpression) ->
+                    argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+                ) > 1 {
+                    let mixed = applicable
+                        .Where((candidate FunctionSymbol) -> !candidate.IsGeneric && IsApplicable(candidate, true))
+                        .ToList()
+                    if mixed.Count == 1 {
+                        return mixed[0]
+                    }
                 }
             }
         }
@@ -2677,7 +2717,8 @@ internal partial class OverloadResolver {
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
         callSyntax CallExpressionSyntax? = nil,
         receiverPrepended bool = false,
-        skipContextualAsyncLambdaPlaceholderCheck bool = false
+        skipContextualAsyncLambdaPlaceholderCheck bool = false,
+        allowMixedInStorage bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -2739,7 +2780,16 @@ internal partial class OverloadResolver {
                         parameter.Type
                     }
                     if !TypeSymbol.ContainsTypeParameter(byRefParameterType) &&
-                        ByRefStorageMatching.IsExactStorageMatch(storageType, byRefParameterType) == nil {
+                        ByRefStorageMatching.IsExactStorageMatch(storageType, byRefParameterType) == nil &&
+                        !(
+                            allowMixedInStorage &&
+                                ByRefStorageMatching.IsApplicableStorage(
+                                    boundArguments[i],
+                                    storageType,
+                                    byRefParameterType,
+                                    parameter.RefKind
+                                )
+                        ) {
                         return false
                     }
                     continue

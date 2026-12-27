@@ -2693,6 +2693,13 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
             function = selected
+        } else if function.IsGeneric {
+            boundArguments = RetrySingleUserCallArguments(
+                function,
+                boundArguments.ToImmutable(),
+                syntax,
+                argumentNames
+            ).ToBuilder()
         }
         using let _ = Diagnostics.PushCallDiagnosticContext(
             DiagnosticBag.CallDiagnosticContext(

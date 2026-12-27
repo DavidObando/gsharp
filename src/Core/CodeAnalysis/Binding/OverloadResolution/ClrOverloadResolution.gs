@@ -868,7 +868,8 @@ internal shared class ClrOverloadResolution {
         relaxDefaultConstructorConstraint bool = false,
         anonymousFunctionArgumentCheck((int32) -> bool)? = nil,
         boundArguments IReadOnlyList[BoundExpression]? = nil,
-        boundArgumentOffset int32 = 0
+        boundArgumentOffset int32 = 0,
+        requireUniqueApplicable bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1042,65 +1043,96 @@ internal shared class ClrOverloadResolution {
                     }
                 }
                 if retryTypes != nil {
-                    let retry = Resolve[T](
-                        candidateList,
-                        retryTypes,
-                        explicitTypeArgs,
-                        projectTypeArgument,
-                        interpolatedStringArgs,
-                        argumentNames,
-                        recoverTypeArgSymbols,
-                        supplementaryInterfaceCheck,
-                        constantNarrowingArgumentCheck,
-                        structuralProjectionArgumentCheck,
-                        delegateArgumentCheck,
-                        methodGroupInference,
-                        methodGroupArgumentCheck,
-                        deferredInferenceArgs,
-                        functionLiteralArgumentCheck,
-                        erasedArgumentMismatchCheck,
-                        explicitTypeArgIsGenuine,
-                        explicitTypeArgumentMismatchCheck,
-                        openLiteralArgumentCheck,
-                        retrySymbols ?? symbolicArgTypes,
-                        (index int32, target Type, parameter ParameterInfo, inferred ImmutableArray[TypeSymbol?]) -> {
-                            let source = index - boundArgumentOffset
-                            if source >= 0 &&
-                                source < boundArguments.Count &&
-                                boundArguments[source] is BoundAddressOfExpression{DeclaredInStorage: {} declared} {
-                                let kind = RefCapabilities.GetParameterRefKind(parameter)
-                                if !target.IsByRef || !RefCapabilities.IsCompatibleArgumentRefKind(kind, RefKind.In) {
-                                    return ImplicitConversionKind.None
-                                }
-                                let parameterType = if parameter.Member is MethodBase method &&
-                                    symbolicParameterType?(method, parameter.Position, false) is {} symbolic {
-                                    symbolic
-                                } else {
-                                    ClrNullability.GetParameterTypeSymbol(parameter)
-                                }
-                                let pointee = if parameterType is ByRefTypeSymbol reference {
-                                    reference.PointeeType
-                                } else {
-                                    parameterType
-                                }
-                                return if ByRefStorageMatching.IsExactStorageMatch(
-                                    declared.Operand.Type,
-                                    pointee
-                                ) != nil {
-                                    ImplicitConversionKind.Identity
-                                } else {
-                                    ImplicitConversionKind.None
-                                }
-                            }
-                            return symbolicArgumentConversionClassifier?(index, target, parameter, inferred)
-                        },
-                        trailingParameterCountToIgnore,
-                        symbolicParameterType,
-                        relaxDefaultConstructorConstraint,
-                        anonymousFunctionArgumentCheck
+                    let alternativeCount = boundArguments.Count(
+                        (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
                     )
-                    if retry.Outcome == ResolutionOutcome.Resolved {
-                        return retry
+                    let passes = if alternativeCount > 1 { 2 } else { 1 }
+                    for var pass = 0; pass < passes; pass++ {
+                        let mixed = pass == 1
+                        let retryCandidates = if mixed {
+                            candidateList.Where((candidate T) -> candidate is not MethodInfo{IsGenericMethod: true})
+                        } else {
+                            candidateList
+                        }
+                        let retry = Resolve[T](
+                            retryCandidates,
+                            if mixed { argTypes } else { retryTypes },
+                            explicitTypeArgs,
+                            projectTypeArgument,
+                            interpolatedStringArgs,
+                            argumentNames,
+                            recoverTypeArgSymbols,
+                            supplementaryInterfaceCheck,
+                            constantNarrowingArgumentCheck,
+                            structuralProjectionArgumentCheck,
+                            delegateArgumentCheck,
+                            methodGroupInference,
+                            methodGroupArgumentCheck,
+                            deferredInferenceArgs,
+                            functionLiteralArgumentCheck,
+                            erasedArgumentMismatchCheck,
+                            explicitTypeArgIsGenuine,
+                            explicitTypeArgumentMismatchCheck,
+                            openLiteralArgumentCheck,
+                            if mixed { symbolicArgTypes } else { retrySymbols ?? symbolicArgTypes },
+                            (
+                                index int32,
+                                target Type,
+                                parameter ParameterInfo,
+                                inferred ImmutableArray[TypeSymbol?]
+                            ) -> {
+                                let source = index - boundArgumentOffset
+                                if source >= 0 &&
+                                    source < boundArguments.Count &&
+                                    boundArguments[source] is BoundAddressOfExpression{
+                                        DeclaredInStorage: {} declared
+                                    } address {
+                                    let kind = RefCapabilities.GetParameterRefKind(parameter)
+                                    if !target.IsByRef ||
+                                        !RefCapabilities.IsCompatibleArgumentRefKind(kind, RefKind.In) {
+                                        return ImplicitConversionKind.None
+                                    }
+                                    let parameterType = if parameter.Member is MethodBase method &&
+                                        symbolicParameterType?(method, parameter.Position, false) is {} symbolic {
+                                        symbolic
+                                    } else {
+                                        ClrNullability.GetParameterTypeSymbol(parameter)
+                                    }
+                                    let pointee = if parameterType is ByRefTypeSymbol reference {
+                                        reference.PointeeType
+                                    } else {
+                                        parameterType
+                                    }
+                                    return if ByRefStorageMatching.IsExactStorageMatch(
+                                        declared.Operand.Type,
+                                        pointee
+                                    ) != nil ||
+                                        (
+                                            mixed &&
+                                                ByRefStorageMatching.IsExactStorageMatch(
+                                                    address.Operand.Type,
+                                                    pointee
+                                                ) != nil
+                                        ) {
+                                        ImplicitConversionKind.Identity
+                                    } else {
+                                        ImplicitConversionKind.None
+                                    }
+                                }
+                                return symbolicArgumentConversionClassifier?(index, target, parameter, inferred)
+                            },
+                            trailingParameterCountToIgnore,
+                            symbolicParameterType,
+                            relaxDefaultConstructorConstraint,
+                            anonymousFunctionArgumentCheck,
+                            requireUniqueApplicable: mixed
+                        )
+                        if retry.Outcome == ResolutionOutcome.Resolved {
+                            return retry
+                        }
+                        if retry.Outcome == ResolutionOutcome.Ambiguous {
+                            break
+                        }
                     }
                 }
             }
@@ -1229,6 +1261,9 @@ internal shared class ClrOverloadResolution {
         if applicable.Count == 1 {
             let only = applicable[0]
             return Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
+        }
+        if requireUniqueApplicable {
+            return Result[T].AmbiguousResult(applicable.Select(candidate -> candidate.Method).ToImmutableArray())
         }
         return RankApplicable(
             applicable,

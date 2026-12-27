@@ -3532,6 +3532,42 @@ internal partial class ExpressionBinder {
                         deferredArrowLambdaIndices,
                         mutableArgs
                     )
+                    let unresolved = deferredArrowLambdaIndices
+                        .Where(
+                            (index int32) -> mutableArgs[index] is BoundErrorExpression{Syntax: LambdaExpressionSyntax}
+                        )
+                        .ToList()
+                    if unresolved.Count > 0 {
+                        let original = ImmutableArray.Create(mutableArgs)
+                        let declared = ByRefStorageMatching.WithDeclaredInStorage(original)
+                        if !declared.Equals(original) {
+                            let alternate = declared.ToArray()
+                            let retrySlots = unresolved.ToArray()
+                            ResolveDeferredArrowLambdaArguments(
+                                receiver,
+                                classSymbol,
+                                methodName,
+                                ce,
+                                explicitTypeArgs,
+                                typeArgSymbols,
+                                unresolved,
+                                alternate
+                            )
+                            ResolveDeferredArrowLambdaArgumentsFromUserMethods(
+                                receiver,
+                                methodName,
+                                ce,
+                                argumentNames,
+                                explicitTypeArgs,
+                                typeArgSymbols,
+                                unresolved,
+                                alternate
+                            )
+                            for index in retrySlots {
+                                mutableArgs[index] = alternate[index]
+                            }
+                        }
+                    }
                 }
                 for idx in deferredArrowLambdaIndices {
                     let placeholder = mutableArgs[idx] as BoundErrorExpression
@@ -4314,7 +4350,8 @@ internal partial class ExpressionBinder {
         hasUnresolvedTypeArguments bool = false,
         ordinaryTargetTypedBlockSlots List[
             (Slot int32, Syntax ExpressionSyntax, ArgName string?, HadConflict bool)
-        ]? = nil
+        ]? = nil,
+        retryMixedInStorage bool = false
     ) BoundExpression {
         var receiver = receiver
         var arguments = arguments
@@ -4340,6 +4377,7 @@ internal partial class ExpressionBinder {
                     out staticMissingArgHierarchyType,
                     out staticMissingConstraintMethod,
                     out staticDefaultConstructorFailure,
+                    out var staticEffectiveArguments,
                     explicitTypeArgs,
                     typeArgSymbols,
                     $scope.References!!.MapClrTypeToReferences,
@@ -4414,7 +4452,7 @@ internal partial class ExpressionBinder {
                 // type arguments (including native slice element nullability).
                 arguments = RebindInlineOutVarArguments(
                     ce,
-                    arguments,
+                    staticEffectiveArguments,
                     staticFn.Method,
                     staticMapping,
                     classSymbol.SymbolicReceiver ?? receiver?.Type,
@@ -6071,7 +6109,8 @@ internal partial class ExpressionBinder {
                         receiverType: effectiveReceiverType,
                         explicitMethodTypeArguments: typeArgSymbols
                     ),
-                    anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+                    anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+                    boundArguments: if retryMixedInStorage { arguments } else { nil }
                 )
                 // Issue #3745: a user-declared class argument erases to
                 // `System.Object`, which gives an imported generic method no
@@ -6138,7 +6177,8 @@ internal partial class ExpressionBinder {
                                 receiverType: effectiveReceiverType,
                                 explicitMethodTypeArguments: typeArgSymbols
                             ),
-                            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+                            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+                            boundArguments: if retryMixedInStorage { arguments } else { nil }
                         )
                         if projectedResolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                             resolution = projectedResolution
@@ -6571,7 +6611,7 @@ internal partial class ExpressionBinder {
         }
         // Let the ordinary instance and extension candidates compete before retrying storage.
         let declaredArguments = ByRefStorageMatching.WithDeclaredInStorage(arguments)
-        if !declaredArguments.Equals(arguments) && !hasUnresolvedTypeArguments {
+        if !retryMixedInStorage && !declaredArguments.Equals(arguments) && !hasUnresolvedTypeArguments {
             let diagnosticMark = Diagnostics.Count
             let retry = BindAccessorCallCore(
                 receiver,
@@ -6590,6 +6630,29 @@ internal partial class ExpressionBinder {
                 return retry
             }
             Diagnostics.TruncateTo(diagnosticMark)
+            if arguments.Count(
+                (argument BoundExpression) ->
+                argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+            ) > 1 {
+                let mixed = BindAccessorCallCore(
+                    receiver,
+                    classSymbol,
+                    methodName,
+                    ce,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    argumentNames,
+                    arguments,
+                    receiverSyntax,
+                    receiverStart,
+                    ordinaryTargetTypedBlockSlots: ordinaryTargetTypedBlockSlots,
+                    retryMixedInStorage: true
+                )
+                if mixed is not BoundErrorExpression {
+                    return mixed
+                }
+                Diagnostics.TruncateTo(diagnosticMark)
+            }
         }
         if receiver != nil &&
             deferredClrPathSource.HasAny &&

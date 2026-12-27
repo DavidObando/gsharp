@@ -417,7 +417,11 @@ public static class Imported {
     public static string Generic<T>(in T x) where T : IComparable => typeof(T).Name;
     public static string Storage(in object x) => $"{x}";
     public static string Storage(in int x) => "wrong";
+    public static string Mix(in string first, in object second) => $"{first}:{second}";
+    public static int Apply(in object x, Func<int, int> f) => f(5);
+    public static string Same<T>(in T x, System.Collections.Generic.List<T> values) => typeof(T).Name;
 }
+
 public class ImportedSlots {
     public string Value;
     public ImportedSlots(in string x, string y) => Value = "string";
@@ -426,6 +430,7 @@ public class ImportedSlots {
     public string this[in object x, object y] => "object";
     public string ExtensionFirst(in object x) => "instance";
     public string MemberStorage(in object x) => $"{x}";
+    public string MemberMix(in string first, in object second) => $"{first}:{second}";
 }`
         const source = `package P
 import System
@@ -448,6 +453,7 @@ class Slots {
     init(in x object, y object) { Value = "object" }
     func Pick(in x string, y string) string -> "string"
     func Pick(in x object, y object) string -> "object"
+    func Apply(in x object, f (int32) -> int32) int32 -> f(5)
     prop this[in x string, y string] string { get { return "string" } }
     prop this[in x object, y object] string { get { return "object" } }
 }
@@ -460,6 +466,28 @@ func Derived(in x D, y int32) string -> "derived"
 func Derived(in x A, y object) string -> "base"
 func TryDerived(value A) {
     if value is D { Console.WriteLine(Derived(in value, 1)) }
+}
+func Same[T](in x T, second T) string -> typeof(T).Name
+func Reference[T class](in x T) string -> typeof(T).Name
+func Mix(in first string, in second object) string -> "${first}:${second}"
+class Bx[T] {
+    let Value string
+    init(in first T, second T) { Value = typeof(T).Name }
+}
+func RetryShapes(value object, other object, boxed object) {
+    if value is string && other is string {
+        Console.WriteLine(Mix(in value, in other))
+        Console.WriteLine(Imported.Mix(in value, in other))
+        Console.WriteLine(ImportedSlots(value, other).MemberMix(in value, in other))
+        Console.WriteLine(Imported.Apply(in value, (q) -> q + 1))
+        Console.WriteLine(Slots(value, other).Apply(in value, (q) -> q + 1))
+        Console.WriteLine(Same(in value, boxed))
+        Console.WriteLine(Imported.Same(in value, List[object]()))
+        Console.WriteLine(Bx(in value, boxed).Value)
+    }
+    if boxed is int32 {
+        Console.WriteLine(Reference(in boxed))
+    }
 }
 func Run(value object, listValue object, stringsValue object) {
     if value is string {
@@ -492,6 +520,7 @@ func Run(value object, listValue object, stringsValue object) {
 }
 Run("s", List[int32](), List[string]())
 TryDerived(D())
+RetryShapes("a", "b", 42)
 `
         let tempDir = Directory.CreateTempSubdirectory("gs_6979_retry_").FullName
         try {
@@ -521,10 +550,41 @@ TryDerived(D())
                     "s",
                     "0",
                     "0",
-                    "derived"
+                    "derived",
+                    "a:b",
+                    "a:b",
+                    "a:b",
+                    "6",
+                    "6",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "Object"
                 },
                 SplitLines(output)
             )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Theory
+    @InlineData("5", "(5,17,5,18): error GS0154")
+    @InlineData("undefinedName", "(5,17,5,30): error GS0125")
+    func ExplicitInRetryReportsOnlyTheInvalidArgument(argument string, expected string) {
+        let source = `package P
+func O(in first object, second string) {}
+func Run(n object) {
+    if n is string {
+        O(in n, ARGUMENT)
+    }
+}
+`.Replace("ARGUMENT", argument)
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_diagnostic_").FullName
+        try {
+            let log = Compile(tempDir, source, Path.Combine(tempDir, "Invalid.dll"), "/target:library")
+            let errorLine = Assert.Single(SplitLines(log).Where((line string) -> line.Contains(": error GS")))
+            Assert.Contains(expected, errorLine)
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
