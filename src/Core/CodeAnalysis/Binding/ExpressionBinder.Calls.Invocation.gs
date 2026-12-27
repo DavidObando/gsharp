@@ -611,7 +611,8 @@ internal partial class ExpressionBinder {
         explicitTypeArgSymbols ImmutableArray[TypeSymbol],
         deferredIndices List[int32],
         boundArgs []BoundExpression,
-        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]? = nil
+        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]? = nil,
+        allowMixedInStorage bool = false
     ) {
         if deferredIndices.Count == 0 || receiver?.Type == nil {
             return
@@ -663,7 +664,8 @@ internal partial class ExpressionBinder {
                     out var instanceRefKinds,
                     out var instanceExprTree,
                     out var instanceInferReturn,
-                    out var hasApplicableInstance
+                    out var hasApplicableInstance,
+                    allowMixedInStorage: allowMixedInStorage
                 ) {
                     if collectedTargets != nil {
                         collectedTargets[idx] = (instanceTarget!!, instanceRefKinds)
@@ -682,7 +684,9 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if ce.TypeArgumentList == nil && (receiver.Type is StructSymbol || receiver.Type is InterfaceSymbol) {
+            if !allowMixedInStorage &&
+                ce.TypeArgumentList == nil &&
+                (receiver.Type is StructSymbol || receiver.Type is InterfaceSymbol) {
                 if TryResolveDeferredLambdaTargetFromCallableMember(
                     receiver,
                     receiver.Type,
@@ -740,7 +744,8 @@ internal partial class ExpressionBinder {
                     out var extRefKinds,
                     out var extExprTree,
                     out var extInferReturn,
-                    out _
+                    out _,
+                    allowMixedInStorage: allowMixedInStorage
                 ) {
                     if collectedTargets != nil {
                         collectedTargets[idx] = (extTarget!!, extRefKinds)
@@ -763,7 +768,8 @@ internal partial class ExpressionBinder {
         // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
         // imported extension probes. Probe each projected base/interface view for remaining
         // untyped lambda slots while preserving symbolic type arguments (#6283).
-        if unblockedForImportedExtensions.Count > 0 &&
+        if !allowMixedInStorage &&
+            unblockedForImportedExtensions.Count > 0 &&
             !CallBindingHandleQueries.HasConcreteClrBacking(receiver.Type) &&
             this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0 {
             let projections = CollectSourceReceiverProjectionsForImportedExtensionLambda(receiver.Type)
@@ -3565,6 +3571,23 @@ internal partial class ExpressionBinder {
                             )
                             for index in retrySlots {
                                 mutableArgs[index] = alternate[index]
+                            }
+                            if unresolved.Count > 0 &&
+                                original.Count(
+                                    (argument BoundExpression) ->
+                                    argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+                                ) > 1 {
+                                ResolveDeferredArrowLambdaArgumentsFromUserMethods(
+                                    receiver,
+                                    methodName,
+                                    ce,
+                                    argumentNames,
+                                    explicitTypeArgs,
+                                    typeArgSymbols,
+                                    unresolved,
+                                    mutableArgs,
+                                    allowMixedInStorage: true
+                                )
                             }
                         }
                     }

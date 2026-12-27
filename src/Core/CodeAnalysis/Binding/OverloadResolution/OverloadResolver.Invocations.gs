@@ -1545,6 +1545,13 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(
+            extension,
+            arguments,
+            ce,
+            argumentNames,
+            extensionReceiver: receiver
+        )
         // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
         if !extension.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
             ReportTypeArgumentsOnNonGenericFunction(

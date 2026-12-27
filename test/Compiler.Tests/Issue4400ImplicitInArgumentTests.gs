@@ -438,6 +438,29 @@ import System.Collections.Generic
 import InRetry
 
 func Id[T](in x T) T -> x
+class RetryOwner {
+    shared {
+        func Same[T](in first T, second T) string -> typeof(T).Name
+        func Reference[T class](in x T) string -> typeof(T).Name
+    }
+    func Mixed(in first string, in second object?, f (int32) -> int32) int32 -> f(5)
+}
+func (receiver RetryOwner) Same[T](in first T, second T) string -> typeof(T).Name
+func (receiver RetryOwner) Reference[T class](in x T) string -> typeof(T).Name
+func (receiver RetryOwner) MixedExtension(in first string, in second object?, f (int32) -> int32) int32 -> f(5)
+func MoreRetryShapes(value object, other object?, boxed object) {
+    let receiver = RetryOwner()
+    if value is string && other is string {
+        Console.WriteLine(RetryOwner.Same(in value, boxed))
+        Console.WriteLine(receiver.Same(second: boxed, first: in value))
+        Console.WriteLine(receiver.Mixed(in value, in other, (q) -> q + 1))
+        Console.WriteLine(receiver.MixedExtension(in value, in other, (q) -> q + 1))
+    }
+    if boxed is int32 {
+        Console.WriteLine(RetryOwner.Reference(in boxed))
+        Console.WriteLine(receiver.Reference(in boxed))
+    }
+}
 func Pick[T](in x T) string -> "generic"
 func Pick(in x string) string -> "nongeneric"
 func Optional(in x object, second int32 = 0) string -> "optional"
@@ -521,6 +544,7 @@ func Run(value object, listValue object, stringsValue object) {
 Run("s", List[int32](), List[string]())
 TryDerived(D())
 RetryShapes("a", "b", 42)
+MoreRetryShapes("a", "b", 42)
 `
         let tempDir = Directory.CreateTempSubdirectory("gs_6979_retry_").FullName
         try {
@@ -558,6 +582,12 @@ RetryShapes("a", "b", 42)
                     "6",
                     "Object",
                     "Object",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "6",
+                    "6",
                     "Object",
                     "Object"
                 },

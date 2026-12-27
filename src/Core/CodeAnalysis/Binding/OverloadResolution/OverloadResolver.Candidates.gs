@@ -1248,7 +1248,8 @@ internal partial class OverloadResolver {
         out isExpressionTreeTarget bool,
         out inferReturnTypeFromBody bool,
         out hasApplicableCandidate bool,
-        validateRecoveryUnresolvedTypeParameters bool = false
+        validateRecoveryUnresolvedTypeParameters bool = false,
+        allowMixedInStorage bool = false
     ) bool {
         target = nil
         targetParameterRefKinds = default(ImmutableArray[RefKind])
@@ -1395,7 +1396,8 @@ internal partial class OverloadResolver {
                 combinedSubstitution,
                 ce,
                 receiverPrepended,
-                skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck
+                skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
+                allowMixedInStorage: allowMixedInStorage
             ) {
                 continue
             }
@@ -1823,7 +1825,8 @@ internal partial class OverloadResolver {
         arguments ImmutableArray[BoundExpression],
         call CallExpressionSyntax,
         names ImmutableArray[string],
-        receiverType TypeSymbol? = nil
+        receiverType TypeSymbol? = nil,
+        extensionReceiver BoundExpression? = nil
     ) ImmutableArray[BoundExpression] {
         if !candidate.IsGeneric ||
             call.TypeArgumentList != nil ||
@@ -1832,17 +1835,33 @@ internal partial class OverloadResolver {
             ) {
             return arguments
         }
-        let builder = arguments.ToBuilder()
+        let builder = if extensionReceiver != nil {
+            ImmutableArray.Create(extensionReceiver).AddRange(arguments).ToBuilder()
+        } else {
+            arguments.ToBuilder()
+        }
+        var retryNames = names
+        if extensionReceiver != nil && !names.IsDefault {
+            let withReceiver = [names.Length + 1]string
+            for var i = 0; i < names.Length; i++ {
+                withReceiver[i + 1] = names[i]
+            }
+            retryNames = ImmutableArray.Create(withReceiver)
+        }
         let _ = SelectBestUserOverloadCore(
             ImmutableArray.Create(candidate),
-            arguments.Length,
-            names,
+            builder.Count,
+            retryNames,
             builder,
             call,
             out _,
             out _,
-            receiverType: receiverType
+            receiverType: receiverType,
+            receiverPrepended: extensionReceiver != nil
         )
+        if extensionReceiver != nil {
+            builder.RemoveAt(0)
+        }
         return builder.ToImmutable()
     }
 
