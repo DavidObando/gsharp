@@ -17,6 +17,62 @@ func KnownTypeName() Type? -> Type.GetType("System.String")
 func TypeMethodGroup() Func[string, Type?] -> Type.GetType // illink: IL2026 build: IL2026
 func TypeTree(n string) Expression[Func[Type?]] -> () -> Type.GetType(n) // illink: IL2026 build: IL2026
 func TypeInAssembly(assembly Assembly, name string) Type? -> assembly.GetType(name) // illink: IL2026 build: IL2026
+func KnownAssemblyType() Type? {
+    return typeof(string).Assembly.GetType("System.Int32") // illink-net10.0: IL2026 build-net10.0: IL2026
+}
+
+func KnownAssemblyUnknownName(name string) Type? {
+    return typeof(string).Assembly.GetType(name) // illink: IL2026 build: IL2026
+}
+
+func KnownAssemblyIgnoringCase() Type? {
+    return typeof(string).Assembly.GetType("SYSTEM.INT32", false, true) // illink: IL2026 build: IL2026
+}
+
+struct TrimValue {
+    var Value int32
+}
+
+shared class TrimNames {
+    public const Int32 string = "System.Int32"
+}
+
+func AssemblyFromSlice() Type? {
+    return typeof([]string).Assembly.GetType("System.Int32") // illink: IL2026 build: IL2026
+}
+
+func AssemblyFromNullable() Type? {
+    return typeof(int32?).Assembly.GetType("System.Int32") // illink: IL2026 build: IL2026
+}
+
+func AssemblyFromNullableUser() Type? {
+    return typeof(TrimValue?).Assembly.GetType("Parity.TrimValue") // illink: IL2026 build: IL2026
+}
+
+func KnownAssemblyConstantName() Type? {
+    return typeof(string).Assembly.GetType(TrimNames.Int32) // illink-net10.0: IL2026 build-net10.0: IL2026
+}
+
+func KnownAssemblyReorderedArguments() Type? {
+    // next: illink-net10.0: IL2026 build-net10.0: IL2026 build-only-net11.0: IL2026 #6942
+    return typeof(string).Assembly.GetType(throwOnError: false, name: "System.Int32")
+}
+
+func KnownAssemblyLocal() Type? {
+    let assembly = typeof(string).Assembly
+    // next: illink-net10.0: IL2026 build-net10.0: IL2026 build-only-net11.0: IL2026 #6942
+    return assembly.GetType("System.Int32")
+}
+
+func KnownAssemblyConditional() Type? {
+    // next: illink-net10.0: IL2026 build-net10.0: IL2026 build-only-net11.0: IL2026 #6942
+    return typeof(string).Assembly?.GetType("System.Int32")
+}
+
+func KnownAssemblyAsserted() Type? {
+    // next: illink-net10.0: IL2026 build-net10.0: IL2026 build-only-net11.0: IL2026 #6942
+    return typeof(string).Assembly!!.GetType("System.Int32")
+}
 
 func Activate(name string) object? -> Activator.CreateInstance(name, "Widget") // illink: IL2032
 func ActivateFrom(file string) object? -> Activator.CreateInstanceFrom(file, "Widget") // illink: IL2032

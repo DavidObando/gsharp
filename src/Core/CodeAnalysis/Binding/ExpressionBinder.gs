@@ -1873,7 +1873,7 @@ internal partial class ExpressionBinder {
             case SyntaxKind.ConditionalExpression {
                 // ADR-0062: general two-arm conditional in value context.
                 // In ref-kind argument payloads and as the operand of `&`,
-                // the call sites short-circuit to BindConditionalAddress
+                // the call sites short-circuit to BindConditionalAddressFromGeneral
                 // before reaching this dispatch.
                 return BindConditionalExpression(cast[ConditionalExpressionSyntax](syntax))
             }
@@ -5740,7 +5740,7 @@ internal partial class ExpressionBinder {
             Binder.IsReferenceTypeForConstraint(receiver.Type) ||
             IsLvalue(receiver)
 
-        internal func ConditionalStorageTypesMatch(
+        private func ConditionalStorageTypesMatch(
             left TypeSymbol?,
             right TypeSymbol?,
             requireExactNullability bool = false
@@ -5787,7 +5787,7 @@ internal partial class ExpressionBinder {
             return false
         }
 
-        internal func MergeConditionalStorageType(left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
+        private func MergeConditionalStorageType(left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
             if left == nil {
                 return right
             }
