@@ -706,6 +706,30 @@ public static class Obj {
     }
 
     @Fact
+    func Issue6941_InitializerPatternSpillsRemainBlockValues() {
+        const source = `using System.Collections.Generic;
+public class TupleSource6941 {
+    public (int, int) T = (1, 2);
+}
+public class Inner6941 {
+    public bool Z;
+    public int W;
+}
+public class Holder6941 {
+    public Inner6941 I = new Inner6941();
+}
+public static class Obj {
+    private static TupleSource6941 Get() => new TupleSource6941();
+    public static string Run() {
+        var dictionary = new Dictionary<string, bool> { ["e"] = Get().T is (var tx, var ty) && tx < ty };
+        var holder = new Holder6941 { I = { Z = Get().T is (var ux, var uy) && ux < uy, W = 2 } };
+        return dictionary["e"] + " " + holder.I.Z + " " + holder.I.W;
+    }
+}`
+        AssertParity(source, Translate(source), "True True 2")
+    }
+
+    @Fact
     func Issue5868_CollectionInitializerDeconstructionCapture_PreservesCSharpOutput() {
         const source = `using System;
 using System.Collections.Generic;

@@ -173,6 +173,10 @@ fi
 exit "$status"
 ```
 
+### Project references loaded from source
+
+`CS2GS-SOURCE-REFERENCE-FALLBACK` is a non-fatal warning. It names the reference assemblies MSBuild could not use when it loaded the referenced projects from source instead. The translation can differ from a built checkout even when the C# has no binding errors. Build the C# repository first in the same configuration you pass to `cs2gs migrate --config`, then retry.
+
 ### Inserted null assertions
 
 C# lets a maybe-null value reach non-null storage with only a compile-time warning, but G# requires `!!`. When the C# has no `!`, `cs2gs` omits the `!!` if one of these conditions is true:

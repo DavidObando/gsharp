@@ -1727,12 +1727,14 @@ internal partial class OverloadResolver {
 
         // Issue #4400: recognises the spill ConversionClassifier.CreateImplicitInReference
         // builds for an rvalue at an `in` slot — `&{ let <inArgumentN> = value; <inArgumentN> }`
-        // — and returns the spilled value.
+        // — and returns the spilled value. A constant branch of a conditional `in` argument holds
+        // the same block without the address.
         internal func TryGetImplicitInSpilledValue(
             argument BoundExpression,
             @NotNullWhen(true) out value BoundExpression?
         ) bool {
-            if argument is BoundAddressOfExpression{Operand: BoundBlockExpression block} &&
+            let storage = if argument is BoundAddressOfExpression address { address.Operand } else { argument }
+            if storage is BoundBlockExpression block &&
                 block.Statements is [BoundVariableDeclaration{Variable: var temp, Initializer: {} initializer}] &&
                 block.Expression is BoundVariableExpression{Variable: var read} &&
                 object.ReferenceEquals(temp, read) &&
