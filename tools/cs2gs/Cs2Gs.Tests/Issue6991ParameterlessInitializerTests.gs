@@ -8,6 +8,55 @@ import Xunit
 
 class Issue6991ParameterlessInitializerTests {
     @Fact
+    func ImplicitZeroPrimaryParametersKeepInitOnlyLiterals() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Item(int x) {
+    public int X = x;
+    public int V { get; init; }
+}
+public readonly struct Required(int x = 0) {
+    public readonly int X = x;
+    public required int V { get; init; }
+}
+public struct Nonzero(int x = 7) {
+    public int X = x;
+    public int V;
+}
+public static class Demo {
+    public static string Run() {
+        var a = new Item { V = 5 };
+        var b = new Required { V = 6 };
+        var c = new Nonzero { V = 8 };
+        return $"{a.X}:{a.V}:{b.X}:{b.V}:{c.X}:{c.V}";
+    }
+}
+`, strictIl: true, expectedOutput: "0:5:0:6:0:8")
+        Assert.Contains("Item{V: 5}", translated)
+        Assert.Contains("Required{V: 6}", translated)
+        Assert.Contains("default(Nonzero)", translated)
+    }
+
+    @Fact
+    func UnambiguousHeadBracesStayBare() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public record Leaf(int Kind);
+public static class Demo {
+    public static string Run() {
+        object value = new Leaf(1);
+        int n = 0;
+        foreach (int i in new[] { 1, 2 }) { n += i; }
+        if (value is Leaf { Kind: 1 } leaf && leaf.Kind == 1) { n++; }
+        switch (value) {
+            case Leaf item when item is Leaf { Kind: 1 }: n++; break;
+        }
+        return n.ToString();
+    }
+}
+`, strictIl: true, expectedOutput: "5")
+        Assert.Contains("in []int32{1, 2}", translated)
+        Assert.DoesNotContain("if (value is Leaf", translated)
+        Assert.DoesNotContain("when (item is Leaf", translated)
+    }
+
+    @Fact
     func FiltersCheckedExpressionsAndCollectionHeadsKeepTheirBraces() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
 using System.Collections.Generic;

@@ -6,7 +6,10 @@ package Cs2Gs.CodeModel.Printing
 
 import Cs2Gs.CodeModel.Ast
 import FunctionDeclarationSyntax = GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax
+import IfStatementSyntax = GSharp.Core.CodeAnalysis.Syntax.IfStatementSyntax
+import ParenthesizedExpressionSyntax = GSharp.Core.CodeAnalysis.Syntax.ParenthesizedExpressionSyntax
 import SyntaxKind = GSharp.Core.CodeAnalysis.Syntax.SyntaxKind
+import SyntaxNode = GSharp.Core.CodeAnalysis.Syntax.SyntaxNode
 import SyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import System
 import System.Collections.Generic
@@ -629,7 +632,50 @@ shared class GSharpPrinter {
         } else {
             RenderExpression(expression, indent, precedence)
         }
-        return if HasExposedBrace(text, shieldBrackets) { "($text)" } else { text }
+        return if HasExposedBrace(text, shieldBrackets) && (!shieldBrackets || !ParsesAsBracedHead(text)) {
+            "($text)"
+        } else {
+            text
+        }
+    }
+
+    // Array literals and property patterns can use braces without ending the head.
+    private func ParsesAsBracedHead(text string) bool {
+        let prefix = "func __head() {\nif "
+        let bare = ParseBracedHead(prefix, text)
+        if bare == nil {
+            return false
+        }
+        let fenced = ParseBracedHead(prefix, "($text)")
+        if fenced?.Condition is not ParenthesizedExpressionSyntax grouped {
+            return false
+        }
+        return bare
+            .Condition
+            .DescendantNodesAndSelf()
+            .Select((node SyntaxNode) -> (node.Kind, node.Span.Start - prefix.Length, node.Span.Length))
+            .SequenceEqual(
+                grouped
+                    .Expression
+                    .DescendantNodesAndSelf()
+                    .Select((node SyntaxNode) -> (node.Kind, node.Span.Start - prefix.Length - 1, node.Span.Length))
+            )
+    }
+
+    private func ParseBracedHead(prefix string, text string) IfStatementSyntax? {
+        let tree = SyntaxTree.Parse(prefix + text + " { /* body */ }\n}")
+        let end = prefix.Length + text.Length
+        if tree.Diagnostics.IsEmpty &&
+            tree.Root.Members.Length == 1 &&
+            tree.Root.Members[0] is FunctionDeclarationSyntax{Body: {} body} &&
+            body.Statements.Length == 1 &&
+            body.Statements[0] is IfStatementSyntax statement &&
+            statement.Condition.Span.End == end &&
+            statement.ThenStatement.Span.Start == end +
+            1 {
+            return statement
+        }
+        return nil
     }
 
     // Inspect tokens, not AST shapes. Checked expressions inherit the head's parser context.
@@ -1929,7 +1975,11 @@ shared class GSharpPrinter {
         } else {
             RenderSimpleStatement(forStatement.Initializer, indent)
         }
-        let cond = if forStatement.Condition == nil { string.Empty } else { RenderHead(forStatement.Condition, indent) }
+        let cond = if forStatement.Condition == nil {
+            string.Empty
+        } else {
+            RenderHead(forStatement.Condition, indent, shieldBrackets: false)
+        }
         let incr = if forStatement.Incrementor == nil {
             string.Empty
         } else {

@@ -123,8 +123,10 @@ from `default(T)` and applies the member writes.
 
 Calls and initializers pin a wide integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
-argument makes the narrower overload competitive. A reference conversion
-preserves the original integer type when the value is boxed.
+argument makes the narrower overload competitive. If the other call arguments
+can match their parameter types with literal suffixes, those suffixes keep the
+wide constant unchanged. A reference conversion preserves the original integer
+type when the value is boxed.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded

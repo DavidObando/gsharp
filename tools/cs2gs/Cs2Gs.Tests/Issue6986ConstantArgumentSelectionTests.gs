@@ -20,15 +20,19 @@ public static class Demo {
         long st = 0;
         var old = Interlocked.CompareExchange(ref st, Pending, Idle);
         var div = Math.DivRem(7L, 2L, out var rem);
-        return $"{old}:{st}:{Put(Pending, Idle)}:{Math.Min(1u, 2u)}:{div}:{rem}:{Math.Max(TimeoutTicks, 5) << 40}";
+        int stock = 5;
+        return $"{old}:{st}:{Put(Pending, Idle)}:{Math.Min(1u, 2u)}:{div}:{rem}:" +
+               $"{Math.Max(TimeoutTicks, 5) << 40}:{Math.Clamp(TimeoutTicks, 1, 9)}:{Math.Max(TimeoutTicks, stock) << 40}";
     }
 }
-`, strictIl: true, expectedOutput: "0:1:1:1:3:1:32985348833280")
+`, strictIl: true, expectedOutput: "0:1:1:1:3:1:32985348833280:9:32985348833280")
         Assert.Contains("Pending, Idle)", translated)
         Assert.Contains("Put(Pending, Idle)", translated)
         Assert.Contains("Math.Min(1u, 2u)", translated)
         Assert.Contains("Math.DivRem(7L, 2L,", translated)
-        Assert.Contains("int64(TimeoutTicks | 0L)", translated)
+        Assert.Contains("Math.Max(TimeoutTicks, 5L)", translated)
+        Assert.Contains("Math.Clamp(TimeoutTicks, 1L, 9L)", translated)
+        Assert.Contains("Math.Max(TimeoutTicks | 0L, stock)", translated)
     }
 
     @Fact

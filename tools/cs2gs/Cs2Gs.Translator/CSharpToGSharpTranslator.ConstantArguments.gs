@@ -28,7 +28,13 @@ partial class CSharpToGSharpTranslator {
         private func PreserveWideConstantArgument(argument ArgumentSyntax, value GExpression?) GExpression? {
             let list = argument.Parent as BaseArgumentListSyntax
             let call = list?.Parent
-            if list == nil || call == nil || !this.IsAdaptableWideConstant(argument.Expression, value) {
+            let adaptable = this.IsAdaptableWideConstant(argument.Expression, value)
+            let literal = if call is InvocationExpressionSyntax {
+                this.ExactIntegerArgumentLiteral(argument.Expression)
+            } else {
+                nil
+            }
+            if list == nil || call == nil || (!adaptable && literal == nil) {
                 return value
             }
             let model = this.context.SemanticModel
@@ -45,16 +51,95 @@ partial class CSharpToGSharpTranslator {
                 this.LookupConstantArgumentIndexers(call, selected.ContainingType)
                 default: Enumerable.Empty[ISymbol]()
             }
-            return this.PreserveWideConstantSelection(
-                list.Arguments.Select((arg ArgumentSyntax) -> arg.Expression).ToArray(),
-                list.Arguments.IndexOf(argument),
-                selected,
-                target,
-                value,
-                candidates,
-                list
-            ) ??
-                value
+            let expressions = list.Arguments.Select((arg ArgumentSyntax) -> arg.Expression).ToArray()
+            let index = list.Arguments.IndexOf(argument)
+            let pinned = if adaptable {
+                this.PreserveWideConstantSelection(expressions, index, selected, target, value, candidates, list)
+            } else {
+                nil
+            }
+            if call is InvocationExpressionSyntax && this.CanRetypeExactCallLiterals(expressions) {
+                if pinned != nil && literal == nil && IsProbeableWideArgument(argument.Expression) {
+                    return value
+                }
+                if literal != nil {
+                    for var i = 0; i < expressions.Length; i++ {
+                        let source = expressions[i]
+                        let probe = IdentifierExpression("unused")
+                        if i == index ||
+                            !IsProbeableWideArgument(source) ||
+                            !this.IsAdaptableWideConstant(source, probe) {
+                            continue
+                        }
+                        let converted = this.context.GetRawCSharpConvertedType(
+                            source,
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                        if this.PreserveWideConstantSelection(
+                            expressions,
+                            i,
+                            selected,
+                            converted,
+                            probe,
+                            candidates,
+                            list
+                        ) != nil {
+                            return literal
+                        }
+                    }
+                }
+            }
+            return pinned ?? value
+        }
+
+        private func IsProbeableWideArgument(source ExpressionSyntax) bool {
+            let expression = UnwrapParenthesesAndSuppressions(source) ?? source
+            return expression is IdentifierNameSyntax or
+                MemberAccessExpressionSyntax or
+                CastExpressionSyntax ||
+                IsFoldableIntegerLiteral(expression)
+        }
+
+        private func CanRetypeExactCallLiterals(arguments []ExpressionSyntax) bool ->
+        arguments.Any((expression ExpressionSyntax) -> this.ExactIntegerArgumentLiteral(expression) != nil) &&
+            arguments.All(
+                (expression ExpressionSyntax) -> {
+                    let own = this.context.GetRawCSharpExpressionType(
+                        expression,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                    let target = this.context.GetRawCSharpConvertedType(
+                        expression,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                    return SymbolEqualityComparer.Default.Equals(own, target) ||
+                        expression is DeclarationExpressionSyntax ||
+                        this.ExactIntegerArgumentLiteral(expression) != nil
+                }
+            )
+
+        private func ExactIntegerArgumentLiteral(expression ExpressionSyntax) LiteralExpression? {
+            let source = UnwrapParenthesesAndSuppressions(expression) ?? expression
+            if !IsFoldableIntegerLiteral(source) {
+                return nil
+            }
+            let own = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let target = this.context.GetRawCSharpConvertedType(expression, RawRoslynTypeReason.OverloadResolution)
+            let value = this.context.SemanticModel.GetConstantValue(expression).Value
+            if own?.SpecialType == target?.SpecialType || value is not(int32 or uint32 or int64 or uint64) {
+                return nil
+            }
+            let suffix = switch target?.SpecialType {
+                case SpecialType.System_Int64: "L"
+                case SpecialType.System_UInt32: "u"
+                case SpecialType.System_UInt64: "UL"
+                default: string.Empty
+            }
+            return if suffix.Length == 0 {
+                nil
+            } else {
+                LiteralExpression.Int(Convert.ToString(value, CultureInfo.InvariantCulture) + suffix)
+            }
         }
 
         private func LookupConstantArgumentIndexers(call SyntaxNode, fallback INamedTypeSymbol?) IEnumerable[ISymbol] {
@@ -361,7 +446,7 @@ partial class CSharpToGSharpTranslator {
                 case SpecialType.System_UInt64: LiteralExpression.Int("0UL")
                 default: DefaultValueExpression(this.typeMapper.Map(target, this.context, source.GetLocation()))
             }
-            return this.CoerceOperandTo(BinaryExpression(value, "|", zero), target, source.GetLocation())
+            return BinaryExpression(value, "|", zero)
         }
 
         private func ContainsUnboundArgumentType(type ITypeSymbol?) bool -> switch type {

@@ -4157,20 +4157,36 @@ partial class CSharpToGSharpTranslator {
                             if value == nil {
                                 return false
                             }
-                            if !assigned.Contains(member.OriginalDefinition) {
-                                return true
-                            }
-                            // An overwritten initializer can still run user code before the write.
                             let compilation = this.context.Compilation
                             if !compilation.ContainsSyntaxTree(value.SyntaxTree) {
                                 return true
                             }
                             let model = TranslationContext.GetSemanticModel(compilation, value.SyntaxTree)
-                            return !model.GetConstantValue(value).HasValue &&
-                                model.GetSymbolInfo(value).Symbol is not IParameterSymbol
+                            if model.GetSymbolInfo(value).Symbol is IParameterSymbol parameter {
+                                return !assigned.Contains(member.OriginalDefinition) &&
+                                    PrimaryParameterHasNonzeroDefault(parameter)
+                            }
+                            // An overwritten initializer can still run user code before the write.
+                            return !assigned.Contains(member.OriginalDefinition) ||
+                                !model.GetConstantValue(value).HasValue
                         }
                     )
             )
+        }
+
+        private func PrimaryParameterHasNonzeroDefault(parameter IParameterSymbol) bool {
+            if !parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not{} value {
+                return false
+            }
+            let type = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+            if !type.IsValueType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
+                return true
+            }
+            return switch value {
+                case f is float32: BitConverter.SingleToInt32Bits(f) != 0
+                case d is float64: BitConverter.DoubleToInt64Bits(d) != 0L
+                default: !value.Equals(Activator.CreateInstance(value.GetType()))
+            }
         }
 
         private func BuildZeroedPrimaryStructInitializer(
