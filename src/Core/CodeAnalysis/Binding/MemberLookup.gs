@@ -6178,18 +6178,9 @@ internal class MemberLookup {
             GetExpressionTreeShapeParts(type).Any(ContainsExpressionTree)
 
         private func GetExpressionTreeShapeParts(type TypeSymbol) IEnumerable[TypeSymbol] {
-            if type is ImportedTypeSymbol{
-                TypeArguments: {IsDefaultOrEmpty: true},
-                ClrType: {IsConstructedGenericType: true} clr
-            } {
-                return clr
-                    .GetGenericArguments()
-                    .Select(
-                        (argument Type) -> TypeSymbol.FromClrTypeWithoutNullability(
-                            argument,
-                            NullabilityFreeReason.TypeStructure
-                        )
-                    )
+            if type is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}} &&
+                MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out _, out var arguments) {
+                return arguments
             }
             return TypeSymbol.GetWrappedTypes(type)
         }
