@@ -127,7 +127,8 @@ when a narrower G# overload could change selection, including where a different
 argument makes the narrower overload competitive. If the other call arguments
 can match their parameter types with literal suffixes, those suffixes keep the
 wide constant unchanged. A reference conversion preserves the original integer
-type when the value is boxed.
+type when the value is boxed, including when an expanded `params object[]`
+overload competes with an `object?` parameter.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded

@@ -28,19 +28,28 @@ partial class CSharpToGSharpTranslator {
         private func PreserveWideConstantArgument(argument ArgumentSyntax, value GExpression?) GExpression? {
             let list = argument.Parent as BaseArgumentListSyntax
             let call = list?.Parent
-            let target = this.context.GetRawCSharpConvertedType(
+            var target = this.context.GetRawCSharpConvertedType(
                 argument.Expression,
                 RawRoslynTypeReason.OverloadResolution
             )
+            if target?.SpecialType == SpecialType.System_Object &&
+                IsIntegerArgumentType(
+                    this.context.GetRawCSharpExpressionType(argument.Expression, RawRoslynTypeReason.OverloadResolution)
+                ) &&
+                this.context.SemanticModel.GetConstantValue(argument.Expression).HasValue &&
+                this.GetArgumentParameter(argument) is {} parameter &&
+                !parameter.IsParams {
+                let declared = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.OverloadResolution
+                )
+                if NullabilityImportAdapter.IsDeclaredNullable(declared) &&
+                    SymbolEqualityComparer.Default.Equals(declared, target) {
+                    target = declared
+                }
+            }
             let adaptable = this.IsAdaptableWideConstant(argument.Expression, value, target)
-            if UnwrapTranslatedValue(value) is BinaryExpression &&
-                target?.SpecialType == SpecialType.System_UIntPtr &&
-                this
-                    .context
-                    .GetRawCSharpExpressionType(argument.Expression, RawRoslynTypeReason.OverloadResolution)
-                    ?.SpecialType == SpecialType.System_Int32 &&
-                this.context.SemanticModel.GetConstantValue(argument.Expression).Value is int32 {
-                // Native unsigned parameters cannot adapt a folded binary expression.
+            if this.NeedsFoldedIntegerArgumentConversion(argument.Expression, value, target) {
                 return this.CoerceOperandTo(value, target, argument.GetLocation())
             }
             let literal = if call is InvocationExpressionSyntax {
@@ -101,6 +110,24 @@ partial class CSharpToGSharpTranslator {
             }
             return pinned ?? value
         }
+
+        private func NeedsFoldedIntegerArgumentConversion(
+            source ExpressionSyntax,
+            value GExpression?,
+            target ITypeSymbol?
+        ) bool -> UnwrapTranslatedValue(value) is BinaryExpression &&
+            target != nil &&
+            IsIntegerArgumentType(UnwrapNullable(target)) &&
+            this
+                .context
+                .GetRawCSharpExpressionType(source, RawRoslynTypeReason.OverloadResolution)
+                ?.SpecialType == SpecialType.System_Int32 &&
+            !IsGSharpImplicitNumericWidening(
+                SpecialType.System_Int32,
+                UnwrapNullable(target)?.SpecialType ?? SpecialType.None
+            ) &&
+            this.context.SemanticModel.GetConstantValue(source).Value is int32 &&
+            this.context.SemanticModel.ClassifyConversion(source, target).IsImplicit
 
         private func IsProbeableWideArgument(source ExpressionSyntax) bool {
             let expression = UnwrapParenthesesAndSuppressions(source) ?? source
@@ -187,7 +214,7 @@ partial class CSharpToGSharpTranslator {
             target ITypeSymbol?,
             parameter IParameterSymbol
         ) GExpression? {
-            if !this.IsAdaptableWideConstant(source, value) {
+            if !this.IsAdaptableWideConstant(source, value, target) {
                 return value
             }
             let initializer = source.Parent as InitializerExpressionSyntax
@@ -247,10 +274,13 @@ partial class CSharpToGSharpTranslator {
             selected IMethodSymbol,
             position int32
         ) GExpression? {
-            if !this.IsAdaptableWideConstant(source, value) {
+            let target = this.context.GetRawCSharpConvertedType(source, RawRoslynTypeReason.OverloadResolution)
+            if !this.IsAdaptableWideConstant(source, value, target) {
                 return value
             }
-            let target = this.context.GetRawCSharpConvertedType(source, RawRoslynTypeReason.OverloadResolution)
+            if !OperatorHasCallableOwner(selected) && target?.IsReferenceType == true && position == 0 {
+                return value
+            }
             let candidates = selected.ContainingType.GetMembers(selected.Name)
             return this.PreserveWideConstantSelection(
                 if position == 0 { []ExpressionSyntax{source, other} } else { []ExpressionSyntax{other, source} },
@@ -263,6 +293,18 @@ partial class CSharpToGSharpTranslator {
             ) ??
                 value
         }
+
+        private func OperatorHasCallableOwner(selected IMethodSymbol) bool ->
+        selected.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+            SymbolEqualityComparer.Default.Equals(
+                UnwrapNullable(
+                    TranslationContext.GetRawCSharpParameterType(
+                        selected.Parameters[0],
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                ),
+                selected.ContainingType
+            )
 
         private func IsAdaptableWideConstant(
             source ExpressionSyntax,
@@ -278,7 +320,8 @@ partial class CSharpToGSharpTranslator {
                         (
                             target == nil ||
                                 target.SpecialType == SpecialType.System_Int32 ||
-                                !IsIntegerArgumentType(target)
+                                !IsIntegerArgumentType(UnwrapNullable(target)) &&
+                                !(target.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(target))
                         )
                 ) ||
                 this
@@ -427,14 +470,46 @@ partial class CSharpToGSharpTranslator {
                             this.WideConstantPrefersAlternative(destination, scalar, target, imported)
                         narrowsInsteadOfBoxing = imported && adapts && target.IsReferenceType && !preferredAlternative
                         // Imported calls rank boxing ahead of constant-only numeric conversion.
-                        let boxesBeforeNarrowing = imported &&
+                        let boxesBeforeNarrowing = (imported || operatorCall) &&
                             !exactTarget &&
                             implicitInCSharp &&
                             alternativeConversion.IsBoxing &&
                             IsIntegerArgumentType(target) &&
                             !IsGSharpImplicitNumericWidening(sourceType.SpecialType, target.SpecialType)
+                        let nullableTarget = UnwrapNullable(target)
+                        let nullableAlternative = UnwrapNullable(destination)
+                        let targetIsLifted = !SymbolEqualityComparer.Default.Equals(nullableTarget, target)
+                        let alternativeIsLifted = !SymbolEqualityComparer.Default.Equals(
+                            nullableAlternative,
+                            destination
+                        )
+                        let competesWithLift = IsIntegerArgumentType(nullableTarget) &&
+                            IsIntegerArgumentType(nullableAlternative) &&
+                            (
+                                targetIsLifted &&
+                                    !alternativeIsLifted &&
+                                    (implicitInCSharp || adapts) ||
+                                    alternativeIsLifted &&
+                                    !targetIsLifted &&
+                                    implicitInCSharp &&
+                                    !exactTarget &&
+                                    (
+                                        !IsGSharpImplicitNumericWidening(sourceType.SpecialType, target.SpecialType) ||
+                                            !imported &&
+                                            IsGSharpImplicitNumericWidening(sourceType.SpecialType, scalar) &&
+                                            this.WideConstantPrefersAlternative(destination, scalar, target, imported)
+                                    )
+                            )
+                        let variadicBoxing = parameter.IsParams &&
+                            target.IsReferenceType &&
+                            alternativeConversion.IsBoxing &&
+                            NullabilityImportAdapter.IsDeclaredNullable(target) &&
+                            !NullabilityImportAdapter.IsDeclaredNullable(destination) &&
+                            SymbolEqualityComparer.Default.Equals(target, destination)
                         applies = (adapts && (exactTarget || narrowsInsteadOfBoxing || preferredAlternative)) ||
-                            boxesBeforeNarrowing
+                            boxesBeforeNarrowing ||
+                            competesWithLift ||
+                            variadicBoxing
                     } else {
                         let unbound = ContainsUnboundArgumentType(destination)
                         applies = implicitInCSharp || adapts || unbound
@@ -548,7 +623,9 @@ partial class CSharpToGSharpTranslator {
                     !SymbolEqualityComparer.Default.Equals(alternativeType, underlying) &&
                     this.context.Compilation.ClassifyConversion(underlying, target).IsImplicit
             }
-            if !TryGetNumericKind(target, out var selected) || selected == alternative {
+            let selected = UnwrapNullable(target)?.SpecialType ?? SpecialType.None
+            if (!TryGetNumericKind(target, out _) && !IsIntegerArgumentType(UnwrapNullable(target))) ||
+                selected == alternative {
                 return false
             }
             if IsGSharpImplicitNumericWidening(alternative, selected) {

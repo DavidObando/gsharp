@@ -8,6 +8,76 @@ import Xunit
 
 class Issue7007ConstantSelectionTests {
     @Fact
+    func NullableObjectOverloadPrecedesExpandedParamsBoxing() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public static class Demo {
+    static string F(object? value) => "object";
+    static string F(params object[] values) => "params";
+    public static string Run() => $"{F(1)}:{F(1L)}:{F((byte)1)}:{F('a')}";
+}
+`, strictIl: true, expectedOutput: "object:object:object:object")
+    }
+
+    @Fact
+    func ImportedCollectionAddKeepsTheSelectedConstantConversion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using ImportedLib;
+public static class Demo {
+    public static string Run() => $"{new Bag { 1 }.Result}:{new Bag { -1 }.Result}";
+}
+`, library: `namespace ImportedLib;
+public class Bag : System.Collections.IEnumerable {
+    public string Result = "";
+    public void Add(sbyte value) { Result = "sbyte"; }
+    public void Add(object value) { Result = value.GetType().Name; }
+    public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<int>().GetEnumerator();
+}
+`, strictIl: true, expectedOutput: "sbyte:sbyte")
+    }
+
+    @Fact
+    func NativeAndLiftedTargetsDoNotLoseTheirConstants() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using ImportedLib;
+public static class Demo {
+    static string N(byte x) => "byte";
+    static string N(nint x) => "native";
+    static string U(uint x) => "uint";
+    static string U(int? x) => "nullable";
+    static string In(in byte x) => "byte";
+    static string In(in long x) => "long";
+    public static string Run() {
+        const short value = 1;
+        return $"{N(value)}:{U(1)}:{Host.F(1)}:{Host.U((byte)1)}:{Host.U((ushort)1)}:{Host.U('a')}:{In(1 + 1)}";
+    }
+}
+`, library: `namespace ImportedLib;
+public static class Host {
+    public static string F(byte x) => "byte";
+    public static string F(int? x) => "nullable";
+    public static string U(uint x) => "uint";
+    public static string U(int? x) => "nullable";
+}
+`, strictIl: true, expectedOutput: "native:nullable:byte:nullable:nullable:nullable:byte")
+    }
+
+    @Fact
+    func LeftOperandOperatorsStayInfixAndFoldedIndexUsesItsTarget() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Rx(int id) {
+    public static string operator *(sbyte x, Rx r) => "sbyte";
+    public static string operator *(object x, Rx r) => x.GetType().Name;
+    public string this[byte n] => "byte";
+    public string this[object n] => n.GetType().Name;
+}
+public static class Demo {
+    public static string Run() {
+        const byte K_byte = 1;
+        var r = new Rx(0);
+        return $"{1 * r}:{K_byte * r}:{r[1 + 1]}";
+    }
+}
+`, strictIl: true, expectedOutput: "sbyte:Byte:byte")
+        Assert.DoesNotContain("Rx.op_Multiply", translated)
+    }
+
+    @Fact
     func NarrowConstantsKeepTheirBoxedTypes() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public static class Demo {
     static string F(byte x) => "byte";
