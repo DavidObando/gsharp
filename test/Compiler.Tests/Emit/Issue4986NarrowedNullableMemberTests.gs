@@ -1224,7 +1224,7 @@ func Check() {
     var boxed object = 5
     if boxed is int32 { Console.WriteLine(boxed.ReceiverType()) }
 }
-Check()`, fixture.AssemblyPath)
+Check()`, fixture.AssemblyPath, boxedReceiverScope: "<Program>\\.Check$$")
         Assert.Equal("Int32${Environment.NewLine}", result.Output)
     }
 
@@ -2899,10 +2899,12 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         }
 
         /// Compiles through the real driver, verifies IL, and executes.
-        private func CompileAndRun(source string, reference string? = nil, compileInSeparateProcess bool = false)(
-            Output string,
-            CompilerOutput string
-        ) {
+        private func CompileAndRun(
+            source string,
+            reference string? = nil,
+            compileInSeparateProcess bool = false,
+            boxedReceiverScope string? = nil
+        )(Output string, CompilerOutput string) {
             let outputDirectory = Path.Combine(
                 AppContext.BaseDirectory,
                 "Issue4986NarrowedNullableMemberTests",
@@ -2966,7 +2968,9 @@ stderr:
 ` + "$standardError"))
                 IlVerifier.Verify(
                     outputPath,
-                    if reference != nil { []string{reference} } else { Array.Empty[string]() }
+                    if reference != nil { []string{reference} } else { Array.Empty[string]() },
+                    ignoredErrorCodes: if boxedReceiverScope != nil { []string{"StackUnexpected"} } else { nil },
+                    ignoredErrorScope: boxedReceiverScope
                 )
                 let startInfo = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,

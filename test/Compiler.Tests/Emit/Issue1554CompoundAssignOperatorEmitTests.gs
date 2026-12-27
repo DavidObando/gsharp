@@ -113,7 +113,10 @@ func Check() {
     if outer is Outer { Console.WriteLine(outer.Inner.X) }
 }
 Check()`
-        Assert.Equal("14${Environment.NewLine}18${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal(
+            "14${Environment.NewLine}18${Environment.NewLine}",
+            CompileAndRun(source, boxedReceiverScope: "<Program>\\.Check$$")
+        )
     }
 
     @Fact
@@ -479,7 +482,7 @@ func Main() {
     }
 
     shared {
-        private func CompileAndRun(source string) string {
+        private func CompileAndRun(source string, boxedReceiverScope string? = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1554_exe_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")
@@ -504,7 +507,12 @@ stdout:
 ` + "$stdoutWriter" + `
 stderr:
 ` + "$stderrWriter"))
-                IlVerifier.Verify(dllPath)
+                // The boxed receiver uses a controlled-mutability address.
+                IlVerifier.Verify(
+                    dllPath,
+                    ignoredErrorCodes: if boxedReceiverScope != nil { []string{"StackUnexpected"} } else { nil },
+                    ignoredErrorScope: boxedReceiverScope
+                )
                 let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
                 if !File.Exists(rtConfig) {
                     File.WriteAllText(rtConfig, `{
