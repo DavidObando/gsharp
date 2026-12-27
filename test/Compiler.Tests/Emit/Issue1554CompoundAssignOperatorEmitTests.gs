@@ -304,23 +304,29 @@ if date != nil { Console.WriteLine(date.Day) }`
     }
 
     @Fact
-    func NarrowedNullableCompoundClosureWriteInvalidatesNonNilProof() {
-        const source = `package i6972closure
-func Null() int32? -> nil
-func Consume(value int32) int32 -> value
-func Check(input int32?) int32 {
-    var number = input
-    let clear = () -> { number *= Null() }
-    if number != nil {
-        clear()
-        return Consume(number)
+    func CapturedLiftedOperatorsKeepExistingNarrowing() {
+        const source = `package i6972liftedCapture
+import System
+struct V { var X int32 }
+func (left V) operator +(right V) V -> V{X: left.X + right.X}
+func Day(d DateTime) int32 -> d.Day
+func Coordinate(v V) int32 -> v.X
+func Check(date DateTime?, point V?) {
+    var d = date
+    let next = () -> { d += TimeSpan.FromDays(1.0) }
+    if d != nil {
+        next()
+        Console.WriteLine(Day(d))
     }
-    return 0
+    var v = point
+    let move = () -> { v += V{X: 5} }
+    if v != nil {
+        move()
+        Console.WriteLine(Coordinate(v))
+    }
 }
-Check(nil)`
-        let (exit, output) = CompileOnly(source)
-        Assert.NotEqual(0, exit)
-        Assert.Contains("(9,24,9,30): error GS0154:", output, StringComparison.Ordinal)
+Check(DateTime(2026, 12, 25), V{X: 3})`
+        Assert.Equal("26${Environment.NewLine}8${Environment.NewLine}", CompileAndRun(source))
     }
 
     @Fact

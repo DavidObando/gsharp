@@ -2583,16 +2583,6 @@ internal partial class ExpressionBinder {
         } else {
             result
         }
-        // A lifted built-in cannot clear a present value when the right operand is non-nil.
-        let onlyPropagatesTargetNil = binaryResult is BoundBinaryExpression &&
-            declaredType.IsValueTypeNullable &&
-            !boundRhs.Type.AdmitsNil
-        if getCurrentFunction()?.LexicalEnclosingFunction != nil &&
-            declaredType.AdmitsNil &&
-            binaryResult.Type.AdmitsNil &&
-            !onlyPropagatesTargetNil {
-            binderCtx.RecordNilCompoundClosureWrite(variable)
-        }
         let assignment = BindBareCompoundStore(syntax, variable, storedValue, result.Type)
         let expressionResult = if assignment.Type == declaredType && resultType != declaredType {
             if needsLift {

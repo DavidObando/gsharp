@@ -1229,6 +1229,32 @@ Check()`, fixture.AssemblyPath, boxedReceiverScope: "<Program>\\.Check$$")
     }
 
     @Fact
+    func CapturedObliviousOperatorKeepsExistingNarrowing() {
+        using let fixture = CSharpFixture(`#nullable disable
+namespace Fixture4986 {
+    public sealed class On {
+        public int Payload { get; }
+        public On(int payload) => Payload = payload;
+        public static On operator +(On left, On right) => new On(left.Payload + right.Payload);
+    }
+}`)
+        let result = CompileAndRun(`package i6972ObliviousCapture
+import System
+import Fixture4986
+func Read(value On) int32 -> value.Payload
+func Check() {
+    var x On? = On(3)
+    let update = () -> { x += On(5) }
+    if x != nil {
+        update()
+        Console.WriteLine(Read(x))
+    }
+}
+Check()`, fixture.AssemblyPath)
+        Assert.Equal("8${Environment.NewLine}", result.Output)
+    }
+
+    @Fact
     func CompoundWriteUsesTheImportedOperatorResultContract() {
         using let fixture = CSharpFixture(`#nullable enable
 namespace Fixture4986 {

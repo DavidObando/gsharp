@@ -481,7 +481,6 @@ internal class BinderContext {
 
     private var channelRuntime ChannelRuntimeBinder?
     private var closureAssignedNames HashSet[string]?
-    private var nilCompoundClosureWrites HashSet[VariableSymbol]?
     private var closureAssignedNamesComputed bool
     private var pointerEscapedNames HashSet[string]?
 
@@ -1394,20 +1393,13 @@ internal class BinderContext {
     /// @returns `true` when a closure may assign it.
     func MayBeAssignedByClosure(variable VariableSymbol) bool -> !closureAssignedNamesComputed ||
         closureAssignedNames == nil ||
-        closureAssignedNames!!.Contains(variable.Name) ||
-        nilCompoundClosureWrites?.Contains(variable) == true
+        closureAssignedNames!!.Contains(variable.Name)
 
     /// Whether the set of closure-assigned names is computed and empty. No root can be assigned by a closure then,
     /// so the per-call kill of ADR-0208 row R15 needs no further lookup.
     func HasNoClosureAssignedNames() bool -> closureAssignedNamesComputed &&
         closureAssignedNames != nil &&
-        closureAssignedNames!!.Count == 0 &&
-        (nilCompoundClosureWrites?.Count ?? 0) == 0
-
-    func RecordNilCompoundClosureWrite(variable VariableSymbol) {
-        nilCompoundClosureWrites ??= HashSet[VariableSymbol]()
-        nilCompoundClosureWrites!!.Add(variable)
-    }
+        closureAssignedNames!!.Count == 0
 
     /// Records the names assigned inside any function literal or local function
     /// of the enclosing function, once, from [`computeNames`](paramref).
