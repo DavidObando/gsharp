@@ -38,7 +38,7 @@ Console.WriteLine(string.Join(",", grouped.ToArray()))
     }
 
     @Fact
-    func SourceAndImportedMethodsInferFromAnEarlierOrLaterLiteral() {
+    func ImportedMethodInfersFromALaterLiteral() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(`using System;
 using System.Linq.Expressions;
@@ -50,13 +50,9 @@ public static class ImportedApi {
         let program = fixture.Compile(`import System
 import System.Linq.Expressions
 import Imported7024
-class Api { shared {
-    func F[T, U, R](x T, f Func[T, U], g Func[U, R]) string -> typeof(R).Name
-} }
-Console.WriteLine(Api.F(1, (x int32) -> x + 1, u -> u * 2))
 Console.WriteLine(ImportedApi.F(1, u -> u * 2, x -> x + 1))
 `, "Dependent7024", true, "/r:" + api)
-        Assert.Equal("Int32\nInt32\n", fixture.Run(program))
+        Assert.Equal("Int32\n", fixture.Run(program))
     }
 
     @Fact

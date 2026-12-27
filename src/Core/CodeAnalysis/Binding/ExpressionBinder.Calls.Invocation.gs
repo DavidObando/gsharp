@@ -637,19 +637,6 @@ internal partial class ExpressionBinder {
         let hasUserExtensions = !extensionCandidates.IsDefaultOrEmpty
         let hasAnyExtensions = hasUserExtensions ||
             this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
-        if collectedTargets == nil &&
-            !allowMixedInStorage &&
-            ce.TypeArgumentList == nil &&
-            boundArgs.Length > 1 &&
-            !instanceCandidates.IsDefaultOrEmpty &&
-            !hasAnyExtensions {
-            let prepared = ImmutableArray.Create(boundArgs).ToBuilder()
-            overloads.BindUserLambdaInputPhases(instanceCandidates, prepared, ce, argumentNames, receiver.Type)
-            for idx in deferredIndices {
-                boundArgs[idx] = prepared[idx]
-            }
-            deferredIndices.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
-        }
         let unblockedForImportedExtensions = List[int32]()
         for idx in deferredIndices.ToArray() {
             if collectedTargets != nil && collectedTargets.ContainsKey(idx) {
@@ -777,34 +764,6 @@ internal partial class ExpressionBinder {
             if collectedTargets != nil || IsUntypedArrowLambda(lambdaSyntax) {
                 unblockedForImportedExtensions.Add(idx)
             }
-        }
-        if collectedTargets == nil &&
-            !allowMixedInStorage &&
-            instanceCandidates.IsDefaultOrEmpty &&
-            hasUserExtensions &&
-            deferredIndices.Count > 0 &&
-            unblockedForImportedExtensions.Count == deferredIndices.Count {
-            PrependExtensionReceiverArguments(
-                receiver,
-                ImmutableArray.Create(boundArgs),
-                argumentNames,
-                out var supplied,
-                out var names
-            )
-            let prepared = supplied.ToBuilder()
-            overloads.BindUserLambdaInputPhases(
-                extensionCandidates,
-                prepared,
-                ce,
-                names,
-                receiver.Type,
-                receiverPrepended: true
-            )
-            for idx in deferredIndices {
-                boundArgs[idx] = prepared[idx + 1]
-            }
-            deferredIndices.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
-            unblockedForImportedExtensions.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
         }
         // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
         // imported extension probes. Probe each projected base/interface view for remaining
@@ -1782,7 +1741,7 @@ internal partial class ExpressionBinder {
         receiver BoundExpression?
     ) {
         let pending = List[int32](indices)
-        OverloadResolver.BindLambdaInputPhases(
+        BindImportedLambdaInputPhasesCore(
             pending,
             (i int32) -> {
                 let pendingSet = HashSet[int32](pending)
@@ -1815,6 +1774,23 @@ internal partial class ExpressionBinder {
                 return false
             }
         )
+    }
+
+    // Finish one literal before gathering input bounds for the remaining literals.
+    private func BindImportedLambdaInputPhasesCore(pending List[int32], bind(int32) -> bool) {
+        while pending.Count > 0 {
+            var progress = false
+            for var i = 0; i < pending.Count; i++ {
+                if bind(pending[i]) {
+                    pending.RemoveAt(i)
+                    progress = true
+                    break
+                }
+            }
+            if !progress {
+                return
+            }
+        }
     }
 
     /// Issue #6748: C# overload resolution for implicitly typed literals. (1) Each literal binds against the delegate

@@ -1249,8 +1249,7 @@ internal partial class OverloadResolver {
         out inferReturnTypeFromBody bool,
         out hasApplicableCandidate bool,
         validateRecoveryUnresolvedTypeParameters bool = false,
-        allowMixedInStorage bool = false,
-        phasedInputs bool = false
+        allowMixedInStorage bool = false
     ) bool {
         target = nil
         targetParameterRefKinds = default(ImmutableArray[RefKind])
@@ -1344,8 +1343,7 @@ internal partial class OverloadResolver {
                     receiverSubstitution,
                     requireAllBound: false,
                     out var partialInferred,
-                    inferFromOutput: !treePair || phasedInputs,
-                    bindDeferredLambdaArguments: !phasedInputs
+                    inferFromOutput: !treePair
                 ) {
                     continue
                 }
@@ -1418,7 +1416,6 @@ internal partial class OverloadResolver {
                 receiverPrepended,
                 skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
                 deferExpressionTreeLambdas: treePair,
-                deferLambdaResults: phasedInputs,
                 allowMixedInStorage: allowMixedInStorage
             ) {
                 continue
@@ -1465,9 +1462,6 @@ internal partial class OverloadResolver {
                 }
             }
             if hasUnresolvedInput {
-                if phasedInputs {
-                    return false
-                }
                 continue
             }
             let candInferReturn = ContainsAnyTypeParameter(fn.ReturnType, cand.TypeParameters)
@@ -1497,7 +1491,7 @@ internal partial class OverloadResolver {
                     validateRecoveryUnresolvedTypeParameters &&
                         !RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds)
                 ) {
-                if (treePair || phasedInputs) &&
+                if treePair &&
                     target is {} previousTarget &&
                     previousTarget.ParameterTypes.SequenceEqual(normalizedFn.ParameterTypes) &&
                     RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds) {
@@ -1508,10 +1502,7 @@ internal partial class OverloadResolver {
                         TypeSymbol.Object
                     )
                     inferReturnTypeFromBody = true
-                    if !phasedInputs {
-                        return true
-                    }
-                    continue
+                    return true
                 }
                 disagreed = true
                 break
@@ -1526,90 +1517,6 @@ internal partial class OverloadResolver {
         return target != nil
     }
 
-    private func BindUserLambdaInputPhasesCore(
-        pending List[int32],
-        candidates ImmutableArray[FunctionSymbol],
-        arguments ImmutableArray[BoundExpression].Builder,
-        call CallExpressionSyntax,
-        argumentNames ImmutableArray[string],
-        receiverType TypeSymbol?,
-        bindNatural(LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression,
-        receiverPrepended bool = false
-    ) {
-        BindLambdaInputPhases(
-            pending,
-            (i int32) -> {
-                let lambda = GetLambdaArgumentSyntax(arguments[i].Syntax as ExpressionSyntax)
-                if lambda == nil {
-                    return false
-                }
-                if TryResolveDeferredLambdaTargetFromUserCandidatesCore(
-                    candidates,
-                    arguments.ToImmutable(),
-                    call,
-                    argumentNames,
-                    receiverType,
-                    default(ImmutableArray[TypeSymbol]),
-                    if receiverPrepended { i - 1 } else { i },
-                    lambda.Parameters.Count,
-                    receiverPrepended: receiverPrepended,
-                    filterInaccessible: false,
-                    skipContextualAsyncLambdaPlaceholderCheck: false,
-                    out var target,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    phasedInputs: true
-                ) &&
-                    target != nil {
-                    arguments[i] = bindNatural(lambda, target)
-                    return true
-                }
-                return false
-            }
-        )
-    }
-
-    internal func BindUserLambdaInputPhases(
-        candidates ImmutableArray[FunctionSymbol],
-        arguments ImmutableArray[BoundExpression].Builder,
-        call CallExpressionSyntax,
-        argumentNames ImmutableArray[string],
-        receiverType TypeSymbol? = nil,
-        receiverPrepended bool = false
-    ) {
-        let bindNatural = bindLambdaInferringReturn
-        if arguments.Count < 2 ||
-            call.TypeArgumentList != nil ||
-            bindNatural == nil ||
-            !candidates.Any((candidate FunctionSymbol) -> candidate.IsGeneric) {
-            return
-        }
-        let pending = List[int32]()
-        var lambdaCount = 0
-        for var i = 0; i < arguments.Count; i++ {
-            if GetLambdaArgumentSyntax(arguments[i]?.Syntax as ExpressionSyntax) != nil {
-                lambdaCount++
-                if arguments[i] is BoundErrorExpression {
-                    pending.Add(i)
-                }
-            }
-        }
-        if lambdaCount > 1 && pending.Count > 0 {
-            BindUserLambdaInputPhasesCore(
-                pending,
-                candidates,
-                arguments,
-                call,
-                argumentNames,
-                receiverType,
-                bindNatural,
-                receiverPrepended
-            )
-        }
-    }
-
     internal func BindDeferredExpressionTreeArguments(
         candidates ImmutableArray[FunctionSymbol],
         arguments ImmutableArray[BoundExpression].Builder,
@@ -1618,10 +1525,9 @@ internal partial class OverloadResolver {
         receiverType TypeSymbol? = nil
     ) {
         let bindNatural = bindLambdaInferringReturn
-        if candidates.IsDefaultOrEmpty || call.TypeArgumentList != nil || bindNatural == nil {
+        if candidates.Length < 2 || call.TypeArgumentList != nil || bindNatural == nil {
             return
         }
-        BindUserLambdaInputPhases(candidates, arguments, call, argumentNames, receiverType)
         let pair = if candidates.Length == 2 {
             candidates
         } else {
@@ -2937,7 +2843,6 @@ internal partial class OverloadResolver {
         skipContextualAsyncLambdaPlaceholderCheck bool = false,
         compareExpressionTreeTargets bool = false,
         deferExpressionTreeLambdas bool = false,
-        deferLambdaResults bool = false,
         allowMixedInStorage bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
@@ -3046,30 +2951,22 @@ internal partial class OverloadResolver {
                 MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
                 continue
             }
-            if deferLambdaResults &&
-                lambdaSyntax != nil &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var shape) &&
-                shape.Arity == lambdaSyntax.Parameters.Count {
-                continue
-            }
             if !IsLambdaReturnShapeCompatible(boundArguments[i], paramType!!, lambdaSyntax) {
                 return false
             }
-
-            if lambdaSyntax != nil &&
+            if compareExpressionTreeTargets &&
+                lambdaSyntax != nil &&
                 MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out var treeDelegate) &&
                 MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeShape) &&
                 !TypeSymbol.ContainsTypeParameter(treeShape) {
-                if boundArguments[i] is BoundFunctionLiteralExpression treeLiteral &&
-                    argType is FunctionTypeSymbol natural &&
-                    CallBindingHandleQueries.HasExactExpressionTreeInputs(treeLiteral, natural, treeShape) &&
-                    (compareExpressionTreeTargets || natural.ReturnType == treeShape.ReturnType) {
+                if argType is FunctionTypeSymbol natural &&
+                    natural.ParameterTypes.SequenceEqual(treeShape.ParameterTypes) {
                     if !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, natural, treeShape) {
                         return false
                     }
                     continue
                 }
-                if compareExpressionTreeTargets && argType == TypeSymbol.Error {
+                if argType == TypeSymbol.Error {
                     let inferred = conversions.InferLambdaFunctionType(lambdaSyntax, treeShape.ParameterTypes)
                     if inferred == nil || !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, inferred, treeShape) {
                         return false
@@ -3654,8 +3551,7 @@ internal partial class OverloadResolver {
         receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
         requireAllBound bool,
         out substitution Dictionary[TypeParameterSymbol, TypeSymbol],
-        inferFromOutput bool = true,
-        bindDeferredLambdaArguments bool = true
+        inferFromOutput bool = true
     ) bool {
         substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
         if !candidate.IsGeneric {
@@ -3717,8 +3613,7 @@ internal partial class OverloadResolver {
                 fixedArguments.Length,
                 (i int32) -> candidate.Parameters[i + parameterOffset].Type,
                 (i int32) -> fixedArguments[i],
-                substitution,
-                bindDeferredLambdaArguments
+                substitution
             )
         }
         if requireAllBound {
@@ -3825,23 +3720,6 @@ internal partial class OverloadResolver {
     }
 
     shared {
-        // A completed literal contributes a bound before the next pending input is tried.
-        internal func BindLambdaInputPhases(pending List[int32], bind(int32) -> bool) {
-            while pending.Count > 0 {
-                var progress = false
-                for var i = 0; i < pending.Count; i++ {
-                    if bind(pending[i]) {
-                        pending.RemoveAt(i)
-                        progress = true
-                        break
-                    }
-                }
-                if !progress {
-                    return
-                }
-            }
-        }
-
         /// Issue #4043: pairs a positional type-argument list with the type
         /// parameters it closes, so a DEPENDENT bound
         /// (`[TBase, TDerived TBase]`) can be answered on the whole vector.
