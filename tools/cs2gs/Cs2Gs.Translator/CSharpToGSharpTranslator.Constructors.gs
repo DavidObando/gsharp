@@ -5554,7 +5554,7 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{this.TranslateForStatement(forStatement)}
                 }
                 case forEach is ForEachStatementSyntax {
-                    if forEach.Type is RefTypeSyntax or ScopedTypeSyntax{Type: RefTypeSyntax} {
+                    if IsRefForEach(forEach) {
                         return []GStatement{this.TranslateRefForEach(forEach)}
                     }
                     // The iterable receiver gets the same nullable-narrowing `!!`

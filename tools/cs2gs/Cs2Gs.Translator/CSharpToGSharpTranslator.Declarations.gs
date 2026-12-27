@@ -236,16 +236,22 @@ partial class CSharpToGSharpTranslator {
         /// call-before-decl hoist behavior, issue #2231).
         /// @param globalStatements Every top-level `GlobalStatementSyntax` in this file, in source order.
         /// @param entryPoint The synthesized top-level-statements entry-point method symbol.
+        /// @param requiresMethod Whether the body needs an explicit `Main` frame for ref aliases.
         /// @returns The hoisted top-level funcs (capture-free local functions) and the entry's top-level
         /// statements.
         func TranslateTopLevelProgram(
             globalStatements IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax],
-            entryPoint IMethodSymbol?
+            entryPoint IMethodSymbol?,
+            requiresMethod bool
         )(Funcs IReadOnlyList[GNode], Statements IReadOnlyList[GNode]) {
             this.context.Report(
                 TranslationDiagnostic(
                     "GlobalStatement",
-                    "C# native top-level statements are translated directly to G# top-level statements (ADR-0066): a capture-free top-level local function is hoisted to a sibling top-level 'func', and a capturing one keeps its ordered 'let' binding among the statements (issue #2382).",
+                    if requiresMethod {
+                        "The entry point uses an explicit 'Main' because a ref foreach needs a local reference."
+                    } else {
+                        "C# native top-level statements are translated directly to G# top-level statements (ADR-0066): a capture-free top-level local function is hoisted to a sibling top-level 'func', and a capturing one keeps its ordered 'let' binding among the statements (issue #2382)."
+                    },
                     globalStatements[0].GetLocation(),
                     TranslationSeverity.Info
                 )
@@ -307,11 +313,10 @@ partial class CSharpToGSharpTranslator {
             }
             let topLevelHoistedStatements = HashSet[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax](
                 topLevelLocalFunctions.Where(
-                    (candidate LocalFunctionStatementSyntax) -> this.IsTopLevelLocalFunctionCaptureFree(
-                        candidate,
-                        argsParameter,
-                        enclosingSpan
-                    )
+                    (candidate LocalFunctionStatementSyntax) -> (
+                        !requiresMethod || candidate.Identifier.ValueText != "Main"
+                    ) &&
+                        this.IsTopLevelLocalFunctionCaptureFree(candidate, argsParameter, enclosingSpan)
                 )
             )
             var shrank = true
@@ -388,6 +393,19 @@ partial class CSharpToGSharpTranslator {
                 if renamedArgs {
                     this.state.PatternBindings.Remove(argsParameter!!)
                 }
+            }
+            if requiresMethod {
+                let isAsync = entryPoint!!.IsAsync
+                funcs.Add(
+                    MethodDeclaration(
+                        "Main",
+                        []Parameter{Parameter("args", ArrayTypeReference(NamedTypeReference("string")))},
+                        this.MapDelegateLikeReturnType(entryPoint, isAsync, globalStatements[0].GetLocation()),
+                        BlockStatement(statements.OfType[GStatement]().ToList()),
+                        isAsync: isAsync
+                    )
+                )
+                statements.Clear()
             }
             return (funcs, statements)
         }

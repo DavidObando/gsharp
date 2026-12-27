@@ -58,6 +58,21 @@ static class P {
 }`, expectedOutput: output)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func EntryPointKeepsARefLoopInALocalFrame(nativeTopLevel bool) {
+        const body = `int[] a = [1, 2];
+foreach (scoped ref int x in a.AsSpan()) x *= 2;
+Console.Write($"{args.Length}|{a[0]},{a[1]}");`
+        let source = if nativeTopLevel {
+            "using System;\nawait System.Threading.Tasks.Task.CompletedTask;\n" + body + "\nreturn 0;"
+        } else {
+            "using System;\nstatic class P { static void Main(string[] args) {\n" + body + "\n} }"
+        }
+        LiteralConstructionRuntimeParity.AssertMatches(source, expectedOutput: "0|2,4")
+    }
+
     @Fact
     func SpanIterationEvaluatesOnceAndKeepsControlFlow() {
         LiteralConstructionRuntimeParity.AssertMatches(`using System;
