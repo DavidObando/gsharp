@@ -4757,7 +4757,9 @@ internal partial class ExpressionBinder {
                 },
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: receiverAndArgClassifier,
-                trailingParameterCountToIgnore: trailingIgnored
+                trailingParameterCountToIgnore: trailingIgnored,
+                boundArguments: boundIndices,
+                boundArgumentOffset: 1
             )
         }
         var resolution = ResolvePool()
@@ -7209,7 +7211,8 @@ internal partial class ExpressionBinder {
                     }
                     return MemberLookup.GetClrMethodParameterTypeSymbol(targetTypeSym, method, index, typeArgs)
                 },
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+                boundArguments: arguments
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.

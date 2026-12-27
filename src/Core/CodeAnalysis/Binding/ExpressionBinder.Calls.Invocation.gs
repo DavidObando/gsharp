@@ -6569,6 +6569,28 @@ internal partial class ExpressionBinder {
                 importedIfaceObjectCall
             }
         }
+        // Let the ordinary instance and extension candidates compete before retrying storage.
+        let declaredArguments = ByRefStorageMatching.WithDeclaredInStorage(arguments)
+        if !declaredArguments.Equals(arguments) && !hasUnresolvedTypeArguments {
+            let diagnosticMark = Diagnostics.Count
+            let retry = BindAccessorCallCore(
+                receiver,
+                classSymbol,
+                methodName,
+                ce,
+                explicitTypeArgs,
+                typeArgSymbols,
+                argumentNames,
+                declaredArguments,
+                receiverSyntax,
+                receiverStart,
+                ordinaryTargetTypedBlockSlots: ordinaryTargetTypedBlockSlots
+            )
+            if retry is not BoundErrorExpression {
+                return retry
+            }
+            Diagnostics.TruncateTo(diagnosticMark)
+        }
         if receiver != nil &&
             deferredClrPathSource.HasAny &&
             TryReportDeferredSourceMemberFailure(

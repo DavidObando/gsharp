@@ -866,7 +866,9 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil,
         relaxDefaultConstructorConstraint bool = false,
-        anonymousFunctionArgumentCheck((int32) -> bool)? = nil
+        anonymousFunctionArgumentCheck((int32) -> bool)? = nil,
+        boundArguments IReadOnlyList[BoundExpression]? = nil,
+        boundArgumentOffset int32 = 0
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1024,6 +1026,84 @@ internal shared class ClrOverloadResolution {
             firstMissingRef != nil ||
             missingArgHierarchy.MissingConstraintMethod != nil ||
             missingArgHierarchy.First != nil {
+            if applicable.Count == 0 && boundArguments != nil {
+                var retryTypes []?Type? = nil
+                var retrySymbols []?TypeSymbol = nil
+                for var i = 0; i < boundArguments.Count && i + boundArgumentOffset < argTypes.Count; i++ {
+                    if boundArguments[i] is BoundAddressOfExpression{DeclaredInStorage: {} declared} {
+                        let slot = i + boundArgumentOffset
+                        retryTypes ??= argTypes.ToArray()
+                        let pointeeClr = NullableLifting.GetEffectiveClrType(declared.Operand.Type) ?? typeof(object)
+                        retryTypes[slot] = pointeeClr.MakeByRefType()
+                        if symbolicArgTypes != nil && slot < symbolicArgTypes.Count {
+                            retrySymbols ??= symbolicArgTypes.ToArray()
+                            retrySymbols[slot] = declared.Type
+                        }
+                    }
+                }
+                if retryTypes != nil {
+                    let retry = Resolve[T](
+                        candidateList,
+                        retryTypes,
+                        explicitTypeArgs,
+                        projectTypeArgument,
+                        interpolatedStringArgs,
+                        argumentNames,
+                        recoverTypeArgSymbols,
+                        supplementaryInterfaceCheck,
+                        constantNarrowingArgumentCheck,
+                        structuralProjectionArgumentCheck,
+                        delegateArgumentCheck,
+                        methodGroupInference,
+                        methodGroupArgumentCheck,
+                        deferredInferenceArgs,
+                        functionLiteralArgumentCheck,
+                        erasedArgumentMismatchCheck,
+                        explicitTypeArgIsGenuine,
+                        explicitTypeArgumentMismatchCheck,
+                        openLiteralArgumentCheck,
+                        retrySymbols ?? symbolicArgTypes,
+                        (index int32, target Type, parameter ParameterInfo, inferred ImmutableArray[TypeSymbol?]) -> {
+                            let source = index - boundArgumentOffset
+                            if source >= 0 &&
+                                source < boundArguments.Count &&
+                                boundArguments[source] is BoundAddressOfExpression{DeclaredInStorage: {} declared} {
+                                let kind = RefCapabilities.GetParameterRefKind(parameter)
+                                if !target.IsByRef || !RefCapabilities.IsCompatibleArgumentRefKind(kind, RefKind.In) {
+                                    return ImplicitConversionKind.None
+                                }
+                                let parameterType = if parameter.Member is MethodBase method &&
+                                    symbolicParameterType?(method, parameter.Position, false) is {} symbolic {
+                                    symbolic
+                                } else {
+                                    ClrNullability.GetParameterTypeSymbol(parameter)
+                                }
+                                let pointee = if parameterType is ByRefTypeSymbol reference {
+                                    reference.PointeeType
+                                } else {
+                                    parameterType
+                                }
+                                return if ByRefStorageMatching.IsExactStorageMatch(
+                                    declared.Operand.Type,
+                                    pointee
+                                ) != nil {
+                                    ImplicitConversionKind.Identity
+                                } else {
+                                    ImplicitConversionKind.None
+                                }
+                            }
+                            return symbolicArgumentConversionClassifier?(index, target, parameter, inferred)
+                        },
+                        trailingParameterCountToIgnore,
+                        symbolicParameterType,
+                        relaxDefaultConstructorConstraint,
+                        anonymousFunctionArgumentCheck
+                    )
+                    if retry.Outcome == ResolutionOutcome.Resolved {
+                        return retry
+                    }
+                }
+            }
             // #6671: when only a `new()` constraint rejected a generic candidate, resolve again without it to name the
             // failing type argument instead of reporting that no function was found.
             if applicable.Count == 0 &&

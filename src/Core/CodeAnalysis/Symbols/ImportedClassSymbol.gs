@@ -637,7 +637,8 @@ class ImportedClassSymbol : Symbol {
                 receiverType: ConstructedReceiver ?? SymbolicReceiver,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {

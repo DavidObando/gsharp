@@ -326,6 +326,210 @@ Console.WriteLine(StaticCaller[StaticIn]())`
         }
     }
 
+    @Fact
+    func ExplicitInOfNarrowedValue_PrefersLiveStorageAndKeepsNarrowedCopy() {
+        const source = `package P
+import System
+
+func Observe(in value object?, ref alias object?) string {
+    alias = "changed"
+    return "${value}"
+}
+func Select(in value object?) string -> "object"
+func Select(in value string) string -> "string"
+func WithOther(in value object?, second object) string -> "object"
+func WithOther(in value string, second string) string -> "string"
+func DeclaredOnly(in left object?, in right object?) string -> "${left}:${right}"
+func DeclaredOnly(in left int32, in right int32) string -> "wrong"
+func Copy(ref alias object?, in value string) string {
+    alias = 42
+    return value
+}
+func Generic[T](in value T) string -> "${typeof(T).Name}:${value}"
+func Read(in value object?) string -> "${value}"
+func Neighbors(n object?, other object?) {
+    if n is string {
+        Console.WriteLine(Read(n))
+        Console.WriteLine(Read(in true ? n : other))
+    }
+}
+func Run(first object?, boxed object?) {
+    var n = first
+    Console.WriteLine(Observe(in n, ref n))
+    n = first
+    if n is string {
+        Console.WriteLine(Select(in n))
+        Console.WriteLine(WithOther(in n, "q"))
+        Console.WriteLine(Generic(in n))
+        Console.WriteLine(DeclaredOnly(in n, in n))
+        Console.WriteLine(Observe(in n, ref n))
+    }
+    n = first
+    if n is string {
+        Console.WriteLine(Copy(value: in n, alias: ref n))
+    }
+    if boxed is int32 {
+        Console.WriteLine(Read(in boxed))
+    }
+}
+Run("original", 42)
+Neighbors("original", nil)
+`
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_").FullName
+        try {
+            let appPath = Path.Combine(tempDir, "NarrowedIn.dll")
+            let log = Compile(tempDir, source, appPath)
+            Assert.True(File.Exists(appPath), log)
+            IlVerifier.Verify(appPath)
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, output)
+            Assert.Equal(
+                string.Join(
+                    Environment.NewLine,
+                    []string{
+                        "changed",
+                        "string",
+                        "string",
+                        "String:original",
+                        "original:original",
+                        "changed",
+                        "original",
+                        "42",
+                        "original",
+                        "original",
+                        ""
+                    }
+                ),
+                output
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExplicitInPreservesNarrowedInferenceAndImportedOverloads() {
+        const library = `using System;
+namespace InRetry;
+public static class Imported {
+    public static string Pick(in string x, string other) => "string";
+    public static string Pick(in object x, object other) => "object";
+    public static string Generic<T>(in T x) where T : IComparable => typeof(T).Name;
+    public static string Storage(in object x) => $"{x}";
+    public static string Storage(in int x) => "wrong";
+}
+public class ImportedSlots {
+    public string Value;
+    public ImportedSlots(in string x, string y) => Value = "string";
+    public ImportedSlots(in object x, object y) => Value = "object";
+    public string this[in string x, string y] => "string";
+    public string this[in object x, object y] => "object";
+    public string ExtensionFirst(in object x) => "instance";
+    public string MemberStorage(in object x) => $"{x}";
+}`
+        const source = `package P
+import System
+import System.Collections.Generic
+import InRetry
+
+func Id[T](in x T) T -> x
+func Pick[T](in x T) string -> "generic"
+func Pick(in x string) string -> "nongeneric"
+func Optional(in x object, second int32 = 0) string -> "optional"
+func Optional(in x string) string -> "string"
+func Variadic(in x object, second ...int32) string -> "variadic"
+func Variadic(in x string) string -> "string"
+func Constrained[T IComparable](in x T) string -> typeof(T).Name
+func Count[T](in x List[T]) int32 -> x.Count
+func Two[T](in x List[T], other List[T]) int32 -> x.Count + other.Count
+class Slots {
+    let Value string
+    init(in x string, y string) { Value = "string" }
+    init(in x object, y object) { Value = "object" }
+    func Pick(in x string, y string) string -> "string"
+    func Pick(in x object, y object) string -> "object"
+    prop this[in x string, y string] string { get { return "string" } }
+    prop this[in x object, y object] string { get { return "object" } }
+}
+func (r Slots) Extension(in x string, y string) string -> "string"
+func (r Slots) Extension(in x object, y object) string -> "object"
+func (r ImportedSlots) ExtensionFirst(in x string) string -> "extension"
+open class A {}
+class D : A {}
+func Derived(in x D, y int32) string -> "derived"
+func Derived(in x A, y object) string -> "base"
+func TryDerived(value A) {
+    if value is D { Console.WriteLine(Derived(in value, 1)) }
+}
+func Run(value object, listValue object, stringsValue object) {
+    if value is string {
+        let s string = Id(in value)
+        Console.WriteLine(s)
+        Console.WriteLine(Pick(in value))
+        Console.WriteLine(Optional(in value))
+        Console.WriteLine(Variadic(in value))
+        Console.WriteLine(Constrained(in value))
+        Console.WriteLine(Imported.Generic(in value))
+        Console.WriteLine(Imported.Pick(in value, "q"))
+        Console.WriteLine(Imported.Storage(in value))
+        let slots = Slots(in value, "q")
+        Console.WriteLine(slots.Value)
+        Console.WriteLine(slots.Pick(in value, "q"))
+        Console.WriteLine(slots[in value, "q"])
+        Console.WriteLine(slots.Extension(in value, "q"))
+        let imported = ImportedSlots(in value, "q")
+        Console.WriteLine(imported.Value)
+        Console.WriteLine(imported[in value, "q"])
+        Console.WriteLine(imported.ExtensionFirst(in value))
+        Console.WriteLine(imported.MemberStorage(in value))
+    }
+    if listValue is List[int32] {
+        Console.WriteLine(Count(in listValue))
+    }
+    if stringsValue is List[string] {
+        Console.WriteLine(Two(in stringsValue, List[string]()))
+    }
+}
+Run("s", List[int32](), List[string]())
+TryDerived(D())
+`
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_retry_").FullName
+        try {
+            let reference = CompileCSharp(tempDir, "InRetry", library)
+            let appPath = Path.Combine(tempDir, "Retry.dll")
+            let log = Compile(tempDir, source, appPath, "/reference:" + reference)
+            Assert.True(File.Exists(appPath), log)
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, output)
+            Assert.Equal(
+                []string{
+                    "s",
+                    "nongeneric",
+                    "string",
+                    "string",
+                    "String",
+                    "String",
+                    "string",
+                    "s",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "extension",
+                    "s",
+                    "0",
+                    "0",
+                    "derived"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     /// Reordered named arguments select an `in` argument's storage in SOURCE
     /// order, as C# does, even when a later argument reassigns the field
     /// receiver or the array/index that selects it; a `ref` local keeps

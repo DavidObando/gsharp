@@ -4561,6 +4561,12 @@ internal partial class ExpressionBinder {
         if syntax.RefKindModifier.Text == "in" && !RefCapabilities.IsDirectlyAddressableForImplicitIn(operand) {
             let spilledIn = conversions.CreateImplicitInReference(operand, operand.Type)
             spilledIn.AnchorSyntax(syntax)
+            let storage = ManagedReferenceOrigins.StorageLocation(operand)
+            if spilledIn is BoundAddressOfExpression copy &&
+                storage != operand &&
+                RefCapabilities.IsDirectlyAddressableForImplicitIn(storage) {
+                copy.DeclaredInStorage = BoundAddressOfExpression(syntax, storage, unmanaged: false, isReadOnly: true)
+            }
             return spilledIn
         }
         return BoundAddressOfExpression(

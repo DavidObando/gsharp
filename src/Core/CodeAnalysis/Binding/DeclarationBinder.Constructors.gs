@@ -393,7 +393,8 @@ internal partial class DeclarationBinder {
                 } else {
                     ClrNullability.GetParameterTypeSymbol(method.GetParameters()[index])
                 },
-                anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments)
+                anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments),
+                boundArguments: boundArguments
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -812,13 +813,18 @@ internal partial class DeclarationBinder {
                         baseByRefPointee,
                         refKind: refKind
                     )
+                    let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                        orderedArgs[i],
+                        baseByRefPointee,
+                        refKind
+                    )
                     if baseByRefPointee != TypeSymbol.Error &&
                         !conversions.CheckByRefArgumentStorage(
                             argLoc,
                             syntheticParameter,
                             baseByRefStorage,
                             baseByRefPointee,
-                            orderedArgs[i]
+                            reference
                         ) {
                         conversions.ReportByRefStorageMismatch(
                             argLoc,
@@ -829,6 +835,8 @@ internal partial class DeclarationBinder {
                         convertedArgs.Add(BoundErrorExpression(orderedArgs[i].Syntax))
                         continue
                     }
+                    convertedArgs.Add(reference)
+                    continue
                 }
                 convertedArgs.Add(orderedArgs[i])
                 continue

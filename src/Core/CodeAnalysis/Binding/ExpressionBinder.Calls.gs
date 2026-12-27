@@ -2191,7 +2191,8 @@ internal partial class ExpressionBinder {
                         method,
                         index
                     ),
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments),
+                boundArguments: boundArguments
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {

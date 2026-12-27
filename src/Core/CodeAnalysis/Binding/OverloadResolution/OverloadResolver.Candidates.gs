@@ -1830,7 +1830,8 @@ internal partial class OverloadResolver {
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         receiverType TypeSymbol? = nil,
         receiverPrepended bool = false,
-        bindLambdasPerCandidate bool = true
+        bindLambdasPerCandidate bool = true,
+        requireApplicable bool = false
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -1899,6 +1900,68 @@ internal partial class OverloadResolver {
         for cand in candidates {
             if IsApplicableUserCallable(cand, argumentCount, argumentNames) {
                 applicable.Add(cand)
+            }
+        }
+        let hasDeclaredAlternative = boundArguments.Any(
+            (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+        )
+        if requireApplicable || hasDeclaredAlternative {
+            let IsApplicable = func(candidate FunctionSymbol) bool {
+                let substitution = GetCandidateSubstitution(candidate)
+                return (
+                    !candidate.IsGeneric ||
+                        (
+                            substitution != nil &&
+                                candidate.TypeParameters.All(
+                                    (tp TypeParameterSymbol) ->
+                                    substitution.TryGetValue(tp, out var typeArg) &&
+                                        satisfiesConstraint(typeArg, tp, substitution)
+                                )
+                        )
+                ) &&
+                    IsRefKindApplicable(
+                        candidate,
+                        argumentCount,
+                        argumentNames,
+                        boundArguments,
+                        callSyntax,
+                        receiverPrepended
+                    ) &&
+                    IsConvertibilityApplicable(
+                        candidate,
+                        argumentCount,
+                        argumentNames,
+                        boundArguments,
+                        substitution,
+                        callSyntax,
+                        receiverPrepended
+                    )
+            }
+            if requireApplicable {
+                applicable = applicable.Where(IsApplicable).ToList()
+            } else if !applicable.Any(IsApplicable) {
+                let declared = ByRefStorageMatching.WithDeclaredInStorage(boundArguments.ToImmutable())
+                let retry = SelectBestUserOverloadCore(
+                    candidates,
+                    argumentCount,
+                    argumentNames,
+                    declared.ToBuilder(),
+                    callSyntax,
+                    out _,
+                    out _,
+                    explicitTypeArgCount,
+                    explicitTypeArguments,
+                    receiverType,
+                    receiverPrepended,
+                    bindLambdasPerCandidate,
+                    requireApplicable: true
+                )
+                if retry != nil {
+                    for var i = 0; i < declared.Length; i++ {
+                        boundArguments[i] = declared[i]
+                    }
+                    return retry
+                }
             }
         }
         // Issue #4740: argument ref-kind (`ref`, `out`, `in`, vs by-value) is a

@@ -824,6 +824,7 @@ internal partial class OverloadResolver {
                     converted.Add(argument)
                     continue
                 }
+                argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
                 if argument is BoundAddressOfExpression address {
                     if address.Operand.Type == TypeSymbol.Error &&
                         argumentSyntax is RefArgumentExpressionSyntax inlineOut &&
