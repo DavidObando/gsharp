@@ -26,10 +26,12 @@ import System.Reflection.Metadata.Ecma335
 /// statement/expression dispatch, and small shared helpers).
 internal partial class MethodBodyEmitter {
     private func EmitConversion(conv BoundConversionExpression) {
+        RejectExpressionTreeStorageMismatch(conv.Expression, conv.Type, conv.Syntax)
         if conv.Expression.Type == TypeSymbol.Never {
             this.EmitExpression(conv.Expression)
             return
         }
+
         // ADR-0122 / issues #1014, #3268, and #3285: `nil` materialises a null
         // pointer as a zero native int. Emit it directly (the source `nil`
         // would otherwise push an object `ldnull`, which is not a pointer
@@ -703,6 +705,18 @@ internal partial class MethodBodyEmitter {
             conv.Syntax,
             NotSupportedException("Conversion from '${from.Name}' to '${to.Name}' is not yet supported by the emitter.")
         )
+    }
+
+    private func RejectExpressionTreeStorageMismatch(value BoundExpression, target TypeSymbol, anchor SyntaxNode?) {
+        if MemberLookup.HasExpressionTreeRepresentationMismatch(value.Type, target) {
+            EmitDiagnosticException.ThrowDiagnostic(
+                value.Syntax ?? anchor,
+                DiagnosticDescriptors.CannotConvert,
+                SymbolDisplay.FormatTypeWithInnerNullability(value.Type),
+                SymbolDisplay.FormatTypeWithInnerNullability(target),
+                string.Empty
+            )
+        }
     }
 
     // Issues #1236/#3518: emit a lifted conversion between distinct value-type

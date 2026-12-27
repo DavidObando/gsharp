@@ -1325,7 +1325,8 @@ class StructSymbol : TypeSymbol {
                 if IsData {
                     NeedsValueStructZeroHelper
                 } else {
-                    !InstanceFieldInitializers.IsEmpty &&
+                    HasExplicitParameterlessLiteralConstructor ||
+                        !InstanceFieldInitializers.IsEmpty &&
                         (
                             IsGenericDefinition ||
                                 HasPrimaryConstructor ||
@@ -1338,6 +1339,9 @@ class StructSymbol : TypeSymbol {
                 }
             )
     }
+
+    internal prop HasExplicitParameterlessLiteralConstructor bool -> !HasPrimaryConstructor &&
+        ExplicitConstructors.Any((constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty)
 
     /// Gets a value indicating whether a zero-initialization (`IsZeroInitialization`)
     /// value-struct literal routes through the synthesized owning constructor.
