@@ -137,6 +137,26 @@ func Run(b Builder[Book]) {
     }
 
     @Fact
+    func ConstructedImportedGSharpMembers_UseExactOwner() {
+        let (libraryPath, consumerPath, assemblyName) = CompileLibraryAndConsumer(`package Demo
+import System
+import System.Linq.Expressions
+import Lib
+
+func Run() int32 {
+    let tree Expression[Func[int32]] = () -> GenericFactory[int32].Make(3) + GenericFactory[int32].Value
+    return tree.Compile()()
+}`, "ConstructedImportedGSharpMembers")
+        IlVerifier.Verify(consumerPath, additionalReferences: []string{libraryPath})
+        let (_, consumer, context) = LoadLibraryAndConsumer(libraryPath, consumerPath, assemblyName)
+        try {
+            Assert.Equal(10, GetProgramMethod(consumer, "Run").Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
+    @Fact
     func DirectPlainFuncTarget_NoImportedLibrary_IlVerifiesAndRunsCorrectly() {
         // Defect 5 (Conversion.cs): a lambda converting directly to a PLAIN (non-Expression-wrapped)
         // constructed `Func[TEntity,TRelated]` local-variable target, with NO imported library and NO
@@ -208,6 +228,13 @@ func Run(b Book) Conversion {
             let library = Compilation(SyntaxTree.Parse(SourceText.From(`package Lib
 import System
 import System.Linq.Expressions
+
+public class GenericFactory[T] {
+    shared {
+        public let Value int32 = 7
+        public func Make(value T) T -> value
+    }
+}
 
 class Builder[TEntity] {
     private var lastNav object

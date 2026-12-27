@@ -10,11 +10,13 @@ import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Reflection
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import ReflectionBinder = System.Reflection.Binder
 import GSharp.Core.CodeAnalysis
+import LanguageBinder = GSharp.Core.CodeAnalysis.Binding.Binder
 import System.Linq
 import System.Linq.Expressions
 
@@ -23,10 +25,14 @@ import System.Linq.Expressions
 /// `System.Linq.Expressions.Expression` factory methods.
 internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     private var counter int32
+    private let mapClrType((Type) -> Type)?
+
+    private init(mapClrType((Type) -> Type)?) {
+        this.mapClrType = mapClrType
+    }
 
     protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
-        if node.Expression is BoundFunctionLiteralExpression literal &&
-            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(node.Type, out _) {
+        if IsTreeConversion(node) && node.Expression is BoundFunctionLiteralExpression literal {
             return this.BuildExpressionTreeValue(node.Syntax, literal, node.Type)
         }
         return base.RewriteConversionExpression(node)
@@ -72,7 +78,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     }
                 ),
                 UpcastToExpression(body),
-                BuildParameterArray(parameterMap.Values)
+                BuildParameterArray(
+                    literal.Function.Parameters.Select((parameter ParameterSymbol) -> parameterMap[parameter])
+                )
             )
         )
         let cast = BoundConversionExpression(syntax, targetType, lambda)
@@ -169,7 +177,22 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         UpcastToExpression(this.TranslateExpression(clrIndex.Target, parameterMap)),
                         BoundLiteralExpression(nil, clrIndex.Indexer.Name, TypeSymbol.String),
                         BuildExpressionArray(
-                            TranslateArguments(clrIndex.Arguments, clrIndex.Indexer.GetIndexParameters(), parameterMap)
+                            TranslateArguments(
+                                clrIndex.Arguments,
+                                Enumerable
+                                    .Range(0, clrIndex.Arguments.Length)
+                                    .Select(
+                                        (index int32) -> MemberLookup
+                                            .GetIndexerParameterTypeSymbol(
+                                                clrIndex.ConstrainedInterfaceType ?? clrIndex.Target.Type,
+                                                clrIndex.Indexer,
+                                                index
+                                            )
+                                            .StripToBareShape()
+                                    )
+                                    .ToImmutableArray(),
+                                parameterMap
+                            )
                         )
                     )
                 )
@@ -305,7 +328,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             ExpressionConstantMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(ConstantExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                BoundConversionExpression(nil, ObjectTypeSymbol, runtimeValue),
+                if runtimeValue is BoundLiteralExpression{Value: nil} {
+                    runtimeValue
+                } else {
+                    BoundConversionExpression(nil, ObjectTypeSymbol, this.RewriteExpression(runtimeValue))
+                },
                 CreateTypeOf(runtimeType)
             )
         )
@@ -1324,13 +1351,20 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) BoundExpression {
         return BoundClrStaticCallExpression(
             call.Syntax,
-            ExpressionCallInstanceMethod,
+            ExpressionCallInstanceMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
                 UpcastToExpression(this.TranslateExpression(call.Receiver, parameterMap)),
-                BoundLiteralExpression(nil, call.Method.Name, TypeSymbol.String),
-                BuildTypeArray(GetNullableTypeSymbols(call.TypeArgumentSymbols)),
-                BuildExpressionArray(TranslateArguments(call.Arguments, call.Method.GetParameters(), parameterMap))
+                BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
+                BuildExpressionArray(
+                    TranslateClrCallArguments(
+                        call.Arguments,
+                        call.Method,
+                        call.ConstrainedInterfaceType ?? call.Receiver.Type,
+                        call.TypeArgumentSymbols,
+                        parameterMap
+                    )
+                )
             )
         )
     }
@@ -1339,56 +1373,21 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         call BoundImportedCallExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        let parameters = call.Function.Method.GetParameters()
-        let translatedArguments = if call.StaticContainerType is ImportedTypeSymbol symbolicOwner &&
-            symbolicOwner.OpenDefinition != nil &&
-            !symbolicOwner.TypeArguments.IsDefaultOrEmpty {
-            let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
-            for var i = 0; i < parameters.Length; i++ {
-                paramTypes.Add(
-                    MemberLookup
-                        .GetClrMethodParameterTypeSymbol(symbolicOwner, call.Function.Method, i)
-                        .StripToBareShape()
-                )
-            }
-            TranslateArguments(call.Arguments, paramTypes.MoveToImmutable(), parameterMap)
-        } else {
-            TranslateArguments(call.Arguments, parameters, parameterMap)
-        }
-        if call.StaticContainerType != nil {
-            // Preserve both the symbolic container and the exact selected method handle
-            // so generic factory overloads (such as ProviderUnion<T>.IUnionMembers.Create(T)
-            // when T collides with another case) do not fail lookup at run time (#6366).
-            return BoundClrStaticCallExpression(
-                call.Syntax,
-                ExpressionCallStaticMethodInfoMethod,
-                TypeSymbol.FromClrTypeWithoutNullability(
-                    typeof(MethodCallExpression),
-                    NullabilityFreeReason.TypeLiteral
-                ),
-                ImmutableArray.Create[BoundExpression](
-                    BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
-                    BuildExpressionArray(translatedArguments)
-                )
-            )
-        }
-        let ownerType = TypeSymbol.FromClrTypeWithoutNullability(
-            Invariant.Required(
-                call.Function.Method.DeclaringType,
-                "a CLR method has a declaring type",
-                expression: "call.Function.Method.DeclaringType"
-            ),
-            NullabilityFreeReason.TypeStructure
-        )
         return BoundClrStaticCallExpression(
             call.Syntax,
-            ExpressionCallStaticMethod,
+            ExpressionCallStaticMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                CreateTypeOf(ownerType),
-                BoundLiteralExpression(nil, call.Function.Method.Name, TypeSymbol.String),
-                BuildTypeArray(GetNullableTypeSymbols(call.TypeArgumentSymbols)),
-                BuildExpressionArray(translatedArguments)
+                BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
+                BuildExpressionArray(
+                    TranslateClrCallArguments(
+                        call.Arguments,
+                        call.Function.Method,
+                        call.StaticContainerType ?? TypeSymbol.Error,
+                        call.TypeArgumentSymbols,
+                        parameterMap
+                    )
+                )
             )
         )
     }
@@ -1399,21 +1398,10 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) BoundExpression {
         return BoundClrStaticCallExpression(
             call.Syntax,
-            ExpressionCallStaticMethod,
+            ExpressionCallStaticMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                CreateTypeOf(
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        Invariant.Required(
-                            call.Method.DeclaringType,
-                            "a CLR method has a declaring type",
-                            expression: "call.Method.DeclaringType"
-                        ),
-                        NullabilityFreeReason.TypeStructure
-                    )
-                ),
-                BoundLiteralExpression(nil, call.Method.Name, TypeSymbol.String),
-                BuildTypeArray(ImmutableArray[TypeSymbol].Empty),
+                BuildMethodInfoConstant(call.Method),
                 BuildExpressionArray(TranslateArguments(call.Arguments, call.Method.GetParameters(), parameterMap))
             )
         )
@@ -1425,14 +1413,22 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) BoundExpression {
         return BoundClrStaticCallExpression(
             call.Syntax,
-            ExpressionCallInstanceMethod,
+            ExpressionCallInstanceMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
                 UpcastToExpression(this.TranslateExpression(call.Receiver, parameterMap)),
-                BoundLiteralExpression(nil, call.Method.Name, TypeSymbol.String),
-                BuildTypeArray(GetTypeSymbols(call.MethodTypeArguments)),
+                BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
                 BuildExpressionArray(
-                    TranslateArguments(call.Arguments, GetCallableParameters(call.Method), parameterMap)
+                    TranslateArguments(
+                        call.Arguments,
+                        GetCallableParameterTypes(
+                            call.Method,
+                            call.ConstrainedInterfaceType ?? call.Receiver.Type,
+                            call.MethodTypeArguments,
+                            this.mapClrType
+                        ),
+                        parameterMap
+                    )
                 )
             )
         )
@@ -1442,21 +1438,25 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         call BoundCallExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if call.Function.StaticOwnerType == nil {
-            throw NotSupportedException(
-                "Top-level function '${call.Function.Name}' is not supported inside expression trees."
-            )
-        }
         return BoundClrStaticCallExpression(
             call.Syntax,
-            ExpressionCallStaticMethod,
+            ExpressionCallStaticMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                CreateTypeOf(call.Function.StaticOwnerType!!),
-                BoundLiteralExpression(nil, call.Function.Name, TypeSymbol.String),
-                BuildTypeArray(GetTypeSymbols(call.MethodTypeArguments)),
+                BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
                 BuildExpressionArray(
-                    TranslateArguments(call.Arguments, GetCallableParameters(call.Function), parameterMap)
+                    TranslateArguments(
+                        call.Arguments,
+                        GetCallableParameterTypes(
+                            call.Function,
+                            call.StaticGenericInterfaceOwnerType as TypeSymbol ??
+                                call.StaticGenericOwnerType ??
+                                call.Function.StaticOwnerType,
+                            call.MethodTypeArguments,
+                            this.mapClrType
+                        ),
+                        parameterMap
+                    )
                 )
             )
         )
@@ -1858,19 +1858,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             } else {
                 default(TypeSymbol?)
             }
-            builder.Add(this.TranslateArgument(arguments[i], expectedType, parameterMap))
-        }
-        return builder.MoveToImmutable()
-    }
 
-    private func TranslateArguments(
-        arguments ImmutableArray[BoundExpression],
-        parameters ImmutableArray[ParameterSymbol],
-        parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
-    ) ImmutableArray[BoundExpression] {
-        let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
-        for var i = 0; i < arguments.Length; i++ {
-            let expectedType = if i < parameters.Length { parameters[i].Type } else { default(TypeSymbol?) }
             builder.Add(this.TranslateArgument(arguments[i], expectedType, parameterMap))
         }
         return builder.MoveToImmutable()
@@ -1889,11 +1877,27 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         return builder.MoveToImmutable()
     }
 
+    private func TranslateClrCallArguments(
+        arguments ImmutableArray[BoundExpression],
+        method MethodInfo,
+        owner TypeSymbol,
+        methodTypeArguments ImmutableArray[TypeSymbol?],
+        parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
+    ) ImmutableArray[BoundExpression] {
+        let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
+        for var i = 0; i < arguments.Length; i++ {
+            let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i, methodTypeArguments)
+            builder.Add(this.TranslateArgument(arguments[i], parameterType.StripToBareShape(), parameterMap))
+        }
+        return builder.MoveToImmutable()
+    }
+
     private func TranslateArgument(
         argument BoundExpression,
         expectedType TypeSymbol?,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        let expectedType = if IsTreeConversion(argument) { argument.Type } else { expectedType }
         if expectedType != nil &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
             (
@@ -1934,10 +1938,27 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             }
             return BuildRuntimeConstant(converted, expectedType)
         }
-        return this.TranslateExpression(argument, parameterMap)
+        if expectedType != nil && argument.Type == TypeSymbol.Null && argument is BoundLiteralExpression {
+            return BuildRuntimeConstant(argument, expectedType)
+        }
+        let translated = this.TranslateExpression(argument, parameterMap)
+        if expectedType != nil &&
+            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, expectedType) &&
+            !Conversion.IsRepresentationPreservingImplicit(argument.Type, expectedType) {
+            let conversion = Conversion.Classify(argument.Type, expectedType)
+            if conversion.IsImplicit && !conversion.IsStructuralProjection {
+                return WrapNarrowingConversionIfNeeded(translated, argument.Type, expectedType)
+            }
+        }
+        return translated
     }
 
     shared {
+        internal func IsTreeConversion(node BoundExpression?) bool -> node is BoundConversionExpression{
+            Expression: BoundFunctionLiteralExpression
+        } conversion &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _)
+
         private let SystemTypeSymbol TypeSymbol = TypeSymbol.FromClrTypeWithoutNullability(
             typeof(Type),
             NullabilityFreeReason.TypeLiteral
@@ -2044,27 +2065,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(string),
             typeof([]Expression)
         )
-        private let ExpressionCallInstanceMethod MethodInfo = GetRequiredMethod(
-            typeof(Expression),
-            "Call",
-            typeof(Expression),
-            typeof(string),
-            typeof([]Type),
-            typeof([]Expression)
-        )
         private let ExpressionCallInstanceMethodInfoMethod MethodInfo = GetRequiredMethod(
             typeof(Expression),
             "Call",
             typeof(Expression),
             typeof(MethodInfo),
-            typeof([]Expression)
-        )
-        private let ExpressionCallStaticMethod MethodInfo = GetRequiredMethod(
-            typeof(Expression),
-            "Call",
-            typeof(Type),
-            typeof(string),
-            typeof([]Type),
             typeof([]Expression)
         )
         private let ExpressionCallStaticMethodInfoMethod MethodInfo = GetRequiredMethod(
@@ -2236,8 +2241,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             "GreaterThanOrEqual"
         }
 
-        func Lower(program BoundProgram) BoundProgram {
-            let lowerer = ExpressionTreeLowerer()
+        func Lower(program BoundProgram, mapClrType((Type) -> Type)? = nil) BoundProgram {
+            let lowerer = ExpressionTreeLowerer(mapClrType)
             var changed = false
             var functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
@@ -2555,31 +2560,28 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             return builder.MoveToImmutable()
         }
 
-        private func GetNullableTypeSymbols(types ImmutableArray[TypeSymbol?]) ImmutableArray[TypeSymbol] {
-            if types.IsDefault {
-                return ImmutableArray[TypeSymbol].Empty
+        private func GetCallableParameterTypes(
+            function FunctionSymbol,
+            owner TypeSymbol?,
+            methodTypeArguments ImmutableArray[TypeSymbol],
+            mapClrType((Type) -> Type)?
+        ) ImmutableArray[TypeSymbol] {
+            let substitution = (
+                if owner != nil { OverloadResolver.TryBuildReceiverSubstitution(owner) } else { nil }
+            ) ??
+                Dictionary[TypeParameterSymbol, TypeSymbol]()
+            OverloadResolver.SeedFixedOwnerTypeParameters(owner, substitution)
+            if !methodTypeArguments.IsDefaultOrEmpty {
+                for var index = 0; index < methodTypeArguments.Length; index++ {
+                    substitution[function.TypeParameters[index]] = methodTypeArguments[index]
+                }
             }
-            let result = ImmutableArray.CreateBuilder[TypeSymbol](types.Length)
-            for type in types {
-                result.Add(type ?? TypeSymbol.Error)
+            let offset = if function.ExplicitReceiverParameter == nil { 0 } else { 1 }
+            let types = ImmutableArray.CreateBuilder[TypeSymbol](function.Parameters.Length - offset)
+            for var index = offset; index < function.Parameters.Length; index++ {
+                types.Add(LanguageBinder.SubstituteType(function.Parameters[index].Type, substitution, mapClrType))
             }
-            return result.MoveToImmutable()
-        }
-
-        // Normalizes an uninitialized type-argument vector to Empty. Callers
-        // enumerate the result, and enumerating a default ImmutableArray throws --
-        // returning `default` here would defeat the whole point of the helper.
-        private func GetTypeSymbols(types ImmutableArray[TypeSymbol]) ImmutableArray[TypeSymbol] -> if types.IsDefault {
-            ImmutableArray[TypeSymbol].Empty
-        } else {
-            types
-        }
-
-        private func GetCallableParameters(function FunctionSymbol) ImmutableArray[ParameterSymbol] {
-            if function.ExplicitReceiverParameter == nil {
-                return function.Parameters
-            }
-            return function.Parameters.RemoveAt(0)
+            return types.MoveToImmutable()
         }
 
         private func ExtractLambdaBodyExpression(body BoundBlockStatement) BoundExpression {

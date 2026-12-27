@@ -69,8 +69,8 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             case BoundLiteralExpression{Value: BoundClrConversionCallExpression conversion} {
                 this.VisitExpression(conversion)
             }
-            case BoundLiteralExpression{Value: BoundImportedCallExpression importedCall} {
-                this.VisitExpression(importedCall)
+            case BoundLiteralExpression{Value: BoundCallOperationExpression call} {
+                this.VisitExpression(call)
             }
             case literal is BoundFunctionLiteralExpression {
                 if this.getPromotedExtras != nil && literal.Function != nil {

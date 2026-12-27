@@ -127,6 +127,15 @@ reads a mutable top-level variable from its static field. These reads observe
 the current value on each invocation. The tree can embed a read-only top-level
 variable as a constant.
 
+Each method call uses the bound method token, including its declaring type and
+method type arguments. Optional arguments and expanded variadic arrays use the
+arguments supplied by binding. When a call expects an expression tree, its
+nested lambda is quoted; a delegate constant uses the bound delegate type.
+Arguments retain representation-changing conversions such as boxing. A `nil`
+argument uses the parameter type of the selected method.
+Call and indexer argument types use the instantiated signature, not the open
+declaration or its reflection-time placeholders.
+
 Compiler-generated copy/initializer captures use the existing
 `Expression.Parameter`, `Expression.Assign`, and `Expression.Block` factories.
 Their values are evaluated at invocation time in lexical order, including

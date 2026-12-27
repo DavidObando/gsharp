@@ -105,27 +105,11 @@ internal partial class MethodBodyEmitter {
             for var i = 0; i < call.Arguments.Length; i++ {
                 this.EmitExpression(call.Arguments[i])
             }
-            var constrainedMethodToken EntityHandle
-            if constraintInterface != nil {
-                let (slotIface, openMethod) = ResolveInterfaceSlotOwner(constraintInterface, call.Method)
-                constrainedMethodToken = this
-                    .outer
-                    .userTokens
-                    .ResolveUserInterfaceInstanceMethodToken(slotIface, openMethod)
-            } else if constraintOwner != nil {
-                constrainedMethodToken = this
-                    .outer
-                    .userTokens
-                    .ResolveUserInstanceMethodToken(constraintOwner, call.Method)
-            } else {
-                constrainedMethodToken = this.outer.cache.MethodHandles[call.Method]
-            }
-            if call.Method.IsGeneric && !call.Method.TypeParameters.IsDefaultOrEmpty {
-                constrainedMethodToken = this
-                    .outer
-                    .userTokens
-                    .BuildMethodSpecForGenericInstanceCall(constrainedMethodToken, call)
-            }
+            let (constrainedMethodToken, _) = this.ResolveUserInstanceCallToken(
+                call,
+                constraintOwner,
+                constraintInterface
+            )
             if !boxed {
                 this.il.OpCode(ILOpCode.Constrained)
                 this.il.Token(this.ResolveElementTypeToken(call.ConstrainedReceiverTypeParameter!!))
@@ -133,6 +117,32 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(constrainedMethodToken)
             return
+        }
+        let (methodHandle, _) = this.ResolveUserInstanceCallToken(call)
+        this.EmitInstanceReceiver(call.Receiver)
+        for argument in call.Arguments {
+            this.EmitExpression(argument)
+        }
+        let receiverIsValueType = call.Method.ReceiverType is StructSymbol receiverStruct && !receiverStruct.IsClass
+        this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
+        this.il.Token(methodHandle)
+    }
+
+    private func ResolveUserInstanceCallToken(call BoundUserInstanceCallExpression)(EntityHandle, TypeSymbol?) {
+        if call.IsConstrainedTypeParameterCall {
+            let constraintInterface = (call.ConstrainedInterfaceType as InterfaceSymbol) ??
+                (call.Method.ReceiverType as InterfaceSymbol)
+            let constraintClass = (call.ConstrainedInterfaceType as StructSymbol) ??
+                call.ConstrainedReceiverTypeParameter?.UnwrappedClassConstraintStruct
+            return this.ResolveUserInstanceCallToken(
+                call,
+                if constraintClass != nil {
+                    ResolveUserInstanceMethodOwner(constraintClass, call.Method)
+                } else {
+                    default(StructSymbol?)
+                },
+                constraintInterface
+            )
         }
         // ADR-0087 §3 R3+R4: when the receiver is a constructed
         // generic user type, the method must be referenced via a
@@ -165,15 +175,31 @@ internal partial class MethodBodyEmitter {
         // open method on the definition and produce a MemberRef parented
         // at the constructed TypeSpec via <see cref="ResolveUserInterfaceInstanceMethodToken"/>.
         let receiverIface InterfaceSymbol? = call.Receiver.Type as InterfaceSymbol
+        if genericOwner == nil && receiverIface != nil {
+            return this.ResolveUserInstanceCallToken(call, nil, receiverIface)
+        }
+        let importedOwner = if call.Method.ReceiverType is StructSymbol candidate &&
+            MetadataTypeSymbolQueries.IsImportedAggregate(candidate) {
+            candidate
+        } else {
+            nil
+        }
+        return this.ResolveUserInstanceCallToken(call, genericOwner ?? importedOwner, nil)
+    }
+
+    private func ResolveUserInstanceCallToken(
+        call BoundUserInstanceCallExpression,
+        classOwner StructSymbol?,
+        interfaceOwner InterfaceSymbol?
+    )(EntityHandle, TypeSymbol?) {
         var methodHandle EntityHandle
-        if genericOwner != nil {
-            methodHandle = this.outer.userTokens.ResolveUserInstanceMethodToken(genericOwner, call.Method)
-        } else if receiverIface != nil {
-            let (slotIface, openMethod) = ResolveInterfaceSlotOwner(receiverIface, call.Method)
+        var owner TypeSymbol? = classOwner
+        if interfaceOwner != nil {
+            let (slotIface, openMethod) = ResolveInterfaceSlotOwner(interfaceOwner, call.Method)
+            owner = slotIface
             methodHandle = this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(slotIface, openMethod)
-        } else if call.Method.ReceiverType is StructSymbol importedReceiver &&
-            MetadataTypeSymbolQueries.IsImportedAggregate(importedReceiver) {
-            methodHandle = this.outer.userTokens.ResolveUserInstanceMethodToken(importedReceiver, call.Method)
+        } else if classOwner != nil {
+            methodHandle = this.outer.userTokens.ResolveUserInstanceMethodToken(classOwner, call.Method)
         } else if this.outer.cache.MethodHandles.TryGetValue(call.Method, out var defHandle) {
             methodHandle = defHandle
         } else {
@@ -187,18 +213,7 @@ internal partial class MethodBodyEmitter {
         if call.Method.IsGeneric && !call.Method.TypeParameters.IsDefaultOrEmpty {
             methodHandle = this.outer.userTokens.BuildMethodSpecForGenericInstanceCall(methodHandle, call)
         }
-        this.EmitInstanceReceiver(call.Receiver)
-        let calleeParameterOffset = if call.Method.ExplicitReceiverParameter == nil { 0 } else { 1 }
-        for var i = 0; i < call.Arguments.Length; i++ {
-            let arg = call.Arguments[i]
-            this.EmitExpression(arg)
-        }
-        let receiverIsValueType = call.Method.ReceiverType is StructSymbol receiverStruct && !receiverStruct.IsClass
-        this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
-        this.il.Token(methodHandle)
-        // ADR-0087 §3 R3+R4: after R2, a user-instance call returns the
-        // method's reified signature (substituted at the TypeSpec / MethodSpec
-        // level). No erasure-widening is required at the call boundary.
+        return (methodHandle, owner)
     }
 
     private func EmitClrConstructorCall(ctorCall BoundClrConstructorCallExpression) {

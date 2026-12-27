@@ -98,7 +98,7 @@ let result = "$before;${first(offset)},${second(offset)},${query.Single()},${get
             references
         )
         try {
-            asm.EntryPoint!!.Invoke(nil, []object?{Array.Empty[string]()})
+            asm.EntryPoint!!.Invoke(nil, []object? {Array.Empty[string]()})
             let field = asm
                 .GetType("ExprGlobalCapture.<Program>")!!
                 .GetField("result", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
@@ -193,6 +193,266 @@ func main() int32 {
         let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_ConditionalOperator_IsRepresentedAndExecuted")
         try {
             Assert.Equal(42, GetProgramMethod(asm, "main").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_UsesClosedLinqMethodsAndTypedDelegateArguments() {
+        const Source = `package ExprClosedLinq
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+
+class Word(Text string)
+
+class Helpers {
+    shared {
+        func Echo[T](x T) T -> x
+        func Choose(x int64, add int32 = 2) int64 -> x + add
+        func Choose(x object) int64 -> 99
+        func Variadic(values ...int32) int32 -> values[0] * 10 + values[1]
+        func Nullable(x int32?) int32 -> x ?? 7
+    }
+}
+
+class Counter[T](value T) {
+    func Echo[U](x U) U -> x
+    func Value() T -> this.value
+}
+
+func Contains[T](values []T, key T) bool {
+    let tree Expression[Func[bool]] = () -> values.Contains(key)
+    return tree.Compile()()
+}
+
+func run() string {
+    let words = List[Word]()
+    let word = Word("word")
+    words.Add(word)
+    let strings = List[string]()
+    strings.Add("word")
+    let ints = []int32{1, 2, 3}
+    let q = words.AsQueryable()
+    let predicate Expression[Func[Word, bool]] = (item Word) -> strings.Any() && words.Any() && q.Any()
+    let filtered = q.Where(predicate).Count()
+    let count Expression[Func[int32]] = () -> strings.Count() + words.Count() + q.Count() + ints.Count()
+    let sums Expression[Func[int32]] = () -> strings.Select((s string) -> s.Length).Sum() +
+        words.Select((w Word) -> w.Text.Length).Sum() + q.Select((w Word) -> w.Text.Length).Sum() +
+        ints.Select((x int32) -> x + 1).Sum()
+    let counter = Counter[int32](2)
+    let calls Expression[Func[int32, int64]] = (x int32) -> Helpers.Choose(int64(x)) + Helpers.Variadic(x, 2) +
+        Helpers.Nullable(nil) + Helpers.Echo[int32](counter.Echo[int32](counter.Value()))
+    return "$filtered,${count.Compile()()},${sums.Compile()()},${Contains[int32](ints, 2)},${Contains[Word]([]Word{word}, word)},${calls.Compile()(1)}"
+}
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(
+            Source,
+            "ExpressionTree_UsesClosedLinqMethodsAndTypedDelegateArguments",
+            references
+        )
+        try {
+            Assert.Equal("1,6,21,True,True,24", GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_LowersNestedTreesInRuntimeDelegatesAndFieldInitializers() {
+        const Source = `package ExprNestedInitializer
+import System
+import System.Linq.Expressions
+
+class Helpers {
+    shared {
+        func Apply(f Func[int32]) int32 -> f()
+        func ApplyTree(f Func[Expression[Func[int32]]]) int32 -> f().Compile()()
+        func Value[T]() int32 -> typeof(T) == typeof(int32) ? 2 : 0
+    }
+}
+
+class Holder {
+    public let Tree Expression[Func[int32]] = () -> Helpers.Apply(() -> 40)
+}
+
+func nested[T]() int32 {
+    let tree Expression[Func[int32]] = () -> Helpers.ApplyTree(() -> () -> Helpers.Value[T]())
+    return tree.Compile()()
+}
+
+func run() int32 {
+    return Holder().Tree.Compile()() + nested[int32]()
+}
+`
+        let (asm, ctx) = CompileToAssembly(
+            Source,
+            "ExpressionTree_LowersNestedTreesInRuntimeDelegatesAndFieldInitializers"
+        )
+        try {
+            Assert.Equal(42, GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_UsesExactStringAndConstrainedCalls() {
+        const Source = `package ExprConstrainedCalls
+import System
+import System.Linq.Expressions
+
+class Item[K IEquatable[K]](Id K)
+
+func Match[K IEquatable[K]](id K) Expression[Func[Item[K], bool]] -> (e Item[K]) -> e.Id.Equals(id)
+func Equal(b string) Expression[Func[string, bool]] -> (x string) -> x.Equals(b)
+func Compare[T IComparable]() Expression[Func[T, bool]] -> (x T) -> x.CompareTo(3) == 0
+func IsNil[T IEquatable[T] class]() Expression[Func[T, bool]] -> (x T) -> x.Equals(nil)
+func Format[T IFormattable]() Expression[Func[T, string]] -> (x T) -> x.ToString("000", nil)
+
+func run() string {
+    let match = Match[string]("id").Compile()(Item[string]("id"))
+    let equal = Equal("id").Compile()("id")
+    let compare = Compare[int32]().Compile()(3)
+    let isNil = IsNil[string]().Compile()("id")
+    let formatted = Format[int32]().Compile()(3)
+    return "$match,$equal,$compare,$isNil,$formatted"
+}
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_UsesExactStringAndConstrainedCalls", references)
+        try {
+            Assert.Equal("True,True,True,False,003", GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_SubstitutesUserMethodAndOwnerParameters() {
+        const Source = `package ExprUserMethodParameters
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+
+class H {
+    shared {
+        func Cnt[T](xs IEnumerable[T]) int32 -> xs.Count()
+        func Read[T](xs IReadOnlyList[T]) int32 -> xs.Count
+        func Lam[T](f Func[T, T], x T) T -> f(x)
+        func Get[T](f Func[T]) T -> f()
+        func AnyOf[T](xs IEnumerable[T], value T) bool -> xs.Contains(value)
+    }
+}
+
+class Rp[T] {
+    func Add(xs IEnumerable[T]) int32 -> xs.Count()
+    func Cnt[U](xs IEnumerable[U], unused T) int32 -> xs.Count()
+}
+
+class User(Name string)
+
+func Open[T](xs List[T], value T) int32 {
+    let tree Expression[Func[int32]] = () -> H.Cnt[T](xs) + Rp[T]().Cnt[T](xs, value)
+    return tree.Compile()()
+}
+
+func run() string {
+    let names = List[string]()
+    names.Add("ok")
+    let f Func[string] = () -> "func"
+    let identity Expression[Func[int32]] = () -> H.Cnt(names)
+    let variant Expression[Func[int32]] = () -> H.Cnt[object](names)
+    let list Expression[Func[int32]] = () -> H.Read(names)
+    let lambda Expression[Func[int32]] = () -> H.Lam[int32]((x int32) -> x + 1, 3)
+    let delegateValue Expression[Func[string]] = () -> H.Get(f)
+    let instance Expression[Func[int32]] = () -> Rp[string]().Add(names)
+    let users = ([]User{User("ok"), User("no")}).AsQueryable()
+    let matches = users.Where((user User) -> H.AnyOf(names, user.Name)).Count()
+    let openCount = Open[string](names, "ok")
+    return "${identity.Compile()()},${variant.Compile()()},${list.Compile()()},${lambda.Compile()()},${delegateValue.Compile()()},${instance.Compile()()},$matches,$openCount"
+}
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_SubstitutesUserMethodAndOwnerParameters", references)
+        try {
+            Assert.Equal("1,1,1,4,func,1,1,2", GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_UsesConstructedIndexerParameterTypes() {
+        const Source = `package ExprConstructedIndexer
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+
+enum Color { Red, Blue }
+data struct Key(Value int32)
+class Row(C Color)
+
+func Index[K notnull, V](d Dictionary[K, V], k K) V {
+    let tree Expression[Func[V]] = () -> d[k]
+    return tree.Compile()()
+}
+
+func InterfaceIndex[K notnull](d IDictionary[K, string], k K) string {
+    let tree Expression[Func[string]] = () -> d[k]
+    return tree.Compile()()
+}
+
+func run() string {
+    let colors = Dictionary[Color, string]()
+    colors.Add(Color.Red, "red")
+    let points = Dictionary[Key, string]()
+    points.Add(Key(4), "point")
+    let code = Dictionary[Color, int32]()
+    code.Add(Color.Red, 5)
+    let color Expression[Func[string]] = () -> colors[Color.Red]
+    let point Expression[Func[string]] = () -> points[Key(4)]
+    let selected = ([]Row{Row(Color.Red)}).AsQueryable().Where((row Row) -> code[row.C] == 5)
+    return "${color.Compile()()},${point.Compile()()},${selected.Count()},${Index[Color, string](colors, Color.Red)},${InterfaceIndex[Key](points, Key(4))}"
+}
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_UsesConstructedIndexerParameterTypes", references)
+        try {
+            Assert.Equal("red,point,1,red,point", GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_UsesConstructedImportedDeclaringTypes() {
+        const Source = `package ExprConstructedImported
+import System
+import System.Collections.Generic
+import System.Linq.Expressions
+import System.Numerics
+
+func run() string {
+    let compare Comparison[int32] = (x int32, y int32) -> x - y
+    let equal Func[string, string, bool] = (x string, y string) -> x == y
+    let hash Func[string, int32] = (x string) -> x.Length
+    let comparison Expression[Func[int32]] = () -> Comparer[int32].Create(compare).Compare(3, 2)
+    let equality Expression[Func[bool]] = () -> EqualityComparer[string].Create(equal, hash).Equals("a", "a")
+    let defaultComparer Expression[Func[bool]] = () -> EqualityComparer[int32].Default.Equals(1, 1)
+    let zero Expression[Func[int32]] = () -> Vector[int32].Zero[0]
+    return "${comparison.Compile()()},${equality.Compile()()},${defaultComparer.Compile()()},${zero.Compile()()}"
+}
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_UsesConstructedImportedDeclaringTypes", references)
+        try {
+            Assert.Equal("1,True,True,0", GetProgramMethod(asm, "run").Invoke(nil, nil))
         } finally {
             ctx.Unload()
         }
@@ -366,11 +626,10 @@ func main() int32 {
             return method!!
         }
 
-        private func CompileToAssembly(
-            source string,
-            contextName string,
-            references ReferenceResolver? = nil
-        ) (asm Assembly, ctx AssemblyLoadContext) {
+        private func CompileToAssembly(source string, contextName string, references ReferenceResolver? = nil)(
+            asm Assembly,
+            ctx AssemblyLoadContext
+        ) {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, tree)
