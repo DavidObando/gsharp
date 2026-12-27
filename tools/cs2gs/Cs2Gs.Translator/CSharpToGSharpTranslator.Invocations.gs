@@ -4621,7 +4621,8 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? {
             var targetType = targetType
             var targetSymbolForPromotionCheck = targetSymbolForPromotionCheck
-            if this.GetUserDefinedConversionInputOperator(valueExpression, targetType, out _) is {} conversionOperator {
+            let conversionOperator = this.GetUserDefinedConversionInputOperator(valueExpression, targetType, out _)
+            if conversionOperator != nil {
                 let parameter = conversionOperator.Parameters[0]
                 targetType = TranslationContext.GetRawCSharpParameterType(
                     parameter,
@@ -4655,7 +4656,11 @@ partial class CSharpToGSharpTranslator {
                 this.YieldsValueNilableBeyondItsCSharpType(valueExpression)
             return if (
                 emittedNilableValue ||
-                    this.NullableReferenceValueMayBeNull(valueExpression, respectDeclaredCallResults: true) ||
+                    this.NullableReferenceValueMayBeNull(
+                        valueExpression,
+                        respectDeclaredAnnotations: conversionOperator != nil,
+                        respectDeclaredCallResults: true
+                    ) ||
                     (
                         if this.IsObliviousCompilation() {
                             this.IsNullablePromotedValue(valueExpression)
