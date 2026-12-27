@@ -292,6 +292,36 @@ public sealed class Probe
 1:0`, rejectRedundantAssertions: true)
     }
 
+    @Fact
+    func PostfixMutation_AtStartOfBranchValue_PreservesOldValue() {
+        let printed = TranslateUnit(`
+using System;
+public static class Probe
+{
+    private static int R(int n) => n <= 0 ? 0 : n-- + R(n);
+    private static int Select(object o) => o switch { int k => k++, _ => 0 };
+    private static int Plain(bool b)
+    {
+        int c = 3, d = 8;
+        int first = b ? c++ : 0;
+        int second = b ? (c++) : (d--);
+        return first * 1000 + second * 100 + c * 10 + d;
+    }
+
+    public static void Run()
+    {
+        Console.WriteLine(R(4));
+        Console.WriteLine(Select(5));
+        Console.WriteLine(Plain(true));
+        Console.WriteLine(Plain(false));
+    }
+}`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `10
+5
+3458
+837`, rejectRedundantAssertions: true)
+    }
+
     /// Issue #4114: TWO postfix increments of the SAME target within one
     /// statement (`H(x++), H(x++)`) are NOT both hoisted to trailing
     /// statements. C# sequences them left-to-right — the first call observes

@@ -766,6 +766,8 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   (issue #6965). For example, emit `return c++ % 2`, `M(i--, i)`, and
   `a[i++] = v` without a trailing mutation. Keep postfix spelling for an
   increment or decrement whose value is discarded in statement position.
+  Parenthesize a block's trailing value if it starts with `x++` or `x--`.
+  Otherwise G# parses that mutation as a statement and can lose the value.
 - **User-defined conversion operator → `func operator implicit/explicit`** (issue
   #1017). A C# `public static implicit operator T(U x)` maps to the in-body
   member `func operator implicit(x U) T` (and `explicit` → `func operator
