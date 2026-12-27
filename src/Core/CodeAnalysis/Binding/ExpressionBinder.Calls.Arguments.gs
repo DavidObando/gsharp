@@ -3801,6 +3801,7 @@ internal partial class ExpressionBinder {
                             treeTarget.ReturnType == TypeSymbol.Void ||
                                 literal.FunctionType is FunctionTypeSymbol natural &&
                                 natural.Arity == treeTarget.Arity &&
+                                !NeedsImportedTreeReferenceReturnAdapter(natural.ReturnType, treeTarget.ReturnType) &&
                                 Enumerable
                                     .Range(0, natural.Arity)
                                     .All(
@@ -3889,6 +3890,12 @@ internal partial class ExpressionBinder {
         }
         return builder.ToImmutable()
     }
+
+    // Keep the CLR reference upcast on imported delegate returns even when the annotations differ.
+    private func NeedsImportedTreeReferenceReturnAdapter(source TypeSymbol, target TypeSymbol) bool ->
+    source.TryGetStatedNullableUnderlying(out var underlying) &&
+        !Conversion.IsRepresentationPreservingImplicit(source, target) &&
+        Conversion.IsRepresentationPreservingImplicit(underlying, target)
 
     // Issue #1150: reshape only those func/arrow literal arguments whose natural
     // numeric return type implicitly, losslessly widens to the corresponding

@@ -14,6 +14,145 @@ import Xunit
 
 class Issue6980ExpressionOverloadTests {
     @Fact
+    func MissingActionTreeBodyReportsTheUnresolvedMember() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+class Svc {}
+let tree Expression[Action[Svc]] = x -> x.Nope()
+`, "MissingTreeBody6980", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,43,4,49): error GS0159: Cannot find function Nope.", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func DifferentTreeInputsBindOnlyAgainstTheirOwnMembers(reverse bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let action = `func F(f Expression[Action[Svc]]) string -> "action"`
+        let value = `func F(f Expression[Func[Child, int32]]) string -> "func"`
+        let declarations = if reverse { value + "\n" + action } else { action + "\n" + value }
+        let source = `import System
+import System.Linq.Expressions
+class Svc {}
+class Child { func M() int32 -> 1 }
+class Api { shared {
+` + declarations + "\n} }\n"
+        let program = fixture.Compile(source + "Console.WriteLine(Api.F(x -> x.M()))\n", "DifferentInputs6980", true)
+        Assert.Equal("func\n", fixture.Run(program))
+        let (code, output) = fixture.TryCompile(
+            source + "Console.WriteLine(Api.F(x -> x.Nope()))\n",
+            "MissingOverloadBody6980",
+            true
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("(9,23,9,24): error GS0160:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedDifferentTreeInputsDoNotRebindTheFailedActionBody() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace Inputs6980;
+public class Service {}
+public class Child { public int M() => 1; }
+public static class Api {
+    public static string F(Expression<Action<Service>> f) => "action";
+    public static string F(Expression<Func<Child, int>> f) => "func";
+}
+`, "Inputs6980")
+        let program = fixture.Compile(`import System
+import Inputs6980
+Console.WriteLine(Api.F(x -> x.M()))
+`, "ImportedInputs6980", true, "/r:" + api)
+        Assert.Equal("func\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false, "x -> x.V(1), x -> x.V(1)")
+    @InlineData(false, "f: x -> x.V(1), g: x -> x.V(1)")
+    @InlineData(false, "g: x -> x.V(1), f: x -> x.V(1)")
+    @InlineData(true, "x -> x.V(1), x -> x.V(1)")
+    @InlineData(true, "f: x -> x.V(1), g: x -> x.V(1)")
+    @InlineData(true, "g: x -> x.V(1), f: x -> x.V(1)")
+    func OppositeTreePreferencesDoNotSelectEitherOverload(reverse bool, arguments string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let first = `func J(f Expression[Action[Svc]], g Expression[Func[Svc, int32]]) string -> "af"`
+        let second = `func J(f Expression[Func[Svc, int32]], g Expression[Action[Svc]]) string -> "fa"`
+        let declarations = if reverse { second + "\n" + first } else { first + "\n" + second }
+        let (code, output) = fixture.TryCompile(`import System
+import System.Linq.Expressions
+class Svc { func V(n int32) int32 -> n }
+class Api { shared {
+` + declarations + "\n} }\nConsole.WriteLine(Api.J(" + arguments + "))\n", "OppositeTrees6980", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(8,23,", output, StringComparison.Ordinal)
+        Assert.Contains("error GS0160:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func WrongTreeParameterCountDoesNotReachTheTreeFactory() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Svc {}
+class Child {}
+class Api { shared {
+    func F(f Expression[Action[Svc]]) string -> "action"
+    func F(f Expression[Func[Child, Child, int32]]) string -> "func"
+} }
+Console.WriteLine(Api.F(x -> 1))
+`, "TreeArity6980", true)
+        Assert.Equal("action\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ChainedRefReturningCallRemainsWritable() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+class Child {
+    var value int32
+    func At(index int32) ref int32 { return ref this.value }
+}
+class Root { public let C Child = Child() }
+let r = Root()
+r.C.At(0) = 5
+r.C.At(0) += 2
+r.C.At(0)++
+Console.WriteLine(r.C.At(0))
+`, "ChainedRef6980", true)
+        Assert.Equal("8\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedMixedOverloadsPreserveNullableTreeResults() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+using System.Linq.Expressions;
+namespace Nullable6980;
+public class Service { public string? NS() => null; }
+public static class Api {
+    public static string A(Action<Service> f) => "action";
+    public static string A(Expression<Func<Service, object>> f) => f.Compile()(new Service()) == null ? "nil" : "value";
+    public static string F(Func<Service, int> f) => "delegate";
+    public static string F(Expression<Func<Service, object>> f) => f.Compile()(new Service()) == null ? "nil" : "value";
+}
+`, "Nullable6980")
+        let program = fixture.Compile(`import System
+import Nullable6980
+Console.WriteLine(Api.A((x Service) -> x.NS()))
+Console.WriteLine(Api.F((x Service) -> x.NS()))
+`, "NullableTreeConsumer6980", true, "/r:" + api)
+        Assert.Equal("nil\nnil\n", fixture.Run(program))
+    }
+
+    @Fact
     func NestedInferredAndImportedCallsBuildValidTrees() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

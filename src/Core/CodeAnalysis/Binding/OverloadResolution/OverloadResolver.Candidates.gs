@@ -1518,6 +1518,8 @@ internal partial class OverloadResolver {
         if candidates.Length != 2 || call.TypeArgumentList != nil || bindNatural == nil {
             return
         }
+        // Resolve every contextual input against the same original argument vector.
+        let originalArguments = arguments.ToImmutable()
         for var i = 0; i < arguments.Count; i++ {
             if !(arguments[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambda}) ||
                 !IsExpressionTreeOverloadPair(candidates[0], candidates[1], arguments[i], argumentNames, i) {
@@ -1525,7 +1527,7 @@ internal partial class OverloadResolver {
             }
             if TryResolveDeferredLambdaTargetFromUserCandidatesCore(
                 candidates,
-                arguments.ToImmutable(),
+                originalArguments,
                 call,
                 argumentNames,
                 receiverType,
@@ -1961,7 +1963,8 @@ internal partial class OverloadResolver {
         // Phase 1: applicability.
         var applicable = List[FunctionSymbol]()
         for cand in candidates {
-            if IsApplicableUserCallable(cand, argumentCount, argumentNames) {
+            if IsApplicableUserCallable(cand, argumentCount, argumentNames) &&
+                HasMatchingExpressionTreeArity(cand, argumentNames, boundArguments) {
                 applicable.Add(cand)
             }
         }
@@ -2792,15 +2795,23 @@ internal partial class OverloadResolver {
             }
             if compareExpressionTreeTargets &&
                 lambdaSyntax != nil &&
-                argType is FunctionTypeSymbol natural &&
                 MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out var treeDelegate) &&
                 MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeShape) &&
-                natural.ParameterTypes.SequenceEqual(treeShape.ParameterTypes) &&
                 !TypeSymbol.ContainsTypeParameter(treeShape) {
-                if !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, natural, treeShape) {
-                    return false
+                if argType is FunctionTypeSymbol natural &&
+                    natural.ParameterTypes.SequenceEqual(treeShape.ParameterTypes) {
+                    if !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, natural, treeShape) {
+                        return false
+                    }
+                    continue
                 }
-                continue
+                if argType == TypeSymbol.Error {
+                    let inferred = conversions.InferLambdaFunctionType(lambdaSyntax, treeShape.ParameterTypes)
+                    if inferred == nil || !IsExpressionTreeLambdaReturnApplicable(lambdaSyntax, inferred, treeShape) {
+                        return false
+                    }
+                    continue
+                }
             }
             if !(skipContextualAsyncLambdaPlaceholderCheck && argType == TypeSymbol.Error) &&
                 lambdaSyntax?.IsAsync == true &&
@@ -3028,6 +3039,31 @@ internal partial class OverloadResolver {
                     out _
                 ) {
                 return false
+            }
+        }
+        return true
+    }
+
+    private func HasMatchingExpressionTreeArity(
+        candidate FunctionSymbol,
+        argumentNames ImmutableArray[string],
+        arguments ImmutableArray[BoundExpression].Builder
+    ) bool {
+        let offset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
+        let paramCount = candidate.Parameters.Length - offset
+        for var i = 0; i < arguments.Count; i++ {
+            if GetLambdaArgumentSyntax(arguments[i]?.Syntax as ExpressionSyntax) is {} lambda {
+                let slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, offset, paramCount)
+                if slot >= 0 &&
+                    slot < paramCount &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                        candidate.Parameters[slot + offset].Type,
+                        out var delegateType
+                    ) &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(delegateType, out var shape) &&
+                    lambda.Parameters.Count != shape.Arity {
+                    return false
+                }
             }
         }
         return true
