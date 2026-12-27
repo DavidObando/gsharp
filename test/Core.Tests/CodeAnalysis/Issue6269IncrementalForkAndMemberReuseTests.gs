@@ -174,20 +174,22 @@ class Unrelated {
     @Fact
     func Fork_PartialClass_BodyOnlyEdit_ReusesAcrossPartialFiles() {
         let part1 = Parse("Engine.Part1.gs", `package P
-partial class Engine {
+partial class Engine : IMark {
     func First() int32 {
         return 1
     }
 }
 `)
         let part2 = Parse("Engine.Part2.gs", `package P
-partial class Engine {
+partial class Engine : Machine {
     func Second() int32 {
         return First() + 2
     }
 }
 `)
         let other = Parse("Other.gs", `package P
+interface IMark { }
+open class Machine { }
 class Other {
     func Use(e Engine) int32 {
         return e.Second()
@@ -198,7 +200,7 @@ class Other {
         let basePe = EmitBytes(baseComp)
 
         let editedPart2 = Parse("Engine.Part2.gs", `package P
-partial class Engine {
+partial class Engine : Machine {
     func Second() int32 {
         let bonus = 100
         return First() + bonus

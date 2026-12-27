@@ -262,7 +262,7 @@ internal class PatternBinder {
         let isExpressionBinding = bindingContext == PatternBindingContext.IsExpression ||
             bindingContext == PatternBindingContext.NegatedIsExpression
         let variable = CreatePatternVariable(
-            syntax.Designation.Text,
+            syntax.Designation.ValueText,
             discriminantType,
             syntax.Designation,
             isExpressionBinding
@@ -270,10 +270,13 @@ internal class PatternBinder {
         variable.HasDefinitelyNonNullValue = false
         if bindingContext == PatternBindingContext.Allowed {
             if !Scope.TryDeclareVariable(variable) {
-                Diagnostics.ReportSymbolAlreadyDeclared(syntax.Designation.Location, syntax.Designation.Text)
+                Diagnostics.ReportSymbolAlreadyDeclared(syntax.Designation.Location, syntax.Designation.ValueText)
             }
         } else if bindingContext == PatternBindingContext.OrOrNot {
-            Diagnostics.ReportPatternVariableNotAllowedUnderOrNot(syntax.Designation.Location, syntax.Designation.Text)
+            Diagnostics.ReportPatternVariableNotAllowedUnderOrNot(
+                syntax.Designation.Location,
+                syntax.Designation.ValueText
+            )
         }
         return BoundDiscardPattern(syntax, discriminantType, variable)
     }
@@ -612,7 +615,7 @@ internal class PatternBinder {
         if hasBinding && NativeProtocolOperations.GetProtocol(discriminantType) == nil {
             NativeProtocolSafety.ValidateStorageErasure(discriminantType, targetType, syntax.Location, Diagnostics)
         }
-        let variableName = bindingIdentifier?.Text ?? "<type-pattern-value>"
+        let variableName = bindingIdentifier?.ValueText ?? "<type-pattern-value>"
         let isExpressionBinding = hasBinding &&
             (
                 bindingContext == PatternBindingContext.IsExpression ||

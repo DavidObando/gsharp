@@ -1170,19 +1170,7 @@ open partial class Parser {
             baseColon = MatchToken(SyntaxKind.ColonToken)
             let firstBaseType = ParseTypeClause()
             baseTypeClauseNodesAndSeparators.Add(firstBaseType)
-            // ParseTypeClause always produces an Identifier; DottedName only says
-            // whether the name was spelled with qualifier segments.
-            baseTypeIdentifier = if firstBaseType.DottedName == nil {
-                default(SyntaxToken?)
-            } else {
-                SyntaxToken(
-                    syntaxTree,
-                    SyntaxKind.IdentifierToken,
-                    firstBaseType.Identifier!!.Position,
-                    firstBaseType.DottedName,
-                    nil
-                )
-            }
+            baseTypeIdentifier = firstBaseType.ToNameToken()
             // Issue #306: optional base-constructor argument list immediately
             // after the base-class name, e.g. `: Exception(message)`. Only the
             // base class (the first identifier) may carry constructor arguments;
@@ -1198,20 +1186,7 @@ open partial class Parser {
                 baseTypeClauseNodesAndSeparators.Add(comma)
                 let nextType = ParseTypeClause()
                 baseTypeClauseNodesAndSeparators.Add(nextType)
-                // ParseTypeClause always produces an Identifier; DottedName only says
-                // whether the name was spelled with qualifier segments.
-                let next = if nextType.DottedName == nil {
-                    default(SyntaxToken?)
-                } else {
-                    SyntaxToken(
-                        syntaxTree,
-                        SyntaxKind.IdentifierToken,
-                        nextType.Identifier!!.Position,
-                        nextType.DottedName,
-                        nil
-                    )
-                }
-                additionalBaseIdentifiers.Add(next)
+                additionalBaseIdentifiers.Add(nextType.ToNameToken())
             }
             baseTypeClauses = SeparatedSyntaxList[TypeClauseSyntax](baseTypeClauseNodesAndSeparators.ToImmutable())
         }

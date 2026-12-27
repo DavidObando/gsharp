@@ -162,9 +162,15 @@ single `StructDeclarationSyntax`/`InterfaceDeclarationSyntax` whose:
 - members (`Fields`, `Properties`, `Events`, `Methods`, `Constructors`,
   `NestedTypes`, interface `StaticFields`) are **concatenated** across parts in
   part order;
-- base classes / implemented interfaces are **unioned** (de-duplicated by dotted
-  name), the base-constructor-argument part and primary-constructor part are the
-  single part that supplies them, `deinit` is the single part that declares one;
+- base classes / implemented interfaces are **concatenated** in part order; the
+  body binder, which knows the types, collapses repeated interfaces and reports
+  differing base classes (`GS0481`). A part may name the base class only as its
+  first base, and constructor arguments belong to the base class that their own
+  part names (`GS0213`). Base classes that differ only in the nullability of a
+  reference type are the same class, and the first part decides, or the part with
+  the arguments. The base-constructor-argument part and primary-constructor part
+  are the single part that supplies them, `deinit` is the single part that
+  declares one;
 - modifiers are composed per the §C rules (`open`/`sealed` unioned,
   accessibility/`data`/`inline`/`ref` validated, annotations unioned);
 - `shared { }` blocks from every part are merged into one `SharedBlockSyntax`
@@ -178,9 +184,10 @@ single `StructDeclarationSyntax`/`InterfaceDeclarationSyntax` whose:
 (and the interface equivalents) **once** on the merged node, exactly as for a
 lone declaration. The wiring is two one-line substitutions — the raw
 `structDeclarations`/`interfaceDeclarations` enumerables are replaced by the
-merged lists. **Nothing else changes**: the ~2 000-line body binder, every
-`Set*` installer, `StructSymbol`/`InterfaceSymbol`, and the emitter are
-untouched, because one merged node yields one shell, one symbol, and one TypeDef.
+merged lists. Apart from the base clauses, whose rule needs types, **nothing else
+changes**: the rest of the body binder, every `Set*` installer,
+`StructSymbol`/`InterfaceSymbol`, and the emitter are untouched, because one
+merged node yields one shell, one symbol, and one TypeDef.
 Cross-part member collisions (e.g. a field name declared in two parts) surface
 through the body binder's existing duplicate detection (`GS0102`), since all
 parts' members now live in one node.
@@ -194,8 +201,10 @@ part and bind independently in their own files, without unioning imports. One
 successful binding supplies the contract when other parts lack the needed
 import; multiple successful bindings must resolve to equivalent signatures or
 report `GS0480`. If none resolve, each part keeps its own constraint diagnostics.
-Syntax nodes carry no `Parent` reference, so composing children drawn from
-different parts/files under one synthetic parent remains safe: diagnostics and
+A syntax node finds its `Parent` in its own tree, so a child drawn from a part
+still names that part, which is how the binder knows the first base of each one.
+Composing children drawn from different parts/files under one synthetic parent
+therefore remains safe: diagnostics and
 import lookup both use the declaring file, while the synthetic parent's tree
 remains only the aggregate anchor described above.
 
@@ -248,9 +257,10 @@ single `.cctor`.
   preserving file structure round-trip; ADR-0143 notes this.
 - Neutral: no new reserved word — `partial` stays a valid identifier everywhere
   outside an aggregate head.
-- Neutral: the syntax-level merge keeps the body binder, installers, symbols, and
-  emitter untouched, so the regression surface is confined to the merger pre-pass
-  and the diagnostics — the full Core and LanguageServer test suites pass
+- Neutral: the syntax-level merge keeps the installers, symbols, and emitter
+  untouched, and of the body binder only the base clauses know about parts, so the
+  regression surface is confined to the merger pre-pass, the base clauses and the
+  diagnostics — the full Core and LanguageServer test suites pass
   unchanged. The single-`Location` definition response becomes `Location[]`, a
   small protocol-visible change clients must tolerate.
 - Negative: the merger rebuilds a synthetic declaration node per partial group;
