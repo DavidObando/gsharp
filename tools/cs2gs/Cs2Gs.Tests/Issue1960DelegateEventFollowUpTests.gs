@@ -70,13 +70,7 @@ namespace Corpus.Issue1960
     }
 
     @Fact
-    func DelegateMulticastCombine_OnNonEventDelegateLocal_ReportsUnsupportedGap() {
-        // Issue #1960 item 2: `note += Second; note -= Second;` on a plain
-        // delegate-typed LOCAL (not a declared `event`) has no G# equivalent —
-        // G#'s `+=`/`-=` syntax binds only to an actual CLR event, and
-        // `Delegate.Combine`/`Delegate.Remove` are reachable only from the
-        // compiler's own synthesized event accessors. This must gap loudly
-        // rather than silently emit `+=`/`-=` that fails to bind in gsc.
+    func DelegateMulticastCombine_OnNonEventDelegateLocal_UsesCompoundAssignment() {
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", `
 namespace Corpus.Issue1960
 {
@@ -100,19 +94,37 @@ namespace Corpus.Issue1960
         Assert.True(project.BoundWithoutErrors)
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        CSharpToGSharpTranslator().TranslateDocument(document, context)
-        Assert.Contains(
-            context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Message!!.Contains("delegate multicast", StringComparison.Ordinal)
-        )
-        Assert.Contains(
-            context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Message!!.Contains("'+='", StringComparison.Ordinal)
-        )
-        Assert.Contains(
-            context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Message!!.Contains("'-='", StringComparison.Ordinal)
-        )
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.IsUnsupported)
+        Assert.Contains("note +=", printed, StringComparison.Ordinal)
+        Assert.Contains("note -=", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func DelegatePropertyCompoundUpdate_RunsGetterAndSetterOnce() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public sealed class Channel {
+    EventHandler? handler;
+    public string Log = "";
+    public EventHandler? Closed {
+        get { Log += "g"; return handler; }
+        set { Log += "s"; handler = value; }
+    }
+    public void Close() => handler?.Invoke(this, EventArgs.Empty);
+}
+public static class Demo {
+    public static string Run() {
+        var c = new Channel();
+        EventHandler h = (s, e) => { c.Log += "h"; };
+        c.Closed += h;
+        c.Close();
+        c.Closed -= h;
+        c.Close();
+        return c.Log;
+    }
+}
+`, expectedOutput: "gshgs")
     }
 
     @Fact
