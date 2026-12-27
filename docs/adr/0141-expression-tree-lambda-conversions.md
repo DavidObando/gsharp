@@ -139,7 +139,15 @@ declaration or its reflection-time placeholders.
 The tree uses the current generic instantiation for `this`. A delegate that
 returns an expression tree binds its returned lambda to that tree type,
 including when the type uses a parameter of the enclosing function.
-A struct literal initializes its named members after constructing its storage.
+This also applies through a nested delegate, tuple, or async result. A runtime
+delegate value does not substitute for a tree at any of these positions.
+
+Field access uses the exact bound field, including its declaring type.
+A complete struct literal uses `New` and `MemberInit` without calling an
+authored parameterless constructor. A partial literal can use zero-initialized
+storage; the tree does not assign to a read-only field outside `MemberInit`.
+A positional data-class literal uses `New` when the constructor argument
+order matches source evaluation order and no argument needs staging for a quote.
 
 Compiler-generated copy/initializer captures use the existing
 `Expression.Parameter`, `Expression.Assign`, and `Expression.Block` factories.

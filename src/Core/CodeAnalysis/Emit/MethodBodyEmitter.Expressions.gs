@@ -722,6 +722,41 @@ internal partial class MethodBodyEmitter {
                         )
                 )
             }
+            case field is BoundFieldAccessExpression {
+                let container = ResolveFieldReferenceContainer(
+                    field.StructType,
+                    field.Receiver?.Type as StructSymbol,
+                    field.Field
+                ) ??
+                    (field.Receiver?.Type as StructSymbol)
+                let (token, owner) = if field.InterfaceType is {} interfaceOwner {
+                    (
+                        this.outer.userTokens.ResolveInterfaceFieldToken(interfaceOwner, field.Field),
+                        cast[TypeSymbol](interfaceOwner)
+                    )
+                } else if container != nil {
+                    (this.outer.userTokens.ResolveFieldToken(container, field.Field), cast[TypeSymbol](container))
+                } else {
+                    throw InvalidOperationException("Field '${field.Field.Name}' has no declaring type.")
+                }
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(token)
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(this.outer.memberRefs.GetExactTypeToken(owner))
+                this.il.Call(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetMethodReference(
+                            BclMember.Method(
+                                typeof(FieldInfo),
+                                "GetFieldFromHandle",
+                                typeof(RuntimeFieldHandle),
+                                typeof(RuntimeTypeHandle)
+                            )
+                        )
+                )
+            }
             case conversion is BoundClrConversionCallExpression {
                 let method = Invariant.Required(
                     conversion.Method,

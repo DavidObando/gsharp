@@ -386,40 +386,24 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         field BoundFieldAccessExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        let access = if field.Receiver == nil {
-            let owner = field.InterfaceType as TypeSymbol ?? field.StructType
-            BoundClrStaticCallExpression(
-                field.Syntax,
-                ExpressionFieldStaticMethod,
-                TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberExpression), NullabilityFreeReason.TypeLiteral),
-                ImmutableArray.Create[BoundExpression](
-                    BoundLiteralExpression(nil, nil, TypeSymbol.Null),
-                    CreateTypeOf(
-                        Invariant.Required(
-                            owner,
-                            "a static field read carries its owner in exactly one of InterfaceType (the ADR-0089 form) or StructType",
-                            expression: "owner"
-                        )
-                    ),
-                    BoundLiteralExpression(nil, field.Field.Name, TypeSymbol.String)
-                )
-            )
-        } else {
-            let fieldReceiver = Invariant.Required(
-                field.Receiver,
-                "an instance field access has a receiver",
-                expression: "field.Receiver"
-            )
-            BoundClrStaticCallExpression(
-                field.Syntax,
-                ExpressionFieldInstanceMethod,
-                TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberExpression), NullabilityFreeReason.TypeLiteral),
-                ImmutableArray.Create[BoundExpression](
-                    UpcastToExpression(this.TranslateExpression(fieldReceiver, parameterMap)),
-                    BoundLiteralExpression(nil, field.Field.Name, TypeSymbol.String)
-                )
+        if field.Field.IsConst {
+            return BuildLiteralExpressionNode(
+                BoundLiteralExpression(field.Syntax, field.Field.ConstantValue, field.Type)
             )
         }
+        let access = BoundClrStaticCallExpression(
+            field.Syntax,
+            ExpressionFieldInfoMethod,
+            TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberExpression), NullabilityFreeReason.TypeLiteral),
+            ImmutableArray.Create[BoundExpression](
+                if field.Receiver is {} receiver {
+                    UpcastToExpression(this.TranslateExpression(receiver, parameterMap))
+                } else {
+                    cast[BoundExpression](BoundLiteralExpression(nil, nil, TypeSymbol.Null))
+                },
+                BoundLiteralExpression(nil, field, ReflectionFieldInfoTypeSymbol)
+            )
+        )
         return WrapNarrowingConversionIfNeeded(access, GetEffectiveFieldType(field), field.NarrowedType)
     }
 
@@ -817,6 +801,30 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         block BoundBlockExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        if block.Expression is BoundStructLiteralExpression{CallsPrimaryConstructor: true} literal &&
+            literal.StructType is {IsData: true, IsClass: true} {
+            let parameters = literal.StructType.PrimaryConstructorParameters
+            if parameters.Length == block.Statements.Length && parameters.Length == literal.Initializers.Length {
+                let args = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
+                for var i = 0; i < parameters.Length; i++ {
+                    let declaration = cast[BoundVariableDeclaration](block.Statements[i])
+                    if literal.GetPrimaryArgument(parameters[i].Name)?.Value is not BoundVariableExpression read ||
+                        read.Variable != declaration.Variable ||
+                        declaration.Initializer == nil ||
+                        IsTreeConversion(declaration.Initializer) {
+                        break
+                    }
+                    args.Add(declaration.Initializer)
+                }
+                // Inline only when constructor order preserves source evaluation order.
+                if args.Count == parameters.Length {
+                    return this.BuildUserConstructorExpression(
+                        BoundConstructorCallExpression(literal.Syntax, literal.StructType, args.MoveToImmutable()),
+                        parameterMap
+                    )
+                }
+            }
+        }
         let locals = Dictionary[VariableSymbol, LocalVariableSymbol](parameterMap)
         let factoryStatements = ImmutableArray.CreateBuilder[BoundStatement]()
         let variables = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
@@ -887,11 +895,19 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 if literal.IsZeroInitialization {
                     !literal.StructType.UsesOwningZeroInitializerConstructor
                 } else {
-                    markerCount == 0 &&
-                        literal
+                    literal.StructType.HasExplicitParameterlessLiteralConstructor &&
+                        literal.StructType.InstanceFieldInitializers.IsEmpty &&
+                        !literal.Initializers.Any(
+                            (initializer BoundFieldInitializer) -> initializer.Field?.IsReadOnly == true
+                        ) &&
+                        !literal
                             .StructType
-                            .ExplicitConstructors
-                            .Any((ctor ConstructorSymbol) -> ctor.Function.Parameters.IsEmpty)
+                            .Fields
+                            .All(
+                                (field FieldSymbol) -> literal.Initializers.Any(
+                                    (initializer BoundFieldInitializer) -> initializer.Field == field
+                                )
+                            )
                 }
             ) {
             return this.BuildZeroStorageStructLiteralExpression(literal, parameterMap)
@@ -2018,13 +2034,6 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(Expression),
             "Field",
             typeof(Expression),
-            typeof(string)
-        )
-        private let ExpressionFieldStaticMethod MethodInfo = GetRequiredMethod(
-            typeof(Expression),
-            "Field",
-            typeof(Expression),
-            typeof(Type),
             typeof(string)
         )
         private let ExpressionFieldInfoMethod MethodInfo = GetRequiredMethod(

@@ -1418,10 +1418,33 @@ internal class ConversionClassifier {
                 ) {
                 return bindExpressionWithTargetType(lambdaSyntax, type!!)
             }
+            if expressionTreeLiteral.FunctionType is FunctionTypeSymbol treeFunction &&
+                treeFunction.ReturnType != TypeSymbol.Error &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    treeFunction.ReturnType,
+                    expressionTreeTargetFunction.ReturnType
+                ) &&
+                !Conversion.IsRepresentationPreservingImplicit(
+                    treeFunction.ReturnType,
+                    expressionTreeTargetFunction.ReturnType
+                ) {
+                let location = (expressionTreeLiteral.Syntax as LambdaExpressionSyntax)?.Body.Location ??
+                    diagnosticLocation
+                Diagnostics.ReportCannotConvert(
+                    location,
+                    treeFunction.ReturnType,
+                    expressionTreeTargetFunction.ReturnType
+                )
+                return BoundErrorExpression(expressionTreeLiteral.Syntax)
+            }
             ExpressionTreeRestrictionValidator.Validate(expressionTreeLiteral, type!!, Diagnostics)
             let bodyFunction = expressionTreeLiteral.BodyBindingFunction ?? expressionTreeLiteral.Function
             bodyFunction.IsExpressionTreeBody = true
             return BoundConversionExpression(nil, type!!, expressionTreeLiteral)
+        }
+        if type != nil && MemberLookup.HasExpressionTreeRepresentationMismatch(expression.Type, type) {
+            Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type)
+            return BoundErrorExpression(expression.Syntax)
         }
         if RequiresRuntimeDelegateReturnValidation(expression, type, out var runtimeLambdaSyntax) {
             return bindExpressionWithTargetType(runtimeLambdaSyntax, type!!)
@@ -2886,7 +2909,29 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if substituted != nil &&
+                    if !isExpressionTreeLiteralTarget &&
+                        MemberLookup.HasExpressionTreeRepresentationMismatch(argument.Type, rejectionTargetType) {
+                        let sourceArgument = if call != nil &&
+                            rejectionSourceIndex >= 0 &&
+                            rejectionSourceIndex < call.Arguments.Count {
+                            call.Arguments[rejectionSourceIndex]
+                        } else {
+                            argument.Syntax as ExpressionSyntax
+                        }
+                        rebound = if !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                            rejectionTargetType,
+                            out _
+                        ) &&
+                            sourceArgument != nil &&
+                            OverloadResolver.GetLambdaArgumentSyntax(sourceArgument) is {} lambda {
+                            Diagnostics.ReplaceDiagnosticsIn(
+                                lambda.Location,
+                                () -> bindExpressionWithTargetType(lambda, rejectionTargetType)
+                            )
+                        } else {
+                            BindConversion(rejectionLocation, argument, rejectionTargetType)
+                        }
+                    } else if substituted != nil &&
                         TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                         argument is BoundTupleLiteralExpression &&
                         targetType is TupleTypeSymbol {

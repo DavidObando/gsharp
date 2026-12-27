@@ -1,0 +1,117 @@
+// Copyright (C) GSharp Authors. All rights reserved.
+
+package GSharp.Compiler.Tests.Emit
+
+import GSharp.Compiler.Tests
+import System
+import System.Linq
+import Xunit
+
+class Issue6967ExpressionTreeRuntimeTests {
+    @Fact
+    func TreeReturningDelegatesRunInASeparateProcess() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package Repro
+import System
+import System.Linq
+import System.Linq.Expressions
+import System.Threading.Tasks
+
+func Direct[T](f Func[Expression[Func[T]]]) T -> f().Compile()()
+func Deep[T](f Func[Func[Expression[Func[T]]]]) T -> f()().Compile()()
+func Tuple[T](f Func[(Expression[Func[T]], int32)]) T {
+    let (tree, _) = f()
+    return tree.Compile()()
+}
+func Async[T](f Func[Task[Expression[Func[T]]]]) T -> f().GetAwaiter().GetResult().Compile()()
+func Go[T](v T) {
+    Console.WriteLine(Direct[T](() -> () -> v))
+    Console.WriteLine(Deep[T](() -> () -> () -> v))
+    Console.WriteLine(Tuple[T](() -> (() -> v, 1)))
+    Console.WriteLine(Async[T](async () -> () -> v))
+}
+func Main() {
+    Go[int32](7)
+    let xs = []int32{7}
+    Console.WriteLine(xs.Select[int32, Expression[Func[int32]]]((i int32) -> () -> i).First().Compile()())
+}`, "TreeReturningDelegates", true, "/r:" + typeof(Enumerable).Assembly.Location)
+        IlVerifier.Verify(program)
+        Assert.Equal("7\n7\n7\n7\n7\n", fixture.Run(program))
+    }
+
+    @Fact
+    func InvalidTreeReturnsAndMissingNamesAreDiagnosedAtTheBody() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package Repro
+import System
+import System.Linq.Expressions
+func Direct[T](f Func[Expression[Func[T]]]) T -> f().Compile()()
+func Generic[T]() T -> Direct[T](() -> () -> "s")
+func Closed() Expression[Func[int32]] -> () -> "s"
+func Missing[T]() T -> Direct[T](() -> () -> missing)
+`, "InvalidTreeReturns", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(5,46,5,49): error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains("(6,48,6,51): error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains("(7,46,7,53): error GS0125:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.Single(
+            output.Split('\n').Where((line string) -> line.Contains("error GS0125:", StringComparison.Ordinal))
+        )
+    }
+
+    @Fact
+    func TreeProjectionsUseExactFieldsAndProviderVisibleConstruction() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package Repro
+import System
+import System.Linq
+import System.Linq.Expressions
+
+class User(Id int32, Name string)
+class Am(key int32) {
+    public var Key int32 = key
+    func Tree() Expression[Func[int32]] -> () -> this.Key
+}
+
+struct Pt {
+    public var X int32
+    public var Y string?
+    init() {
+        Console.WriteLine("must not run")
+        this.X = 1
+    }
+    init(x int32, y string?) {
+        this.X = x
+        this.Y = y
+    }
+}
+
+struct ReadOnly {
+    public let X int32
+    public var Y int32
+    init() {
+        this.X = 1
+        this.Y = 2
+    }
+}
+
+data class Pc(X int32, Y string)
+
+func Main() {
+    let users = ([]User{User(7, "a")}).AsQueryable()
+    let point Expression[Func[User, Pt]] = (u User) -> Pt{X: u.Id, Y: u.Name}
+    let partial Expression[Func[User, Pt]] = (u User) -> Pt{Y: u.Name}
+    let readonly Expression[Func[User, ReadOnly]] = (u User) -> ReadOnly{X: u.Id}
+    let record Expression[Func[User, Pc]] = (u User) -> Pc{X: u.Id, Y: u.Name}
+    let reversed Expression[Func[User, Pc]] = (u User) -> Pc{Y: u.Name, X: u.Id}
+    Console.WriteLine(Am(7).Tree().Compile()())
+    Console.WriteLine("${point.Body.NodeType},${partial.Body.NodeType},${record.Body.NodeType},${reversed.Body.NodeType}")
+    let full = users.Select(point).Single()
+    let read = users.Select(readonly).Single()
+    Console.WriteLine("${full.X},${full.Y},${users.Select(partial).Single().X},${read.X},${read.Y},${users.Select(record).Single().Y}")
+}`, "ExactProjection", true, "/r:" + typeof(Enumerable).Assembly.Location, "/r:" + typeof(Queryable).Assembly.Location)
+        IlVerifier.Verify(program)
+        Assert.Equal("7\nMemberInit,Block,New,Block\n7,a,0,7,0,a\n", fixture.Run(program))
+    }
+}

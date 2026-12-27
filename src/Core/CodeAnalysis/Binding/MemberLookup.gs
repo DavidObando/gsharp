@@ -6173,6 +6173,57 @@ internal class MemberLookup {
             return MemberLookupHandleQueries.IsNaturalStructuralDelegateTarget(sourceFunction, target)
         }
 
+        internal func ContainsExpressionTree(type TypeSymbol) bool ->
+        TryGetExpressionTreeDelegateTypeFromSymbol(type, out _) ||
+            GetExpressionTreeShapeParts(type).Any(ContainsExpressionTree)
+
+        private func GetExpressionTreeShapeParts(type TypeSymbol) IEnumerable[TypeSymbol] {
+            if type is ImportedTypeSymbol{
+                TypeArguments: {IsDefaultOrEmpty: true},
+                ClrType: {IsConstructedGenericType: true} clr
+            } {
+                return clr
+                    .GetGenericArguments()
+                    .Select(
+                        (argument Type) -> TypeSymbol.FromClrTypeWithoutNullability(
+                            argument,
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    )
+            }
+            return TypeSymbol.GetWrappedTypes(type)
+        }
+
+        internal func HasExpressionTreeRepresentationMismatch(source TypeSymbol, target TypeSymbol) bool {
+            let source = source.StripTopLevelReferenceNullability()
+            let target = target.StripTopLevelReferenceNullability()
+            if object.ReferenceEquals(source, target) || source == TypeSymbol.Error || target == TypeSymbol.Error {
+                return false
+            }
+            if TryGetExpressionTreeDelegateTypeFromSymbol(target, out _) {
+                return TryGetDelegateFunctionTypeFromSymbol(source, out _)
+            }
+            if !ContainsExpressionTree(target) {
+                return false
+            }
+            if TryGetDelegateFunctionTypeFromSymbol(source, out var sourceFunction) &&
+                TryGetDelegateFunctionTypeFromSymbol(target, out var targetFunction) &&
+                sourceFunction.Arity == targetFunction.Arity {
+                return HasExpressionTreeRepresentationMismatch(sourceFunction.ReturnType, targetFunction.ReturnType)
+            }
+            let sourceParts = GetExpressionTreeShapeParts(source).ToArray()
+            let targetParts = GetExpressionTreeShapeParts(target).ToArray()
+            return sourceParts.Length == targetParts.Length &&
+                sourceParts
+                    .Zip(targetParts)
+                    .Any(
+                        (part(First TypeSymbol, Second TypeSymbol)) -> HasExpressionTreeRepresentationMismatch(
+                            part.First,
+                            part.Second
+                        )
+                    )
+        }
+
         /// Removes every entry from the method cache.
         /// Called by (cref:ReferenceResolver.Dispose) (#1678, mirroring #1622)
         /// alongside (cref:ClrTypeUtilities.ClearCache).

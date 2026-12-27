@@ -63,6 +63,9 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             case BoundLiteralExpression{Value: BoundClrConstructorCallExpression constructor} {
                 CollectReferencedTypeParameters(constructor.Type, this.sink)
             }
+            case BoundLiteralExpression{Value: BoundFieldAccessExpression member} {
+                this.VisitExpression(member)
+            }
             case BoundLiteralExpression{Value: BoundClrPropertyAccessExpression member} {
                 this.VisitExpression(member)
             }
