@@ -4827,7 +4827,12 @@ internal partial class ExpressionBinder {
         }
         if variable is ImplicitFieldVariableSymbol or
             ImplicitStaticFieldVariableSymbol &&
-            variable.Type.StripTopLevelPlatform() is TypeParameterSymbol {
+            (
+                variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
+                    ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
+            ) &&
+            !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}}) {
+            // Bind value receivers through their field storage, not a copy of the field.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,
                 remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),

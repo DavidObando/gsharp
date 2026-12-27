@@ -3531,7 +3531,7 @@ internal partial class ExpressionBinder {
         // Capture a value-type lvalue address once when a `ref`/`in` extension indexer or mutable
         // value-type struct / ref-struct indexer may bind (#6335, #6388).
         if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) && IsLvalue(boundReceiver) {
-            let receiverStorageReadOnly = RefCapabilities.IsReadOnlyStorage(boundReceiver)
+            let receiverStorageReadOnly = IsReadOnlyIndexerReceiverStorage(boundReceiver)
             var shouldCaptureRef = false
             var isReadOnlyCapture = false
             if !receiverStorageReadOnly {
@@ -7580,8 +7580,7 @@ internal partial class ExpressionBinder {
         // Readonly references (`in T`, `ref readonly` locals, readonly fields/ref-returns): make a
         // defensive copy so constrained reads/slices on mutable structs cannot mutate caller storage,
         // while ordinary `let`/`var` struct locals keep live storage matching G# receiver semantics (#6388).
-        if RefCapabilities.IsReadOnlyReference(receiver) ||
-            receiver is BoundVariableExpression{Variable: ParameterSymbol{RefKind: RefKind.In or RefKind.RefReadOnly}} {
+        if IsReadOnlyIndexerReceiverStorage(receiver, forReceiverCall: true) {
             let copyLocal = DeclareRangeTemp("idxRoCopy", receiver.Type, receiver, statements)
             return BoundVariableExpression(nil, copyLocal)
         }
@@ -7613,8 +7612,7 @@ internal partial class ExpressionBinder {
         if IsLvalue(receiver) &&
             !(receiver is BoundVariableExpression) &&
             !(receiver is BoundDereferenceExpression{Operand: BoundVariableExpression}) {
-            let isReadOnly = RefCapabilities.IsReadOnlyStorage(receiver)
-            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: isReadOnly)
+            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: false)
             let refLocalName = "<idxRecvAddr${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
             let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
             $scope.TryDeclareVariable(refLocal)
@@ -7622,6 +7620,26 @@ internal partial class ExpressionBinder {
             return BoundDereferenceExpression(nil, BoundVariableExpression(nil, refLocal))
         }
         return receiver
+    }
+
+    private func IsReadOnlyIndexerReceiverStorage(receiver BoundExpression, forReceiverCall bool = false) bool {
+        if receiver is BoundFieldAccessExpression field {
+            if !IsReadOnlyFieldAssignmentAllowed(
+                field.Field,
+                field.StructType,
+                ReceiverExpressionIsThis(field.Receiver)
+            ) {
+                return true
+            }
+            return field.Receiver is {} owner &&
+                !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+                IsReadOnlyIndexerReceiverStorage(owner, forReceiverCall)
+        }
+        return if forReceiverCall {
+            RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
+        } else {
+            RefCapabilities.IsReadOnlyStorage(receiver)
+        }
     }
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
