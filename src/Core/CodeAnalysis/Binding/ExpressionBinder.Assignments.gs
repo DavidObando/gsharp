@@ -775,6 +775,20 @@ internal partial class ExpressionBinder {
         anchor SyntaxNode
     ) BoundExpression? {
         let propertyName = memberIdentifier.ValueText
+        if receiverType is TypeParameterSymbol {
+            let tree = anchor.SyntaxTree
+            let position = memberIdentifier.Span.Start
+            return BindFieldAssignmentExpression(
+                FieldAssignmentExpressionSyntax(
+                    tree,
+                    SyntaxToken(tree, SyntaxKind.IdentifierToken, position, receiverLocal.Name, nil),
+                    SyntaxToken(tree, SyntaxKind.DotToken, position, ".", nil),
+                    memberIdentifier,
+                    separator,
+                    valueSyntax
+                )
+            )
+        }
         if receiverType is InterfaceSymbol interfaceSymbol {
             if !TypeMemberModel.TryGetPropertyWithOwner(
                 interfaceSymbol,
@@ -1059,7 +1073,7 @@ internal partial class ExpressionBinder {
     }
 
     private func BindFieldAssignmentExpression(syntax FieldAssignmentExpressionSyntax) BoundExpression {
-        let receiverName = syntax.Receiver.Text
+        let receiverName = syntax.Receiver.ValueText
         // Issue #1104: `base.Prop = value` — a non-virtual write to the nearest
         // base class implementation of property `Prop`, mirroring C#
         // `base.Prop = value`. `base` is a contextual keyword: only intercepted
@@ -4545,7 +4559,7 @@ internal partial class ExpressionBinder {
             }
             let identifierForName SyntaxToken? = syntax.DeclarationIdentifier
             if syntax.DiscardToken == nil && identifierForName != nil {
-                localName = identifierForName.Text
+                localName = identifierForName.ValueText
             }
             if localName == nil {
                 return BoundErrorExpression(nil)

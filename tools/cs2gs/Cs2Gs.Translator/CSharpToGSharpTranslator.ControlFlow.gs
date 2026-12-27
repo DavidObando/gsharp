@@ -2508,18 +2508,43 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private let emittedScopeCandidates Dictionary[
+            (CSharpCompilation, SemanticModel, SyntaxNode, bool),
+            Dictionary[SyntaxNode, bool]
+        ] = Dictionary[(CSharpCompilation, SemanticModel, SyntaxNode, bool), Dictionary[SyntaxNode, bool]]()
+
         private func IsEmittedScopeCandidate(candidate SyntaxNode, scope_ SyntaxNode, excludeNested bool = false) bool {
+            // Drop checks use raw bindings and source symbol state, not emission state.
+            let key = (this.context.Compilation, this.context.SemanticModel, scope_, excludeNested)
+            if !this.emittedScopeCandidates.TryGetValue(key, out var answers) {
+                answers = Dictionary[SyntaxNode, bool](ReferenceEqualityComparer.Instance)
+                this.emittedScopeCandidates.Add(key, answers)
+            }
+            if answers.TryGetValue(candidate, out var cached) {
+                return cached
+            }
+            let visited = List[SyntaxNode]()
+            var emitted = true
             for var ancestor SyntaxNode? = candidate; ancestor != nil; ancestor = ancestor!!.Parent {
+                if answers.TryGetValue(ancestor, out var answer) {
+                    emitted = answer
+                    break
+                }
                 CompilationMeasurements.Count("translation.scope_boundary_visits")
+                visited.Add(ancestor)
                 if this.IsDroppedStatementOrLoopClause(ancestor) ||
                     (excludeNested && !object.ReferenceEquals(ancestor, scope_) && this.IsClosureBoundary(ancestor)) {
-                    return false
+                    emitted = false
+                    break
                 }
                 if object.ReferenceEquals(ancestor, scope_) {
                     break
                 }
             }
-            return true
+            for ancestor in visited {
+                answers.Add(ancestor, emitted)
+            }
+            return emitted
         }
 
         // Issue #4709: whether an uninitialized struct local is written through

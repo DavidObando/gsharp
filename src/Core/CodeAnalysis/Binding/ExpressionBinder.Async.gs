@@ -1481,11 +1481,39 @@ internal partial class ExpressionBinder {
         return BoundConditionalAddressExpression(
             nil,
             condition,
-            whenTrue,
-            whenFalse,
+            if requiresWritable { whenTrue } else { GetReadOnlyBranchStorage(whenTrue) },
+            if requiresWritable { whenFalse } else { GetReadOnlyBranchStorage(whenFalse) },
             Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType"),
             isReadOnly: !requiresWritable
         )
+    }
+
+    /// Returns the storage whose address a branch of a conditional `in`
+    /// argument passes. A constant has none, so it is copied to a temporary, as
+    /// for a plain `in` argument; the copy stays inside the branch, so only the
+    /// chosen branch makes it. The copy has the type by which the branches were
+    /// compared (cref:AddressedLeafStorageType). Every other branch passes its own
+    /// storage, also when it is narrowed, so the callee sees later writes to it.
+    /// O(n) time in the number of nested branches and blocks.
+    /// @param branch The bound branch, an lvalue.
+    /// @returns The branch, with a temporary in place of each constant.
+    private func GetReadOnlyBranchStorage(branch BoundExpression) BoundExpression -> switch branch {
+        case nested is BoundConditionalExpression: BoundConditionalExpression(
+            nested.Syntax,
+            nested.Condition,
+            GetReadOnlyBranchStorage(nested.WhenTrue),
+            GetReadOnlyBranchStorage(nested.WhenFalse),
+            nested.Type
+        )
+        case block is BoundBlockExpression: BoundBlockExpression(
+            block.Syntax,
+            block.Statements,
+            GetReadOnlyBranchStorage(block.Expression)
+        ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
+        case _ when RefCapabilities.IsConstantRead(branch): conversions
+            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
+            .Operand
+        default: branch
     }
 
     private func IsLvalueIgnoringConditionalTypeMatch(expression BoundExpression) bool {

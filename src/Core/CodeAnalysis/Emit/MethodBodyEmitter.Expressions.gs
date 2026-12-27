@@ -710,6 +710,18 @@ internal partial class MethodBodyEmitter {
                 // MethodBase.GetMethodFromHandle(...) ; castclass MethodInfo`.
                 this.EmitMethodInfoLiteral(method)
             }
+            case global is GlobalVariableSymbol {
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(this.outer.cache.GlobalFieldDefs[global])
+                this.il.Call(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetMethodReference(
+                            BclMember.Method(typeof(FieldInfo), "GetFieldFromHandle", typeof(RuntimeFieldHandle))
+                        )
+                )
+            }
             case conversion is BoundClrConversionCallExpression {
                 let method = Invariant.Required(
                     conversion.Method,

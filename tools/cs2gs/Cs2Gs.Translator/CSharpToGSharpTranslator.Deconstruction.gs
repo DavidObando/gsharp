@@ -5433,25 +5433,6 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
 
-            private func CollectEmbeddedPostfix(expression ExpressionSyntax?) List[PostfixUnaryExpressionSyntax] {
-                // Collect eagerly evaluated `i++` / `i--` nodes in document order.
-                // Conditional/short-circuited operands keep G#'s native inline form.
-                return expression!!
-                    .DescendantNodes(
-                        descendIntoChildren: (node SyntaxNode) -> !(
-                            (node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax)
-                        )
-                    )
-                    .OfType[PostfixUnaryExpressionSyntax]()
-                    .Where(
-                        (p PostfixUnaryExpressionSyntax) -> p.IsKind(SyntaxKind.PostIncrementExpression) ||
-                            p.IsKind(SyntaxKind.PostDecrementExpression)
-                    )
-                    .Where((p PostfixUnaryExpressionSyntax) -> !IsInsideConditionalValueBranch(p, expression))
-                    .Where((p PostfixUnaryExpressionSyntax) -> !IsInShortCircuitedSubexpression(p, expression))
-                    .ToList()
-            }
-
             // Maps a C# compound-assignment operator token (`+=`, `-=`, …) to its
             // underlying binary operator (`+`, `-`, …), or null for `??=` (which
             // has no side-effect-preserving binary-expression equivalent — see

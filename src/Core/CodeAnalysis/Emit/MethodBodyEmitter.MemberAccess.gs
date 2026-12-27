@@ -1950,7 +1950,11 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.ResolveElementTypeToken(receiver.Type))
             return
         }
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) || !ExpressionBinder.IsLvalue(receiver) {
+        if receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol tp && Binder.IsReferenceTypeForConstraint(tp) {
+            this.EmitInstanceReceiver(receiver, isReadOnlyCall: true)
+            this.il.OpCode(ILOpCode.Box)
+            this.il.Token(this.ResolveElementTypeToken(tp))
+        } else if Binder.IsReferenceTypeForConstraint(receiver.Type) || !ExpressionBinder.IsLvalue(receiver) {
             this.EmitInstanceReceiver(receiver, isReadOnlyCall: true)
         } else {
             this.EmitAddressOf(BoundAddressOfExpression(nil, receiver))

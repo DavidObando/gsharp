@@ -122,6 +122,95 @@ open class GoldenTests {
         )
     }
 
+    @Fact
+    func StatementBoundaries_OnlyGroupWhenTheParserJoins() {
+        let call = InvocationExpression(IdentifierExpression("F"))
+        let array = ArrayAllocationExpression(GoldenTests.Type("int32"), LiteralExpression.Int("2"))
+        let left = [](GExpression, string){
+            (IdentifierExpression("value"), "value"),
+            (LiteralExpression.Bool(false), "false"),
+            (LiteralExpression.Int("1"), "1"),
+            (call, "F()"),
+            (array, "[2]int32")
+        }
+
+        let right = [](GStatement, string, bool, bool){
+            (ExpressionStatement(call), "F()", false, false),
+            (ExpressionStatement(ParenthesizedExpression(call)), "(F())", false, true),
+            (
+                Block(LocalDeclarationStatement(BindingKind.Let, "n", initializer: LiteralExpression.Int("1"))),
+                "{",
+                false,
+                true
+            ),
+            (Block(AssignmentStatement(IdentifierExpression("n"), LiteralExpression.Int("1"))), "{", true, true)
+        }
+        for (expression, spelling) in left {
+            for (following, start, joinsCall, joinsArray) in right {
+                let unit = CompilationUnit(
+                    "Demo",
+                    members: Nodes(
+                        LocalDeclarationStatement(BindingKind.Var, "result", initializer: expression),
+                        following
+                    )
+                )
+                let printed = GSharpPrinter.Print(unit)
+                let parentheses = (joinsCall && expression == call) || (joinsArray && expression == array)
+                let expected = if parentheses { "($spelling)" } else { spelling }
+                Assert.Contains("var result = $expected\n", printed, StringComparison.Ordinal)
+                Assert.Contains("\n$start", printed, StringComparison.Ordinal)
+                let roundTrip = GSharpRoundTrip.Validate(printed)
+                Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
+            }
+        }
+    }
+
+    @Fact
+    func ArrowMember_DoesNotConsumeFollowingStatement() {
+        let intType = GoldenTests.Type("int32")
+        let pairs = [](GExpression, GStatement, string){
+            (
+                LiteralExpression.Int("2"),
+                ExpressionStatement(ParenthesizedExpression(InvocationExpression(IdentifierExpression("Other")))),
+                "2"
+            ),
+            (
+                InvocationExpression(IdentifierExpression("F")),
+                Block(LocalDeclarationStatement(BindingKind.Let, "k", initializer: LiteralExpression.Int("1"))),
+                "F()"
+            )
+        }
+        for (length, following, spelling) in pairs {
+            let get = MethodDeclaration(
+                "Get",
+                returnType: ArrayTypeReference(intType, 1),
+                expressionBody: ReturnStatement(ArrayAllocationExpression(intType, length))
+            )
+            let printed = GSharpPrinter.Print(CompilationUnit("Demo", members: Nodes(get, following)))
+            Assert.Contains("func Get() []int32 -> ([$spelling]int32)\n", printed, StringComparison.Ordinal)
+            let roundTrip = GSharpRoundTrip.Validate(printed)
+            Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func FunctionLiteral_DoesNotBecomeTrailingArgument(asyncLiteral bool) {
+        let call = ExpressionStatement(InvocationExpression(IdentifierExpression("F")))
+        let literal = LambdaExpression(
+            []Parameter{},
+            blockBody: Block(),
+            isAsync: asyncLiteral,
+            isFunctionLiteral: true
+        )
+        let method = MethodDeclaration("Run", body: Block(call, ExpressionStatement(literal)))
+        let printed = GSharpPrinter.Print(CompilationUnit("Demo", members: Nodes(method)))
+        Assert.Contains("    (F())\n", printed, StringComparison.Ordinal)
+        let roundTrip = GSharpRoundTrip.Validate(printed)
+        Assert.True(roundTrip.Success, string.Join("\n", roundTrip.Errors) + "\n" + printed)
+    }
+
     /// B.4: `data struct` (body form) and `data class`
     /// (primary-constructor form, with a variadic parameter).
     @Fact

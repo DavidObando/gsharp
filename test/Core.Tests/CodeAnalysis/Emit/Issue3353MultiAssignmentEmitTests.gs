@@ -509,6 +509,59 @@ Console.WriteLine(holder.Value.Current)`)
         Assert.Equal([]string{"True", "4"}, lines)
     }
 
+    /// A discard and a new variable give their value no type, so `nil` and a function that never returns
+    /// are stored as the types that `let` infers for them.
+    @Theory
+    @InlineData("x, _ = 2, nil")
+    @InlineData("x, _ = 2, (1, nil)")
+    @InlineData("x, _ = 2, if x == 0 { nil } else { nil }")
+    @InlineData("x, _ = 2, () -> throw Exception(\"e\")")
+    @InlineData("x, _ = (2, nil)")
+    @InlineData("x, _ = (2, () -> throw Exception(\"e\"))")
+    @InlineData("x, let y = 2, nil")
+    @InlineData("x, var y = 2, () -> throw Exception(\"e\")")
+    @InlineData("x, let y = (2, () -> throw Exception(\"e\"))")
+    @InlineData("var f = () -> { }\nx, f = 2, () -> throw Exception(\"e\")")
+    @InlineData("var f = () -> { }\nx, f = (2, () -> throw Exception(\"e\"))")
+    @InlineData("var f = () -> 1\nx, f = 2, () -> throw Exception(\"e\")")
+    @InlineData("var t (string?, () -> void) = (nil, () -> { })\nx, t = (2, (nil, () -> throw Exception(\"e\")))")
+    @InlineData("var f = () -> { }\nx, f = ((2, () -> throw Exception(\"e\")))")
+    @InlineData("var f = () -> { }\nx, f = (a: 2, b: () -> throw Exception(\"e\"))")
+    @InlineData(
+        "var f = () -> { }\nx, f = if x == 0 { (2, () -> throw Exception(\"e\")) } else { (3, () -> throw Exception(\"e\")) }"
+    )
+    @InlineData("x, let y = if x == 0 { (2, nil) } else { (3, nil) }")
+    @InlineData("x, _ = if x == 0 { (2, () -> throw Exception(\"e\")) } else { (3, () -> throw Exception(\"e\")) }")
+    @InlineData("x, _ = 2, func (ref n int32) { n = 3 }")
+    @InlineData("x, let f = 1, func (ref n int32) { n = n + 1 }\nf(ref x)")
+    @InlineData("x, let f = (1, func (ref n int32) { n = n + 1 })\nf(ref x)")
+    @InlineData("x, let f = 1, func (ref n int32) { throw Exception(\"e\") }\nx = x + 1")
+    @InlineData("x, _ = 2, if x == 0 { func (ref n int32) { n = 3 } } else { func (ref n int32) { n = 4 } }")
+    @InlineData("x = 2\nlet g = () -> { func (ref n int32) { n = 3 } }\ng()")
+    @InlineData("x = 2\nlet g () -> void = () -> func (ref n int32) { n = 3 }\ng()")
+    func ValueWithoutATarget_IsStoredWithARuntimeType(statement string) {
+        Assert.Equal([]string{"2"}, Run("import System\nvar x = 0\n$statement\nConsole.WriteLine(x)"))
+    }
+
+    /// `throw` leaves the statement after the values before it, and before every write.
+    @Fact
+    func ThrowAsAValue_LeavesBeforeTheWrites() {
+        let lines = Run(`import System
+var x = 0
+var y = 0
+func Two() int32 {
+    Console.WriteLine("value")
+    return 2
+}
+try {
+    x, y = Two(), throw Exception("thrown")
+} catch (e Exception) {
+    Console.WriteLine(e.Message)
+}
+Console.WriteLine(x)`)
+        Assert.Equal([]string{"value", "thrown", "0"}, lines)
+    }
+
     shared {
         private func Run(source string) []string {
             let result = EmittedOracle.Evaluate(source)

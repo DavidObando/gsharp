@@ -10650,8 +10650,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return coordinatedPrefix
                     }
-                    // G# has no prefix ++/--; both forms are statements with the
-                    // same effect, so emit the canonical postfix increment.
+                    // Use the postfix form when the value is not used.
                     return IncrementDecrementStatement(
                         this.TranslateExpression(prefix.Operand),
                         prefix.OperatorToken.Text
@@ -11079,9 +11078,7 @@ partial class CSharpToGSharpTranslator {
         /// Translates an expression-statement that may expand into several G#
         /// statements: tuple declaration/deconstruction forms may expand, while
         /// ordinary chained assignments remain native nested expressions.
-        private func TranslateExpressionStatements(expression ExpressionSyntax?, hoistPostfix bool = true) IEnumerable[
-            GStatement
-        ]? {
+        private func TranslateExpressionStatements(expression ExpressionSyntax?) IEnumerable[GStatement]? {
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return Array.Empty[GStatement]()
@@ -11224,105 +11221,10 @@ partial class CSharpToGSharpTranslator {
                         )
                     )
                     statements
-                } else if hoistPostfix {
-                    this
-                        .WithHoistedPostfix(
-                            expression,
-                            func() IEnumerable[GStatement] {
-                                return []GStatement{this.TranslateExpressionStatement(expression)!!}
-                            }
-                        )
-                        .ToList()
                 } else {
                     List[GStatement]{this.TranslateExpressionStatement(expression)!!}
                 }
             )
-        }
-
-        /// Translates an expression in statement position, hoisting any embedded
-        /// post-increment/decrement (`a[i++] = x`, `M(i--)`, `x = y++`) into
-        /// trailing `i++` / `i--` statements. G# models inc/dec as statements, so
-        /// the sub-expression is suppressed (read as its pre-increment value) and
-        /// the mutation is appended after the main statement (ADR-0115 §B).
-        /// @remarks Issue #4114: this hoist-to-trailing-statement strategy is only sound
-        /// when a target is mutated at most ONCE in the statement. C# sequences
-        /// repeated postfix operators on the SAME target left-to-right — each
-        /// occurrence of `x++` in `H(x++), H(x++)` observes a DIFFERENT value
-        /// (the first reads the original, the second reads it already
-        /// incremented). Suppressing every occurrence and deferring every
-        /// mutation to AFTER the whole statement collapses that sequencing:
-        /// none of the mutations has run when either suppressed read happens,
-        /// so both read the same (original) value, and the compiler's own
-        /// metadata row planner discovered this the hard way — two inherited
-        /// event-bridge MethodDef rows were planned as `H(nextMethodRow++),
-        /// H(nextMethodRow++))` and came out numerically identical, so the
-        /// second emitted row landed one past its plan and tripped the
-        /// self-hosted compiler's "not emitted in planned order" guard
-        /// (GS9998). A target with more than one embedded occurrence is left
-        /// un-hoisted here; those occurrences fall through to G#'s native
-        /// inline inc/dec expression (gsc issue #1027), which evaluates each
-        /// occurrence in true left-to-right order without needing a statement
-        /// seam. Single-occurrence targets keep the existing hoisted form.
-        private func WithHoistedPostfix(
-            expression ExpressionSyntax?,
-            buildMain() -> IEnumerable[GStatement]
-        ) IEnumerable[GStatement] {
-            let embedded = CollectEmbeddedPostfix(expression)
-            if embedded.Count == 0 {
-                return buildMain()
-            }
-            let targetOccurrences = Dictionary[ISymbol, int32](SymbolEqualityComparer.Default)
-            for node in embedded {
-                let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
-                if target != nil {
-                    targetOccurrences[target] = if targetOccurrences.TryGetValue(target, out var count) {
-                        count + 1
-                    } else {
-                        1
-                    }
-                }
-            }
-            // A node whose operand's symbol could not be resolved (e.g. an
-            // array-element access like `a[0]++` — a built-in indexer
-            // operation with no target symbol via GetSymbolInfo) has no
-            // reliable way to detect aliasing with another occurrence, so it
-            // must stay inline rather than be hoisted: hoisting is only safe
-            // once a repeat is ruled out, and an unresolved target can never
-            // rule one out. `Record(a[0]++, a[0]++)` therefore falls through
-            // to G#'s native inline postfix, which evaluates each occurrence
-            // in true left-to-right order regardless of aliasing.
-            let hoistable = embedded
-                .Where(
-                    (node PostfixUnaryExpressionSyntax) -> {
-                        if this.IsInCoordinatedHandlerCallOrHole(node, expression) ||
-                            this.IsCoordinatedElementAccessOperand(node.Operand) {
-                            return false
-                        }
-                        let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
-                        return target != nil && targetOccurrences[target] == 1
-                    }
-                )
-                .ToList()
-            if hoistable.Count == 0 {
-                return buildMain()
-            }
-            for node in hoistable {
-                this.state.SuppressedPostfix.Add(node)
-            }
-            var statements List[GStatement]
-            try {
-                statements = buildMain().ToList()
-            } finally {
-                for node in hoistable {
-                    this.state.SuppressedPostfix.Remove(node)
-                }
-            }
-            for node in hoistable {
-                statements.Add(
-                    IncrementDecrementStatement(this.TranslateExpression(node.Operand), node.OperatorToken.Text)
-                )
-            }
-            return statements
         }
 
         shared {

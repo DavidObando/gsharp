@@ -49,6 +49,18 @@ class Issue3251IndexAssignmentSubmissionGlobalTests {
         Assert.Equal(20L, read.Value)
     }
 
+    /// A field write finds the global of an earlier cell also through an escaped name.
+    @Fact
+    func FieldAssignmentToPriorCellGlobal_WithAnEscapedName() {
+        using let engine = EmittedSessionEngine()
+        AssertOk(engine, "class Box { var N int32 }")
+        AssertOk(engine, "var $$class = Box()")
+        AssertOk(engine, "$$class.N = 7")
+        let read = engine.Evaluate("$$class.N")
+        Assert.False(read.HasError, string.Join("; ", read.Diagnostics))
+        Assert.Equal(7, read.Value)
+    }
+
     /// Array flavor of the same path: element store through a prior-cell
     /// array global mutates the stored array (the receiver is a reference).
     @Fact

@@ -1506,6 +1506,15 @@ LambdaExpression = "(" Parameters? ")" "->" ( Expression | Block )
                 | Identifier "->" ( Expression | Block ) .
 ```
 
+Nested lambdas in a tree can capture variables from the enclosing G# method,
+but cannot capture a parameter of the tree itself (`GS0473`). In particular, a
+nested delegate is created when the tree is built, before the tree is invoked
+with its parameter values.
+
+A lambda with only `nil` results does not supply a result type for generic
+inference. If another argument fixes that type, each `nil` result must convert
+to the selected delegate's return type.
+
 ### Accessor chains
 
 Member access and indexing chain after primaries. `a.b`, `a?.b`, `a[i]`, `a?[i]`, `a.b(c)`, and generic call access forms are valid where the binder can resolve the target. Chains also apply to parenthesized and literal receivers — `(a + b).GetType()`, `(nums)[0]`, `("s").Length`, and `switch v { … }.ToString()` — with one exception: a bare numeric literal does not chain (`42.Member` is unsupported; write `(42).Member`). Assignment permits identifiers, indexed targets, field/property targets, and event `+=` or `-=` on accessors. Null-conditional forms (`?.`, `?[]`) are not allowed on the left-hand side of an assignment (diagnostic GS0301).
@@ -1602,6 +1611,8 @@ All four open forms (`lo..hi`, `lo..`, `..hi`, `..`) are supported, and either b
 ### Composite literals
 
 Struct literals use `TypeName{Field: value}`. Data structs also support copy/update with `expr with { Field = value }`. Array and slice literals use `[N]T{...}` or `[]T{...}`, and a runtime/zero-initialised array allocation is written `[n]T`. Map literals use `map[K,V]{key: value}`.
+
+A nested member initializer such as `Owner(){ Member = { Value = 5 } }` updates an existing member, not a replacement value. The member is evaluated once before its entries run in source order. A struct member must be writable field or `ref` storage (`GS0499`); a by-value property and a readonly struct field do not qualify. This requirement also applies when the entries call `Add` or assign an indexer. Use the explicit member designator to initialize a deeper member, for example `Owner(){ Member = { .Child: { Value = 5 } } }`. Indexed entries still assign their right-hand value to the indexer, and copy/update (`with`) does not support nested member initializers.
 
 Imported generic data-class literals preserve explicit type arguments, including nullable positions. Simple and namespace-qualified names use the same construction path. Positional members supply the imported primary constructor's inputs; other members initialize the constructed instance. Primary inputs evaluate once in their written order, then construction runs once, then other initializers run in their written order. A primary input cannot follow a braced member or content element. For example, `C[string?]{Value: nil}` preserves `string?` both at the constructor input and when reading `Value`.
 
@@ -2614,6 +2625,8 @@ Guard      = "when" Expression .   (* evaluated once on entry; a false guard kee
 ### Throw, try, catch, and finally
 
 G# uses CLR-style exceptions. A `try` statement must have at least one catch or finally semantically.
+The statement does not yield a value, including when it is the last statement of a lambda body.
+Use `return` inside the `try` or `catch` blocks to return a value from the enclosing function.
 
 ```ebnf
 TryStmt       = "try" Block CatchClause* FinallyClause? .

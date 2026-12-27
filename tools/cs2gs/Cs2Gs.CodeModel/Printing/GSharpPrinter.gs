@@ -5,6 +5,8 @@
 package Cs2Gs.CodeModel.Printing
 
 import Cs2Gs.CodeModel.Ast
+import FunctionDeclarationSyntax = GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax
+import SyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import System
 import System.Collections.Generic
 import System.Globalization
@@ -1020,7 +1022,21 @@ shared class GSharpPrinter {
             return (`throw ` + "${RenderExpression(throwExpression.Operand, indent)}" + `
 ` + "${Indent(indent + 1)}" + "$throwTail")
         }
-        return RenderExpression(expression, indent)
+        let text = RenderExpression(expression, indent)
+        // A block parses a leading `name++` or `name--` as a statement.
+        return if StartsWithBarePostfixMutation(text) { "($text)" } else { text }
+    }
+
+    private func StartsWithBarePostfixMutation(text string) bool {
+        var end = if text.StartsWith('$') { 1 } else { 0 }
+        if end == text.Length || !(char.IsLetter(text[end]) || text[end] == '_') {
+            return false
+        }
+        end++
+        while end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_') {
+            end++
+        }
+        return end + 1 < text.Length && (text[end] == '+' || text[end] == '-') && text[end] == text[end + 1]
     }
 
     private func RenderBranch(statements IReadOnlyList[GStatement], value GExpression?, indent int32) string {
@@ -1034,7 +1050,7 @@ shared class GSharpPrinter {
         } else {
             SeparateFromPreviousStatement(RenderBranchValue(value, indent))
         }
-        AppendStatements(sb, statements, indent + 1, if tail.Length == 0 { '\0' } else { tail[0] })
+        AppendStatements(sb, statements, indent + 1, tail)
         if tail.Length > 0 {
             sb.Append('\n')
             sb.Append(Indent(indent + 1))
@@ -1510,20 +1526,20 @@ shared class GSharpPrinter {
         return true
     }
 
-    private func RenderStatementList(nodes IReadOnlyList[GNode], indent int32, tailToken char = '\0') []string {
+    private func RenderStatementList(nodes IReadOnlyList[GNode], indent int32, tailStatement string = "") []string {
         let rendered = [nodes.Count]string
-        var nextToken = tailToken
+        var nextStatement = tailStatement
         for var i = nodes.Count - 1; i >= 0; i-- {
             let node = nodes[i]
             let core = if node is GStatement statement {
-                RenderStatementCore(statement, indent, nextToken)
+                RenderStatementCore(statement, indent, nextStatement)
             } else {
-                RenderMemberCore(cast[GMember](node), indent)
+                RenderMemberCore(cast[GMember](node), indent, nextStatement)
             }
             let start = core.TrimStart()
             if start.Length > 0 &&
                 !(!start.TrimEnd().Contains('\n') && start.StartsWith("//", StringComparison.Ordinal)) {
-                nextToken = start[0]
+                nextStatement = start
             }
             rendered[i] = if node is GStatement {
                 AttachStatementComments(node, core, indent)
@@ -1538,30 +1554,31 @@ shared class GSharpPrinter {
         sb StringBuilder,
         statements IReadOnlyList[GStatement],
         indent int32,
-        tailToken char = '\0'
+        tailStatement string = ""
     ) {
-        for text in RenderStatementList(statements, indent, tailToken) {
+        for text in RenderStatementList(statements, indent, tailStatement) {
             sb.Append('\n').Append(text)
         }
     }
 
-    // An array element type can take an initializer or a conversion argument.
-    // A name or call can take an initializer. End the expression before either token.
-    private func SeparateFromNextStatement(text string, nextToken char) string {
-        if (nextToken is '{' or '(') && text.Length > 0 {
-            let last = text[text.Length - 1]
-            if last is ')' or ']' or '?' {
-                return if nextToken == '(' && last == ')' { text } else { "($text)" }
-            }
-            if char.IsLetterOrDigit(last) || last == '_' {
-                var start = text.Length - 1
-                while start > 0 && (char.IsLetterOrDigit(text[start - 1]) || text[start - 1] == '_') {
-                    start--
-                }
-                if !char.IsDigit(text[start]) {
-                    return "($text)"
-                }
-            }
+    // A newline does not end every initializer or conversion. Parse the boundary
+    // to see whether the next statement contributes tokens to this expression.
+    private func SeparateFromNextStatement(text string, nextStatement string) string {
+        if text.Length == 0 ||
+            nextStatement.Length == 0 ||
+            !(
+                (nextStatement[0] is '{' or '(') ||
+                    nextStatement.StartsWith("func", StringComparison.Ordinal) ||
+                    nextStatement.StartsWith("async", StringComparison.Ordinal)
+            ) {
+            return text
+        }
+        let prefix = "func __boundary() {\nvar __value = " + text + "\n"
+        let tree = SyntaxTree.Parse(prefix + nextStatement + "\n}")
+        if tree.Root.Members[0] is FunctionDeclarationSyntax{Body: {} body} &&
+            !body.Statements.IsEmpty &&
+            body.Statements[0].Span.End > prefix.Length {
+            return "($text)"
         }
         return text
     }
@@ -1571,8 +1588,8 @@ shared class GSharpPrinter {
     private func SeparateFromPreviousStatement(text string) string ->
     if text.Length > 0 && (text[0] is '[' or '+' or '-' or '&' or '^' or '<') { "($text)" } else { text }
 
-    private func RenderStatement(statement GStatement?, indent int32, nextToken char = '\0') string ->
-    AttachStatementComments(statement, RenderStatementCore(statement, indent, nextToken), indent)
+    private func RenderStatement(statement GStatement?, indent int32, nextStatement string = "") string ->
+    AttachStatementComments(statement, RenderStatementCore(statement, indent, nextStatement), indent)
 
     private func AttachStatementComments(statement GNode?, core string, indent int32) string {
         let trailing = statement!!.TrailingComment
@@ -1597,7 +1614,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderStatementCore(statement GStatement?, indent int32, nextToken char = '\0') string {
+    private func RenderStatementCore(statement GStatement?, indent int32, nextStatement string = "") string {
         let pad = Indent(indent)
         switch statement {
             case local is LocalDeclarationStatement {
@@ -1616,13 +1633,13 @@ shared class GSharpPrinter {
                 let initClause = if local.Initializer == nil {
                     string.Empty
                 } else {
-                    " = ${SeparateFromNextStatement(RenderWrappable(local.Initializer, indent, declHead.Length + 3), nextToken)}"
+                    " = ${SeparateFromNextStatement(RenderWrappable(local.Initializer, indent, declHead.Length + 3), nextStatement)}"
                 }
                 return "$declHead$initClause"
             }
             case expression is ExpressionStatement {
                 let text = SeparateFromPreviousStatement(RenderWrappable(expression.Expression, indent, pad.Length))
-                return "$pad${SeparateFromNextStatement(text, nextToken)}"
+                return "$pad${SeparateFromNextStatement(text, nextStatement)}"
             }
             case assignment is AssignmentStatement {
                 let target = SeparateFromPreviousStatement(RenderExpression(assignment.Target, indent))
@@ -1630,7 +1647,7 @@ shared class GSharpPrinter {
                 return assignmentHead +
                     SeparateFromNextStatement(
                         RenderWrappable(assignment.Value, indent, assignmentHead.Length),
-                        nextToken
+                        nextStatement
                     )
             }
             case multiAssignment is MultiAssignmentStatement {
@@ -1660,7 +1677,7 @@ shared class GSharpPrinter {
                         multiAssignment.Values.Select(
                             (value GExpression, i int32) -> SeparateFromNextStatement(
                                 RenderExpression(value, indent),
-                                if i == multiAssignment.Values.Count - 1 { nextToken } else { '\0' }
+                                if i == multiAssignment.Values.Count - 1 { nextStatement } else { string.Empty }
                             )
                         )
                     )
@@ -1671,15 +1688,15 @@ shared class GSharpPrinter {
                 } else {
                     (
                         if ret.IsRef {
-                            "${pad}return ref ${SeparateFromNextStatement(RenderExpression(ret.Expression, indent), nextToken)}"
+                            "${pad}return ref ${SeparateFromNextStatement(RenderExpression(ret.Expression, indent), nextStatement)}"
                         } else {
-                            "${pad}return ${SeparateFromNextStatement(RenderWrappable(ret.Expression, indent, pad.Length + 7), nextToken)}"
+                            "${pad}return ${SeparateFromNextStatement(RenderWrappable(ret.Expression, indent, pad.Length + 7), nextStatement)}"
                         }
                     )
                 }
             }
             case thrown is ThrowStatement {
-                return "${pad}throw ${SeparateFromNextStatement(RenderExpression(thrown.Expression, indent), nextToken)}"
+                return "${pad}throw ${SeparateFromNextStatement(RenderExpression(thrown.Expression, indent), nextStatement)}"
             }
             case RethrowStatement {
                 return "${pad}rethrow"
@@ -1728,7 +1745,7 @@ shared class GSharpPrinter {
                 return "${pad}for ($tupleLoopVars) in ${RenderExpression(forTupleIn.Iterable, indent)} ${RenderBlock(forTupleIn.Body, indent)}"
             }
             case defer_ is DeferStatement {
-                return "${pad}defer ${SeparateFromNextStatement(RenderExpression(defer_.Call, indent), nextToken)}"
+                return "${pad}defer ${SeparateFromNextStatement(RenderExpression(defer_.Call, indent), nextStatement)}"
             }
             case tryStatement is TryStatement {
                 return RenderTry(tryStatement, indent)
@@ -1743,7 +1760,7 @@ shared class GSharpPrinter {
                 return if yieldStatement.Expression == nil {
                     "${pad}yield break"
                 } else {
-                    "${pad}yield ${SeparateFromNextStatement(RenderExpression(yieldStatement.Expression, indent), nextToken)}"
+                    "${pad}yield ${SeparateFromNextStatement(RenderExpression(yieldStatement.Expression, indent), nextStatement)}"
                 }
             }
             case switchStatement is SwitchStatement {
@@ -1763,14 +1780,14 @@ shared class GSharpPrinter {
             }
             case labeledStatement is LabeledStatement {
                 return ("$pad" + "${labeledStatement.Label}" + `:
-` + "${RenderStatement(labeledStatement.Statement, indent, nextToken)}")
+` + "${RenderStatement(labeledStatement.Statement, indent, nextStatement)}")
             }
             case doWhile is DoWhileStatement {
-                return "${pad}do ${RenderBlock(doWhile.Body, indent)} while ${SeparateFromNextStatement(RenderExpression(doWhile.Condition, indent), nextToken)}"
+                return "${pad}do ${RenderBlock(doWhile.Body, indent)} while ${SeparateFromNextStatement(RenderExpression(doWhile.Condition, indent), nextStatement)}"
             }
             case deconstruction is TupleDeconstructionStatement {
                 let targets = string.Join(", ", deconstruction.Names)
-                return "$pad${RenderBinding(deconstruction.Binding)} ($targets) = ${SeparateFromNextStatement(RenderExpression(deconstruction.Initializer, indent), nextToken)}"
+                return "$pad${RenderBinding(deconstruction.Binding)} ($targets) = ${SeparateFromNextStatement(RenderExpression(deconstruction.Initializer, indent), nextStatement)}"
             }
             case localFunction is LocalFunctionStatement {
                 let typeParamSuffix = if localFunction.TypeParameters.Count > 0 {
@@ -1778,7 +1795,7 @@ shared class GSharpPrinter {
                 } else {
                     string.Empty
                 }
-                return "$pad${RenderBinding(BindingKind.Let)} ${localFunction.Name}$typeParamSuffix = ${SeparateFromNextStatement(RenderExpression(localFunction.Lambda, indent), nextToken)}"
+                return "$pad${RenderBinding(BindingKind.Let)} ${localFunction.Name}$typeParamSuffix = ${SeparateFromNextStatement(RenderExpression(localFunction.Lambda, indent), nextStatement)}"
             }
             default {
                 throw ArgumentException("Unsupported statement: ${statement?.GetType().Name}")
@@ -2044,8 +2061,7 @@ shared class GSharpPrinter {
     private func RenderMemberList(members IReadOnlyList[GMember], indent int32) string {
         let sb = StringBuilder()
         var previousText string? = nil
-        for member in members {
-            let text = RenderMember(member, indent)
+        for text in RenderStatementList(members, indent) {
             if previousText != nil {
                 sb.Append(
                     if NeedsBlankBetween(previousText, text) {
@@ -2063,11 +2079,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderMember(member GMember, indent int32) string {
-        return PrependAttachedComments(member, RenderMemberCore(member, indent), indent)
-    }
-
-    private func RenderMemberCore(member GMember?, indent int32) string {
+    private func RenderMemberCore(member GMember?, indent int32, nextStatement string) string {
         switch member {
             case typeDeclaration is TypeDeclaration {
                 return RenderTypeDeclaration(typeDeclaration, indent)
@@ -2079,13 +2091,13 @@ shared class GSharpPrinter {
                 return RenderNamedDelegate(namedDelegate, indent)
             }
             case field is FieldDeclaration {
-                return RenderField(field, indent)
+                return RenderField(field, indent, nextStatement)
             }
             case property is PropertyDeclaration {
-                return RenderProperty(property, indent)
+                return RenderProperty(property, indent, nextStatement)
             }
             case method is MethodDeclaration {
-                return RenderMethod(method, indent)
+                return RenderMethod(method, indent, nextStatement)
             }
             case constructor is ConstructorDeclaration {
                 return RenderConstructor(constructor, indent)
@@ -2297,7 +2309,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderField(field FieldDeclaration, indent int32) string {
+    private func RenderField(field FieldDeclaration, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         // ADR-0122 §10: a fixed-size buffer field has no `var`/`let`
         // binding keyword and no initializer — its "type" clause is the
@@ -2317,7 +2329,7 @@ shared class GSharpPrinter {
         let initClause = if field.Initializer == nil {
             string.Empty
         } else {
-            " = ${RenderExpression(field.Initializer, indent)}"
+            " = ${SeparateFromNextStatement(RenderExpression(field.Initializer, indent), nextStatement)}"
         }
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(field.Attributes, indent))
@@ -2327,7 +2339,7 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderProperty(property PropertyDeclaration, indent int32) string {
+    private func RenderProperty(property PropertyDeclaration, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(property.Attributes, indent))
@@ -2382,16 +2394,21 @@ shared class GSharpPrinter {
                 return sb.ToString()
             }
             // Issue #1278 / ADR-0131: expression-bodied read-only property/indexer.
-            sb.Append(" -> ${RenderArrowInline(property.ExpressionBody, indent)}")
+            sb.Append(" -> ${RenderArrowInline(property.ExpressionBody, indent, nextStatement)}")
             return sb.ToString()
         }
         if property.Accessors.Count == 0 {
             return sb.ToString()
         }
         sb.Append(" {")
-        for accessor in property.Accessors {
-            sb.Append('\n')
-            sb.Append(RenderAccessor(accessor, indent + 1))
+        let accessors = [property.Accessors.Count]string
+        var nextAccessor = string.Empty
+        for var i = property.Accessors.Count - 1; i >= 0; i-- {
+            accessors[i] = RenderAccessor(property.Accessors[i], indent + 1, nextAccessor)
+            nextAccessor = accessors[i].TrimStart()
+        }
+        for text in accessors {
+            sb.Append('\n').Append(text)
         }
         sb.Append('\n')
         sb.Append(pad)
@@ -2410,7 +2427,7 @@ shared class GSharpPrinter {
         (if property.IsRefReturn { "ref " } else { string.Empty })
     }
 
-    private func RenderAccessor(accessor PropertyAccessor, indent int32) string {
+    private func RenderAccessor(accessor PropertyAccessor, indent int32, nextStatement string) string {
         let pad = Indent(indent)
         let visibility = RenderVisibility(accessor.Visibility)
         var head string
@@ -2431,7 +2448,7 @@ shared class GSharpPrinter {
         }
         if accessor.ExpressionBody != nil {
             // Issue #1278 / ADR-0131: expression-bodied accessor `get -> e` / `set -> e`.
-            return "$pad$visibility$head -> ${RenderArrowInline(accessor.ExpressionBody, indent)}"
+            return "$pad$visibility$head -> ${RenderArrowInline(accessor.ExpressionBody, indent, nextStatement)}"
         }
         if accessor.Body == nil {
             return "$pad$visibility$head;"
@@ -2439,7 +2456,7 @@ shared class GSharpPrinter {
         return "$pad$visibility$head ${RenderBlock(accessor.Body, indent)}"
     }
 
-    private func RenderMethod(method MethodDeclaration, indent int32) string {
+    private func RenderMethod(method MethodDeclaration, indent int32, nextStatement string = "") string {
         let pad = Indent(indent)
         let sb = StringBuilder()
         sb.Append(RenderAttributeBlock(method.Attributes, indent))
@@ -2528,7 +2545,7 @@ shared class GSharpPrinter {
                 return sb.ToString()
             }
             // Issue #1278 / ADR-0131: expression-bodied method/function.
-            sb.Append(" -> ${RenderArrowInline(method.ExpressionBody, indent)}")
+            sb.Append(" -> ${RenderArrowInline(method.ExpressionBody, indent, nextStatement)}")
             return sb.ToString()
         }
         if method.Body == nil {
@@ -2566,7 +2583,7 @@ shared class GSharpPrinter {
     // value-returning member's body is a `return expr` whose `return` keyword is
     // dropped; a void member's body is an expression or assignment statement
     // rendered as-is.
-    private func RenderArrowInline(statement GStatement?, indent int32) string {
+    private func RenderArrowInline(statement GStatement?, indent int32, nextStatement string = "") string {
         switch statement {
             case ret is ReturnStatement {
                 // Issue #3501 B2: arrow bodies participate in the wrap pass —
@@ -2575,17 +2592,23 @@ shared class GSharpPrinter {
                 return if ret.Expression == nil {
                     string.Empty
                 } else {
-                    RenderWrappable(ret.Expression, indent, Indent(indent).Length + 8)
+                    SeparateFromNextStatement(
+                        RenderWrappable(ret.Expression, indent, Indent(indent).Length + 8),
+                        nextStatement
+                    )
                 }
             }
             case expr is ExpressionStatement {
-                return RenderWrappable(expr.Expression, indent, Indent(indent).Length + 8)
+                return SeparateFromNextStatement(
+                    RenderWrappable(expr.Expression, indent, Indent(indent).Length + 8),
+                    nextStatement
+                )
             }
             case assignment is AssignmentStatement {
-                return "${RenderExpression(assignment.Target, indent)} ${assignment.Operator} ${RenderExpression(assignment.Value, indent)}"
+                return "${RenderExpression(assignment.Target, indent)} ${assignment.Operator} ${SeparateFromNextStatement(RenderExpression(assignment.Value, indent), nextStatement)}"
             }
             default {
-                return RenderStatementCore(statement, 0).TrimStart()
+                return RenderStatementCore(statement, 0, nextStatement).TrimStart()
             }
         }
     }
