@@ -284,6 +284,9 @@ public static class Demo {
         calls.Add("values.Add(new GetOnlyBox<T>().Single());")
         calls.Add("values.Add(new GetOnlyBox<T>().Nested());")
         calls.Add("values.Add(new GetOnlyBox<T>().OtherProperties());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).IteratorProperty.First());")
+        calls.Add("values.Add(((IIteratorIndex)new ReadOnlyMembers<T>(make()))[2].First());")
+        calls.Add("values.Add(new GetOnlyBox<T>().InitOnly());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -393,7 +396,8 @@ public class ReadOnlyNumericInit<T> where T : IBump {
     }
     public int Read() => field.Get();
 }
-public struct ReadOnlyMembers<T> where T : IBump {
+public interface IIteratorIndex { IEnumerable<int> this[int n] { get; } }
+public struct ReadOnlyMembers<T> : IIteratorIndex where T : IBump {
     public T F;
     public int Stamp;
     public ReadOnlyMembers(T value) { F = value; }
@@ -432,9 +436,16 @@ public struct ReadOnlyMembers<T> where T : IBump {
         F.Bump(Amount().First());
         return F.Get();
     }
+    public readonly IEnumerable<int> IteratorProperty {
+        get { F.By += 2; yield return F.By; }
+    }
+    readonly IEnumerable<int> IIteratorIndex.this[int n] {
+        get { F.P = n; yield return F.Get(); }
+    }
 }
 public class GetOnlyBox<T> where T : IBump, new() {
     public T Go { get; } = new T();
+    public T Gi { get; init; } = new T();
     public T Mutable { get; set; } = new T();
     public T Computed => Mutable;
     public GetOnlyBox<T>? Nx;
@@ -453,6 +464,13 @@ public class GetOnlyBox<T> where T : IBump, new() {
         h?.Nx?.Mutable.Bump(1);
         h?.Nx?.Computed.Bump(1);
         return h.Nx.Mutable.Get();
+    }
+    public int InitOnly() {
+        GetOnlyBox<T>? single = new GetOnlyBox<T>();
+        GetOnlyBox<T>? nested = new GetOnlyBox<T> { Nx = new GetOnlyBox<T>() };
+        single?.Gi.Bump(1);
+        nested?.Nx?.Gi.Bump(1);
+        return single.Gi.Get() * 10 + nested.Nx.Gi.Get();
     }
 }
 public record struct ReadOnlyRecord<T> where T : IBump {
@@ -480,9 +498,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1,1,1,1,1,1,1,2,9,4,3,5,6,7,6,1,0,0,0|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1,1,1,1,1,1,1,2,9,4,3,5,6,7,6,1,0,0,0,3,2,0|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3,1,2,2,2,11,4,2,9,4,3,5,6,7,6,2,1,1,2", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3,1,2,2,2,11,4,2,9,4,3,5,6,7,6,2,1,1,2,3,2,11", referenceQueryable: true)
     }
 
     @Fact

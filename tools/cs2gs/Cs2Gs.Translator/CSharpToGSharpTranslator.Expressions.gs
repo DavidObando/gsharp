@@ -3620,12 +3620,12 @@ partial class CSharpToGSharpTranslator {
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
-            // By-value properties are temporaries unless the translation can address a get-only auto-property.
+            // By-value properties are temporaries unless the translation can address readonly auto-property storage.
             let conditionalPropertyValue = operation is IPropertyReferenceOperation{
                 Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
             } property &&
                 DependsOnEnclosingConditionalReceiver(storage) &&
-                !IsGetOnlyAutoPropertyStorage(property.Property)
+                !IsReadOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,
                 suppressed,
@@ -3649,7 +3649,9 @@ partial class CSharpToGSharpTranslator {
             this.TranslateExpression(recv)
         }
 
-        private func IsGetOnlyAutoPropertyStorage(property IPropertySymbol) bool -> property.SetMethod == nil &&
+        private func IsReadOnlyAutoPropertyStorage(property IPropertySymbol) bool ->
+        property.SetMethod is nil or
+            {IsInitOnly: true} &&
             !property.IsAbstract &&
             property.ContainingType?.TypeKind != TypeKind.Interface &&
             property.DeclaringSyntaxReferences.Any(
@@ -3702,18 +3704,12 @@ partial class CSharpToGSharpTranslator {
             default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
         }
 
-        private func IsWritableConstrainedThis(position int32) bool {
-            if this.context.SemanticModel.GetEnclosingSymbol(position) is not IMethodSymbol method ||
-                !method.IsReadOnly ||
-                method.IsAsync {
-                return true
-            }
-            // A state machine gets its own struct receiver.
-            return method.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax source &&
-                    IsIteratorBody(source, this.context.Compilation)
-            )
-        }
+        // A state machine gets its own struct receiver.
+        private func IsWritableConstrainedThis(position int32) bool ->
+        this
+            .context
+            .SemanticModel
+            .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false, IsIterator: false}
 
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
         this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&

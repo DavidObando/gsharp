@@ -726,7 +726,7 @@ parameter can be a value type. A mutating call uses a separate copy when C#
 reads a value but the translated receiver could alias storage. The translator
 applies the same rule to a `?.` receiver, including fields of a readonly
 struct receiver. It captures each enclosing conditional receiver before it
-copies readonly storage inside the continuation, including get-only auto-properties.
+copies readonly storage inside the continuation, including get-only and init-only auto-properties.
 Other by-value property results already hold a copy. During field initialization, it uses
 `Unsafe.AsRef` for a conditional call or property write that C# permits to
 mutate the readonly field. Expression trees and quoted query clauses keep
