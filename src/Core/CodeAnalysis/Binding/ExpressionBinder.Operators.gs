@@ -5129,7 +5129,12 @@ internal partial class ExpressionBinder {
                         asyncTarget.ReturnType
                     ) &&
                     nativeConversions != nil {
-                    return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(
+                        asyncLambda,
+                        asyncTarget,
+                        nativeTarget,
+                        boundArguments[argIndex]
+                    ) {
                         ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None
@@ -5143,7 +5148,12 @@ internal partial class ExpressionBinder {
                         out var nilLambda,
                         out var nilTarget
                     ) {
-                    return if nativeConversions.IsLambdaApplicableToTarget(nilLambda, nilTarget, nativeTarget) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(
+                        nilLambda,
+                        nilTarget,
+                        nativeTarget,
+                        boundArguments[argIndex]
+                    ) {
                         ClrOverloadResolution.ImplicitConversionKind.ContextualLambdaApplicability
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None

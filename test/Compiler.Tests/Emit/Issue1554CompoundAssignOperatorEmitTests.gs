@@ -303,6 +303,119 @@ if date != nil { Console.WriteLine(date.Day) }`
         Assert.Equal("13${nl}14${nl}26${nl}", CompileAndRun(source))
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func CapturedCompoundStoreCanEndNonNilProof(localFunction bool) {
+        let source = `package i6997lifted
+func Null() int32? -> nil
+func Use(value int32) int32 -> value
+func Check(input int32?) int32 {
+    var number = input
+    let clear = CLOSURE { number *= Null() }
+    if number != nil {
+        clear()
+        return Use(number)
+    }
+    return 0
+}
+Check(nil)`.Replace("CLOSURE", if localFunction { "func()" } else { "() ->" })
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(9,20,9,26): error GS0154:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CapturedDelegateRemovalCanEndNonNilProof() {
+        const source = `package i6997delegate
+import System
+func Check() {
+    let handler Action = () -> Console.WriteLine("handler")
+    var d Action? = handler
+    let clear = () -> { d -= handler }
+    if d != nil {
+        clear()
+        d()
+    }
+}
+Check()`
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(9,9,9,10): error GS0503:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CapturedDelegateOperationsThatCannotClearTheTargetKeepItsProof() {
+        const source = `package i6997combine
+import System
+func Check(extra Action?) {
+    let handler Action = () -> Console.WriteLine("handler")
+    var d Action? = handler
+    let add = () -> {
+        d += extra
+        d -= nil
+    }
+    if d != nil {
+        add()
+        d()
+    }
+}
+Check(nil)`
+        Assert.Equal("handler${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
+    func CapturedLiftedOperatorsKeepProofWithNarrowedRightOperands() {
+        const source = `package i6997narrowedRhs
+import System
+struct V { var X int32 }
+func (left V) operator +(right V) V -> V{X: left.X + right.X}
+func I(n int32) int32 -> n
+func Day(d DateTime) int32 -> d.Day
+func Money(n decimal) decimal -> n
+func Coordinate(v V) int32 -> v.X
+func NI() int32? -> 2
+func Check(input int32?, span TimeSpan?, amount decimal?, point V?) {
+    var n = input
+    let add = () -> {
+        let r = NI()
+        if r != nil { n += r }
+    }
+    if n != nil {
+        add()
+        Console.WriteLine(I(n))
+    }
+    var d DateTime? = DateTime(2026, 12, 25)
+    let next = () -> {
+        if let r = span { d += r }
+    }
+    if d != nil {
+        next()
+        Console.WriteLine(Day(d))
+    }
+    var total decimal? = 6m
+    let addMoney = func() {
+        if amount == nil { return }
+        total += amount
+    }
+    if total != nil {
+        addMoney()
+        Console.WriteLine(Money(total))
+    }
+    var v V? = V{X: 3}
+    let move = () -> {
+        if point != nil { v += point }
+    }
+    if v != nil {
+        move()
+        Console.WriteLine(Coordinate(v))
+    }
+}
+Check(3, TimeSpan.FromDays(1.0), 2m, V{X: 5})`
+        let nl = Environment.NewLine
+        Assert.Equal("5${nl}26${nl}8${nl}8${nl}", CompileAndRun(source))
+    }
+
     @Fact
     func CapturedLiftedOperatorsKeepExistingNarrowing() {
         const source = `package i6972liftedCapture
