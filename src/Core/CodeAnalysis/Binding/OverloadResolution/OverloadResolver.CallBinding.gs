@@ -95,9 +95,22 @@ internal partial class OverloadResolver {
     private func InferFromUserLambdaArgument(
         parameterType TypeSymbol,
         argument BoundExpression,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        keepBodyDiagnostics bool = false
     ) {
         let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if lambdaSyntax != nil &&
+            argument is BoundFunctionLiteralExpression literal &&
+            argument.Type is FunctionTypeSymbol typed &&
+            !TypeSymbol.ContainsTypeParameter(typed) &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeTarget) {
+            let closed = substituteType(treeTarget, substitution) as FunctionTypeSymbol
+            if closed != nil && CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, typed, closed) {
+                inferTypeArguments(treeTarget.ReturnType, typed.ReturnType, substitution)
+            }
+            return
+        }
         if bindLambdaInferringReturn == nil ||
             argument.Type != TypeSymbol.Error ||
             lambdaSyntax == nil ||
@@ -127,7 +140,9 @@ internal partial class OverloadResolver {
                 inferTypeArguments(target.ReturnType, inferredReturn, substitution)
             }
         } finally {
-            Diagnostics.TruncateTo(diagnosticMark)
+            if !keepBodyDiagnostics {
+                Diagnostics.TruncateTo(diagnosticMark)
+            }
         }
     }
 
@@ -153,6 +168,7 @@ internal partial class OverloadResolver {
                     InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
                 }
             }
+
             if HasUnboundTypeParameter(typeParameters, substitution) {
                 for var i = 0; i < argumentCount; i++ {
                     if argumentAt(i) is {} argument {
@@ -162,6 +178,38 @@ internal partial class OverloadResolver {
             }
             if CountBound(typeParameters, substitution) == boundBefore {
                 return
+            }
+        }
+    }
+
+    internal func InferFromExpressionTreeArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        parameters ImmutableArray[ParameterSymbol],
+        parameterOffset int32,
+        arguments ImmutableArray[BoundExpression],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        InferFromOutputArguments(
+            typeParameters,
+            Math.Min(arguments.Length, parameters.Length - parameterOffset),
+            (i int32) -> parameters[i + parameterOffset].Type,
+            (i int32) -> if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                parameters[i + parameterOffset].Type,
+                out _
+            ) {
+                arguments[i]
+            } else {
+                nil
+            },
+            substitution
+        )
+        if HasUnboundTypeParameter(typeParameters, substitution) {
+            for var i = 0; i < arguments.Length && i + parameterOffset < parameters.Length; i++ {
+                let parameter = parameters[i + parameterOffset].Type
+                if arguments[i] is BoundErrorExpression &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter, out _) {
+                    InferFromUserLambdaArgument(parameter, arguments[i], substitution, keepBodyDiagnostics: true)
+                }
             }
         }
     }
@@ -2614,6 +2662,7 @@ internal partial class OverloadResolver {
                 ) {
                 return BoundErrorExpression(nil)
             }
+            BindDeferredExpressionTreeArguments(overloadSet, boundArguments, syntax, argumentNames)
             let selected FunctionSymbol? = SelectBestUserOverload(
                 overloadSet,
                 syntax.Arguments.Count,
@@ -3046,7 +3095,8 @@ internal partial class OverloadResolver {
             // If the parameter is not a delegate type, fall back to binding the
             // lambda with no target, which surfaces the established GS0304
             // diagnostic through the regular conversion checks below.
-            if deferredArrowLambdas != nil &&
+            if argument is BoundErrorExpression &&
+                deferredArrowLambdas != nil &&
                 i < parameterSyntax.Length &&
                 parameterSyntax[i] is {} deferredArgument &&
                 GetLambdaArgumentSyntax(deferredArgument) is {} deferredLambda &&

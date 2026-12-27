@@ -4952,7 +4952,8 @@ internal partial class ExpressionBinder {
             openGenericDefinition Type? = nil,
             symbolicTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
             explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-            requireSubstitutedParameter bool = false
+            requireSubstitutedParameter bool = false,
+            allowExpressionTreeValueDiscard bool = true
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func(type TypeSymbol) bool {
                 let unwrapped = type.UnwrapAnyNullability()
@@ -5157,6 +5158,19 @@ internal partial class ExpressionBinder {
                 }
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                if allowExpressionTreeValueDiscard &&
+                    !clrParameterType.IsByRef &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax treeLambda
+                    } &&
+                    treeLambda.Body is not ParenthesizedExpressionSyntax &&
+                    AssignmentTargetSyntaxFacts.IsCallResult(treeLambda.Body) &&
+                    MemberLookup.TryGetExpressionTreeDelegateType(clrParameterType, out var treeDelegate) &&
+                    MemberLookup.TryProjectErasedClrType(sourceType, out var sourceDelegate) &&
+                    ClrOverloadResolution.ClassifyImplicit(treeDelegate, sourceDelegate) ==
+                ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate {
+                    return ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate
                 }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
                 // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
