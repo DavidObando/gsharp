@@ -2768,7 +2768,7 @@ partial class CSharpToGSharpTranslator {
                 argument.Expression,
                 this.CoercePointerConversion(
                     argument.Expression,
-                    this.CoerceNumericArgumentToConverted(
+                    this.TranslateNumericCallArgument(
                         argument,
                         exactCallable ?? this.TranslateExpression(argument.Expression)
                     )
@@ -4374,7 +4374,11 @@ partial class CSharpToGSharpTranslator {
                 valueExpression,
                 this.ForgiveInitializerElementValueCore(
                     valueExpression,
-                    translatedValue,
+                    if targetSymbolForPromotionCheck is IParameterSymbol parameter {
+                        this.PreserveWideCollectionAddArgument(valueExpression, translatedValue, targetType, parameter)
+                    } else {
+                        translatedValue
+                    },
                     targetType,
                     targetSymbolForPromotionCheck
                 ),

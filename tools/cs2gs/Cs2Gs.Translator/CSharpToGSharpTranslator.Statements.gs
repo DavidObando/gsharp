@@ -8361,6 +8361,23 @@ partial class CSharpToGSharpTranslator {
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
                 right = this.PreserveUserOperatorNullOperand(binary.Right, right)
             }
+            if this
+                .context
+                .SemanticModel
+                .GetOperation(binary) is IBinaryOperation{OperatorMethod: {} selected} operation {
+                let lhs = this.PreserveWideOperatorOperand(binary.Left, binary.Right, left, selected, 0)
+                let rhs = this.PreserveWideOperatorOperand(binary.Right, binary.Left, right, selected, 1)
+                if !object.ReferenceEquals(lhs, left) || !object.ReferenceEquals(rhs, right) {
+                    if !operation.IsLifted {
+                        // An explicit static call resolves overloads. Operator syntax picks the first source operator.
+                        return this.BuildExactWideOperatorCall(binary, selected, lhs, rhs)
+                    }
+                    this.context.ReportUnsupported(
+                        binary,
+                        "a lifted operator needs exact wide constant overload selection (issue #6986)."
+                    )
+                }
+            }
             if op == "&&" && (left is LiteralExpression && left.Kind == LiteralKind.Bool && left.Value == "true") {
                 return right
             }
