@@ -3174,11 +3174,21 @@ internal partial class ExpressionBinder {
         argumentSyntax ExpressionSyntax,
         literal BoundExpression,
         nominalTarget TypeSymbol?
-    ) BoundExpression -> if nominalTarget != nil &&
-        ShouldConvertToNominalDelegate(nominalTarget) {
-        conversions.BindConversion(argumentSyntax.Location, literal, nominalTarget)
-    } else {
-        literal
+    ) BoundExpression {
+        if nominalTarget != nil {
+            if MemberLookup.HasExpressionTreeRepresentationMismatch(literal.Type, nominalTarget) &&
+                !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nominalTarget, out _) &&
+                OverloadResolver.GetLambdaArgumentSyntax(argumentSyntax) is {} lambda {
+                return Diagnostics.ReplaceDiagnosticsIn(
+                    lambda.Location,
+                    () -> BindExpressionWithTargetTypeCore(lambda, nominalTarget)
+                )
+            }
+            if ShouldConvertToNominalDelegate(nominalTarget) {
+                return conversions.BindConversion(argumentSyntax.Location, literal, nominalTarget)
+            }
+        }
+        return literal
     }
 
     /// Issue #569: resolves a nested type constructor call when the call
