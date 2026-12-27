@@ -3059,7 +3059,7 @@ open class Compilation : IDisposable {
         let diagnostics = DiagnosticBag()
         for handle in reader.AssemblyReferences {
             let name = reader.GetString(reader.GetAssemblyReference(handle).Name)
-            if references.GetIncompatibleCoreLibrary(name) is {} library {
+            if references.GetIncompatibleCoreLibrary(name, EffectiveConsumerAssemblyName) is {} library {
                 diagnostics.ReportIncompatibleCoreLibrary(default(TextLocation), library)
             }
         }

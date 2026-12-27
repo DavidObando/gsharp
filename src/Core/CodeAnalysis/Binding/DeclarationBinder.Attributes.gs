@@ -698,6 +698,9 @@ internal partial class DeclarationBinder {
         if attrType == nil {
             return nil
         }
+        if binderCtx.ReportIncompatibleCoreUse?(GetAnnotationNameLocation(annotation), attrType) == true {
+            return nil
+        }
         // 3) Validate it derives from System.Attribute.
         if !IsAttributeType(attrType) {
             let displayName = if nameIsExact { nameText } else { (nameText + "Attribute") }

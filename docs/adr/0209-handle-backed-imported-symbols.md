@@ -355,10 +355,14 @@ CompilationImportContext          per compilation: consumer assembly name, Inter
 
 The runtime's `System.Runtime` facade forwards core types to `System.Private.CoreLib`.
 The reference assembly can instead define those types for compilation.
-These are not interchangeable in a reference set. If a used library names
-`System.Private.CoreLib` but the compilation supplies only a reference core
-library, both metadata modes reject the use with GS0658. The compiler's own
-host fallback does not count as a supplied reference.
+These are not interchangeable in a reference set. If the visible surface of a
+used library requires `System.Private.CoreLib` but the compilation supplies only
+a reference core library, both metadata modes reject the use with GS0658. The
+check includes visible bases, interfaces, constraints, signatures and attributes.
+Private definitions and method bodies do not count; internal definitions count
+only if visible to the consumer. The compiler's host fallback does not count as
+a supplied reference. A simple call or constant access can still be rejected
+when it uses a library with an incompatible visible surface.
 
 ### 7. The closed inventory
 

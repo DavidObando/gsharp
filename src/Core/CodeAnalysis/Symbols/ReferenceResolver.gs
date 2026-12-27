@@ -68,11 +68,11 @@ class ReferenceResolver : IDisposable {
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
     private let checkImplementationCoreReferences bool
-    private let incompatibleCoreReferences ConcurrentDictionary[Assembly, bool] = ConcurrentDictionary[Assembly, bool](
-        ReferenceEqualityComparer.Instance
-    )
-    private let incompatibleMetadataCoreReferences ConcurrentDictionary[MetadataModule, bool] =
-    ConcurrentDictionary[MetadataModule, bool](ReferenceEqualityComparer.Instance)
+    private let incompatibleCoreReferences ConcurrentDictionary[(Assembly, bool), bool] =
+    ConcurrentDictionary[(Assembly, bool), bool]()
+    private let incompatibleMetadataCoreReferences ConcurrentDictionary[(MetadataModule, bool), bool] =
+    ConcurrentDictionary[(MetadataModule, bool), bool]()
+    private var coreSurfaceImages ReferenceImageSet?
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let targetingPackPolicy TargetingPackEffectImages?
@@ -2277,57 +2277,75 @@ class ReferenceResolver : IDisposable {
             )
     }
 
-    private func IsImplementationCore(identity AssemblyIdentity) bool ->
-    string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
-        MetadataTypeSymbolQueries.IsAuthenticatedMicrosoftPublicKeyToken(identity.PublicKeyToken)
-
-    internal func GetIncompatibleCoreLibrary(assembly Assembly) string? {
+    internal func GetIncompatibleCoreLibrary(assembly Assembly, consumer string?) string? {
         let identity = AssemblyIdentity.Of(assembly)
-        if IsHostFallbackName(identity.Name) {
+        if !ChecksImplementationCoreReferences || IsHostFallbackName(identity.Name) {
             return nil
         }
         let incompatible = incompatibleCoreReferences.GetOrAdd(
-            assembly,
-            (candidate Assembly) -> candidate
-                .GetReferencedAssemblies()
-                .Any((reference AssemblyName) -> IsImplementationCore(AssemblyIdentity.FromName(reference)))
+            (assembly, CanAccessInternalMembers(assembly, consumer)),
+            (key(Assembly, bool)) -> HasImplementationCoreSurface(key.Item1, key.Item2)
         )
         return if incompatible { identity.Name } else { nil }
     }
 
-    internal func GetIncompatibleCoreLibrary(module MetadataModule) string? {
-        if IsHostFallbackName(module.Identity.Name) {
+    private func HasImplementationCoreSurface(assembly Assembly, allowInternal bool) bool {
+        if !assembly
+            .GetReferencedAssemblies()
+            .Any((reference AssemblyName) -> IsImplementationCore(AssemblyIdentity.FromName(reference))) {
+            return false
+        }
+        if !TryCaptureLoadedAssemblyMetadata(assembly, out var image) {
+            return false
+        }
+        let name = AssemblyIdentity.Of(assembly).Name
+        var set = imageSet ?? Volatile.Read(&coreSurfaceImages)
+        if set == nil {
+            let created = TryBuildHostImageSet(assemblies)
+            set = Interlocked.CompareExchange(&coreSurfaceImages, created, nil) ?? created
+        }
+        let module = set?.FindModule(name)
+        let scan = (reader MetadataReader) -> MissingAssemblyReferenceInspector.HasImplementationCoreSurface(
+            reader,
+            module,
+            allowInternal
+        )
+        return image?.Read(scan) ?? false
+    }
+
+    internal func GetIncompatibleCoreLibrary(module MetadataModule, consumer string?) string? {
+        if !ChecksImplementationCoreReferences || IsHostFallbackName(module.Identity.Name) {
             return nil
         }
         let incompatible = incompatibleMetadataCoreReferences.GetOrAdd(
-            module,
-            (candidate MetadataModule) -> HasImplementationCoreReference(candidate)
+            (module, module.GrantsInternalAccessTo(consumer)),
+            (key(MetadataModule, bool)) -> HasImplementationCoreSurface(key.Item1, key.Item2)
         )
         return if incompatible { module.Identity.Name } else { nil }
     }
 
-    internal func GetIncompatibleCoreLibrary(simpleName string) string? {
+    internal func GetIncompatibleCoreLibrary(simpleName string, consumer string?) string? {
         if imageSet?.FindModule(simpleName) is {} module {
-            return GetIncompatibleCoreLibrary(module)
+            return GetIncompatibleCoreLibrary(module, consumer)
         }
         if TryGetLoadedAssemblyBySimpleName(simpleName, out var assembly) {
-            return GetIncompatibleCoreLibrary(assembly)
+            return GetIncompatibleCoreLibrary(assembly, consumer)
         }
         if metadataContext is {} context {
             for dependency in context.GetAssemblies() {
                 if string.Equals(AssemblyIdentity.Of(dependency).Name, simpleName, StringComparison.OrdinalIgnoreCase) {
-                    return GetIncompatibleCoreLibrary(dependency)
+                    return GetIncompatibleCoreLibrary(dependency, consumer)
                 }
             }
         }
         return nil
     }
 
-    private func HasImplementationCoreReference(module MetadataModule) bool {
+    private func HasImplementationCoreSurface(module MetadataModule, allowInternal bool) bool {
         let reader = module.Reader
         for handle in reader.AssemblyReferences {
             if IsImplementationCore(AssemblyIdentity.FromReference(reader.GetAssemblyReference(handle))) {
-                return true
+                return MissingAssemblyReferenceInspector.HasImplementationCoreSurface(reader, module, allowInternal)
             }
         }
         return false
@@ -3397,6 +3415,10 @@ class ReferenceResolver : IDisposable {
     shared {
         internal const UnprojectableTypeNameKey string = "GSharp.UnprojectableTypeName"
         internal const UnprojectableAssemblyNameKey string = "GSharp.UnprojectableAssemblyName"
+
+        internal func IsImplementationCore(identity AssemblyIdentity) bool ->
+        string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
+            MetadataTypeSymbolQueries.IsAuthenticatedMicrosoftPublicKeyToken(identity.PublicKeyToken)
 
         internal func TryGetUnprojectableClrType(ex Exception, out info MissingAssemblyReferenceInfo) bool {
             info = default(MissingAssemblyReferenceInfo)

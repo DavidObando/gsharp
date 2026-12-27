@@ -151,6 +151,7 @@ partial class Binder {
         binderCtx = BinderContext(parent)
         binderCtx.RecordAttributeApplication = RecordAttributeApplication
         binderCtx.RecordUseSiteSelection = RecordUseSiteSelection
+        binderCtx.ReportIncompatibleCoreUse = ReportIncompatibleCoreUse
         binderCtx.CompleteUseSiteExpression = CompleteUseSiteExpression
         binderCtx.RecordImplicitUseSiteExpression = RecordResolvedExpression
         useSiteAssemblyAttributes = binderCtx.Services.AttributeUseSiteAssemblyAttributes
@@ -5090,6 +5091,9 @@ partial class Binder {
             if bound == nil {
                 return nil
             }
+            if ReportIncompatibleCoreUse(syntax.Identifier?.Location ?? syntax.Location, bound) {
+                return TypeSymbol.Error
+            }
             if syntax.ReadOnlyManagedModifier != nil {
                 if !ManagedReferenceTypes.TryGetElement(bound, out var element, out var alreadyReadOnly) {
                     Diagnostics.ReportManagedReference(
@@ -7151,6 +7155,9 @@ partial class Binder {
     private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, clrType Type?) {
+        if ReportIncompatibleCoreUse(location, clrType) {
+            return
+        }
         if clrType != nil &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(clrType, out var unsupported) {
             Diagnostics.ReportUnsupportedCompilerFeatureRequired(
@@ -7162,6 +7169,9 @@ partial class Binder {
     }
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, type TypeSymbol?) {
+        if ReportIncompatibleCoreUse(location, type) {
+            return
+        }
         if type != nil &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
                 type,
@@ -7612,19 +7622,67 @@ partial class Binder {
         }
     }
 
-    private func IncompatibleCoreLibrary(target object) string? {
+    private func ReportIncompatibleCoreUse(location TextLocation, target object?) bool {
+        if IncompatibleCoreLibrary(target) is {} library {
+            Diagnostics.ReportIncompatibleCoreLibrary(location, library)
+            return true
+        }
+        return false
+    }
+
+    private func IncompatibleCoreLibrary(target object?) string? {
         if $scope.References is not{ChecksImplementationCoreReferences: true} references {
             return nil
         }
+        let consumer = $scope.ConsumerAssemblyName
         return switch target {
-            case method is MetadataMethodSymbol: references.GetIncompatibleCoreLibrary(method.Owner.Module)
-            case field is MetadataFieldSymbol: references.GetIncompatibleCoreLibrary(field.Owner.Module)
-            case property is MetadataPropertySymbol: references.GetIncompatibleCoreLibrary(property.Owner.Module)
-            case event_ is MetadataEventSymbol: references.GetIncompatibleCoreLibrary(event_.Owner.Module)
-            case member is MemberInfo: references.GetIncompatibleCoreLibrary(member.Module.Assembly)
+            case method is MetadataMethodSymbol: references.GetIncompatibleCoreLibrary(method.Owner.Module, consumer)
+            case field is MetadataFieldSymbol: references.GetIncompatibleCoreLibrary(field.Owner.Module, consumer)
+            case property is MetadataPropertySymbol: references.GetIncompatibleCoreLibrary(
+                property.Owner.Module,
+                consumer
+            )
+            case event_ is MetadataEventSymbol: references.GetIncompatibleCoreLibrary(event_.Owner.Module, consumer)
+            case imported is ImportedClassSymbol: IncompatibleCoreClrType(imported.ClassType, references)
+            case clr is Type: IncompatibleCoreClrType(clr, references)
+            case method is MethodBase: IncompatibleCoreMethod(method, references)
+            case member is MemberInfo: references.GetIncompatibleCoreLibrary(member.Module.Assembly, consumer)
             case type is TypeSymbol: IncompatibleCoreType(type, references)
             default: nil
         }
+    }
+
+    private func IncompatibleCoreMethod(method MethodBase, references ReferenceResolver) string? {
+        if references.GetIncompatibleCoreLibrary(method.Module.Assembly, $scope.ConsumerAssemblyName) is {} library {
+            return library
+        }
+        try {
+            for parameter in method.GetParameters() {
+                if IncompatibleCoreClrType(parameter.ParameterType, references) is {} parameterLibrary {
+                    return parameterLibrary
+                }
+            }
+            return if method is MethodInfo info { IncompatibleCoreClrType(info.ReturnType, references) } else { nil }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    private func IncompatibleCoreClrType(type Type, references ReferenceResolver) string? {
+        if type.HasElementType && type.GetElementType() is {} element {
+            return IncompatibleCoreClrType(element, references)
+        }
+        if references.GetIncompatibleCoreLibrary(type.Assembly, $scope.ConsumerAssemblyName) is {} library {
+            return library
+        }
+        if type.IsConstructedGenericType {
+            for argument in type.GetGenericArguments() {
+                if IncompatibleCoreClrType(argument, references) is {} argumentLibrary {
+                    return argumentLibrary
+                }
+            }
+        }
+        return nil
     }
 
     private func IncompatibleCoreType(type TypeSymbol, references ReferenceResolver) string? {
@@ -7633,14 +7691,17 @@ partial class Binder {
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
         if bare is MetadataTypeSymbol definition {
-            return references.GetIncompatibleCoreLibrary(definition.Module)
+            return references.GetIncompatibleCoreLibrary(definition.Module, $scope.ConsumerAssemblyName)
         }
         if bare is ConstructedMetadataTypeSymbol constructed &&
-            references.GetIncompatibleCoreLibrary(constructed.Definition.Module) is {} library {
+            references.GetIncompatibleCoreLibrary(
+                constructed.Definition.Module,
+                $scope.ConsumerAssemblyName
+            ) is {} library {
             return library
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
-            references.GetIncompatibleCoreLibrary(clr.Assembly) is {} clrLibrary {
+            IncompatibleCoreClrType(clr, references) is {} clrLibrary {
             return clrLibrary
         }
         for part in MetadataTypeKeys.Parts(bare) {

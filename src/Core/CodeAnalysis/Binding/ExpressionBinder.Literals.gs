@@ -2373,6 +2373,9 @@ internal partial class ExpressionBinder {
                     hasImportedCandidate &&
                     importedCandidate != nil &&
                     importedCandidate.ClassType is {IsGenericTypeDefinition: false} {
+                    if binderCtx.ReportIncompatibleCoreUse?(syntax.TypeIdentifier.Location, importedCandidate) == true {
+                        return BoundErrorExpression(syntax)
+                    }
                     if $scope.TryCreateSemanticAggregate(importedCandidate.ClassType, out var importedAggregate) {
                         structSymbol = importedAggregate
                     } else {
@@ -4994,6 +4997,9 @@ internal partial class ExpressionBinder {
             }
             if elementType == TypeSymbol.Error {
                 return BoundErrorExpression(nil)
+            }
+            if binderCtx.ReportIncompatibleCoreUse?(elementTypeIdentifier.Location, elementType) == true {
+                return BoundErrorExpression(syntax)
             }
             // ADR-0186 §9: an array element is a nested position, so it stays
             // as written in an oblivious scope too (the owner's 2026-09-25
