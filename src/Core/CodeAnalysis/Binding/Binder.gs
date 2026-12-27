@@ -7582,6 +7582,7 @@ partial class Binder {
             (pendingTarget is MemberInfo member && !HasUseSiteAttribute(member)) ||
                 (pendingTarget is TypeSymbol type && type.IsBuiltInSingleton && !HasBuiltInUseSiteAttribute(type))
         ) &&
+            IncompatibleCoreLibrary(pendingTarget) == nil &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
@@ -7611,6 +7612,45 @@ partial class Binder {
         }
     }
 
+    private func IncompatibleCoreLibrary(target object) string? {
+        if $scope.References is not{ChecksImplementationCoreReferences: true} references {
+            return nil
+        }
+        return switch target {
+            case method is MetadataMethodSymbol: references.GetIncompatibleCoreLibrary(method.Owner.Module)
+            case field is MetadataFieldSymbol: references.GetIncompatibleCoreLibrary(field.Owner.Module)
+            case property is MetadataPropertySymbol: references.GetIncompatibleCoreLibrary(property.Owner.Module)
+            case event_ is MetadataEventSymbol: references.GetIncompatibleCoreLibrary(event_.Owner.Module)
+            case member is MemberInfo: references.GetIncompatibleCoreLibrary(member.Module.Assembly)
+            case type is TypeSymbol: IncompatibleCoreType(type, references)
+            default: nil
+        }
+    }
+
+    private func IncompatibleCoreType(type TypeSymbol, references ReferenceResolver) string? {
+        if type.IsBuiltInSingleton {
+            return nil
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
+        if bare is MetadataTypeSymbol definition {
+            return references.GetIncompatibleCoreLibrary(definition.Module)
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed &&
+            references.GetIncompatibleCoreLibrary(constructed.Definition.Module) is {} library {
+            return library
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            references.GetIncompatibleCoreLibrary(clr.Assembly) is {} clrLibrary {
+            return clrLibrary
+        }
+        for part in MetadataTypeKeys.Parts(bare) {
+            if IncompatibleCoreType(part, references) is {} partLibrary {
+                return partLibrary
+            }
+        }
+        return nil
+    }
+
     private func FlushPendingUseSites() {
         CollectAttributeUseSites()
         CollectExpressionUseSites()
@@ -7620,6 +7660,10 @@ partial class Binder {
         try {
             for pending in pendingUseSites {
                 CompilerEventSource.Log.Count("use-site.checked")
+                if IncompatibleCoreLibrary(pending.Target) is {} incompatibleLibrary {
+                    Diagnostics.ReportIncompatibleCoreLibrary(pending.Location, incompatibleLibrary)
+                    continue
+                }
                 requiresUseSiteTarget = nil
                 if binderCtx.Services.InterceptorIndex is {} index &&
                     pending.Call is {} call &&

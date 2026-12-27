@@ -46,6 +46,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         assemblyName
     )
 
+    internal func ReportIncompatibleCoreLibrary(location TextLocation, library string) -> Report(
+        location,
+        DiagnosticDescriptors.IncompatibleCoreLibrary,
+        library,
+        "System.Private.CoreLib"
+    )
+
     /// Issue #2455: reports that a bare simple type name collides between two
     /// or more different top-level packages that are EACH visible via an
     /// explicit `import` somewhere in the compilation, so its identity

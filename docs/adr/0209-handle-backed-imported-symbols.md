@@ -353,6 +353,13 @@ CompilationImportContext          per compilation: consumer assembly name, Inter
 | Attributes consumed by the compiler | decoded by well-known name without constructing the attribute type: `Nullable`, `NullableContext`, `TupleElementNames`, `Dynamic`, `NativeInteger`, `IsReadOnly`, `IsByRefLike`, `IsUnmanaged`, `InlineArray`, `Obsolete`, `Experimental`, `ParamArray`, `ParamCollection`, `AsyncMethodBuilder`, `Extension`, `RequiredMember`, `SetsRequiredMembers`, `CompilerFeatureRequired`, `NotNullIfNotNull`, `NotNullWhen`, `MemberNotNull(When)`, `DoesNotReturn`, `DecimalConstant`, `DateTimeConstant`, `Optional`, `In`, `ScopedRef`, `UnscopedRef`, `RefSafetyRules`, `InterpolatedStringHandler(Argument)`, `CallerMemberName` and the other `Caller*`, `CollectionBuilder`, `DefaultMember`, `AttributeUsage`, `InternalsVisibleTo`, `AssemblyMetadata("GSharp.TypeSemantics")`, `Gsharp.Concurrency.Suspending`, `GSharp.MagicCollectionFields` | `CustomAttribute` blob through `ICustomAttributeTypeProvider` |
 | Assembly identity | `AssemblyIdentity(name, version, culture, public key token)` on the module | `AssemblyDefinition` |
 
+The runtime's `System.Runtime` facade forwards core types to `System.Private.CoreLib`.
+The reference assembly can instead define those types for compilation.
+These are not interchangeable in a reference set. If a used library names
+`System.Private.CoreLib` but the compilation supplies only a reference core
+library, both metadata modes reject the use with GS0658. The compiler's own
+host fallback does not count as a supplied reference.
+
 ### 7. The closed inventory
 
 Every question the compiler asks of an imported entity is listed here with its

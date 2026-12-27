@@ -67,6 +67,12 @@ class ReferenceResolver : IDisposable {
     private let runtimeContext AssemblyLoadContext?
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
+    private let checkImplementationCoreReferences bool
+    private let incompatibleCoreReferences ConcurrentDictionary[Assembly, bool] = ConcurrentDictionary[Assembly, bool](
+        ReferenceEqualityComparer.Instance
+    )
+    private let incompatibleMetadataCoreReferences ConcurrentDictionary[MetadataModule, bool] =
+    ConcurrentDictionary[MetadataModule, bool](ReferenceEqualityComparer.Instance)
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let targetingPackPolicy TargetingPackEffectImages?
@@ -831,6 +837,7 @@ class ReferenceResolver : IDisposable {
             ImmutableHashSet.Create[string](StringComparer.OrdinalIgnoreCase)
         this.explicitReferenceAssemblies = explicitReferenceAssemblies ??
             ImmutableHashSet.Create[Assembly](ReferenceEqualityComparer.Instance)
+        this.checkImplementationCoreReferences = ShouldCheckImplementationCoreReferences()
         this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ??
             ImmutableHashSet.Create[string](StringComparer.OrdinalIgnoreCase)
         this.targetingPackPolicy = targetingPackPolicy
@@ -896,6 +903,7 @@ class ReferenceResolver : IDisposable {
         this.missingTransitiveReferences = borrowedState.MissingTransitiveReferences
         this.hostFallbackAssemblyNames = borrowedState.HostFallbackAssemblyNames
         this.explicitReferenceAssemblies = borrowedState.ExplicitReferenceAssemblies
+        this.checkImplementationCoreReferences = ShouldCheckImplementationCoreReferences()
         this.conflictingExplicitReferenceNames = borrowedState.ConflictingExplicitReferenceNames
         this.targetingPackPolicy = borrowedState.TargetingPackPolicy
         this.resolveCache = borrowedState.PositiveResolveCache
@@ -2248,6 +2256,82 @@ class ReferenceResolver : IDisposable {
     /// Tells whether an assembly simple name is a host fallback assembly: a framework assembly that the resolver adds
     /// behind the supplied references.
     internal func IsHostFallbackName(simpleName string) bool -> hostFallbackAssemblyNames.Contains(simpleName)
+
+    internal prop ChecksImplementationCoreReferences bool -> checkImplementationCoreReferences
+
+    private func ShouldCheckImplementationCoreReferences() bool {
+        if metadataContext?.CoreAssembly is not{} core || !explicitReferenceAssemblies.Contains(core) {
+            return false
+        }
+        let identity = AssemblyIdentity.Of(core)
+        return identity.IsSharedFramework &&
+            (
+                string.Equals(identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(identity.Name, "netstandard", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(identity.Name, "mscorlib", StringComparison.OrdinalIgnoreCase)
+            ) &&
+            MetadataTypeKeys.IsCoreLibrary(core) &&
+            !explicitReferenceAssemblies.Any(
+                (assembly Assembly) -> IsImplementationCore(AssemblyIdentity.Of(assembly)) &&
+                    MetadataTypeKeys.IsCoreLibrary(assembly)
+            )
+    }
+
+    private func IsImplementationCore(identity AssemblyIdentity) bool ->
+    string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
+        MetadataTypeSymbolQueries.IsAuthenticatedMicrosoftPublicKeyToken(identity.PublicKeyToken)
+
+    internal func GetIncompatibleCoreLibrary(assembly Assembly) string? {
+        let identity = AssemblyIdentity.Of(assembly)
+        if IsHostFallbackName(identity.Name) {
+            return nil
+        }
+        let incompatible = incompatibleCoreReferences.GetOrAdd(
+            assembly,
+            (candidate Assembly) -> candidate
+                .GetReferencedAssemblies()
+                .Any((reference AssemblyName) -> IsImplementationCore(AssemblyIdentity.FromName(reference)))
+        )
+        return if incompatible { identity.Name } else { nil }
+    }
+
+    internal func GetIncompatibleCoreLibrary(module MetadataModule) string? {
+        if IsHostFallbackName(module.Identity.Name) {
+            return nil
+        }
+        let incompatible = incompatibleMetadataCoreReferences.GetOrAdd(
+            module,
+            (candidate MetadataModule) -> HasImplementationCoreReference(candidate)
+        )
+        return if incompatible { module.Identity.Name } else { nil }
+    }
+
+    internal func GetIncompatibleCoreLibrary(simpleName string) string? {
+        if imageSet?.FindModule(simpleName) is {} module {
+            return GetIncompatibleCoreLibrary(module)
+        }
+        if TryGetLoadedAssemblyBySimpleName(simpleName, out var assembly) {
+            return GetIncompatibleCoreLibrary(assembly)
+        }
+        if metadataContext is {} context {
+            for dependency in context.GetAssemblies() {
+                if string.Equals(AssemblyIdentity.Of(dependency).Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                    return GetIncompatibleCoreLibrary(dependency)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func HasImplementationCoreReference(module MetadataModule) bool {
+        let reader = module.Reader
+        for handle in reader.AssemblyReferences {
+            if IsImplementationCore(AssemblyIdentity.FromReference(reader.GetAssemblyReference(handle))) {
+                return true
+            }
+        }
+        return false
+    }
 
     /// Tells whether [`assembly`](paramref) was explicitly supplied to (cref:WithReferences) or
     /// (cref:WithRuntimeReferences) rather than inherited from the ambient host runtime.

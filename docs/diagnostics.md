@@ -1613,6 +1613,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0654 | Error | A `@ComImport` type declares a member with a managed body. | Remove the managed body or use an abstract or external member. |
 | GS0655 | Error | A `@ComImport` class or interface lacks `@Guid`. | Add a `@Guid` annotation to the declaration. |
 | GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
+| GS0658 | Error | A used library references `System.Private.CoreLib`, but the compilation uses a reference core library and does not supply `System.Private.CoreLib`. | Compile the library against the reference pack or pass the implementation assemblies to the compilation. |
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
