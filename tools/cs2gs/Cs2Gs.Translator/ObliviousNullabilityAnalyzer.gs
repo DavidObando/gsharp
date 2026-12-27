@@ -9104,6 +9104,24 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    // An identity or widening reference conversion cannot make a non-null value nil.
+    internal func IsNonNullReferenceAsConversion(expression BinaryExpressionSyntax, model SemanticModel) bool {
+        let operand = Unwrap(expression.Left, unwrapSuppressions: true)
+        let source = TranslationContext.GetRawCSharpExpressionType(model, operand, RawRoslynTypeReason.PrePassAnalysis)
+        let target = TranslationContext.GetRawCSharpExpressionType(
+            model,
+            expression.Right,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
+        if source is not{IsReferenceType: true} || target is not{IsReferenceType: true} {
+            return false
+        }
+        let conversion = model.Compilation.ClassifyConversion(source, target)
+        return conversion.IsImplicit &&
+            (conversion.IsReference || conversion.IsIdentity) &&
+            (operand is BaseObjectCreationExpressionSyntax || TranslationContext.IsFlowNonNull(model, operand))
+    }
+
     // Syntactic prefilter for a forwarding edge: a bare identifier that names a
     // parameter of the enclosing method or constructor. The semantic check that
     // follows decides; this only keeps the semantic model off other nodes.
@@ -17167,7 +17185,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return true
             }
             case asExpression is BinaryExpressionSyntax when asExpression.IsKind(SyntaxKind.AsExpression) {
-                return true
+                return !IsNonNullReferenceAsConversion(asExpression, model)
             }
             case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 return IsDirectlyNullable(coalesce.Right, model, respectNullGuards)

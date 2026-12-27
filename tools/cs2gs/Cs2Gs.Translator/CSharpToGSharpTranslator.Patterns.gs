@@ -174,6 +174,22 @@ partial class CSharpToGSharpTranslator {
                     if binary.IsKind(SyntaxKind.IsExpression) && this.InAnalyzerApiMode {
                         return this.BuildTypeTestExpression(this.TranslateExpression(binary.Left), binary.Right, binary)
                     }
+                    if binary.IsKind(SyntaxKind.AsExpression) &&
+                        binary.Right is TypeSyntax asTarget &&
+                        ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                            binary,
+                            this.context.SemanticModel
+                        ) {
+                        let target = this.MapTypeSyntax(asTarget)
+                        let operand = this.TranslateExpression(binary.Left)
+                        // A platform-to-non-null conversion would add a check that C# `as` lacks.
+                        let nullableOperand = if this.ReadsPlatformTypedImportTopLevel(binary.Left) {
+                            cast[GExpression](ConversionExpression(MakeNullable(target), operand))
+                        } else {
+                            operand
+                        }
+                        return ConversionExpression(target, nullableOperand, isCheckedReferenceCast: true)
+                    }
                     // `e as T` / `e is T`: the right operand is a type. Render it as
                     // a type expression so array/qualified types map to canonical G#
                     // (e.g. `o as []object`, `o is []object`).

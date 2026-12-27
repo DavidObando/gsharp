@@ -1535,7 +1535,13 @@ partial class CSharpToGSharpTranslator {
             if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.DefaultLiteralExpression) {
                 return false
             }
-            if unwrapped is ConditionalAccessExpressionSyntax || unwrapped.IsKind(SyntaxKind.AsExpression) {
+            if unwrapped is BinaryExpressionSyntax asExpression && asExpression.IsKind(SyntaxKind.AsExpression) {
+                return !ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                    asExpression,
+                    this.context.SemanticModel
+                )
+            }
+            if unwrapped is ConditionalAccessExpressionSyntax {
                 return true
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {

@@ -464,6 +464,10 @@ A C# **collection initializer** now maps to the canonical G# **collection initia
 
 A C# numeric/value cast `(T)expr` maps to the G# conversion call `T(expr)`; a nullable value target maps to `T?(expr)`. A C# reference cast maps to the constructor-independent `cast[T](expr)` form (`cast[T?](expr)` for a nullable-annotated target), preventing an applicable `T(object)` or `T(Base)` constructor from constructing a new object instead of casting. Reference downcasts use CLR `castclass` semantics, preserving null and throwing `InvalidCastException` for an incompatible non-null value. C# `expr as T` remains G# `expr as T`, the nullable testing conversion from ADR-0160. Numeric narrowing is unchanged: the CLR truncates a `float64`→`int32` conversion toward zero exactly as C# `(int)` does, so `(int)Math.Floor(d*100.0 + 0.5)` remains bit-for-bit faithful.
 
+When C# proves that an `as` operand is non-null and the conversion is an
+identity or implicit reference conversion, cs2gs uses `cast[T]`. True testing
+conversions still use `as`, so a failed test still returns `nil`.
+
 #### B.18 Sibling static-call qualification in non-entry static classes — ADR-0053
 
 Inside a G# `shared { }` block a bare sibling static call does **not** resolve (`GS0130`); the call must be qualified through the owning type (`Geometry.Round(value, 2)`). The translator therefore qualifies a C# bare static call (`Round(value, 2)`) with its declaring type whenever that type maps to a `shared { }` block. The **entry static class is the explicit exception** (§B.11, T3): its members flatten to top-level `func`s that *do* call each other unqualified, so a bare sibling call inside the entry type stays bare (qualifying it through the dropped type would be `GS0157`).

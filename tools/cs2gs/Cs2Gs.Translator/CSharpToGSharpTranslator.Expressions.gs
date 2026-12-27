@@ -15327,7 +15327,10 @@ partial class CSharpToGSharpTranslator {
                 case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
                     Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression
                 ) {
-                    return false
+                    return ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                        binary,
+                        this.context.SemanticModel
+                    )
                 }
                 case ConditionalAccessExpressionSyntax {
                     return false
