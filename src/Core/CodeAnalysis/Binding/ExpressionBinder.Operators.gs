@@ -5255,7 +5255,8 @@ internal partial class ExpressionBinder {
                     if symbolic.IsImplicit &&
                         (
                             sourceType == TypeSymbol.Null ||
-                                Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget)
+                                Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget) ||
+                                Conversion.ProvesNominalReference(sourceType, nativeTarget)
                         ) {
                         return ClrOverloadResolution.ImplicitConversionKind.Reference
                     }

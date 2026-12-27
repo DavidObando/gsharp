@@ -175,6 +175,21 @@ func ReadInherited[E, T IRead[E]](items T) {
     }
 
     @Fact
+    func SubstitutedInterfaceSlotAcceptsNominalSourceUpcast() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+
+open class Base {}
+class Derived : Base {}
+func Add(values ISet[Base]) bool -> values.Add(Derived())
+Console.WriteLine(Add(HashSet[Base]()))`, "nominal-source-upcast", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\n", fixture.Run(dll))
+    }
+
+    @Fact
     func InheritedEquatableChoosesTheSlotThatAcceptsTheArgument() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`package P
