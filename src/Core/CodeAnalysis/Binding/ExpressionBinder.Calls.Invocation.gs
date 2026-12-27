@@ -6903,8 +6903,9 @@ internal partial class ExpressionBinder {
     /// candidate takes the argument count, report GS0154 with the parameter and
     /// argument types. When more than one
     /// candidate takes the count, the call gets GS0267. When the only
-    /// candidate takes a fixed, different count, the call gets GS0144. A
-    /// generic candidate leaves the call to GS0159.
+    /// candidate takes a fixed, different count, the call gets GS0144.
+    /// A bare generic slot gives a nil-only lambda no return type (GS0362).
+    /// Other generic candidates leave the call to GS0159.
     private func TryReportSoleClrCandidateMismatch(
         candidates IReadOnlyList[MethodInfo],
         arguments ImmutableArray[BoundExpression],
@@ -6919,6 +6920,7 @@ internal partial class ExpressionBinder {
         var sole MethodInfo? = nil
         var soleMapping []?int32 = nil
         var matches = 0
+        var hasGenericCandidate = false
         for candidate in candidates {
             if TryMatchClrCandidateArity(
                 candidate,
@@ -6929,11 +6931,7 @@ internal partial class ExpressionBinder {
                 out var isExpanded,
                 out _
             ) {
-                // Generic candidates fail on inference, constraints or lambda
-                // shape, which these diagnostics do not describe.
-                if candidate.ContainsGenericParameters {
-                    return false
-                }
+                hasGenericCandidate |= candidate.ContainsGenericParameters
                 matches++
                 sole = if isExpanded { default(MethodInfo?) } else { candidate }
                 soleMapping = mapping
@@ -6961,6 +6959,38 @@ internal partial class ExpressionBinder {
             if argument is BoundErrorExpression || argument.Type == TypeSymbol.Error {
                 return false
             }
+        }
+        if hasGenericCandidate {
+            if matches != 1 || sole == nil || ce.TypeArgumentList != nil {
+                return false
+            }
+            let genericParameters = sole.GetParameters()
+            var reported = false
+            for var i = 0; i < arguments.Length; i++ {
+                let index = soleMapping?[i] ?? i
+                if index < 0 || index >= genericParameters.Length {
+                    continue
+                }
+                if receiverType != nil {
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, sole, index)
+                    if !TypeSymbol.ContainsTypeParameter(target) &&
+                        conversions.RejectUntargetedLambdaResult(arguments[i], target) {
+                        reported = true
+                        continue
+                    }
+                }
+                let slotType = genericParameters[index].ParameterType
+                if slotType.IsGenericParameter &&
+                    slotType.DeclaringMethod != nil &&
+                    !genericParameters.Any(
+                        (other ParameterInfo) -> other.Position != index &&
+                            ClrOverloadResolution.MentionsGenericParameter(other.ParameterType, slotType)
+                    ) &&
+                    LambdaBinder.ReportUntargetedNilLambdas(arguments[i], Diagnostics) {
+                    reported = true
+                }
+            }
+            return reported
         }
         if matches > 1 {
             if getCandidateOwner != nil {
@@ -7006,6 +7036,10 @@ internal partial class ExpressionBinder {
             if target == TypeSymbol.Error ||
                 (!requireSubstitutedParameter && TypeSymbol.ContainsTypeParameter(target)) {
                 return reported
+            }
+            if conversions.RejectUntargetedLambdaResult(argument, target) {
+                reported = true
+                continue
             }
             let opinion = symbolicCheck?(i, parameter.ParameterType, parameter, default(ImmutableArray[TypeSymbol?]))
             if opinion == ClrOverloadResolution.ImplicitConversionKind.None ||

@@ -1574,7 +1574,10 @@ with its parameter values.
 
 A lambda with only `nil` results does not supply a result type for generic
 inference. If another argument fixes that type, each `nil` result must convert
-to the selected delegate's return type.
+to the selected delegate's return type. Without a function or delegate
+signature, a lambda that returns only `nil` cannot infer its return type
+(`GS0362`). For example, write `let f () -> string? = () -> nil`
+instead of `let f = () -> nil`.
 
 ### Accessor chains
 

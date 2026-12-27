@@ -196,7 +196,7 @@ partial class CSharpToGSharpTranslator {
                 contractOnly: true
             )
 
-        private func IsPinnedObliviousProperty(symbol ISymbol?) bool {
+        private func IsPinnedObliviousProperty(symbol ISymbol?, requireLiteralWrite bool = true) bool {
             if symbol is not IPropertySymbol{IsStatic: false, IsIndexer: false} property {
                 return false
             }
@@ -214,10 +214,16 @@ partial class CSharpToGSharpTranslator {
                 sourceProperty.DeclaringSyntaxReferences.Any(
                     (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax
                 ) &&
-                ObliviousNullabilityAnalyzer.HasPinnedLiteralPropertyWrite(
-                    owner,
-                    sourceProperty,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                (
+                    if requireLiteralWrite {
+                        ObliviousNullabilityAnalyzer.HasPinnedLiteralPropertyWrite(
+                            owner,
+                            sourceProperty,
+                            this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                        )
+                    } else {
+                        this.DeclaringMemberIsPinned(owner, sourceProperty)
+                    }
                 ) &&
                 !ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty)
         }
