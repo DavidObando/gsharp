@@ -76,6 +76,12 @@ storage. For a reference variable narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to
 the original box keep its previous value.
 
+A call can invalidate a non-nil proof for a variable captured by an already
+bound closure if the closure's compound assignment can store an explicitly
+nullable value. An oblivious result does not by itself invalidate the proof.
+A lifted operator does not invalidate it if its result is non-nil whenever
+the left operand is non-nil.
+
 ### Integer literals
 
 Integer literals may be decimal, hexadecimal, octal, or binary. Underscores may appear in digit bodies, including immediately after a base prefix, but not as the final digit and not as the only digit after a prefix.
@@ -1296,10 +1302,11 @@ reports `GS0160` and an access no indexer accepts reports `GS0267`. A second
 indexer with the same signature still reports `GS0102`. A derived type's
 indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared
-`this[System.Index]` indexer. Writes and compound assignments through a
-multi-parameter indexer evaluate the receiver and each argument once, then
-store through the setter, or through a writable `ref` getter when there is no
-setter.
+`this[System.Index]` indexer. Writes and compound assignments through an
+indexer evaluate the receiver and each argument once, then store through the
+setter, or through a writable `ref` getter when there is no setter. A
+writable struct field is updated in place whether the field name is
+qualified or unqualified.
 
 A property declared on a **generic** type whose type mentions a class type
 parameter (`prop Value T`, or a constructed form such as `prop Items []T`) is
@@ -1566,7 +1573,10 @@ with its parameter values.
 
 A lambda with only `nil` results does not supply a result type for generic
 inference. If another argument fixes that type, each `nil` result must convert
-to the selected delegate's return type.
+to the selected delegate's return type. Without a function or delegate
+signature, a lambda that returns only `nil` cannot infer its return type
+(`GS0362`). For example, write `let f () -> string? = () -> nil`
+instead of `let f = () -> nil`.
 
 ### Accessor chains
 
