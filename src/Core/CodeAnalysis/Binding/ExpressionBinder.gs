@@ -6428,6 +6428,14 @@ internal partial class ExpressionBinder {
             if conv.IsIdentity {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
             }
+            // ADR-0148, section F: a projection is weaker than every other conversion, also a user-defined one.
+            if conv.IsStructuralProjection {
+                return if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
+                    ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                } else {
+                    ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
+                }
+            }
             if conv.Exists && conv.IsImplicit {
                 return if branchType.IsValueType && !targetType.IsValueType {
                     ClrOverloadResolution.ImplicitConversionKind.Boxing

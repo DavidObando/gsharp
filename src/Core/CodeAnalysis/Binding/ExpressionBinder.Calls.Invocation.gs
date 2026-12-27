@@ -6874,15 +6874,15 @@ internal partial class ExpressionBinder {
     }
 
     /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot
-    /// find function"), checks whether an arity-matching candidate exists and
+    /// find function"), or to GS0267 for a constructor (#6933), checks whether an arity-matching candidate exists and
     /// at least one argument is still a deferred branchy placeholder whose own
     /// branch mismatch diagnostic was suppressed during argument binding.
     /// Re-binds each deferred placeholder (against the unique parameter type
     /// when all arity-matching candidates agree on it, or without a target
     /// otherwise) so the real branch-type/conversion error surfaces at the
-    /// `if`/`?:`/`switch`/`??` instead of GS0159.
+    /// `if`/`?:`/`switch`/`??` instead.
     private func TryReportDeferredBranchyClrCallFailure(
-        candidates IReadOnlyList[MethodInfo],
+        candidates IReadOnlyList[MethodBase],
         arguments ImmutableArray[BoundExpression],
         ce CallExpressionSyntax,
         argumentNames ImmutableArray[string],
@@ -6902,7 +6902,7 @@ internal partial class ExpressionBinder {
         if !hasBranchy {
             return false
         }
-        let arityMatching = List[(Method MethodInfo, Mapping[]?int32, IsExpanded bool, ParamsIndex int32)]()
+        let arityMatching = List[(Method MethodBase, Mapping[]?int32, IsExpanded bool, ParamsIndex int32)]()
         let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
         for candidate in candidates {
             if TryMatchClrCandidateArity(
@@ -6975,11 +6975,17 @@ internal partial class ExpressionBinder {
                     targetsDisagree = true
                     break
                 }
-                var candidateTarget = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                    receiverType,
-                    entry.Method,
-                    paramIndex,
-                    methodTypeArgs
+                var candidateTarget = (
+                    if entry.Method is MethodInfo method {
+                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramIndex,
+                            methodTypeArgs
+                        )
+                    } else {
+                        default(TypeSymbol?)
+                    }
                 ) ??
                     (
                         if receiverType != nil {
@@ -7047,7 +7053,7 @@ internal partial class ExpressionBinder {
     }
 
     private func TryMatchClrCandidateArity(
-        candidate MethodInfo,
+        candidate MethodBase,
         argumentCount int32,
         argumentNames ImmutableArray[string],
         hasNamedArguments bool,
