@@ -3043,6 +3043,15 @@ internal partial class OverloadResolver {
                     expectedType
                 )
             )
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(argument, expectedType, out var targetedTuple) {
+                boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                    conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                } else {
+                    targetedTuple
+                }
+                continue
+            }
             // bound against the resolved parameter's delegate target so its
             // omitted parameter type(s) and inferred return type are filled in
             // from the parameter shape (e.g. `func F(f Func[int32, int32])`
@@ -3061,10 +3070,14 @@ internal partial class OverloadResolver {
                 if bindLambdaWithTarget != nil &&
                     expectedType != nil &&
                     expectedType != TypeSymbol.Error &&
-                    !TypeSymbol.ContainsTypeParameter(expectedType) &&
                     MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var deferredTarget) &&
-                    deferredTarget != nil {
-                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) {
+                    deferredTarget != nil &&
+                    (
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                            MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType)
+                    ) {
+                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) ||
+                        MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType) {
                         let targetedTree = bindExpressionWithTargetType(deferredLambda, expectedType)
                         boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                             conversions.BindImplicitInArgument(lambdaLoc, targetedTree, expectedType, parameter)
