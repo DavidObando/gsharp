@@ -1547,25 +1547,38 @@ internal partial class OverloadResolver {
                 !IsExpressionTreeOverloadPair(pair[0], pair[1], arguments[i], argumentNames, i) {
                 continue
             }
-            if TryResolveDeferredLambdaTargetFromUserCandidatesCore(
-                pair,
-                originalArguments,
-                call,
-                argumentNames,
-                receiverType,
-                default(ImmutableArray[TypeSymbol]),
-                i,
-                lambda.Parameters.Count,
-                receiverPrepended: false,
-                filterInaccessible: false,
-                skipContextualAsyncLambdaPlaceholderCheck: false,
-                out var target,
-                out _,
-                out _,
-                out _,
-                out _
-            ) &&
-                target != nil {
+            let Resolve = func(
+                input ImmutableArray[BoundExpression],
+                out result FunctionTypeSymbol?,
+                out applicable bool
+            ) bool {
+                return TryResolveDeferredLambdaTargetFromUserCandidatesCore(
+                    pair,
+                    input,
+                    call,
+                    argumentNames,
+                    receiverType,
+                    default(ImmutableArray[TypeSymbol]),
+                    i,
+                    lambda.Parameters.Count,
+                    receiverPrepended: false,
+                    filterInaccessible: false,
+                    skipContextualAsyncLambdaPlaceholderCheck: false,
+                    out result,
+                    out _,
+                    out _,
+                    out _,
+                    out applicable
+                )
+            }
+            var hasTarget = Resolve(originalArguments, out var target, out var hasApplicable)
+            if !hasTarget && !hasApplicable {
+                let declared = ByRefStorageMatching.WithDeclaredInStorage(originalArguments)
+                if !declared.Equals(originalArguments) {
+                    hasTarget = Resolve(declared, out target, out _)
+                }
+            }
+            if hasTarget && target != nil {
                 arguments[i] = bindNatural(lambda, target)
             }
         }
@@ -2040,6 +2053,7 @@ internal partial class OverloadResolver {
             (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
         )
         if requireApplicable || hasDeclaredAlternative {
+            let treePair = HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
             let IsApplicable = func(candidate FunctionSymbol, allowMixed bool) bool {
                 let substitution = GetCandidateSubstitution(candidate)
                 return (
@@ -2069,6 +2083,7 @@ internal partial class OverloadResolver {
                         substitution,
                         callSyntax,
                         receiverPrepended,
+                        compareExpressionTreeTargets: treePair,
                         allowMixedInStorage: allowMixed
                     )
             }
@@ -2197,19 +2212,7 @@ internal partial class OverloadResolver {
         // the unique applicable overload is selected without a spurious GS0160.
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
-            let treePair = applicable.Count == 2 &&
-                boundArguments.Count == argumentCount &&
-                Enumerable
-                    .Range(0, argumentCount)
-                    .Any(
-                        (i int32) -> IsExpressionTreeOverloadPair(
-                            applicable[0],
-                            applicable[1],
-                            boundArguments[i],
-                            argumentNames,
-                            i
-                        )
-                    )
+            let treePair = HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
             for cand in applicable {
                 if IsConvertibilityApplicable(
                     cand,
@@ -3168,6 +3171,23 @@ internal partial class OverloadResolver {
             }
         }
         return true
+    }
+
+    private func HasExpressionTreeOverloadPair(
+        candidates List[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression].Builder,
+        argumentCount int32,
+        names ImmutableArray[string]
+    ) bool {
+        if candidates.Count != 2 || arguments.Count != argumentCount {
+            return false
+        }
+        for var i = 0; i < argumentCount; i++ {
+            if IsExpressionTreeOverloadPair(candidates[0], candidates[1], arguments[i], names, i) {
+                return true
+            }
+        }
+        return false
     }
 
     private func IsExpressionTreeOverloadPair(

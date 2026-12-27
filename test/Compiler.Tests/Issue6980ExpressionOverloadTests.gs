@@ -13,6 +13,28 @@ import System.Text
 import Xunit
 
 class Issue6980ExpressionOverloadTests {
+    @Fact
+    func NarrowedInStorageDoesNotHideAValueReturningTreeOverload() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Svc {
+    func V(n int32) int32 -> n + 1
+}
+class Api { shared {
+    func F(in n object?, f Expression[Action[Svc]]) int32 -> -1
+    func F[R](in n object?, f Expression[Func[Svc, R]]) R -> f.Compile()(Svc())
+} }
+func Run(n object?) {
+    if n is string {
+        Console.WriteLine(Api.F(in n, x -> x.V(1)))
+    }
+}
+Run("value")
+`, "NarrowedInTree6980", true)
+        Assert.Equal("2\n", fixture.Run(program))
+    }
+
     @Theory
     @InlineData("int64")
     @InlineData("string")
