@@ -5151,7 +5151,8 @@ internal partial class ExpressionBinder {
                     if boundArguments[argIndex] is BoundFunctionLiteralExpression{
                         HasTargetIndependentNilReturns: true
                     } nilLiteral &&
-                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
+                        nilLambda.Body is not BlockExpressionSyntax &&
+                        !nilLiteral.Function.IsAsync &&
                         nativeConversions.TryClassifyNilLambdaResult(
                             nilLambda,
                             nilLiteral,

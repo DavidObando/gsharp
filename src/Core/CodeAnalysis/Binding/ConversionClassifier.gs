@@ -193,13 +193,15 @@ internal class ConversionClassifier {
             result = awaited
         }
         let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate)
-        if isTree && !literal.Function.IsAsync && lambda.Body is not BlockExpressionSyntax {
+        if !literal.Function.IsAsync && lambda.Body is not BlockExpressionSyntax {
             if literal.FunctionType is not FunctionTypeSymbol source ||
-                !CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, source, target) ||
-                result == TypeSymbol.Void {
+                !CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, source, target) {
+                return if isTree { false } else { default(bool?) }
+            }
+            if isTree && result == TypeSymbol.Void {
                 return false
             }
-        } else if target.Arity != 0 {
+        } else if target.Arity != 0 || !literal.Function.Parameters.IsEmpty {
             return nil
         }
         if result == TypeSymbol.Void ||
