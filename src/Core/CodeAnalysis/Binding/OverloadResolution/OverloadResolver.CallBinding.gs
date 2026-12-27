@@ -2693,6 +2693,13 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
             function = selected
+        } else if function.IsGeneric {
+            boundArguments = RetrySingleUserCallArguments(
+                function,
+                boundArguments.ToImmutable(),
+                syntax,
+                argumentNames
+            ).ToBuilder()
         }
         using let _ = Diagnostics.PushCallDiagnosticContext(
             DiagnosticBag.CallDiagnosticContext(
@@ -3240,13 +3247,19 @@ internal partial class OverloadResolver {
                         "a bound parameter has a target type",
                         expression: "expectedType"
                     )
+                    let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                        addr,
+                        refParameterType,
+                        parameter.RefKind
+                    )
+                    boundArguments[i] = reference
                     if operandType != TypeSymbol.Error &&
                         !conversions.CheckByRefArgumentStorage(
                             refArgumentLocation,
                             parameter,
                             operandType,
                             refParameterType,
-                            addr
+                            reference
                         ) {
                         conversions.ReportByRefStorageMismatch(
                             refArgumentLocation,
