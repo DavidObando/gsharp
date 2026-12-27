@@ -5121,6 +5121,20 @@ internal partial class ExpressionBinder {
                         ClrOverloadResolution.ImplicitConversionKind.None
                     }
                 }
+                if !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    nativeConversions.TryGetOpenNilLambda(
+                        boundArguments[argIndex],
+                        nativeTarget,
+                        out var nilLambda,
+                        out var nilTarget
+                    ) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(nilLambda, nilTarget, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.ContextualLambdaApplicability
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
                 if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
                     return ClassifyDeferredBranchyArgumentForClr(
                         boundArguments[argIndex],

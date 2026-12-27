@@ -1500,6 +1500,15 @@ LambdaExpression = "(" Parameters? ")" "->" ( Expression | Block )
                 | Identifier "->" ( Expression | Block ) .
 ```
 
+Nested lambdas in a tree can capture variables from the enclosing G# method,
+but cannot capture a parameter of the tree itself (`GS0473`). In particular, a
+nested delegate is created when the tree is built, before the tree is invoked
+with its parameter values.
+
+A lambda with only `nil` results does not supply a result type for generic
+inference. If another argument fixes that type, each `nil` result must convert
+to the selected delegate's return type.
+
 ### Accessor chains
 
 Member access and indexing chain after primaries. `a.b`, `a?.b`, `a[i]`, `a?[i]`, `a.b(c)`, and generic call access forms are valid where the binder can resolve the target. Chains also apply to parenthesized and literal receivers — `(a + b).GetType()`, `(nums)[0]`, `("s").Length`, and `switch v { … }.ToString()` — with one exception: a bare numeric literal does not chain (`42.Member` is unsupported; write `(42).Member`). Assignment permits identifiers, indexed targets, field/property targets, and event `+=` or `-=` on accessors. Null-conditional forms (`?.`, `?[]`) are not allowed on the left-hand side of an assignment (diagnostic GS0301).
