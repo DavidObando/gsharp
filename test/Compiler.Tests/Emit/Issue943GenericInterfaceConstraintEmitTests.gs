@@ -346,8 +346,8 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`package P
 import System
-class D1 {}
-class D2 {}
+open class D1 {}
+class D2 : D1 {}
 interface IBoth : IEquatable[D1], IEquatable[D2] {}
 class Both : IBoth {
     private func (IEquatable[D1]) Equals(value D1?) bool -> true

@@ -5677,31 +5677,76 @@ internal partial class ExpressionBinder {
             if !ownerCollisions.TryGetValue(candidate, out var alternatives) {
                 continue
             }
-            var applicable TypeSymbol? = nil
+            let applicable = List[(Owner TypeSymbol, Targets[]TypeSymbol, Expanded bool)]()
             for owner in alternatives {
                 owners[candidate] = owner
                 recoveredTypeArgsCache.Clear()
-                if ResolveCandidates([]MethodInfo{candidate}).Outcome != ClrOverloadResolution
-                    .ResolutionOutcome
-                    .Resolved {
+                let slotResolution = ResolveCandidates([]MethodInfo{candidate})
+                if slotResolution.Best is not{} method {
                     continue
                 }
-                if applicable != nil {
+                let methodArguments = recoverTypeArgSymbols(method, slotResolution.IsExpanded)
+                let parameters = method.GetParameters()
+                let targets = [arguments.Length]TypeSymbol
+                for var j = 0; j < arguments.Length; j++ {
+                    let slot = if !slotResolution.ParameterMapping.IsDefault {
+                        slotResolution.ParameterMapping[j]
+                    } else if slotResolution.IsExpanded {
+                        Math.Min(j, parameters.Length - 1)
+                    } else {
+                        j
+                    }
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, slot, methodArguments)
+                    targets[j] = if slotResolution.IsExpanded && slot == parameters.Length - 1 {
+                        VariadicCarriers.GetElementType(target)
+                    } else {
+                        target
+                    }
+                }
+                applicable.Add((owner, targets, slotResolution.IsExpanded))
+            }
+            if applicable.Count == 0 {
+                candidates.RemoveAt(i)
+            } else {
+                let surviving = List[TypeSymbol]()
+                for slot in applicable {
+                    var dominated = false
+                    for other in applicable {
+                        if object.ReferenceEquals(other.Targets, slot.Targets) {
+                            continue
+                        }
+                        var better = false
+                        var worse = false
+                        for var j = 0; j < arguments.Length; j++ {
+                            let comparison = OverloadResolver.CompareExtensionReceiverConversions(
+                                conversions,
+                                arguments[j].Type,
+                                other.Targets[j],
+                                slot.Targets[j]
+                            )
+                            better = better || comparison < 0
+                            worse = worse || comparison > 0
+                        }
+                        if !worse && (better || (!other.Expanded && slot.Expanded)) {
+                            dominated = true
+                            break
+                        }
+                    }
+                    if !dominated {
+                        surviving.Add(slot.Owner)
+                    }
+                }
+                if surviving.Count != 1 {
                     Diagnostics.ReportAmbiguousOverload(
                         ce.Location,
                         methodName,
-                        2,
-                        []string{applicable.Name, owner.Name}
+                        applicable.Count,
+                        applicable.Select(slot -> slot.Owner.Name)
                     )
                     result = BoundErrorExpression(ce)
                     return true
                 }
-                applicable = owner
-            }
-            if applicable != nil {
-                owners[candidate] = applicable
-            } else {
-                candidates.RemoveAt(i)
+                owners[candidate] = surviving[0]
             }
             recoveredTypeArgsCache.Clear()
         }
