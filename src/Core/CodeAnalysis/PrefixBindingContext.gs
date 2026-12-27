@@ -4357,6 +4357,7 @@ internal shared class PrefixBindingContext {
         }
         return target is ExpressionStatementSyntax exprStmt &&
             exprStmt.Expression is AssignmentExpressionSyntax assign &&
+            assign.IdentifierToken.Kind != SyntaxKind.UnderscoreKeyword &&
             assign.IdentifierToken.ValueText == name
     }
 
@@ -5035,7 +5036,9 @@ internal shared class PrefixBindingContext {
         }
         // Any write, declaration, type/null test, switch discriminant, `!!`, condition, or call mentioning
         // `name` can narrow or mutate `name`.
-        if node is AssignmentExpressionSyntax assign && assign.IdentifierToken.ValueText == name {
+        if node is AssignmentExpressionSyntax assign &&
+            assign.IdentifierToken.Kind != SyntaxKind.UnderscoreKeyword &&
+            assign.IdentifierToken.ValueText == name {
             return true
         }
         if node is NullCoalescingAssignmentExpressionSyntax nullAssign &&

@@ -6299,7 +6299,9 @@ partial class CSharpToGSharpTranslator {
                     case refReturn is ReturnStatement when refReturn.IsRef && !allowRefReturn: default(GStatement?)
                     case r is ReturnStatement when r.Expression != nil: cast[GStatement](r)
                     case _ is ExpressionStatement: only
-                    case _ is AssignmentStatement: only
+                    // `_ = value` is a statement, not an arrow-body expression.
+                    case assignment is AssignmentStatement when
+                    assignment.Target !is IdentifierExpression{Name: "_"}: only
                     default: default(GStatement?)
                 }
             }

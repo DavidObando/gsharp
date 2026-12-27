@@ -10921,6 +10921,9 @@ internal partial class StatementBinder {
                     summary,
                     ref hitCycle
                 )
+                if IsDiscard(assign.IdentifierToken) {
+                    return
+                }
                 let assignedName = assign.IdentifierToken.ValueText
                 if localTypes.TryGetValue(assignedName, out var existingAssignedType) && existingAssignedType == nil {
                     localTypes[assignedName] = InferCalleeExpressionType(
@@ -12910,7 +12913,9 @@ internal partial class StatementBinder {
         while cur is ParenthesizedExpressionSyntax paren {
             cur = paren.Expression
         }
-        if cur is AssignmentExpressionSyntax assign && assign.IdentifierToken.ValueText == targetName {
+        if cur is AssignmentExpressionSyntax assign &&
+            !IsDiscard(assign.IdentifierToken) &&
+            assign.IdentifierToken.ValueText == targetName {
             rhs = assign.Expression
             return true
         }
@@ -13042,7 +13047,7 @@ internal partial class StatementBinder {
                 }
             }
             case assign is AssignmentExpressionSyntax {
-                if assign.IdentifierToken.ValueText == fieldName {
+                if !IsDiscard(assign.IdentifierToken) && assign.IdentifierToken.ValueText == fieldName {
                     return true
                 }
             }
@@ -15194,7 +15199,8 @@ internal partial class StatementBinder {
                 }
             }
             case assign is AssignmentExpressionSyntax {
-                if !IsCalleeNilSyntax(assign.Expression) &&
+                if !IsDiscard(assign.IdentifierToken) &&
+                    !IsCalleeNilSyntax(assign.Expression) &&
                     assign.Expression !is DefaultExpressionSyntax &&
                     !IsCalleeFreshAllocationSyntax(assign.Expression) {
                     nonFresh.Add(assign.IdentifierToken.ValueText)
@@ -17245,7 +17251,7 @@ internal partial class StatementBinder {
                 )
             }
             case assign is AssignmentExpressionSyntax {
-                if isDeclaredInRegion(assign.IdentifierToken.ValueText) {
+                if !IsDiscard(assign.IdentifierToken) && isDeclaredInRegion(assign.IdentifierToken.ValueText) {
                     return true
                 }
                 return HasLoopSensitiveOperand(

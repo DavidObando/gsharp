@@ -12340,7 +12340,7 @@ internal partial class StatementBinder {
                     mayMutateMemberPaths = true
                     assigned.Add(fa.FieldIdentifier.ValueText)
                 }
-                case a is AssignmentExpressionSyntax {
+                case a is AssignmentExpressionSyntax when !IsDiscard(a.IdentifierToken) {
                     assigned.Add(a.IdentifierToken.ValueText)
                 }
                 case coalescing is NullCoalescingAssignmentExpressionSyntax {
@@ -12695,7 +12695,7 @@ internal partial class StatementBinder {
             ancestors List[SyntaxNode]
         ) {
             switch node {
-                case a is AssignmentExpressionSyntax {
+                case a is AssignmentExpressionSyntax when !IsDiscard(a.IdentifierToken) {
                     AddIfEscaping(a.IdentifierToken.ValueText, a, names, index, ancestors)
                 }
                 case EventSubscriptionExpressionSyntax{
