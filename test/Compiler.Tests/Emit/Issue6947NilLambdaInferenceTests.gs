@@ -1,9 +1,13 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.IO
 import System.Linq
 import System.Text
+import System.Threading
 import Xunit
 
 class Issue6947NilLambdaInferenceTests {
@@ -268,6 +272,90 @@ Console.WriteLine(q.Select((n) -> nil).Count())
         Assert.Contains(".gs(7,19,7,23): error GS0151", output)
         Assert.Contains(".gs(8,21,8,39): error GS0159", output)
         Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func MixedVoidAndNilReturnsReportAtTheValue() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`var c = true
+let f = () -> { if c { return } return nil }
+`, "MixedVoidAndNilReturns", true)
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,40,2,43): error GS0122", line)
+    }
+
+    @Fact
+    func TrailingNilInAsyncBlockUsesThePlainTaskTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+
+Task.Run(async () -> {
+    await Task.Yield()
+    Console.WriteLine("awaited")
+    nil
+}).GetAwaiter().GetResult()
+`, "AsyncBlockTrailingNil", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("awaited" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ClosedGenericReceiverSuppliesTheInnerLambdaResultType() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+
+class B[T] { func R(f () -> T) T -> f() }
+class C[T] { func M(f T) T -> f }
+let b = B[Func[string?]]().R(() -> () -> nil)
+let c = C[Func[Func[string?]]]().M(() -> () -> nil)
+Console.WriteLine(b() == nil && c()() == nil)
+`, "GenericReceiverNestedNil", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("True" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ContextualNestedNilDoesNotBindForEachImportedCandidate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+namespace ContextualNestedNil {
+    public static class Api {
+        public static string Pair(Func<Func<string?>> f) => f()() == null ? "string" : "wrong";
+        public static string Pair(Func<Func<int>> f) => "wrong";
+        public static string Many(Func<Func<string?>> f) => f()() == null ? "string" : "wrong";
+        public static string Many(Func<Func<int>> f) => "wrong";
+        public static string Many(Func<Func<long>> f) => "wrong";
+        public static string Many(Func<Func<byte>> f) => "wrong";
+        public static string Many(Func<Func<bool>> f) => "wrong";
+    }
+}
+`, "ContextualNestedNil")
+        let CountBinds = func(method string) int32 {
+            let file = Path.Combine(fixture.Directory, method + ".gs")
+            let binds = [1]int32
+            LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
+                if syntax.Location.FileName == file {
+                    Interlocked.Increment(&binds[0])
+                }
+            }
+            try {
+                let program = fixture.Compile(
+                    "import System\nimport ContextualNestedNil\nConsole.WriteLine(Api." + method + "(() -> () -> nil))",
+                    method,
+                    true,
+                    "/r:" + api
+                )
+                Assert.Equal(Encoding.UTF8.GetBytes("string" + Environment.NewLine), fixture.RunBytes(program))
+                return binds[0]
+            } finally {
+                LambdaBinder.LiteralBodyBound = nil
+            }
+        }
+        let pair = CountBinds("Pair")
+        let many = CountBinds("Many")
+        Assert.InRange(pair, 2, 4)
+        Assert.Equal(pair, many)
     }
 
     @Theory

@@ -3795,6 +3795,7 @@ internal partial class ExpressionBinder {
                 LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
                 hasTargetFunctionType &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
+                conversions.TryClassifyNestedNilLambda(argument, parameterTargetSymbol, out _) != true &&
                 literal.FunctionType != targetFunctionType {
                 targetFunctionType = Invariant.Required(
                     targetFunctionType,

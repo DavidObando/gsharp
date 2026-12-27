@@ -1462,7 +1462,11 @@ internal class ConversionClassifier {
             ) {
             return BindUserMethodGroupConversion(diagnosticLocation, userMethodGroup, type!!)
         }
-        if TryGetOpenNilLambda(expression, type, out var nilLambda, out _) {
+        if (
+            TryGetOpenNilLambda(expression, type, out var nilLambda, out _) ||
+                TryClassifyNestedNilLambda(expression, type, out nilLambda) == true
+        ) &&
+            nilLambda != nil {
             let active = nilLambdaRebinds ?? HashSet[LambdaExpressionSyntax]()
             nilLambdaRebinds = active
             if !active.Add(nilLambda) {
@@ -2996,7 +3000,8 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) ||
+                        TryClassifyNestedNilLambda(argument, rejectionTargetType, out _) == true {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&
@@ -5876,12 +5881,53 @@ internal class ConversionClassifier {
         } else {
             functionType.ReturnType
         }
-        if effectiveReturn == TypeSymbol.Void && lambda.Body is BlockExpressionSyntax {
+        if effectiveReturn == TypeSymbol.Void &&
+            lambda.Body is BlockExpressionSyntax block &&
+            (!lambda.IsAsync || block.Expression == nil) {
             return false
         }
         syntax = lambda
         target = functionType
         return true
+    }
+
+    // Compare a chain of parameterless expression-bodied lambdas without rebinding any body.
+    internal func TryClassifyNestedNilLambda(
+        expression BoundExpression,
+        targetType TypeSymbol?,
+        out syntax LambdaExpressionSyntax?
+    ) bool? {
+        syntax = nil
+        if expression is not BoundFunctionLiteralExpression outer ||
+            outer.Syntax is not LambdaExpressionSyntax lambda ||
+            lambda.Body is not LambdaExpressionSyntax ||
+            outer.Function.IsAsync ||
+            !outer.Function.Parameters.IsEmpty ||
+            !TypeSymbol.ContainsNullLiteralType(outer.Function.Type) ||
+            outer.Body.Statements.Length != 1 ||
+            targetType == nil ||
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetType, out _) ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(targetType, out var target) ||
+            target.Arity != 0 ||
+            HasByRefDelegateReturn(targetType) ||
+            ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+            return nil
+        }
+        if outer.Body.Statements[0] is not BoundReturnStatement nestedReturn ||
+            nestedReturn.Expression is not BoundFunctionLiteralExpression inner {
+            return nil
+        }
+        let result = if inner.HasTargetIndependentNilReturns &&
+            inner.Syntax is LambdaExpressionSyntax innerSyntax &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target.ReturnType, out var innerTarget) {
+            TryClassifyNilLambdaResult(innerSyntax, inner, innerTarget, target.ReturnType)
+        } else {
+            TryClassifyNestedNilLambda(inner, target.ReturnType, out _)
+        }
+        if result == true {
+            syntax = lambda
+        }
+        return result
     }
 
     internal func RequiresRuntimeDelegateReturnValidation(

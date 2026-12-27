@@ -5151,6 +5151,15 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if !clrParameterType.IsByRef &&
+                    nativeConversions?.TryClassifyNestedNilLambda(boundArguments[argIndex], nativeTarget, out _) is
+                {} nestedApplicable {
+                    return if nestedApplicable {
+                        ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
+                if !clrParameterType.IsByRef &&
                     nativeConversions != nil &&
                     nativeConversions.TryGetOpenNilLambda(
                         boundArguments[argIndex],

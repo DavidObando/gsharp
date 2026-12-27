@@ -1834,7 +1834,12 @@ internal class LambdaBinder {
             syntax,
             if inferReturnTypeFromBody { default(FunctionTypeSymbol?) } else { targetFunctionType },
             isAsync,
-            Scope
+            Scope,
+            if placeholder.IsReturnTypeInferred && !Diagnostics.HasErrorSince(startMark) {
+                Diagnostics
+            } else {
+                default(DiagnosticBag?)
+            }
         )
         if defersReturnConversion {
             // Issue #5569: convert the returns as an eager target bind does. When a return or the trailing value
@@ -6251,7 +6256,8 @@ internal class LambdaBinder {
             syntax LambdaExpressionSyntax,
             targetFunctionType FunctionTypeSymbol?,
             isAsync bool,
-            boundScope BoundScope
+            boundScope BoundScope,
+            diagnostics DiagnosticBag? = nil
         ) TypeSymbol {
             if boundBody is BoundErrorExpression {
                 return TypeSymbol.Error
@@ -6431,6 +6437,11 @@ internal class LambdaBinder {
                 } else if candidate != TypeSymbol.Never {
                     significant.Add(candidate)
                 }
+            }
+            if hasNullCandidate && significant.Contains(TypeSymbol.Void) {
+                let nilResult = returnBranches.First((value BoundExpression) -> value.Type == TypeSymbol.Null)
+                diagnostics?.ReportInvalidReturnExpression(nilResult.Syntax?.Location ?? syntax.Body.Location, "lambda")
+                return TypeSymbol.Error
             }
             var result TypeSymbol? = ExpressionBinder.JoinTupleArmsWithNilElements(significant)
             if result != nil &&
