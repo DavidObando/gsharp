@@ -475,9 +475,11 @@ public static class Demo {
     }
 
     @Theory
-    @InlineData("get { return v; }")
-    @InlineData("get => v;")
-    func ObliviousPropertyWithNullTestingSetter_RunsLikeCSharp(getter string) {
+    @InlineData("get { return v; }", false)
+    @InlineData("get => v;", false)
+    @InlineData("get { return v; }", true)
+    @InlineData("get => v;", true)
+    func ObliviousPropertyWithNullTestingSetter_RunsLikeCSharp(getter string, interfaceOnly bool) {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using External;
 public class Box : IBox {
@@ -491,15 +493,23 @@ public class Box : IBox {
 }
 public static class Demo {
     public static string Run() {
-        var b = new Box();
-        b.P = null;
-        return $"{b.SawNull}:{b.P is null}";
+        USE
     }
 }
-`.Replace(
-            "GETTER",
-            getter
-        ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: "True:True", nullableContext: NullableContextOptions.Disable)
+`
+            .Replace("GETTER", getter)
+            .Replace(
+                "USE",
+                if interfaceOnly {
+                    "IBox b = new Box(); return (b.P is null).ToString();"
+                } else {
+                    "var b = new Box(); b.P = null; return $\"{b.SawNull}:{b.P is null}\";"
+                }
+            ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: if interfaceOnly {
+                "True"
+            } else {
+                "True:True"
+            }, nullableContext: NullableContextOptions.Disable)
     }
 
     @Fact

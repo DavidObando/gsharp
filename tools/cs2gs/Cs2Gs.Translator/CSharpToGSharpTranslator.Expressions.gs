@@ -703,7 +703,7 @@ partial class CSharpToGSharpTranslator {
                     ): p
                 default: default(IPropertySymbol?)
             }
-            if property == nil || !this.IsPinnedObliviousProperty(property) {
+            if property == nil || !this.IsPinnedObliviousProperty(property, requireLiteralWrite: false) {
                 return nil
             }
             return this.CastObliviousPropertyValue(
