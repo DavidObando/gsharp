@@ -316,7 +316,7 @@ partial class CSharpToGSharpTranslator {
                     (candidate LocalFunctionStatementSyntax) -> (
                         !requiresMethod || candidate.Identifier.ValueText != "Main"
                     ) &&
-                        this.IsTopLevelLocalFunctionCaptureFree(candidate, argsParameter, enclosingSpan)
+                        this.IsTopLevelLocalFunctionCaptureFree(candidate, argsParameter, enclosingSpan, requiresMethod)
                 )
             )
             var shrank = true
@@ -529,12 +529,12 @@ partial class CSharpToGSharpTranslator {
         private func IsTopLevelLocalFunctionCaptureFree(
             localFunction LocalFunctionStatementSyntax,
             argsParameter IParameterSymbol?,
-            enclosingSpan TextSpan
+            enclosingSpan TextSpan,
+            requiresMethod bool
         ) bool {
-            // A `static` local function can never capture in C# (CS8421) — the
-            // language guarantees this shape is already capture-free, so no
-            // body walk is needed.
-            if localFunction.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
+            // Static local functions cannot capture variables, but they can name
+            // constants that move inside an explicit Main.
+            if !requiresMethod && localFunction.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
                 return true
             }
             for id in localFunction.DescendantNodes().OfType[IdentifierNameSyntax]() {

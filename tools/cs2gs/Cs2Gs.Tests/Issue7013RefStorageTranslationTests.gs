@@ -74,6 +74,51 @@ Console.Write($"{args.Length}|{a[0]},{a[1]}");`
     }
 
     @Fact
+    func ExplicitMainKeepsStaticLocalFunctionWithItsConstant() {
+        LiteralConstructionRuntimeParity.AssertMatches(`using System;
+const int K = 5;
+int[] a = [1, 2];
+int sum = 0;
+foreach (ref readonly var x in a.AsSpan()) sum += Scale(x);
+Console.Write(sum);
+static int Scale(int x) => x * K;`, expectedOutput: "15")
+    }
+
+    @Fact
+    func IteratorCanReadArraySpanElementsByValue() {
+        LiteralConstructionRuntimeParity.AssertMatches(`using System;
+using System.Collections.Generic;
+static class P {
+    static IEnumerable<int> Totals(int[] a) {
+        int total = 0;
+        foreach (ref readonly var x in a.AsSpan()) { total += x; }
+        yield return total;
+    }
+    static void Main() {
+        foreach (int n in Totals([1, 2, 3])) Console.Write(n);
+    }
+}`, expectedOutput: "6")
+    }
+
+    @Fact
+    func IteratorCannotSnapshotAcrossElementWrites() {
+        const source = `using System;
+using System.Collections.Generic;
+class C {
+    IEnumerable<int> Run(int[] a) {
+        int sum = 0;
+        foreach (ref readonly int x in a.AsSpan()) {
+            a[0] = 50;
+            sum += x;
+        }
+        yield return sum;
+    }
+}`
+        let printed = AssertGap(source, "ref readonly int")
+        Assert.DoesNotContain("for x in", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func SpanIterationEvaluatesOnceAndKeepsControlFlow() {
         LiteralConstructionRuntimeParity.AssertMatches(`using System;
 static class P {

@@ -5555,7 +5555,19 @@ partial class CSharpToGSharpTranslator {
                 }
                 case forEach is ForEachStatementSyntax {
                     if IsRefForEach(forEach) {
-                        return []GStatement{this.TranslateRefForEach(forEach)}
+                        if !IsInsideIterator(forEach) {
+                            return []GStatement{this.TranslateRefForEach(forEach)}
+                        }
+                        if !this.CanSnapshotIteratorRefLoop(forEach) {
+                            return []GStatement{
+                                ThrowStatement(
+                                    this.RejectRefOperation(
+                                        forEach.Type,
+                                        "G# iterators cannot declare ref aliases; this loop cannot safely read copies."
+                                    )
+                                )
+                            }
+                        }
                     }
                     // The iterable receiver gets the same nullable-narrowing `!!`
                     // treatment as a member/element-access receiver: a declared-
@@ -5703,6 +5715,39 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{cast[GStatement](RawStatement("// unsupported: ${statement.Kind()}"))}
                 }
             }
+        }
+
+        private func CanSnapshotIteratorRefLoop(loop ForEachStatementSyntax) bool {
+            if this.context.GetDeclaredSymbol(loop) is not ILocalSymbol local ||
+                local.RefKind != RefKind.RefReadOnly ||
+                this.context.GetSymbolInfo(loop.Expression).Symbol is not IMethodSymbol selected {
+                return false
+            }
+            let method = selected.ReducedFrom ?? selected
+            // Array elements do not alias ordinary local slots. Other spans can.
+            if method.Name != "AsSpan" ||
+                !SymbolEqualityComparer.Default.Equals(
+                    method.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.MemoryExtensions")
+                ) ||
+                method.Parameters.Length == 0 ||
+                TranslationContext.GetRawCSharpParameterType(
+                    method.Parameters[0],
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is not IArrayTypeSymbol {
+                return false
+            }
+            let body = this.context.SemanticModel.GetOperation(loop.Statement)
+            return CanSnapshotIteratorRefLoopBody(body) &&
+                body!!
+                    .DescendantsAndSelf()
+                    .OfType[ILocalReferenceOperation]()
+                    .Count(
+                        (reference ILocalReferenceOperation) -> SymbolEqualityComparer.Default.Equals(
+                            reference.Local,
+                            local
+                        )
+                    ) <= 1
         }
 
         private func TranslateRefForEach(loop ForEachStatementSyntax) GStatement {
@@ -6220,6 +6265,57 @@ partial class CSharpToGSharpTranslator {
                     ?.DescendantNodes((n Microsoft.CodeAnalysis.SyntaxNode) -> !(n is LocalFunctionStatementSyntax))
                     .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]()
                     .Any() == true
+            }
+
+            private func IsIteratorBoundary(node Microsoft.CodeAnalysis.SyntaxNode) bool -> node is
+            BaseMethodDeclarationSyntax or
+                AccessorDeclarationSyntax or
+                LocalFunctionStatementSyntax or
+                AnonymousFunctionExpressionSyntax
+
+            private func IsInsideIterator(loop ForEachStatementSyntax) bool {
+                let body = switch loop.Ancestors().FirstOrDefault(IsIteratorBoundary) {
+                    case method is BaseMethodDeclarationSyntax: method.Body
+                    case accessor is AccessorDeclarationSyntax: accessor.Body
+                    case local is LocalFunctionStatementSyntax: local.Body
+                    default: default(BlockSyntax?)
+                }
+                return body != nil &&
+                    body
+                        .DescendantNodes((node Microsoft.CodeAnalysis.SyntaxNode) -> !IsIteratorBoundary(node))
+                        .OfType[YieldStatementSyntax]()
+                        .Any()
+            }
+
+            private func CanSnapshotIteratorRefLoopBody(operation IOperation?) bool {
+                // Exclude calls, indirect stores and user-defined operators.
+                if TranslationContext
+                    .GetRawCSharpOpType(operation, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind == TypeKind.Dynamic {
+                    return false
+                }
+                switch operation {
+                    case IBlockOperation,
+                    IExpressionStatementOperation,
+                    ILocalReferenceOperation,
+                    IParameterReferenceOperation,
+                    ILiteralOperation { }
+                    case assignment is ICompoundAssignmentOperation when assignment.OperatorMethod == nil &&
+                        assignment.InConversion.MethodSymbol == nil &&
+                        assignment.OutConversion.MethodSymbol == nil &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
+                    case assignment is ISimpleAssignmentOperation when !assignment.IsRef &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
+                    case binary is IBinaryOperation when binary.OperatorMethod == nil { }
+                    case unary is IUnaryOperation when unary.OperatorMethod == nil { }
+                    case conversion is IConversionOperation when conversion.Conversion.MethodSymbol == nil { }
+                    default {
+                        return false
+                    }
+                }
+                return operation!!.ChildOperations.All(CanSnapshotIteratorRefLoopBody)
             }
 
             private func CountTranslatedControlTransferReferences(

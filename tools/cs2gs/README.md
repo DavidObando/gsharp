@@ -576,7 +576,9 @@ It also rejects reference reassignment (`alias = ref value`). For `ref` and
 `ref readonly` iteration it borrows each element from the original span or
 from a directly callable ref enumerator, and reports a gap for other enumerator
 patterns. An entry point with a ref loop keeps an explicit `Main`, so the
-reference remains local. A `scoped ref` local keeps its alias and scope.
+reference remains local. An iterator can read array-backed spans by value
+when the loop body cannot observe a difference; other ref loops in iterators
+report a gap. A `scoped ref` local keeps its alias and scope.
 
 The `corpus/grid/G01…G14` apps are the per-construct differential fixtures:
 one construct per `Constructs/<SyntaxKind>.cs`, executable, stdout
