@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Lowering.Async
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -76,5 +77,52 @@ shared class AsyncEmitPrecheck {
         }
         let anchor = declaration.AsyncModifier ?? declaration.Identifier
         return anchor?.Location ?? declaration.Location
+    }
+
+    // Kickoff arguments become fields even when MoveNext never reads them.
+    internal func CheckStateMachineSignature(function FunctionSymbol, diagnostics DiagnosticBag?) {
+        if function.ThisParameter is {} receiver && TypeSymbol.IsByRefLike(receiver.Type) {
+            ReportStateMachineParameter(receiver, function, diagnostics)
+        }
+        for parameter in function.EmittedParameters {
+            if !object.ReferenceEquals(parameter, function.ThisParameter) &&
+                (
+                    parameter.RefKind != RefKind.None ||
+                        parameter.Type is ByRefTypeSymbol ||
+                        TypeSymbol.IsByRefLike(parameter.Type)
+                ) {
+                ReportStateMachineParameter(parameter, function, diagnostics)
+            }
+        }
+    }
+
+    private func ReportStateMachineParameter(
+        parameter ParameterSymbol,
+        function FunctionSymbol,
+        diagnostics DiagnosticBag?
+    ) {
+        let anchor = parameter.DeclaringSyntax ?? function.Declaration?.Identifier
+        let subject = if parameter.IsReceiverParameter { "the receiver" } else { "parameter '${parameter.Name}'" }
+        let location = anchor?.Location ?? default(TextLocation)
+        if parameter.RefKind != RefKind.None || parameter.Type is ByRefTypeSymbol {
+            let reason = "$subject cannot be stored in an async or iterator state machine"
+            if diagnostics == nil {
+                EmitDiagnosticException.ThrowDiagnostic(anchor, DiagnosticDescriptors.ByRefCannotEscape, reason)
+            } else {
+                diagnostics.ReportByRefCannotEscape(location, reason)
+            }
+        } else {
+            let reason = "be stored as $subject in an async or iterator state machine"
+            if diagnostics == nil {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    anchor,
+                    DiagnosticDescriptors.ByRefLikeEscape,
+                    parameter.Type,
+                    reason
+                )
+            } else {
+                diagnostics.ReportByRefLikeEscape(location, parameter.Type, reason)
+            }
+        }
     }
 }

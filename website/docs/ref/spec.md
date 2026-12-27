@@ -997,6 +997,14 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An async or iterator state machine cannot store a by-ref-like parameter, a
+by-ref-like instance receiver, or a by-ref parameter. This restriction applies
+even if the body only uses the parameter before its first suspension. A
+by-ref-like local is allowed if it is not live across suspension. This
+signature restriction does not apply when lowering does not create a state
+machine, such as for a function that returns an already constructed sequence
+or a method emitted directly with Runtime Async.
+
 ## Declarations and scope
 
 ### Packages and imports
