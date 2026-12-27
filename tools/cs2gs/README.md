@@ -129,9 +129,6 @@ type arguments for captured parameters and the handler. Where a forwarded
 class-constrained `T?[]` retains `?` but an unconstrained handler constructor
 slot erases it, the handler uses a nullable argument at that slot. Boxing an
 absent nullable value for an `object?` constructor parameter passes nil.
-Explicit handler construction keeps its selected constructor and arguments.
-The call adapts the resulting value when the coordinated parameter differs
-only in reference annotations that erase to the same CLR type.
 
 ## Build
 

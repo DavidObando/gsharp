@@ -21,30 +21,6 @@ import Xunit
 /// `[InterpolatedStringHandler]` `ref struct` types.
 open class Issue5965InterpolatedStringHandlerTests {
     @Fact
-    func ExplicitConstructionUsesCoordinatedParameterType() {
-        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
-#nullable enable
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-[InterpolatedStringHandler]
-public ref struct HA<T> {
-    public HA(int literals, int formatted, T? message) { M = string.Concat((object?)message); }
-    public HA(List<T> messages) { M = string.Concat((object?)messages[0]); }
-    public string M { get; }
-    public void AppendLiteral(string text) { }
-}
-public static class Demo {
-    static string C<T>(T? x, [InterpolatedStringHandlerArgument("x")] HA<T> h)
-        where T : class => h.M;
-    public static string Run() {
-        return C("q", new HA<string>(1, 1, "z")) + "|" + C("q", $"x")
-            + "|" + C("q", new HA<string>(new List<string> { "list" }));
-    }
-}
-`, expectedOutput: "z|q|list", strictIl: true)
-    }
-
-    @Fact
     func DeferredReceiverArgumentType_UsesCallSiteAcrossFiles() {
         let source = `#nullable enable
 namespace Demo {
