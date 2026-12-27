@@ -18,10 +18,80 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
+import CSharpSyntaxTreeBase = Microsoft.CodeAnalysis.SyntaxTree
+import InvocationExpressionSyntax = Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+import RoslynDiagnosticSeverity = Microsoft.CodeAnalysis.DiagnosticSeverity
 import Xunit
 import GSharp.Core.CodeAnalysis
 
 open class Issue2821OwnedExtensionMemberTranslationTests {
+    @Fact
+    func RetargetedOwnedExtension_UsesProducerDeclaration() {
+        let references = CSharpProjectLoader.RuntimeReferences()
+        let options = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        let dependency = CSharpCompilation
+            .Create(
+                "Dependency",
+                []CSharpSyntaxTreeBase{CSharpSyntaxTree.ParseText("public class Unused {}")},
+                references,
+                options
+            )
+            .ToMetadataReference()
+        let producerTree = CSharpSyntaxTree.ParseText(`
+namespace Lib;
+public class Box {}
+public static class Extensions
+{
+    public static int First(this Box box, int n) => n == 0 ? 1 : box.Second(n - 1);
+    public static int Second(this Box box, int n) => box.First(n);
+}`, path: "Producer.cs")
+        let producer = CSharpCompilation.Create(
+            "Producer",
+            []CSharpSyntaxTreeBase{producerTree},
+            references.Append(cast[MetadataReference](dependency)),
+            options
+        )
+        let tree = CSharpSyntaxTree.ParseText(
+            "using Lib; namespace App; public class Caller { public int Run(Box box) => box.First(2); }",
+            path: "Caller.cs"
+        )
+        let callerReferences = references.Append(cast[MetadataReference](producer.ToMetadataReference()))
+        let caller = CSharpCompilation.Create("Caller", []CSharpSyntaxTreeBase{tree}, callerReferences, options)
+        let complete = caller.AddReferences(dependency)
+        let invocation = tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]().Single()
+        let completeModel = complete.GetSemanticModel(tree)
+        let restoredModel = caller.GetSemanticModel(tree)
+        let completeMethod = Assert.IsAssignableFrom[IMethodSymbol](completeModel.GetSymbolInfo(invocation).Symbol)
+        let restoredMethod = Assert.IsAssignableFrom[IMethodSymbol](restoredModel.GetSymbolInfo(invocation).Symbol)
+        Assert.True(SymbolEqualityComparer.Default.Equals(completeMethod.ContainingAssembly, producer.Assembly))
+        Assert.False(SymbolEqualityComparer.Default.Equals(restoredMethod.ContainingAssembly, producer.Assembly))
+        Assert.DoesNotContain(
+            caller.GetDiagnostics(),
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == RoslynDiagnosticSeverity.Error
+        )
+        Assert.DoesNotContain(
+            producer.GetDiagnostics(),
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == RoslynDiagnosticSeverity.Error
+        )
+        let translator = CSharpToGSharpTranslator()
+        let completeCatalog = []CSharpCompilation{complete, producer}
+        let restoredCatalog = []CSharpCompilation{caller, producer}
+        let expected = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, completeModel),
+                TranslationContext(complete, completeModel, tree.FilePath, completeCatalog, completeCatalog)
+            )
+        )
+        Assert.Contains("Extensions.First(", expected, StringComparison.Ordinal)
+        let actual = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, restoredModel),
+                TranslationContext(caller, restoredModel, tree.FilePath, restoredCatalog, restoredCatalog)
+            )
+        )
+        Assert.Equal(expected, actual)
+    }
+
     @Fact
     func OwnedStructInstanceMethods_StayInsideTypeBody() {
         let printed = TranslateFiles(("Value.cs", `

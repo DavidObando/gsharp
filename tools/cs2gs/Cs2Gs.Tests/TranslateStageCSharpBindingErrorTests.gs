@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.Cli
 import Cs2Gs.Pipeline
 import System
 import System.IO
@@ -104,6 +105,61 @@ public class Consumer { public string Read(Entity e) { string reason = e.Failure
         let translateLogs = Directory.GetFiles(outRoot, "translate.log", SearchOption.AllDirectories)
         let logContent = if translateLogs.Length == 0 { string.Empty } else { File.ReadAllText(translateLogs[0]) }
         Assert.DoesNotContain("C# binding errors", logContent)
+    }
+
+    @Fact
+    async func Migrate_MissingReferenceAssembly_NamesTheSourceFallback() {
+        let compiler = FindCompiler() ?? throw InvalidOperationException("Build gsc before this test.")
+        let root = NewScratchDir("source-reference-fallback")
+        try {
+            let source = Path.Combine(root, "source")
+            let producer = Path.Combine(source, "Producer")
+            let consumer = Path.Combine(source, "Consumer")
+            Directory.CreateDirectory(producer)
+            Directory.CreateDirectory(consumer)
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), "<Project />")
+            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"), "<Project />")
+            File.WriteAllText(Path.Combine(producer, "Producer.cs"), "namespace Lib; public class Value {}")
+            File.WriteAllText(
+                Path.Combine(consumer, "Consumer.cs"),
+                "public class Reader { public Lib.Value Read() => new(); }"
+            )
+            let project = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>`
+            File.WriteAllText(Path.Combine(producer, "Producer.csproj"), project + "</Project>")
+            File.WriteAllText(
+                Path.Combine(consumer, "Consumer.csproj"),
+                project + `<ItemGroup><ProjectReference Include="../Producer/Producer.csproj" /></ItemGroup></Project>`
+            )
+            let artifacts = Path.Combine(root, "runs")
+            let exit = await Program.Main(
+                []string{
+                    "migrate",
+                    "--diagnostic-run",
+                    "--corpus",
+                    source,
+                    "--app",
+                    "Consumer",
+                    "--out",
+                    artifacts,
+                    "--config",
+                    "Release",
+                    "--gsc",
+                    compiler,
+                    "--stop-after",
+                    "translate"
+                }
+            )
+            Assert.Equal(0, exit)
+            let logPath = Assert.Single(Directory.GetFiles(artifacts, "translate.log", SearchOption.AllDirectories))
+            let log = File.ReadAllText(logPath)
+            Assert.Contains(
+                "CS2GS-SOURCE-REFERENCE-FALLBACK: MSBuild loaded source instead of these reference assemblies: Producer.dll.",
+                log
+            )
+            Assert.DoesNotContain("C# binding errors", log)
+        } finally {
+            Directory.Delete(root, recursive: true)
+        }
     }
 
     shared {
