@@ -572,6 +572,32 @@ internal class ConversionClassifier {
         allowExplicit bool
     ) bool -> HasUserDefinedConversionForTypes(sourceType, targetType, allowExplicit)
 
+    /// Converts a value that no target types to its (cref:UntargetedType), and leaves any other value as it is.
+    /// @param location The location of the value.
+    /// @param value The bound value.
+    /// @returns The value with a type that it can be stored as; `never` itself stays.
+    internal func MaterializeUntargetedValue(location TextLocation, value BoundExpression) BoundExpression {
+        let stored = MaterializeRefKindLiteral(location, value)
+        let type = UntargetedType(stored.Type)
+        return if object.ReferenceEquals(type, stored.Type) { stored } else { BindConversion(location, stored, type) }
+    }
+
+    /// Converts a function literal with `ref`, `out` or `in` parameters to the delegate that is synthesized
+    /// for its shape, because no function type can state them, and leaves any other value as it is.
+    /// @param location The location of the value.
+    /// @param value The bound value.
+    /// @returns The value with a type that states its ref kinds.
+    internal func MaterializeRefKindLiteral(location TextLocation, value BoundExpression) BoundExpression ->
+    if value is BoundFunctionLiteralExpression literal &&
+        binderCtx.RootScope.TryGetSynthesizedRefDelegateForLiteral(
+            literal.Function,
+            literal.FunctionType.ReturnType
+        ) is {} refDelegate {
+        BindConversion(location, value, refDelegate)
+    } else {
+        value
+    }
+
     /// Core `BindConversion` overload: classifies the conversion from
     /// [`expression`](paramref)'s static type to [`type`](paramref),
     /// surfaces the appropriate diagnostic when the classification is
@@ -6945,6 +6971,13 @@ internal class ConversionClassifier {
     }
 
     shared {
+        /// Gives the type that a value without a target is stored as: only the compiler knows the type of `nil`,
+        /// and of a function that never returns. O(n) time in the size of the type.
+        /// @param type The type of the value.
+        /// @returns The type with `object?` for `nil`, and `void` for the result of such a function.
+        internal func UntargetedType(type TypeSymbol) TypeSymbol ->
+        TypeSymbol.MaterializeNeverFunctionReturns(TupleTypeSymbol.ResolveNilElements(type))
+
         internal func IsClrMethodGroupSlotConversionSafe(source TypeSymbol, target TypeSymbol) bool -> !(
             source.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
                 target.ReferenceNullability == ReferenceNullabilityKind.NotNull

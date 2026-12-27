@@ -8801,7 +8801,7 @@ internal partial class DeclarationBinder {
                     }
                     let forTupleRangeNames = [forTupleRange.Identifiers.Count]string
                     for var i = 0; i < forTupleRange.Identifiers.Count; i++ {
-                        forTupleRangeNames[i] = forTupleRange.Identifiers[i].Text
+                        forTupleRangeNames[i] = forTupleRange.Identifiers[i].ValueText
                     }
                     return TryFindInstanceMemberReference(
                         forTupleRange.Body,
@@ -8969,7 +8969,7 @@ internal partial class DeclarationBinder {
                 case tupleDeconstruction is TupleDeconstructionStatementSyntax {
                     let tupleNames = [tupleDeconstruction.Identifiers.Count]string
                     for var i = 0; i < tupleDeconstruction.Identifiers.Count; i++ {
-                        tupleNames[i] = tupleDeconstruction.Identifiers[i].Text
+                        tupleNames[i] = tupleDeconstruction.Identifiers[i].ValueText
                     }
                     return tupleNames
                 }
@@ -9006,10 +9006,10 @@ internal partial class DeclarationBinder {
                     captures.Add(typePattern.BindingIdentifier!!.ValueText)
                 }
                 case propertyPattern is PropertyPatternSyntax when propertyPattern.Designation != nil {
-                    captures.Add(propertyPattern.Designation.Text)
+                    captures.Add(propertyPattern.Designation.ValueText)
                 }
                 case varPattern is VarPatternSyntax when varPattern.Designation.Text != "_" {
-                    captures.Add(varPattern.Designation.Text)
+                    captures.Add(varPattern.Designation.ValueText)
                 }
                 case slicePattern is SlicePatternSyntax when slicePattern.CaptureIdentifier != nil {
                     captures.Add(slicePattern.CaptureIdentifier.ValueText)
@@ -9023,6 +9023,10 @@ internal partial class DeclarationBinder {
         private func GetBaseClauseTypeDisplayName(typeClause TypeClauseSyntax?) string {
             if typeClause == nil {
                 return string.Empty
+            }
+            // A clause without a name, such as a tuple, is shown as it is written.
+            if typeClause.Identifier == nil {
+                return typeClause.SpanText
             }
             let dotted = typeClause.DottedName
             if !typeClause.HasTypeArguments {

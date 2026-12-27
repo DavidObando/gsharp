@@ -1059,7 +1059,7 @@ internal partial class ExpressionBinder {
     }
 
     private func BindFieldAssignmentExpression(syntax FieldAssignmentExpressionSyntax) BoundExpression {
-        let receiverName = syntax.Receiver.Text
+        let receiverName = syntax.Receiver.ValueText
         // Issue #1104: `base.Prop = value` — a non-virtual write to the nearest
         // base class implementation of property `Prop`, mirroring C#
         // `base.Prop = value`. `base` is a contextual keyword: only intercepted
@@ -4450,7 +4450,7 @@ internal partial class ExpressionBinder {
             }
             let identifierForName SyntaxToken? = syntax.DeclarationIdentifier
             if syntax.DiscardToken == nil && identifierForName != nil {
-                localName = identifierForName.Text
+                localName = identifierForName.ValueText
             }
             if localName == nil {
                 return BoundErrorExpression(nil)

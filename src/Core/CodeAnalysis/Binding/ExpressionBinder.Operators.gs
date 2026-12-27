@@ -1633,22 +1633,7 @@ internal partial class ExpressionBinder {
         if value.Type == TypeSymbol.Void || value.Type == TypeSymbol.Never || value.Type == TypeSymbol.Error {
             return value
         }
-        var discarded = value
-        if discarded.Type == TypeSymbol.Null || discarded.Type is TupleTypeSymbol{HasNilElement: true} {
-            discarded = conversions.BindConversion(
-                discarded.Syntax?.Location ?? default(TextLocation),
-                discarded,
-                TupleTypeSymbol.ResolveNilElements(discarded.Type)
-            )
-        }
-        let materialized = TypeSymbol.MaterializeNeverFunctionReturns(discarded.Type)
-        if !object.ReferenceEquals(materialized, discarded.Type) {
-            discarded = conversions.BindConversion(
-                discarded.Syntax?.Location ?? default(TextLocation),
-                discarded,
-                materialized
-            )
-        }
+        let discarded = conversions.MaterializeUntargetedValue(value.Syntax?.Location ?? default(TextLocation), value)
         if TypeSymbol.ContainsNeverType(discarded.Type) {
             if discarded.Syntax is {} syntax {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
@@ -1739,25 +1724,6 @@ internal partial class ExpressionBinder {
             }
             PopExpressionNarrowingFrame()
         }
-    }
-
-    /// Binds a block-with-trailing-expression in value position. If the block
-    /// has no trailing expression, reports a diagnostic. The result is either
-    /// the bound trailing expression (when there are no prefix statements), or
-    /// a (cref:BoundBlockExpression) wrapping the prefix statements and
-    /// the trailing value.
-    internal func MaterializeRefKindLiteralIfNeeded(location TextLocation, bound BoundExpression) BoundExpression {
-        if bound is BoundFunctionLiteralExpression refLiteral &&
-            TypeSymbol.MaterializeNeverFunctionReturns(
-                refLiteral.FunctionType
-            ) is FunctionTypeSymbol materializedFunctionType &&
-            $scope.TryGetSynthesizedRefDelegateForLiteral(
-                refLiteral.Function,
-                materializedFunctionType.ReturnType
-            ) is {} refDelegateType {
-            return conversions.BindConversion(location, bound, refDelegateType)
-        }
-        return bound
     }
 
     internal func UnwrapSynthesizedRefDelegateBranch(branch BoundExpression) BoundExpression ->
@@ -1888,7 +1854,7 @@ internal partial class ExpressionBinder {
                 if targetType != nil {
                     return BindExpression(expression, targetType)
                 }
-                return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
+                return conversions.MaterializeRefKindLiteral(expression.Location, BindExpression(expression, canBeVoid))
             } finally {
                 this.binderCtx.DeferTargetlessConditional = prevDefer
             }
@@ -1998,6 +1964,11 @@ internal partial class ExpressionBinder {
         return (boundStatements, resultExpression)
     }
 
+    /// Binds a block-with-trailing-expression in value position. If the block
+    /// has no trailing expression, reports a diagnostic. The result is either
+    /// the bound trailing expression (when there are no prefix statements), or
+    /// a (cref:BoundBlockExpression) wrapping the prefix statements and
+    /// the trailing value.
     private func BindBlockExpressionValue(
         syntax BlockExpressionSyntax,
         canBeVoid bool = false,

@@ -3576,23 +3576,7 @@ internal class LambdaBinder {
             return
         }
         if returnType == TypeSymbol.Void || returnType == TypeSymbol.Error {
-            var discardedTrailing = trailing
-            if discardedTrailing.Type == TypeSymbol.Null ||
-                discardedTrailing.Type is TupleTypeSymbol{HasNilElement: true} {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    TupleTypeSymbol.ResolveNilElements(discardedTrailing.Type)
-                )
-            }
-            let materializedTrailingType = TypeSymbol.MaterializeNeverFunctionReturns(discardedTrailing.Type)
-            if !object.ReferenceEquals(materializedTrailingType, discardedTrailing.Type) {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    materializedTrailingType
-                )
-            }
+            var discardedTrailing = conversions.MaterializeUntargetedValue(syntax.Body.Location, trailing)
             if discardedTrailing.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(discardedTrailing.Type) {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Body.Location)
                 discardedTrailing = BoundErrorExpression(syntax.Body)
