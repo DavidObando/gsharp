@@ -533,7 +533,13 @@ internal partial class DeclarationBinder {
                 if argSyntax(i) is InterpolatedStringExpressionSyntax interpolated &&
                     target != nil &&
                     ClrOverloadResolution.IsFormattableStringTarget(target) {
-                    boundArguments[i] = bindInterpolatedStringAsFormattable!!(interpolated, nil)
+                    let rebound = bindInterpolatedStringAsFormattable!!(interpolated, nil)
+                    if isExpanded &&
+                        i >= bestCtorParams.Length - 1 &&
+                        VariadicCarriers.IsAddCollection(bestCtorParams[^1].ParameterType) {
+                        rebound.ImplicitConversionOperand = boundArguments[i]
+                    }
+                    boundArguments[i] = rebound
                 }
             }
         }
@@ -620,7 +626,7 @@ internal partial class DeclarationBinder {
                     ctorParams[paramsIndex],
                     elementTypeSymbol
                 )
-                packed.Add(element)
+                packed.Add(VariadicCarriers.KeepOriginalAddElement(paramArrayType, boundArguments[srcIndex], element))
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
             let baseCtorCallerInfo = if substituteCallerInfo {

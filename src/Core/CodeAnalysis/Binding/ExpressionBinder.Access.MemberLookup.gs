@@ -5203,7 +5203,9 @@ internal partial class ExpressionBinder {
                     } else {
                         conversions.BindConversion(argLoc, arguments[pi], paramsElemType)
                     }
-                    packedBuilder.Add(rawArg)
+                    packedBuilder.Add(
+                        VariadicCarriers.KeepOriginalAddElement(paramsParamInfo.ParameterType, arguments[pi], rawArg)
+                    )
                 }
                 let packedArray = BoundArrayCreationExpression(
                     nil,
