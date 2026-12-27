@@ -472,6 +472,10 @@ partial class CSharpToGSharpTranslator {
             if !this.IsReadOnlyAddressableStorageOperation(instance) {
                 return false
             }
+            if this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch)
+            is ITypeParameterSymbol{IsReferenceType: false} {
+                return this.IsWritableConstrainedReceiver(instance, instance.Syntax.SpanStart)
+            }
             return switch instance {
                 case local is ILocalReferenceOperation:
                 local.Local.RefKind != RefKind.In && local.Local.RefKind != RefKind.RefReadOnly

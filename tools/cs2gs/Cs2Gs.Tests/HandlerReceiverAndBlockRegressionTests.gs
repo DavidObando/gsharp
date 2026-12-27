@@ -264,6 +264,18 @@ public static class Demo {
         calls.Add("T readonlyInput = make();")
         calls.Add("values.Add(new Box<T>(make()).Borrowed(in readonlyInput));")
         calls.Add("values.Add(new Box<T>(make()).ReadOnlyAlias(in readonlyInput));")
+        calls.Add("values.Add(new Box<T>(make()).ChainValue(make()));")
+        calls.Add("values.Add(new Box<T>(make()).ChainField(make()));")
+        calls.Add("values.Add(new Box<T>(make()).ChainMethod(make()));")
+        calls.Add("values.Add(new Box<T>(make()).ChainIndexer(make()));")
+        calls.Add("values.Add(new Box<T>(make()).ReadOnlyNarrow());")
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).ReadOnlyNarrow());")
+        calls.Add("var asyncReceiver = new ReadOnlyMembers<T>(make());")
+        calls.Add(
+            "values.Add(asyncReceiver.ReadOnlyAsync(() => { asyncReceiver.Stamp = 9; }).GetAwaiter().GetResult());"
+        )
+        calls.Add("values.Add(asyncReceiver.Stamp);")
+        calls.Add("values.Add(new ReadOnlyNumericInit<T>(make()).Read());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -272,9 +284,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
-public interface IBump { void Bump(int by); void Apply(Func<Task<int>> amount); int Get(); int P { get; set; } int this[int i] { get; set; } }
+public interface IBump { void Bump(int by); void Apply(Func<Task<int>> amount); int Get(); int P { get; set; } byte By { get; set; } int this[int i] { get; set; } }
 public struct S : IBump {
 public int P { get; set; }
+public byte By { get => (byte)P; set => P = value; }
 public void Bump(int by) { P += by; }
 public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
@@ -282,6 +295,7 @@ public int this[int i] { get => P - i; set => P = value + i; }
 }
 public class R : IBump {
 public int P { get; set; }
+public byte By { get => (byte)P; set => P = value; }
 public void Bump(int by) { P += by; }
 public void Apply(Func<Task<int>> amount) { P += amount().GetAwaiter().GetResult(); }
 public int Get() => P;
@@ -293,6 +307,7 @@ public readonly T ReadOnly;
 public T Prop { get; set; }
 public Box<T>? Nx { get; set; }
 public T this[int i] => Prop;
+public Box<T>? this[string name] => Nx;
 public Box(T value) { Field = value; ReadOnly = value; Prop = value; }
 static T Echo(T value) => value;
 static int Read(T value) => value.Get();
@@ -309,6 +324,37 @@ public int ReadOnlyAlias(in T value) {
     ref readonly T alias = ref value;
     alias?.Bump(1);
     return alias.Get();
+}
+void Connect(T value) {
+    Nx = new Box<T>(value) { Nx = new Box<T>(value) { Nx = new Box<T>(value) } };
+}
+Box<T>? Tail() => Nx;
+public int ChainValue(T value) {
+    Connect(value);
+    var text = Nx?.Nx?.Prop.ToString();
+    var equal = Nx?.Nx?.Prop.Equals(value);
+    var hash = Nx?.Nx?.Prop.GetHashCode();
+    return text is null || equal is null || hash is null ? -1 : 1;
+}
+public int ChainField(T value) {
+    Connect(value);
+    Nx?.Nx?.ReadOnly.Bump(1);
+    return Nx.Nx.ReadOnly.Get();
+}
+public int ChainMethod(T value) {
+    Connect(value);
+    Nx?.Tail()?.Nx?.ReadOnly.Bump(1);
+    return Nx.Nx.Nx.ReadOnly.Get();
+}
+public int ChainIndexer(T value) {
+    Connect(value);
+    Nx?["tail"]?.Nx?.ReadOnly.Bump(1);
+    return Nx.Nx.Nx.ReadOnly.Get();
+}
+public int ReadOnlyNarrow() {
+    ReadOnly.By += 9;
+    ReadOnly.By++;
+    return ReadOnly.Get();
 }
 METHODS
 }
@@ -331,12 +377,32 @@ public static class ReadOnlyStatic<T> where T : IBump {
     static ReadOnlyStatic() { field = default; field?.Bump(1); }
     public static int Read() => field?.Get() ?? -1;
 }
+public class ReadOnlyNumericInit<T> where T : IBump {
+    readonly T field;
+    public ReadOnlyNumericInit(T value) {
+        field = value;
+        checked { field.By += 3; }
+    }
+    public int Read() => field.Get();
+}
 public struct ReadOnlyMembers<T> where T : IBump {
     public T F;
+    public int Stamp;
     public ReadOnlyMembers(T value) { F = value; }
     public readonly int Method() { F?.Bump(1); return F.Get(); }
     public int Property { readonly get { F?.Bump(1); return F.Get(); } set { } }
     public override readonly int GetHashCode() { F?.Bump(1); return F.Get(); }
+    public readonly int ReadOnlyNarrow() {
+        checked { F.By += 3; }
+        F.P = 4;
+        return F.Get();
+    }
+    public readonly async Task<int> ReadOnlyAsync(Action callback) {
+        callback();
+        await Task.Yield();
+        F?.Bump(1);
+        return Stamp + F.Get();
+    }
 }
 public record struct ReadOnlyRecord<T> where T : IBump {
     public T F;
@@ -359,9 +425,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1,1,1,1,1,1,1,2,9,4|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3,1,2,2,2,11,4,2,9,4", referenceQueryable: true)
     }
 
     @Fact

@@ -3540,7 +3540,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     this.context.ReportUnsupported(
                         storage,
-                        "a conditional mutating call on a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
+                        "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
                     )
                     result = value
                 }
@@ -3620,13 +3620,21 @@ partial class CSharpToGSharpTranslator {
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            // The conditional continuation reads a by-value property into a temporary.
+            let conditionalPropertyValue = operation is IPropertyReferenceOperation{
+                Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
+            } &&
+                DependsOnEnclosingConditionalReceiver(storage)
             return (
                 storage,
                 suppressed,
-                !method.IsReadOnly && MayTranslateAsConstrainedStorage(operation) && !writable,
+                !method.IsReadOnly &&
+                    MayTranslateAsConstrainedStorage(operation) &&
+                    !writable &&
+                    !conditionalPropertyValue,
                 !method.IsReadOnly &&
                     writable &&
-                    recv.Parent is ConditionalAccessExpressionSyntax &&
+                    (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
                     operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}
             )
         }
@@ -3671,8 +3679,12 @@ partial class CSharpToGSharpTranslator {
                         IPointerTypeSymbol ||
                         this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
+            // An async struct method uses its own copy of this.
             case instance is IInstanceReferenceOperation:
-            (this.context.SemanticModel.GetEnclosingSymbol(position) as IMethodSymbol)?.IsReadOnly != true
+            this
+                .context
+                .SemanticModel
+                .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false}
             case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
             case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
             case conditional is IConditionalOperation: conditional.IsRef &&

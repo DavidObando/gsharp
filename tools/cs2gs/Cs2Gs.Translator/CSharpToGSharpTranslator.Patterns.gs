@@ -916,7 +916,9 @@ partial class CSharpToGSharpTranslator {
         private func ConditionalContinuationNeedsReceiverCopy(continuation ExpressionSyntax) bool {
             var current = FindLeadingConditionalBinding(continuation)
             while current != nil {
-                if this.ClassifyConstrainedReceiver(current).Copy {
+                if this.ClassifyConstrainedReceiver(current).Copy ||
+                    current is ConditionalAccessExpressionSyntax nested &&
+                    this.ConditionalContinuationNeedsReceiverCopy(nested.WhenNotNull) {
                     return true
                 }
                 if current == continuation {
