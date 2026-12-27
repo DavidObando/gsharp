@@ -66,6 +66,7 @@ internal class ConversionClassifier {
 
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
+    internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.
@@ -5655,6 +5656,18 @@ internal class ConversionClassifier {
             return udc
         }
         return BindConversion(location, element, elementType)
+    }
+
+    internal func BindCarrierAddValue(
+        location TextLocation,
+        value BoundExpression,
+        parameter ParameterInfo,
+        target TypeSymbol
+    ) BoundExpression {
+        if VariadicCarriers.GetInterpolationSyntax(value) is {} interpolation && isFormattableStringTargetType(target) {
+            return bindInterpolatedStringAsFormattable(interpolation, target)
+        }
+        return BindParamsElementConversion(location, value, parameter, target)
     }
 
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an
