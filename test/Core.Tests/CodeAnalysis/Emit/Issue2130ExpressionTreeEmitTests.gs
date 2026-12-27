@@ -459,6 +459,80 @@ func run() string {
     }
 
     @Fact
+    func ExpressionTree_GenericReceiverUsesItsCurrentInstantiation() {
+        const Source = `package ExprGenericReceiver
+import System
+import System.Linq.Expressions
+
+class Holder[T](Value T) {
+    public prop Item T -> this.Value
+    func Get() T -> this.Value
+
+    func FieldTree() Expression[Func[T]] -> () -> this.Value
+    func PropertyTree() Expression[Func[T]] -> () -> this.Item
+    func MethodTree() Expression[Func[T]] -> () -> this.Get()
+}
+
+func run() int32 {
+    let holder = Holder[int32](14)
+    return holder.FieldTree().Compile()() + holder.PropertyTree().Compile()() + holder.MethodTree().Compile()()
+}
+`
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_GenericReceiverUsesItsCurrentInstantiation")
+        try {
+            Assert.Equal(42, GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_GenericCallTargetsTheReturnedLambda() {
+        const Source = `package ExprGenericDelegateReturn
+import System
+import System.Linq.Expressions
+
+class Helpers {
+    shared {
+        func Run[T](build Func[Expression[Func[T]]]) T -> build().Compile()()
+    }
+}
+
+func Run[T](value T) T -> Helpers.Run[T](() -> () -> value)
+func run() int32 -> Run[int32](42)
+`
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_GenericCallTargetsTheReturnedLambda")
+        try {
+            Assert.Equal(42, GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_PlainStructLiteralInitializesItsFields() {
+        const Source = `package ExprPlainStructLiteral
+import System
+import System.Linq.Expressions
+
+struct Dto {
+    public var Value int32
+}
+
+func run() int32 {
+    let tree Expression[Func[Dto]] = () -> Dto{Value: 42}
+    return tree.Compile()().Value
+}
+`
+        let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_PlainStructLiteralInitializesItsFields")
+        try {
+            Assert.Equal(42, GetProgramMethod(asm, "run").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
     func ExpressionTree_Indexers_AreRepresentedAndExecuted() {
         const Source = `package ExprIndexers
 import System

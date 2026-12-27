@@ -936,7 +936,7 @@ internal partial class MethodBodyEmitter {
                 ReflectionMetadataEmitter.IsUserGenericTypeReference(owner as StructSymbol) ||
                     ReflectionMetadataEmitter.IsUserGenericInterfaceReference(owner as InterfaceSymbol)
             ) {
-            this.ResolveTypeOfToken(owner)
+            this.outer.memberRefs.GetExactTypeToken(owner)
         } else {
             nil
         }

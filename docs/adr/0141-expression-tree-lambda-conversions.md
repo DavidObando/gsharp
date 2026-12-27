@@ -136,6 +136,11 @@ argument uses the parameter type of the selected method.
 Call and indexer argument types use the instantiated signature, not the open
 declaration or its reflection-time placeholders.
 
+The tree uses the current generic instantiation for `this`. A delegate that
+returns an expression tree binds its returned lambda to that tree type,
+including when the type uses a parameter of the enclosing function.
+A struct literal initializes its named members after constructing its storage.
+
 Compiler-generated copy/initializer captures use the existing
 `Expression.Parameter`, `Expression.Assign`, and `Expression.Block` factories.
 Their values are evaluated at invocation time in lexical order, including

@@ -357,8 +357,29 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             } else {
                 BoundVariableExpression(variable.Syntax, variable.Variable)
             },
-            variable.Variable.Type
+            if variable.Variable is ParameterSymbol{IsReceiverParameter: true} {
+                this.GetConstructedReceiverType(variable.Variable.Type)
+            } else {
+                variable.Variable.Type
+            }
         )
+    }
+
+    private func GetConstructedReceiverType(type TypeSymbol) TypeSymbol {
+        if type is not StructSymbol receiver {
+            return type
+        }
+        let enclosing = if receiver.EnclosingTypeArguments.IsDefaultOrEmpty {
+            ImmutableArray[TypeSymbol].CastUp(StructSymbol.CollectEnclosingTypeParameters(receiver))
+        } else {
+            receiver.EnclosingTypeArguments
+        }
+        let arguments = if receiver.TypeArguments.IsDefaultOrEmpty {
+            ImmutableArray[TypeSymbol].CastUp(receiver.DeclaredTypeParameters)
+        } else {
+            receiver.TypeArguments
+        }
+        return StructSymbol.ConstructNestedGeneric(receiver, enclosing, arguments, this.mapClrType) ?? receiver
     }
 
     private func BuildFieldAccessExpression(
@@ -417,10 +438,12 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     UpcastToExpression(this.TranslateExpression(property.Receiver, parameterMap))
                 },
                 BuildUserPropertyInfoLookup(
-                    Invariant.Required(
-                        property.InterfaceType as TypeSymbol ?? property.StructType ?? property.Receiver?.Type,
-                        "a bound property read carries its declaring or receiver construction",
-                        expression: "property.InterfaceType as TypeSymbol ?? property.StructType ?? property.Receiver?.Type"
+                    this.GetConstructedReceiverType(
+                        Invariant.Required(
+                            property.InterfaceType as TypeSymbol ?? property.StructType ?? property.Receiver?.Type,
+                            "a bound property read carries its declaring or receiver construction",
+                            expression: "property.InterfaceType as TypeSymbol ?? property.StructType ?? property.Receiver?.Type"
+                        )
                     ),
                     property.Property
                 )
@@ -787,46 +810,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 )
             }
         }
-        if structLiteral.IsZeroInitialization ||
-            (
-                !structLiteral.StructType.HasPrimaryConstructor &&
-                    structLiteral.StructType.NeedsSynthesizedValueStructDefaultCtor
-            ) {
-            return this.BuildOwningStructLiteralExpression(structLiteral, parameterMap)
-        }
-        if structLiteral.Initializers.IsDefaultOrEmpty || structLiteral.Initializers.Length == 0 {
-            return BoundClrStaticCallExpression(
-                structLiteral.Syntax,
-                ExpressionNewTypeMethod,
-                TypeSymbol.FromClrTypeWithoutNullability(typeof(NewExpression), NullabilityFreeReason.TypeLiteral),
-                ImmutableArray.Create[BoundExpression](CreateTypeOf(structLiteral.StructType))
-            )
-        }
-        let argValues = ImmutableArray.CreateBuilder[BoundExpression](structLiteral.Initializers.Length)
-        let argTypes = ImmutableArray.CreateBuilder[TypeSymbol](structLiteral.Initializers.Length)
-        for initializer in structLiteral.Initializers {
-            argValues.Add(initializer.Value)
-            argTypes.Add(initializer.Value.Type)
-        }
-        let argValuesImmutable = argValues.MoveToImmutable()
-        let ctorInfo = BoundImportedInstanceCallExpression(
-            structLiteral.Syntax,
-            CreateTypeOf(structLiteral.StructType),
-            TypeGetConstructorMethod,
-            ReflectionConstructorInfoTypeSymbol,
-            ImmutableArray.Create[BoundExpression](BuildTypeArray(argTypes.MoveToImmutable()))
-        )
-        return BoundClrStaticCallExpression(
-            structLiteral.Syntax,
-            ExpressionNewCtorMethod,
-            TypeSymbol.FromClrTypeWithoutNullability(typeof(NewExpression), NullabilityFreeReason.TypeLiteral),
-            ImmutableArray.Create[BoundExpression](
-                ctorInfo,
-                BuildExpressionArray(
-                    TranslateArguments(argValuesImmutable, GetArgumentTypes(argValuesImmutable), parameterMap)
-                )
-            )
-        )
+        return this.BuildOwningStructLiteralExpression(structLiteral, parameterMap)
     }
 
     private func BuildStagedConstructionExpression(
@@ -898,9 +882,18 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
         let markerCount = literal.StructType.LiteralInitializerMarkerCount
-        if literal.IsZeroInitialization &&
-            !literal.StructType.IsClass &&
-            !literal.StructType.UsesOwningZeroInitializerConstructor {
+        if !literal.StructType.IsClass &&
+            (
+                if literal.IsZeroInitialization {
+                    !literal.StructType.UsesOwningZeroInitializerConstructor
+                } else {
+                    markerCount == 0 &&
+                        literal
+                            .StructType
+                            .ExplicitConstructors
+                            .Any((ctor ConstructorSymbol) -> ctor.Function.Parameters.IsEmpty)
+                }
+            ) {
             return this.BuildZeroStorageStructLiteralExpression(literal, parameterMap)
         }
         var construction BoundExpression
@@ -958,7 +951,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 continue
             }
             let member = if initializer.Field != nil {
-                BuildUserFieldInfoLookup(literal.StructType, initializer.Field.Name)
+                BuildUserFieldInfoLookup(initializer.FieldDeclaringType ?? literal.StructType, initializer.Field.Name)
             } else {
                 BuildUserPropertyInfoLookup(
                     literal.StructType,

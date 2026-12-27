@@ -339,8 +339,14 @@ internal partial class OverloadResolver {
         if expectedType == nil ||
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) ||
             (argument.Type != nil && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(argument.Type, out _)) ||
-            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var targetFnType) ||
-            TypeSymbol.ContainsTypeParameter(targetFnType) {
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var targetFnType) {
+            return false
+        }
+        if lambda != nil && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetFnType.ReturnType, out _) {
+            result = bindExpressionWithTargetType(lambda, expectedType)
+            return true
+        }
+        if TypeSymbol.ContainsTypeParameter(targetFnType) {
             return false
         }
         if lambda != nil && !IsLambdaReturnShapeCompatible(argument, expectedType, lambda) {
