@@ -4997,6 +4997,14 @@ internal class LambdaBinder {
             // evaluate the expression for its side effects, then `return;`. A
             // bare `return <value>;` against a void method is invalid IL.
             if this.adapterReturnType == TypeSymbol.Void {
+                if expression is BoundSwitchExpression && expression.Type == TypeSymbol.Null {
+                    // A switch result needs a local with a concrete type.
+                    this.diagnostics.ReportInvalidReturnExpression(
+                        expression.Syntax?.Location ?? this.defaultLocation,
+                        "lambda"
+                    )
+                    return rewritten
+                }
                 var discardedExpression = expression
                 let materializedType = TypeSymbol.MaterializeNeverFunctionReturns(discardedExpression.Type)
                 if !object.ReferenceEquals(materializedType, discardedExpression.Type) {

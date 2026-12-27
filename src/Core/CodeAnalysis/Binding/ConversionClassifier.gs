@@ -5810,7 +5810,7 @@ internal class ConversionClassifier {
         } else {
             functionType.ReturnType
         }
-        if effectiveReturn == TypeSymbol.Void {
+        if effectiveReturn == TypeSymbol.Void && lambda.Body is BlockExpressionSyntax {
             return false
         }
         syntax = lambda

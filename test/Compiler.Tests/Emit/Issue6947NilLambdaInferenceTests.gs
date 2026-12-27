@@ -1,9 +1,13 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.IO
 import System.Linq
 import System.Text
+import System.Threading
 import Xunit
 
 class Issue6947NilLambdaInferenceTests {
@@ -16,6 +20,10 @@ namespace NilReview {
         public static string Block(Action f) => "action";
         public static string Block(Func<string?> f) => f() == null ? "func" : "wrong";
         public static Task<string?> Async(Func<Task<string?>> f) => f();
+        public static string WithAction(Action f) => "action";
+        public static string WithAction(Func<Task> f) { f().GetAwaiter().GetResult(); return "task"; }
+        public static string WithValue(Func<string?> f) => "value";
+        public static string WithValue(Func<Task> f) { f().GetAwaiter().GetResult(); return "task"; }
         public static string Broad(Delegate f) => "delegate";
         public static string Broad(Func<string?> f) => f() == null ? "func" : "wrong";
         public static string Multi(MulticastDelegate f) => "multicast";
@@ -33,6 +41,75 @@ namespace NilReview {
     }
 }
 `
+
+    @Fact
+    func AsyncNilExpressionsBindToPlainTaskTargets() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(ReviewApi, "NilReview")
+        let program = fixture.Compile(`import System
+import System.Threading
+import System.Threading.Tasks
+import NilReview
+
+func Choose() bool {
+    Console.WriteLine("condition")
+    return true
+}
+Task.Run(async () -> nil).GetAwaiter().GetResult()
+Task.Run(async () -> nil, CancellationToken.None).GetAwaiter().GetResult()
+Task.Run(async () -> Choose() ? nil : nil).GetAwaiter().GetResult()
+Console.WriteLine(Api.WithAction(async () -> nil))
+Console.WriteLine(Api.WithValue(async () -> nil))
+`, "AsyncNilExpressions", true, "/r:" + api)
+        let expected = Encoding.UTF8.GetBytes("condition\ntask\ntask\n".ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expected, fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ExplicitNilSwitchReturnWithoutAResultTypeReportsADiagnostic() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Threading.Tasks
+Task.Run(async () -> { return switch 1 { case 1: nil default: nil } })
+`, "NilSwitchReturn", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains(".gs(2,31,2,68): error GS0122", output)
+        Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func NestedImportedNilLambdasReuseCandidateBinds() {
+        let shallow = CountNestedNilBinds(4)
+        let deep = CountNestedNilBinds(8)
+        Assert.True(shallow >= 4 && deep >= 8 && deep <= 3 * shallow, "depth 4: $shallow, depth 8: $deep")
+    }
+
+    private func CountNestedNilBinds(depth int32) int32 {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(ReviewApi, "NilReview")
+        var expression = "Api.Nominal(() -> nil)"
+        for var i = 1; i < depth; i++ {
+            expression = "Api.Nominal(() -> { $expression\n return nil })"
+        }
+        let path = Path.Combine(fixture.Directory, "NestedNil.gs")
+        let binds = [1]int32
+        LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
+            if syntax.Location.FileName == path {
+                Interlocked.Increment(&binds[0])
+            }
+        }
+        try {
+            let program = fixture.Compile(
+                "import NilReview\nConsole.WriteLine(" + expression + ")",
+                "NestedNil",
+                true,
+                "/r:" + api
+            )
+            Assert.Equal(Encoding.UTF8.GetBytes("func" + Environment.NewLine), fixture.RunBytes(program))
+            return binds[0]
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+    }
 
     @Fact
     func VoidOverloadTrialsDoNotChangeApplicableBlockLambdas() {

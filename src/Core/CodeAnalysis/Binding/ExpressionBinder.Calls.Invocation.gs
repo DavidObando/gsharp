@@ -3105,7 +3105,17 @@ internal partial class ExpressionBinder {
         let callDiagnostics = Diagnostics
         let callFramePushed = callDiagnostics.PushCallFrame(ce, PrefixCallKind.Member)
         try {
-            var bound = BindAccessorCallWithReceiver(receiver, classSymbol, ce, receiverSyntax, receiverStart)
+            let startedLiteralCache = ce.Arguments.Any(
+                (argument ExpressionSyntax) ->
+                OverloadResolver.GetLambdaArgumentSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)) != nil
+            ) &&
+                binderCtx.BeginRetriedBindingCaches()
+            var bound BoundExpression
+            try {
+                bound = BindAccessorCallWithReceiver(receiver, classSymbol, ce, receiverSyntax, receiverStart)
+            } finally {
+                binderCtx.EndRetriedBindingCaches(startedLiteralCache)
+            }
             if verifyCallArgumentsAfterConversions != nil {
                 bound = verifyCallArgumentsAfterConversions(
                     ce.Arguments,
