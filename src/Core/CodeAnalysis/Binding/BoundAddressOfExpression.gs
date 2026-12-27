@@ -56,13 +56,17 @@ class BoundAddressOfExpression : BoundExpression {
     // Retains fixed-buffer syntax across direct indexing in case a later suspension spills the pointer.
     internal var FixedBufferSyntax SyntaxNode?
 
+    // Try the declared location only if the narrowed copy does not match.
+    internal var DeclaredInStorage BoundAddressOfExpression?
+
     // Rebuild the operand without losing address permissions or fixed-buffer escape provenance.
     internal func Update(operand BoundExpression) BoundAddressOfExpression -> if operand == Operand {
         this
     } else {
         BoundAddressOfExpression(Syntax, operand, IsUnmanaged, IsReadOnly){
             FixedBufferEscapeSyntax = this.FixedBufferEscapeSyntax,
-            FixedBufferSyntax = this.FixedBufferSyntax
+            FixedBufferSyntax = this.FixedBufferSyntax,
+            DeclaredInStorage = this.DeclaredInStorage
         }
     }
 
