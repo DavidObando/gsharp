@@ -7210,7 +7210,8 @@ partial class Binder {
         location TextLocation,
         candidate object?,
         displayName string,
-        directCall bool
+        directCall bool,
+        call BoundCallOperationExpression? = nil
     ) {
         if candidate == nil {
             return
@@ -7290,7 +7291,8 @@ partial class Binder {
             "IL2026",
             options.EnableTrimAnalyzer,
             "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming.",
-            directCall: directCall
+            directCall: directCall,
+            call: call
         )
         ReportRequiresUseIfApplicable(
             location,
@@ -7354,7 +7356,8 @@ partial class Binder {
         diagnosticId string,
         enabled bool,
         messageFormat string,
-        directCall bool = false
+        directCall bool = false,
+        call BoundCallOperationExpression? = nil
     ) {
         if !enabled ||
             !TryGetUseSiteAttribute(target, kind, out var info) ||
@@ -7366,7 +7369,7 @@ partial class Binder {
         if directCall &&
             kind == UseSiteAttributeKind.RequiresUnreferencedCode &&
             target is MethodInfo method &&
-            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method) {
+            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method, call) {
             return
         }
         ReportAttributeUse(
@@ -7661,7 +7664,8 @@ partial class Binder {
                     pending.Location,
                     pending.Target,
                     pending.DisplayName,
-                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true
+                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true,
+                    call: pending.Call
                 )
             }
             pendingUseSites.Clear()
@@ -7784,7 +7788,9 @@ partial class Binder {
         let location = UseLocation(syntax)
         let services = binderCtx.Services
         // Before discovery completes, retain selections for interceptors declared later.
-        if services.InterceptorsInitialized && services.AttributeUseSiteInterceptors.IsDefaultOrEmpty {
+        if services.InterceptorsInitialized &&
+            services.AttributeUseSiteInterceptors.IsDefaultOrEmpty &&
+            !services.AttributeUseSiteOptions.EnableTrimAnalyzer {
             expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
         } else {
             let previousCall = recordingUseSiteCall

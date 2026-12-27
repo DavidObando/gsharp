@@ -5,11 +5,13 @@ import System
 import System.Reflection
 
 internal shared class TrimIntrinsicUseSite {
-    // Match the RUC-annotated intrinsics that never report IL2026 on a direct call.
     // See dotnet/runtime v10.0.16 and v11.0.0: Intrinsics.cs and HandleCallAction.cs.
-    // Do not match Assembly.GetType. In v11.0.0 it can still report IL2026.
-    func ReplacesRequiresUnreferencedCode(method MethodInfo) bool {
-        if method.DeclaringType is not{} owner || !AssemblyIdentity.Of(owner.Assembly).IsSharedFramework {
+    func ReplacesRequiresUnreferencedCode(method MethodInfo, call BoundCallOperationExpression?) bool {
+        if method.DeclaringType is not{} owner {
+            return false
+        }
+        let identity = AssemblyIdentity.Of(owner.Assembly)
+        if !identity.IsSharedFramework {
             return false
         }
         let parameters = method.GetParameters()
@@ -28,6 +30,19 @@ internal shared class TrimIntrinsicUseSite {
             !method.IsStatic && StartsWithTwoStrings(parameters)
             case {Item1: "System.Reflection.Assembly", Item2: "CreateInstance"}:
             !method.IsStatic && parameters.Length >= 1 && ParameterIs(parameters, 0, typeof(string))
+            case {Item1: "System.Reflection.Assembly", Item2: "GetType"}:
+            // Only the .NET 11 target contract selects a linker with this rule. Host types are not target evidence.
+            identity.Name == "System.Runtime" &&
+                identity.Version.Major == 11 &&
+                identity.Version.Minor == 0 &&
+                !method.IsStatic &&
+                parameters.Length >= 1 &&
+                parameters.Length <= 3 &&
+                ParameterIs(parameters, 0, typeof(string)) &&
+                (parameters.Length < 2 || ParameterIs(parameters, 1, typeof(bool))) &&
+                (parameters.Length < 3 || ParameterIs(parameters, 2, typeof(bool))) &&
+                call is BoundImportedInstanceCallExpression instance &&
+                HasKnownAssemblyTypeLookup(instance)
             case {Item1: "System.Type", Item2: "MakeGenericType"}:
             !method.IsStatic && parameters.Length == 1 && ParameterIs(parameters, 0, typeof([]Type))
             case {Item1: "System.Reflection.MethodInfo", Item2: "MakeGenericMethod"}:
@@ -49,6 +64,44 @@ internal shared class TrimIntrinsicUseSite {
             default: false
         }
     }
+
+    private func HasKnownAssemblyTypeLookup(call BoundImportedInstanceCallExpression) bool {
+        if call.Arguments.IsDefaultOrEmpty ||
+            !HasKnownTypeName(call.Arguments[0]) ||
+            (call.Arguments.Length == 3 && call.Arguments[2].ConstantValue is not{HasValue: true, Value: false}) ||
+            !(
+                call.Receiver is BoundClrPropertyAccessExpression{
+                    Member: PropertyInfo{Name: "Assembly", DeclaringType: {FullName: "System.Type"} declaringType},
+                    Receiver: BoundTypeOfExpression typeOf_
+                }
+            ) ||
+            !AssemblyIdentity.Of(declaringType.Assembly).IsSharedFramework {
+            return false
+        }
+        let operand = typeOf_.OperandType
+        // ILLink does not infer an assembly for type specifications or System.Array.
+        return operand is not(
+            ArrayTypeSymbol or
+                SliceTypeSymbol or
+                RectangularArrayTypeSymbol or
+                MetadataArrayTypeSymbol or
+                PointerTypeSymbol or
+                ByRefTypeSymbol or
+                FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol
+        ) &&
+            !operand.IsValueTypeNullable &&
+            operand.ClrType?.FullName != "System.Array" &&
+            !TypeSymbol.ContainsTypeParameter(operand)
+    }
+
+    private func HasKnownTypeName(argument BoundExpression) bool ->
+    argument.ConstantValue is {HasValue: true, Value: string} ||
+        (
+            argument is BoundFieldAccessExpression{Field: {IsConst: true}} &&
+                ConstantExpressionEvaluator.TryEvaluate(argument, out var value) &&
+                value is string
+        )
 
     private func IsTypeGetType(parameters []ParameterInfo) bool {
         if parameters.Length < 1 || parameters.Length > 5 || !ParameterIs(parameters, 0, typeof(string)) {

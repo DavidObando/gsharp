@@ -1122,6 +1122,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         } &&
             (
                 snapshot.Name.StartsWith("<>spillGeneric", StringComparison.Ordinal) ||
+                    snapshot.Name.StartsWith("<>storage", StringComparison.Ordinal) ||
                     snapshot.Name.StartsWith("<ncaGeneric", StringComparison.Ordinal) ||
                     snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) ||
                     snapshot.Name.StartsWith("$$defer$$Generic$$", StringComparison.Ordinal) ||
@@ -1293,6 +1294,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         !inQuotedExpressionTreeLambda &&
             !IsBoxedTypeParameterReceiver(receiver) &&
             !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
+            !(
+                receiver is BoundVariableExpression capture &&
+                    capture.Variable.Name.StartsWith("$$ncap_", StringComparison.Ordinal)
+            ) &&
             receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
             !parameter.HasValueTypeConstraint &&
             (BindingBinder.IsReferenceTypeForConstraint(parameter) || IsInPlaceStorageWriteReceiver(receiver))
