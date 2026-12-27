@@ -101,6 +101,18 @@ import Xunit
 ///
 /// Not channel business, so no ADR-0174 erratum.
 open class Issue4028CollectionLiteralExplicitInterfaceTests {
+    @Fact
+    func OutOfRangeConstantCannotReachIListAdd() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+let p = List[uint8](){256}
+Console.WriteLine(p[0])
+`, "Literal6978OutOfRange", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,23,3,26): error GS0154:", output, StringComparison.Ordinal)
+    }
+
     /// A call with a genuine argument that simply does not fit no longer reaches
     /// a widening explicitly-implemented interface member.
     /// @param name The case name.

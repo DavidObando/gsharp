@@ -89,6 +89,8 @@ conversion operator's input contract. Authored expression-tree suppressions
 retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
+Non-string reference operands and generic operands that can be null use `string.Concat(object?)`.
+Interpolated strings keep their native format holes, which also render null as empty.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded
