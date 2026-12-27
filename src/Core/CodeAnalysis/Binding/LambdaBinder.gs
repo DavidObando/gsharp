@@ -4280,7 +4280,8 @@ internal class LambdaBinder {
             directCaptured,
             declaredFunctions,
             referencedFunctions,
-            localFunctionReferencedFunctions
+            localFunctionReferencedFunctions,
+            binderCtx.RecordNilCompoundClosureWrite
         )
         collector.VisitStatement(body)
         let result = captured.ToImmutable()
@@ -5085,6 +5086,7 @@ internal class LambdaBinder {
         private let seenFunctions HashSet[FunctionSymbol] = HashSet[FunctionSymbol]()
         private let referencedFunctions ImmutableArray[FunctionSymbol].Builder?
         private let calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]?
+        private let recordNilCompoundCapture((VariableSymbol) -> void)?
 
         init(
             parameters HashSet[VariableSymbol],
@@ -5097,7 +5099,8 @@ internal class LambdaBinder {
             directCaptured ImmutableArray[VariableSymbol].Builder? = nil,
             declaredFunctions HashSet[FunctionSymbol]? = nil,
             referencedFunctions ImmutableArray[FunctionSymbol].Builder? = nil,
-            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil
+            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil,
+            recordNilCompoundCapture((VariableSymbol) -> void)? = nil
         ) {
             this.parameters = parameters
             this.seen = seen
@@ -5114,6 +5117,7 @@ internal class LambdaBinder {
             this.declaredFunctions = declaredFunctions
             this.referencedFunctions = referencedFunctions
             this.calleeReferencedFunctions = calleeReferencedFunctions
+            this.recordNilCompoundCapture = recordNilCompoundCapture
         }
 
         private func RecordDirectFunctionReference(callee FunctionSymbol?) {
@@ -5326,6 +5330,9 @@ internal class LambdaBinder {
 
         protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
             this.RecordReference(node.Variable)
+            if node.MayClearNonNilCapture && this.directSeen?.Contains(node.Variable) == true {
+                recordNilCompoundCapture?(node.Variable)
+            }
             base.VisitAssignmentExpression(node)
         }
 

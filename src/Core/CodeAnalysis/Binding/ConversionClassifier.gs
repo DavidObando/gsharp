@@ -2565,7 +2565,8 @@ internal class ConversionClassifier {
                             ) == RefKind.RefReadOnly
                         )
                     }
-                } else if parameterType.IsByRef && ByRefStorageMatching.TryGetStorageType(argument) is {} storageType {
+                } else if parameterType.IsByRef &&
+                    ByRefStorageMatching.TryGetStorageType(argument) is {} initialStorage {
                     // Issue #5558: an explicit address at an imported by-reference
                     // parameter must match the substituted storage type.
                     var byRefPointeeOverride TypeSymbol? = nil
@@ -2582,6 +2583,12 @@ internal class ConversionClassifier {
                                 argument
                             )
                     )
+                    rebound = ByRefStorageMatching.ResolveExplicitInArgument(
+                        argument,
+                        byRefPointee,
+                        RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                    )
+                    let storageType = ByRefStorageMatching.TryGetStorageType(rebound) ?? initialStorage
                     if byRefPointee != TypeSymbol.Error &&
                         !ByRefStorageMatching.AreSameStorageType(storageType, byRefPointee, out _, out _, out _) {
                         let sourceIndex = i - receiverArgCount
@@ -4598,6 +4605,11 @@ internal class ConversionClassifier {
         parameter ParameterSymbol?,
         argumentIndex int32
     ) BoundExpression {
+        let argument = if parameter != nil {
+            ByRefStorageMatching.ResolveExplicitInArgument(argument, expectedType, parameter.RefKind)
+        } else {
+            argument
+        }
         if (parameter == nil || parameter.RefKind == RefKind.None) && expectedType is PointerTypeSymbol {
             binderCtx.RecordPointerEscapedArgument(argument)
         }
@@ -4977,7 +4989,12 @@ internal class ConversionClassifier {
         if parameter.RefKind == RefKind.None {
             return argument
         }
-        if argument is BoundAddressOfExpression{IsUnmanaged: true} {
+        if argument is BoundAddressOfExpression{IsUnmanaged: true} ||
+            (
+                argument is BoundAddressOfExpression{DeclaredInStorage: != nil} &&
+                    ByRefStorageMatching.TryGetStorageType(argument, parameter.RefKind) is {} storageType &&
+                    ByRefStorageMatching.IsExactStorageMatch(storageType, expectedType) == nil
+            ) {
             return BindCallArgumentWithRefKind(location, argument, expectedType, parameter, argumentIndex)
         }
         if !IsPlainValueArgument(argument) {
@@ -5075,6 +5092,24 @@ internal class ConversionClassifier {
                         ) == RefKind.RefReadOnly
                     )
                 }
+            } else if paramIndex < parameters.Length &&
+                argument is BoundAddressOfExpression{DeclaredInStorage: != nil} &&
+                IsImplicitInClrParameter(parameters[paramIndex]) {
+                let pointeeType = GetImplicitInClrPointeeType(
+                    parameters[paramIndex],
+                    paramIndex,
+                    method,
+                    receiverType,
+                    symbolicMethodTypeArgs: default(ImmutableArray[TypeSymbol?]),
+                    argument
+                )
+                let parameter = RefCapabilities.CreateParameterSymbol(
+                    parameters[paramIndex],
+                    pointeeType,
+                    parameters[paramIndex].Name ?? "value"
+                )
+                builder ??= arguments.ToBuilder()
+                builder[i] = BindCallArgumentWithRefKind(location, argument, pointeeType, parameter, i + 1)
             } else if paramIndex < parameters.Length && parameterType != nil {
                 if TryRejectClrPlatformContainerArgument(
                     argument,
