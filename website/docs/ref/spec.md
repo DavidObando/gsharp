@@ -793,6 +793,7 @@ Interfaces are declared with `interface Name { ... }`. Interface members are met
 A constrained generic function can also write a source static-virtual interface
 property with `T.Name = value` if the property declares a setter. This calls
 `constrained. !!T call <iface>::set_Name(value)` without calling the getter.
+Compound assignment and increment use both accessors.
 Static-abstract and static-virtual interface operators have no declaration form.
 
 ### Native protocols

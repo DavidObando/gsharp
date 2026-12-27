@@ -2203,7 +2203,8 @@ partial class CSharpToGSharpTranslator {
                 )
                 return (nil, false)
             }
-            if node.Parent is InterfaceDeclarationSyntax || node.ExplicitInterfaceSpecifier != nil {
+            if node.Parent is InterfaceDeclarationSyntax &&
+                (node.Modifiers.Any(SyntaxKind.AbstractKeyword) || node.Modifiers.Any(SyntaxKind.VirtualKeyword)) {
                 let spelling = FormatOperatorDeclarationSpelling(node)
                 this.context.ReportUnsupported(
                     node,

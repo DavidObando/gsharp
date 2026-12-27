@@ -645,6 +645,12 @@ internal partial class ExpressionBinder {
             if constructedReceiverFailureHandled {
                 return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
+            if staticLeftName != nil &&
+                binderCtx.CurrentTypeParameters is {} parameters &&
+                parameters.TryGetValue(staticLeftName.IdentifierToken.ValueText, out var parameter) &&
+                $scope.TryLookupSymbol(staticLeftName.IdentifierToken.ValueText) is not VariableSymbol {
+                return BindConstrainedStaticPropertyCompound(parameter, eventNameSyntax, syntax, baseOpSyntaxKind)
+            }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
                 let _ = ReportUnresolvedTargetlessValues(boundReceiver)

@@ -1306,26 +1306,6 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         call BoundImportedInstanceCallExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if call.ConstrainedInterfaceType is {} owner {
-            let parameters = ImmutableArray.CreateBuilder[TypeSymbol](call.Method.GetParameters().Length)
-            for var i = 0; i < parameters.Capacity; i++ {
-                parameters.Add(MemberLookup.GetClrMethodParameterTypeSymbol(owner, call.Method, i).StripToBareShape())
-            }
-            // Bind the selected interface slot, not an overload found on the closed receiver type.
-            return BoundClrStaticCallExpression(
-                call.Syntax,
-                ExpressionCallInstanceMethodInfoMethod,
-                TypeSymbol.FromClrTypeWithoutNullability(
-                    typeof(MethodCallExpression),
-                    NullabilityFreeReason.TypeLiteral
-                ),
-                ImmutableArray.Create[BoundExpression](
-                    UpcastToExpression(this.TranslateExpression(call.Receiver, parameterMap)),
-                    BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
-                    BuildExpressionArray(TranslateArguments(call.Arguments, parameters.MoveToImmutable(), parameterMap))
-                )
-            )
-        }
         return BoundClrStaticCallExpression(
             call.Syntax,
             ExpressionCallInstanceMethod,

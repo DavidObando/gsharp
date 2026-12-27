@@ -3409,7 +3409,20 @@ partial class CSharpToGSharpTranslator {
             } else {
                 let symbol = this.context.GetSymbolInfo(member).Symbol
                 if IsWriteTarget(member) {
-                    (symbol as IPropertySymbol)?.SetMethod
+                    switch symbol {
+                        case property is IPropertySymbol: property.SetMethod
+                        case ev is IEventSymbol when access.Parent is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .AssignmentExpressionSyntax assignment:
+                        if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddAssignmentExpression) {
+                            ev.AddMethod
+                        } else {
+                            ev.RemoveMethod
+                        }
+                        default: default(IMethodSymbol?)
+                    }
                 } else if member is ElementAccessExpressionSyntax {
                     (symbol as IPropertySymbol)?.GetMethod
                 } else {

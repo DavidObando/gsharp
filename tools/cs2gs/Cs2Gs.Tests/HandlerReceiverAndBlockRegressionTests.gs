@@ -380,10 +380,15 @@ public static class Demo {
 public interface IW<T> where T : IW<T> { static abstract int W { get; set; } }
 public struct Impl : IW<Impl> { public static int W { get; set; } }
 public static class Demo {
-    static int Set<T>() where T : IW<T> { T.W = 9; return T.W; }
-    public static string Run() => Set<Impl>().ToString();
+    static string Set<T>() where T : IW<T> {
+        T.W = 9;
+        T.W += 2;
+        int previous = T.W++;
+        return $"{previous}:{++T.W}:{T.W}";
+    }
+    public static string Run() => Set<Impl>();
 }
-`, expectedOutput: "9")
+`, expectedOutput: "11:13:13")
     }
 
     @Theory
@@ -420,22 +425,28 @@ public static class Demo {
 using System;
 public interface IEvent { event Action Changed; void Raise(); }
 public struct Signal : IEvent {
-    public event Action? Changed;
-    public void Raise() => Changed?.Invoke();
+    Action? changed;
+    public event Action Changed {
+        add { changed = value; Count += 100; }
+        remove { changed = null; Count -= 10; }
+    }
+    public int Count { get; private set; }
+    public void Raise() => changed?.Invoke();
 }
 public static class Demo {
-    static int Listen<T>(T t) where T : IEvent {
+    static T Listen<T>(T t) where T : IEvent {
         int calls = 0;
         Action handler = () => { calls++; };
-        t.Changed += handler;
+        t!.Changed += handler;
         t.Raise();
-        t.Changed -= handler;
+        t!.Changed -= handler;
         t.Raise();
-        return calls;
+        if (calls != 1) throw new InvalidOperationException();
+        return t;
     }
-    public static string Run() => Listen(new Signal()).ToString();
+    public static string Run() => Listen(new Signal()).Count.ToString();
 }
-`, expectedOutput: "1", strictIl: true)
+`, expectedOutput: "90", strictIl: true)
     }
 
     @Fact
@@ -458,24 +469,33 @@ public static class Demo {
     }
 
     @Fact
-    func GenericEqualsInExpressionTree_RunsLikeCSharp() {
+    func ConstrainedClrCalls_PreserveOverloadSelectionAndBoxArguments() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 using System;
-using System.Linq.Expressions;
-public class Entity<K> {
-    public K Id { get; }
-    public Entity(K id) { Id = id; }
+public interface IKey<K> : IEquatable<K>, IComparable { }
+public interface IId : IEquatable<IId> { }
+public struct Key : IKey<Key> {
+    public bool Equals(Key other) => true;
+    public override bool Equals(object? other) => false;
+    public override int GetHashCode() => 0;
+    public int CompareTo(object? other) => other is int n ? n : -1;
+}
+public class Id : IId {
+    public bool Equals(IId? other) => other is null;
+    public override bool Equals(object? other) => other is string;
+    public override int GetHashCode() => 0;
 }
 public static class Demo {
-    static Expression<Func<Entity<K>, bool>> Matches<K>(K id) where K : IEquatable<K> =>
-        e => e.Id.Equals(id);
-    public static string Run() {
-        var match = Matches("a").Compile();
-        var number = Matches(5).Compile();
-        return $"{match(new Entity<string>("a"))}:{match(new Entity<string>("b"))}:{number(new Entity<int>(5))}";
-    }
+    static string Inherited<T>(T a, T b) where T : IKey<T> =>
+        $"{a.Equals(b)}:{a.Equals((object)b)}:{a.Equals(null)}:{a.CompareTo(5)}";
+    static string Direct<T>(T a, T b) where T : IEquatable<T> =>
+        $"{a.Equals(b)}:{a.Equals((object)b)}:{a.Equals(null)}";
+    static bool CompareId<T>(T a, object o) where T : IId => a.Equals(o);
+    static bool CompareNull<T>(T a) where T : class, IId => a.Equals(null);
+    public static string Run() =>
+        $"{Inherited(new Key(), new Key())}|{Direct(new Key(), new Key())}|{CompareId(new Id(), "text")}:{CompareNull(new Id())}";
 }
-`, expectedOutput: "True:False:True")
+`, expectedOutput: "True:False:False:5|True:False:False|True:True", strictIl: true)
     }
 }

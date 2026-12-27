@@ -5615,6 +5615,12 @@ internal partial class ExpressionBinder {
             ImmutableArray.CreateRange(arguments.Select((argument BoundExpression) -> argument.Type))
         )
         let recoveredTypeArgsCache = Dictionary[(MethodInfo, bool), ImmutableArray[TypeSymbol?]]()
+        let symbolicClassifier = MakeSymbolicArgumentConversionClassifier(
+            arguments,
+            nativeConversions: conversions,
+            receiverType: directConstraint,
+            explicitMethodTypeArguments: typeArgSymbols
+        )
         let recoverTypeArgSymbols(MethodInfo, bool) -> ImmutableArray[TypeSymbol?] = (
             closed MethodInfo,
             isExpanded bool
@@ -5701,12 +5707,49 @@ internal partial class ExpressionBinder {
             explicitTypeArgIsGenuine: ClrOverloadResolution.BuildGenuineExplicitTypeArgFlags(typeArgSymbols),
             explicitTypeArgumentMismatchCheck: MakeExplicitTypeArgumentMismatchCheck(arguments, typeArgSymbols),
             symbolicArgTypes: symbolicArgTypes,
-            symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
-                arguments,
-                nativeConversions: conversions,
-                receiverType: directConstraint,
-                explicitMethodTypeArguments: typeArgSymbols
-            ),
+            symbolicArgumentConversionClassifier: (
+                index int32,
+                clrType Type,
+                parameter ParameterInfo,
+                methodArguments ImmutableArray[TypeSymbol?]
+            ) -> {
+                if parameter.Member is MethodInfo candidate &&
+                    !parameter.ParameterType.IsByRef &&
+                    !parameter.ParameterType.IsArray &&
+                    !candidate.IsGenericMethod &&
+                    candidate.DeclaringType?.IsGenericType == true {
+                    let owner = GetConstraintOwner(candidate)
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(owner, candidate, parameter.Position)
+                    let source = arguments[index].Type
+                    let bareTarget = target.StripToBareShape()
+                    if bareTarget is TypeParameterSymbol || TypeSymbol.ContainsSameCompilationUserType(bareTarget) {
+                        // Reflection erases a symbolic slot to Object. Do not admit an Object argument on that basis.
+                        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+                            return ClrOverloadResolution.ImplicitConversionKind.Identity
+                        }
+                        if source == TypeSymbol.Null {
+                            return if Binder.IsReferenceTypeForConstraint(bareTarget) && target.AdmitsNil {
+                                ClrOverloadResolution.ImplicitConversionKind.Reference
+                            } else {
+                                ClrOverloadResolution.ImplicitConversionKind.None
+                            }
+                        }
+                        if !Conversion.ClassifyNonStructural(source.StripToBareShape(), bareTarget).IsImplicit {
+                            return ClrOverloadResolution.ImplicitConversionKind.None
+                        }
+                        return if Binder.IsReferenceTypeForConstraint(source) {
+                            ClrOverloadResolution.ImplicitConversionKind.Reference
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.Boxing
+                        }
+                    }
+                }
+                return if symbolicClassifier != nil {
+                    symbolicClassifier(index, clrType, parameter, methodArguments)
+                } else {
+                    default(ClrOverloadResolution.ImplicitConversionKind?)
+                }
+            },
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
@@ -5873,11 +5916,6 @@ internal partial class ExpressionBinder {
             constraintType,
             symbolicMethodTypeArgs
         )
-        // Non-generic constrained slots stay on the established unconverted
-        // path: the emitted MemberRef parameter is the interface type-variable
-        // `!0` (== the reified `!!T`). A generic method needs its recovered
-        // method arguments during conversion too, so `Take<U>(U)` reifies U as
-        // the caller's T and does not box it to the reflection-time `object`.
         arguments = if method.IsGenericMethod {
             conversions.BindClrParameterConversions(
                 arguments,
@@ -5969,11 +6007,27 @@ internal partial class ExpressionBinder {
                 symbolicMethodTypeArgs
             ) ??
                 MemberLookup.GetClrMethodParameterTypeSymbol(constraintType, method, parameterIndex)
-            if argument.Type is not{} sourceType ||
-                CallBindingHandleQueries.HasConcreteClrBacking(sourceType) ||
-                !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
-                targetType == nil ||
-                targetType == TypeSymbol.Error {
+            if targetType == nil || targetType == TypeSymbol.Error {
+                continue
+            }
+            let sourceType = argument.Type
+            if sourceType != TypeSymbol.Null &&
+                sourceType != TypeSymbol.Error &&
+                !Binder.IsReferenceTypeForConstraint(sourceType) &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceType, targetType) &&
+                !TypeSymbol.ContainsTypeParameter(targetType) &&
+                Conversion.ClassifyNonStructural(sourceType, targetType).IsImplicit {
+                // The CLR call needs the value converted before it consumes the stack slot.
+                builder ??= arguments.ToBuilder()
+                builder[i] = conversions.BindConversion(
+                    argument.Syntax?.Location ?? default(TextLocation),
+                    argument,
+                    targetType
+                )
+                continue
+            }
+            if CallBindingHandleQueries.HasConcreteClrBacking(sourceType) ||
+                !TypeSymbol.ContainsSameCompilationUserType(sourceType) {
                 continue
             }
             // An open target keeps the unconverted `!0` slot. Issue #4321 / #6311: a source

@@ -74,6 +74,24 @@ Console.WriteLine("|${value.P}:${original.P}:${reference.P}:${absent == nil}")
     }
 
     @Fact
+    func ConditionalReceiver_AcceptsCovariantArrayWithoutLosingValueStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Show[T](items []T) {
+    for var i = 0; i < items.Length; i++ {
+        Console.Write(items[i]?.ToString() ?? "")
+        Console.Write(";")
+    }
+}
+let names = []string?{"a", nil, "b"}
+let widened = cast[[]object?](names)
+Show(widened)
+`, "ConditionalCovariantArray6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("a;;b;"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func Repro_NonNullableNativeSliceVoidExtension_VerifiesAndRuns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System

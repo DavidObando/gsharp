@@ -1601,24 +1601,15 @@ internal partial class ExpressionBinder {
             IsLvalue(receiver) &&
             !RefCapabilities.IsReadOnlyStorage(receiver) &&
             !rightPart.DescendantNodesAndSelf().Any((node SyntaxNode) -> node is AwaitExpressionSyntax) {
-            // Save the address once. Value instantiations use the address; reference instantiations use a snapshot.
-            let address = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false)
-            let addressLocal = DeclareRangeTemp("conditionalAddress", address.Type, address, receiverSetup)
-            let saved = CaptureSavedStorageReceiver(
-                BoundDereferenceExpression(nil, BoundVariableExpression(nil, addressLocal)),
-                receiverSetup
-            )
-            if saved is BoundDereferenceExpression dereference && dereference.Operand is not BoundVariableExpression {
-                let selected = DeclareRangeTemp(
-                    "conditionalSelection",
-                    dereference.Operand.Type,
-                    dereference.Operand,
-                    receiverSetup
-                )
-                accessReceiver = BoundDereferenceExpression(nil, BoundVariableExpression(nil, selected))
+            // Only value instantiations take the original address. A covariant array does not allow it.
+            let saved = CaptureSavedStorageReceiver(receiver, receiverSetup)
+            let address = if saved is BoundDereferenceExpression dereference {
+                dereference.Operand
             } else {
-                accessReceiver = saved
+                cast[BoundExpression](BoundAddressOfExpression(receiver.Syntax, saved, unmanaged: false))
             }
+            let addressLocal = DeclareRangeTemp("conditionalAddress", address.Type, address, receiverSetup)
+            accessReceiver = BoundDereferenceExpression(nil, BoundVariableExpression(nil, addressLocal))
             receiver = accessReceiver
         }
         // Bind the access using the capture as the receiver. We push a temp

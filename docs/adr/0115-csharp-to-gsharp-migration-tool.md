@@ -524,7 +524,8 @@ A C# `out`/`ref` argument maps to the canonical G# argument forms. A **pre-decla
 A C# operator overload `public static X operator +(X a, X b)` maps to the canonical G# receiver-clause operator func `func (a X) operator +(b X) X`: the first operand becomes the **receiver**, the remaining operand(s) become parameters (a unary operator `operator -(X a)` has no parameters: `func (a X) operator -() X`). Like every receiver-clause func, an `operator` func only binds at top level, so it is **lifted to a top-level sibling** of its owning type (for both value- and reference-aggregate owners) and carries no `open`/`override` modifier. The matching `Equals`/`GetHashCode` instance methods lift the same way on a value aggregate (§B.14).
 
 G# has no declaration form for a static-abstract or static-virtual interface operator.
-cs2gs reports `CS2GS-UNSUPPORTED-OPERATOR` at the declaration or explicit implementation (#6926).
+cs2gs reports `CS2GS-UNSUPPORTED-OPERATOR` at the interface declaration or a
+constrained binary use of an imported operator (#6926).
 
 #### B.32 Uninitialised local → mutable `var name T`
 

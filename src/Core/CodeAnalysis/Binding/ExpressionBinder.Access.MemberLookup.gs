@@ -12840,9 +12840,7 @@ internal partial class ExpressionBinder {
                         )
                         return BoundErrorExpression(nil)
                     }
-                    let typeParameterMap = DeclarationBinder.BuildInterfaceTypeParameterMap(slotIface) ??
-                        Dictionary[TypeParameterSymbol, TypeSymbol]()
-                    let propType = DeclarationBinder.GetInterfacePropertyExpectedType(slotProp.Type, typeParameterMap)
+                    let propType = GetConstrainedStaticPropertyType(slotProp, slotIface)
                     return BoundConstrainedStaticCallExpression(
                         ne,
                         tpSym,
