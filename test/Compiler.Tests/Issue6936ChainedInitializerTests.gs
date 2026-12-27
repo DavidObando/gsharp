@@ -126,6 +126,23 @@ System.Console.WriteLine(Node{}.V)
         Assert.Equal(Encoding.UTF8.GetBytes("3\n3\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
     }
 
+    @Theory
+    @InlineData("class")
+    @InlineData("data class")
+    func EmptyPrimaryListRunsFieldInitializerBeforeLiteralEntry(kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`func Trace(message string) int32 {
+    System.Console.WriteLine(message)
+    return 42
+}
+` + kind + ` P() { var V int32 = Trace("field") }
+let p = P{V: Trace("entry")}
+System.Console.WriteLine(p.V)
+`, "empty-primary-order", true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("field\nentry\n42\n".ReplaceLineEndings()), fixture.RunBytes(assembly))
+    }
+
     @Fact
     func EmptyPrimaryListDoesNotSupplyAnAttributeConstructor() {
         using let fixture = NativeSliceLanguageTests.Fixture()
