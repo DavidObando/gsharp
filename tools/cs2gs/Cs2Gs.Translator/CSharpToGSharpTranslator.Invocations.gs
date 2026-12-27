@@ -3771,10 +3771,25 @@ partial class CSharpToGSharpTranslator {
         // (type-parameter) parameter.
         private func CoerceNumericArgumentToConverted(argument ArgumentSyntax, translated GExpression?) GExpression? {
             let expression = argument.Expression
+            let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let convertedType = this.context.GetRawCSharpConvertedType(
+                expression,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if NarrowEnumUnderlying(sourceType) != nil &&
+                convertedType?.SpecialType == SpecialType.System_Object &&
+                argument.Parent?.Parent is InvocationExpressionSyntax call &&
+                this.context.SemanticModel.GetMemberGroup(call.Expression).Length > 1 {
+                // G# may prefer a numeric overload of a narrow C# enum argument.
+                return ConversionExpression(
+                    this.typeMapper.Map(convertedType, this.context, expression.GetLocation()),
+                    translated
+                )
+            }
             return this.CoerceNumericArgumentToConverted(
                 expression,
                 translated,
-                this.context.GetRawCSharpConvertedType(expression, RawRoslynTypeReason.OverloadResolution),
+                convertedType,
                 this.TargetsConcreteNumericParameter(argument)
             )
         }
@@ -5456,6 +5471,9 @@ partial class CSharpToGSharpTranslator {
                 return DefaultValueExpression(effectiveCastTargetType)
             }
             var operand GExpression? = this.TranslateExpression(cast.Expression)
+            if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
+                return narrowEnum
+            }
             let conversion = if sourceSymbol == nil || targetSymbol == nil {
                 default(Conversion)
             } else {

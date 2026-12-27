@@ -9,6 +9,7 @@ import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
+import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Diagnostics
 import System.IO
@@ -76,20 +77,34 @@ Translated G#:
     @Fact
     func RecordExceptionAroundNullableReflectionResult_DoesNotAddRuntimeAssertions() {
         let printed = Translate(XunitReflectionSource)
-        let lines = printed
-            .Split('\n')
-            .Where((candidate string) -> candidate.Contains("Record.Exception", StringComparison.Ordinal))
+        let tree = SyntaxTree.Parse(printed)
+        Assert.Empty(tree.Diagnostics)
+        Assert.Equal(2, printed.Split("Record.Exception(", StringSplitOptions.None).Length - 1)
+        let statements = tree
+            .Root
+            .DescendantNodes()
+            .Where((node SyntaxNode) -> node is VariableDeclarationSyntax or ExpressionStatementSyntax)
+            .Select((node SyntaxNode) -> tree.Text.ToString(node.Span))
+            .Where(
+                (text string) -> text.StartsWith("let ex = Record.Exception(", StringComparison.Ordinal) ||
+                    text.StartsWith("Assert.Null(Record.Exception(", StringComparison.Ordinal)
+            )
             .ToArray()
-        Assert.Equal(2, lines.Length)
+        Assert.Equal(2, statements.Length)
         Assert.Contains(
-            lines,
-            (line string) -> line.Contains("let ex = Record.Exception", StringComparison.Ordinal) &&
-                line.Contains("actual = Invoke(", StringComparison.Ordinal)
+            statements,
+            (statement string) -> statement.StartsWith("let ex = Record.Exception(", StringComparison.Ordinal) &&
+                statement.Contains("actual = Invoke(", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            statements,
+            (statement string) -> statement.StartsWith("Assert.Null(Record.Exception(", StringComparison.Ordinal) &&
+                statement.Contains("assemblies.Last().GetType(", StringComparison.Ordinal)
         )
         Assert.All(
-            lines,
-            (line string) -> {
-                Assert.DoesNotContain(")!!", line, StringComparison.Ordinal)
+            statements,
+            (statement string) -> {
+                Assert.DoesNotContain(")!!", statement, StringComparison.Ordinal)
             }
         )
     }
