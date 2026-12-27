@@ -784,6 +784,11 @@ class CSharpTypeMapper {
             }
             AddImportedNamespace(import_.Name)
         }
+        for importedNamespace in importedNamespaces {
+            for type in importedNamespace.GetTypeMembers() {
+                this.explicitImportedTypeNames.Add(names.GetName(type)!!)
+            }
+        }
         // Analyzer rewrites can synthesize imports from member/attribute
         // shapes that carry no mapped G# type symbol in the C# syntax. Reserve
         // every possible mapped target namespace up front so alias allocation
@@ -1024,6 +1029,7 @@ class CSharpTypeMapper {
     internal func MergeScopeReservationsFrom(other CSharpTypeMapper) {
         this.reservedImportedNamespaces.UnionWith(other.reservedImportedNamespaces)
         this.reservedImportedTypeNames.UnionWith(other.reservedImportedTypeNames)
+        this.explicitImportedTypeNames.UnionWith(other.explicitImportedTypeNames)
         for pair in other.reservedTypeAliases {
             if !this.reservedTypeAliases.TryGetValue(pair.Key, out var targets) {
                 targets = HashSet[string](StringComparer.Ordinal)
@@ -1117,6 +1123,33 @@ class CSharpTypeMapper {
                     names.GetName(symbol) == name
             )
     }
+
+    internal func MapQualifiedTypeReceiver(
+        type INamedTypeSymbol,
+        context TranslationContext,
+        location Location
+    ) GTypeReference? {
+        let simpleName = this.Names(context).GetName(type)
+        if simpleName != nil &&
+            !type.IsGenericType &&
+            this.HasVisibleCallableOrValueName(simpleName, context, location, this.Names(context)) {
+            return NamedTypeReference(
+                this.GetOrCreateImportedTypeAlias(
+                    type,
+                    context,
+                    location,
+                    reuseOnly: false,
+                    precomputedTarget: this.QualifiedAliasTarget(type)
+                )
+            )
+        }
+        return this.Map(type, context, location)
+    }
+
+    private let explicitImportedTypeNames HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
+    internal func HasExplicitlyImportedTypeName(name string) bool ->
+    this.explicitImportedTypeNames.Contains(name) || this.reservedTypeAliases.ContainsKey(name)
 
     internal func GetOrCreateImportedTypeAlias(
         named INamedTypeSymbol?,
