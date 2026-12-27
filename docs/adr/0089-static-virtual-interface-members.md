@@ -192,6 +192,10 @@ call !!T class IAdd`1<!!T>::Add(!!0, !!0)
 
 The `constrained.` prefix carries a `TypeSpec` referencing the type parameter (encoded as `MVAR(idx)` when the call's enclosing function is generic, `VAR(idx)` when the type parameter is type-bound). The `call` (not `callvirt`) opcode is mandatory — ECMA-335 III.2.1 specifies that `call` is the resolved-at-typecheck-time opcode and that `constrained.` requires it. The MemberRef parent is a TypeSpec built from the closed interface (substituting any of the interface's own type arguments with the substitution active at the call site).
 
+An assignment `T.Prop = value` calls the source interface's `set_Prop` slot with
+the same constrained dispatch. The assignment returns the converted value
+without calling the getter (#6926).
+
 ### Interpreter
 
 The interpreter mirrors the emit path:

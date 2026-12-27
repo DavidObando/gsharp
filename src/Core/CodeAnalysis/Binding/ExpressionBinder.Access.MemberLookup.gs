@@ -12829,36 +12829,9 @@ internal partial class ExpressionBinder {
                     // property's getter accessor (a static-virtual slot),
                     // emitted as `constrained. !!T  call I::get_Prop()`.
                     let propName = ne.IdentifierToken.ValueText
-                    var slotProp PropertySymbol? = nil
-                    var slotIface InterfaceSymbol? = nil
-                    for iface in tpSym.InterfaceConstraint?.SelfAndAllBaseInterfaces() ??
-                        Enumerable.Empty[InterfaceSymbol]() {
-                        // Issue #1268: a constructed generic interface
-                        // constraint (e.g. `T : IData[int32]` or the
-                        // self-referential `T : IData[T]`) does not surface
-                        // its declared static-virtual *properties* on the
-                        // constructed instance — only methods are
-                        // substituted onto it. Walk the open definition's
-                        // property table so the slot is found regardless of
-                        // whether the constraint is open or constructed; the
-                        // getter resolved here is the open definition's
-                        // static-virtual accessor (keyed in the emitter's
-                        // MethodHandles), and the constructed interface is
-                        // retained for type-argument substitution / emit.
-                        let defIface = iface.Definition ?? iface
-                        defIface.EnsureMembersResolved()
-                        for candidate in defIface.Properties {
-                            if candidate.IsStatic && candidate.Name == propName {
-                                slotProp = candidate
-                                slotIface = iface
-                                break
-                            }
-                        }
-                        if slotProp != nil {
-                            break
-                        }
-                    }
-                    if slotProp == nil || slotProp.GetterSymbol == nil || slotIface == nil {
+                    let (slotProp, slotIface) = FindTypeParameterStaticProperty(tpSym, propName)
+                    let getter = slotProp?.GetterSymbol
+                    if slotProp == nil || getter == nil || slotIface == nil {
                         Diagnostics.ReportStaticVirtualMemberNotFoundOnTypeParameter(
                             leftName.Location,
                             tpSym.Name,
@@ -12866,15 +12839,14 @@ internal partial class ExpressionBinder {
                         )
                         return BoundErrorExpression(nil)
                     }
-                    let typeParameterMap = DeclarationBinder.BuildInterfaceTypeParameterMap(slotIface) ??
-                        Dictionary[TypeParameterSymbol, TypeSymbol]()
-                    let propType = DeclarationBinder.GetInterfacePropertyExpectedType(slotProp.Type, typeParameterMap)
+                    let propType = GetConstrainedStaticPropertyType(slotProp, slotIface)
                     return BoundConstrainedStaticCallExpression(
                         ne,
                         tpSym,
-                        slotProp.GetterSymbol!!,
+                        getter,
                         ImmutableArray[BoundExpression].Empty,
-                        propType
+                        propType,
+                        slotIface
                     )
                 }
             }
@@ -12884,6 +12856,23 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
         }
+    }
+
+    private func FindTypeParameterStaticProperty(parameter TypeParameterSymbol, name string)(
+        Property PropertySymbol?,
+        Owner InterfaceSymbol?
+    ) {
+        for iface in parameter.InterfaceConstraint?.SelfAndAllBaseInterfaces() ?? Enumerable.Empty[InterfaceSymbol]() {
+            // The definition owns the accessor slots. The construction supplies their type arguments.
+            let definition = iface.Definition ?? iface
+            definition.EnsureMembersResolved()
+            for candidate in definition.Properties {
+                if candidate.IsStatic && candidate.Name == name {
+                    return (candidate, iface)
+                }
+            }
+        }
+        return (nil, nil)
     }
 
     /// Issue #3525: resolves `T.Method(args)` against the static

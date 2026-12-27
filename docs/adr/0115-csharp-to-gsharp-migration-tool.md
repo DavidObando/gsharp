@@ -523,6 +523,10 @@ A C# `out`/`ref` argument maps to the canonical G# argument forms. A **pre-decla
 
 A C# operator overload `public static X operator +(X a, X b)` maps to the canonical G# receiver-clause operator func `func (a X) operator +(b X) X`: the first operand becomes the **receiver**, the remaining operand(s) become parameters (a unary operator `operator -(X a)` has no parameters: `func (a X) operator -() X`). Like every receiver-clause func, an `operator` func only binds at top level, so it is **lifted to a top-level sibling** of its owning type (for both value- and reference-aggregate owners) and carries no `open`/`override` modifier. The matching `Equals`/`GetHashCode` instance methods lift the same way on a value aggregate (§B.14).
 
+G# has no declaration form for a static-abstract or static-virtual interface operator.
+cs2gs reports `CS2GS-UNSUPPORTED-OPERATOR` at the interface declaration or a
+constrained binary use of an imported operator (#6926).
+
 #### B.32 Uninitialised local → mutable `var name T`
 
 A C# local declaration with **no initializer** (`int existing;`, typically a pre-declared `out` target) binds as a mutable `var name T` rather than `let name T`: an immutable `let` requires an initializer (the spec's binding rules), and the type clause names the zero/default value. With an initializer the binding follows the usual `let`/`var` reassignment analysis (§B.3).
@@ -760,8 +764,8 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   otherwise fail to bind and is visible in the declaring project's migration.
   Typed defaults, bare type parameters, and all other pinned properties keep
   their original behavior. The annotation preserves the CLR contract for
-  consumers such as EF Core. Ordinary
-  reads and setter values convert through `T?` before casting to `T`. This
+  consumers such as EF Core. Ordinary reads, setter values, and nullable
+  getter results convert through `T?` before casting to `T`. This
   keeps the pinned G# type and forwards CLR null without a check. In an
   expression tree, use this conversion when the property feeds a non-null
   argument, receiver, initializer, or result slot. Leave comparisons, ordering,

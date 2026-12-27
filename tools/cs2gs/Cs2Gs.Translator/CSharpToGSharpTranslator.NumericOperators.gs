@@ -340,12 +340,28 @@ partial class CSharpToGSharpTranslator {
             rhsMaySuspend bool = false
         ) BlockExpression {
             let statements = List[GStatement]()
-            let target = this.SnapshotNumericUpdateTarget(
-                this.TranslateAssignmentTarget(operand)!!,
-                storage,
-                statements,
-                rhsMaySuspend
-            )
+            let translated = this.TranslateAssignmentTarget(operand)!!
+            if storage is IPropertyReferenceOperation property &&
+                !property.Property.ReturnsByRef &&
+                property.Instance is {} instance &&
+                this.NumericReceiverHasWritableStorage(instance) &&
+                !this.IsStableNumericReceiver(instance) &&
+                this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch) is
+            ITypeParameterSymbol{IsReferenceType: false, IsValueType: false} parameter {
+                return this.LowerMixedGenericNumericUpdate(
+                    source,
+                    translated,
+                    instance,
+                    parameter,
+                    storageType,
+                    computation,
+                    op,
+                    rhs,
+                    isPostfix,
+                    rhsMaySuspend
+                )
+            }
+            let target = this.SnapshotNumericUpdateTarget(translated, storage, statements, rhsMaySuspend)
             let previous = if isPostfix { this.SpillOperand(target, statements, forceNonTrivial: true) } else { target }
             let wide = this.ConvertNumericWidth(previous, storageType, computation, operand.GetLocation())
             var value = this.ConvertNumericUpdateResult(BinaryExpression(wide, op, rhs()), storageType, source)
@@ -358,6 +374,78 @@ partial class CSharpToGSharpTranslator {
                 return BlockExpression(statements, previous)
             }
             return BlockExpression(statements, AssignmentExpression(target, value))
+        }
+
+        private func LowerMixedGenericNumericUpdate(
+            source ExpressionSyntax,
+            target GExpression,
+            instance IOperation,
+            parameter ITypeParameterSymbol,
+            storageType ITypeSymbol?,
+            computation ITypeSymbol?,
+            op string,
+            rhs() -> GExpression,
+            isPostfix bool,
+            rhsMaySuspend bool
+        ) BlockExpression {
+            let statements = List[GStatement]()
+            let receiver = switch target {
+                case member is MemberAccessExpression: member.Target
+                case index is IndexExpression: index.Target
+                default: default(GExpression?)
+            }
+            if receiver == nil {
+                this.context.ReportUnsupported(source, "cannot preserve the storage of this generic update receiver.")
+                return BlockExpression(statements, target)
+            }
+            let location = source.GetLocation()
+            let mapped = this.typeMapper.Map(parameter, this.context, location)
+            let isValue = this.SpillOperand(MemberAccessExpression(TypeOfExpression(mapped), "IsValueType"), statements)
+            let slot = if rhsMaySuspend {
+                this.SnapshotRecoverableNumericTarget(receiver, instance, statements)
+            } else {
+                this.CaptureNumericReference(receiver, statements)
+            }
+            // Save the class instance before the index or RHS edits its storage.
+            let referenceName = this.NewSpillName()
+            let probe = List[GStatement]()
+            if rhsMaySuspend && target is IndexExpression {
+                ProbeNumericReceiverStorage(slot, instance, probe)
+            }
+            statements.Add(
+                LocalDeclarationStatement(
+                    BindingKind.Var,
+                    referenceName,
+                    nil,
+                    IfExpression(isValue, DefaultValueExpression(mapped), slot, thenStatements: probe)
+                )
+            )
+            let reference = IdentifierExpression(referenceName)
+            var valueTarget GExpression
+            var referenceTarget GExpression
+            if target is IndexExpression index {
+                let indices = this.SnapshotNumericIndices(index, statements)
+                valueTarget = IndexExpression(slot, indices)
+                referenceTarget = IndexExpression(reference, indices)
+            } else {
+                let member = cast[MemberAccessExpression](target)
+                valueTarget = MemberAccessExpression(slot, member.MemberName, member.IsArrow)
+                referenceTarget = MemberAccessExpression(reference, member.MemberName, member.IsArrow)
+            }
+            let old = this.SpillOperand(IfExpression(isValue, valueTarget, referenceTarget), statements)
+            let wide = this.ConvertNumericWidth(old, storageType, computation, location)
+            let value = this.SpillOperand(
+                this.ConvertNumericUpdateResult(BinaryExpression(wide, op, rhs()), storageType, source),
+                statements
+            )
+            statements.Add(
+                IfStatement(
+                    isValue,
+                    BlockStatement([]GStatement{AssignmentStatement(valueTarget, value, isVoid: true)}),
+                    BlockStatement([]GStatement{AssignmentStatement(referenceTarget, value, isVoid: true)})
+                )
+            )
+            return BlockExpression(statements, if isPostfix { old } else { value })
         }
 
         private func SnapshotNumericUpdateTarget(
@@ -380,11 +468,41 @@ partial class CSharpToGSharpTranslator {
             return this.CaptureNumericReference(target, statements)
         }
 
+        private func NumericReceiverHasWritableStorage(instance IOperation) bool {
+            if !this.IsReadOnlyAddressableStorageOperation(instance) {
+                return false
+            }
+            return switch instance {
+                case local is ILocalReferenceOperation:
+                local.Local.RefKind != RefKind.In && local.Local.RefKind != RefKind.RefReadOnly
+                case parameter is IParameterReferenceOperation:
+                parameter.Parameter.RefKind != RefKind.In &&
+                    parameter.Parameter.RefKind != RefKind.RefReadOnly &&
+                    parameter.Parameter.RefKind != RefKind.RefReadOnlyParameter
+                case field is IFieldReferenceOperation:
+                !field.Field.IsReadOnly &&
+                    (
+                        !(field.Instance is {} parent) ||
+                            this
+                                .context
+                                .GetRawCSharpOperationType(parent, RawRoslynTypeReason.SyntaxDispatch)
+                                ?.IsReferenceType == true ||
+                            this.NumericReceiverHasWritableStorage(parent)
+                    )
+                case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
+                case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
+                default: true
+            }
+        }
+
         private func IsStableNumericTarget(storage IOperation?) bool -> switch storage {
             case local is ILocalReferenceOperation:
-            local.Local.RefKind == RefKind.None && !this.IsSymbolReassigned(local.Local, this.state.CurrentBodyScope)
+            local.Local.RefKind == RefKind.None &&
+                !this.IsClosureAssignedVariable(local.Local) &&
+                !this.IsSymbolReassigned(local.Local, this.state.CurrentBodyScope)
             case parameter is IParameterReferenceOperation:
             parameter.Parameter.RefKind == RefKind.None &&
+                !this.IsClosureAssignedVariable(parameter.Parameter) &&
                 !parameter
                     .Parameter
                     .DeclaringSyntaxReferences
@@ -431,19 +549,16 @@ partial class CSharpToGSharpTranslator {
                     statements,
                     captureValueReceiver
                 )
-                let indices = List[GExpression]()
-                for arg in index.Indices {
-                    indices.Add(
-                        if arg is FromEndIndexExpression fromEnd {
-                            FromEndIndexExpression(
-                                this.SpillOperand(fromEnd.Operand, statements, forceNonTrivial: true)
-                            )
-                        } else {
-                            this.SpillOperand(arg, statements, forceNonTrivial: !(arg is LiteralExpression))
-                        }
-                    )
+                if !captureValueReceiver &&
+                    storage is IPropertyReferenceOperation &&
+                    instance != nil &&
+                    this
+                        .context
+                        .GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.IsReferenceType == false {
+                    ProbeNumericReceiverStorage(receiver, instance, statements)
                 }
-                return IndexExpression(receiver, indices)
+                return IndexExpression(receiver, this.SnapshotNumericIndices(index, statements))
             }
             if target is MemberAccessExpression member {
                 let instance = if storage is IFieldReferenceOperation field {
@@ -460,29 +575,52 @@ partial class CSharpToGSharpTranslator {
             return target
         }
 
+        private func SnapshotNumericIndices(index IndexExpression, statements List[GStatement]) List[GExpression] {
+            let indices = List[GExpression]()
+            for arg in index.Indices {
+                indices.Add(
+                    if arg is FromEndIndexExpression fromEnd {
+                        FromEndIndexExpression(this.SpillOperand(fromEnd.Operand, statements, forceNonTrivial: true))
+                    } else {
+                        this.SpillOperand(arg, statements, forceNonTrivial: !(arg is LiteralExpression))
+                    }
+                )
+            }
+            return indices
+        }
+
         private func SnapshotRecoverableNumericReceiver(
             receiver GExpression,
             instance IOperation?,
             statements List[GStatement],
             captureValueReceiver bool
         ) GExpression {
-            if instance == nil ||
-                instance is IInstanceReferenceOperation ||
-                (receiver is IdentifierExpression && this.IsStableNumericReceiver(instance)) {
+            if instance == nil || instance is IInstanceReferenceOperation {
                 return receiver
             }
-            // A value-type receiver must stay a location, not a copy.
-            return if this
+            let referenceOnly = this
                 .context
                 .GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch)
-                ?.IsValueType == true {
-                if captureValueReceiver {
-                    this.CaptureNumericReference(receiver, statements)
-                } else {
-                    this.SnapshotRecoverableNumericTarget(receiver, instance, statements)
-                }
+                ?.IsReferenceType == true
+            let writable = this.NumericReceiverHasWritableStorage(instance)
+            if receiver is IdentifierExpression &&
+                this.IsStableNumericReceiver(instance) &&
+                (referenceOnly || writable) {
+                return receiver
+            }
+            if referenceOnly {
+                return this.SpillOperand(receiver, statements, forceNonTrivial: true)
+            }
+            // Capture a temporary or defensive copy once, but do not copy writable struct storage.
+            if !writable {
+                let name = this.NewSpillName()
+                statements.Add(LocalDeclarationStatement(BindingKind.Var, name, nil, receiver))
+                return IdentifierExpression(name)
+            }
+            return if captureValueReceiver {
+                this.CaptureNumericReference(receiver, statements)
             } else {
-                this.SpillOperand(receiver, statements, forceNonTrivial: true)
+                this.SnapshotRecoverableNumericTarget(receiver, instance, statements)
             }
         }
 
@@ -619,11 +757,29 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
+            private func ProbeNumericReceiverStorage(
+                receiver GExpression,
+                instance IOperation,
+                statements List[GStatement]
+            ) {
+                // Check the array or field address before evaluating the indexer arguments.
+                if receiver is not IdentifierExpression &&
+                    instance is IArrayElementReferenceOperation or
+                    IFieldReferenceOperation {
+                    statements.Add(LocalDeclarationStatement(BindingKind.Let, "_", nil, receiver))
+                }
+            }
+
             private func NumericUpdateExpression(update BlockExpression) GExpression? ->
             if update.Statements.Count == 0 { update.Value } else { update }
 
             private func NumericUpdateStatement(update BlockExpression, source ExpressionSyntax) GStatement {
-                let stored = cast[AssignmentExpression](update.Value)
+                if update.Value is not AssignmentExpression stored {
+                    if source.Parent is ForStatementSyntax {
+                        return ExpressionStatement(ParenthesizedExpression(update), isVoid: true)
+                    }
+                    return BlockStatement(update.Statements)
+                }
                 let assignment = AssignmentStatement(stored.Target, stored.Value, isVoid: true)
                 if update.Statements.Count == 0 {
                     return assignment
