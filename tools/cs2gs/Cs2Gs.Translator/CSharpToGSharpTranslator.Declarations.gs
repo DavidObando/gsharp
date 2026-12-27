@@ -710,6 +710,17 @@ partial class CSharpToGSharpTranslator {
                     return Visibility.Protected
                 }
                 case Accessibility.ProtectedOrInternal, Accessibility.ProtectedAndInternal {
+                    if symbol.DeclaredAccessibility == Accessibility.ProtectedOrInternal &&
+                        symbol is IMethodSymbol method &&
+                        (method.IsVirtual || method.IsAbstract || (method.IsOverride && !method.IsSealed)) &&
+                        IsExternallyVisible(method.ContainingType) {
+                        context.ReportUnsupported(
+                            node,
+                            "'${symbol.Name}' is 'protected internal'. G# cannot preserve both assembly access and cross-assembly overrides. Translating it as 'internal' prevents external overrides.",
+                            "CS2GS-PROTECTED-INTERNAL-OVERRIDE"
+                        )
+                        return Visibility.Internal
+                    }
                     // `protected internal` (family-or-assembly) and
                     // `private protected` (family-and-assembly) have no single
                     // G# spelling; map to the nearest accessibility 'internal'.

@@ -18,6 +18,20 @@ import Xunit
 /// (cref:TranslationDiagnostic) (mirroring the existing
 /// `protected internal` mapping at `MapVisibility`).
 open class Issue1741SilentDivergenceTests {
+    @Fact
+    func ProtectedInternalVirtualMethodReportsCrossAssemblyOverrideLoss() {
+        let (_, context) = Translate(`public abstract class Service
+{
+    protected internal virtual string OnRequest(string r) => r;
+}`)
+        let diagnostic = Assert.Single(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PROTECTED-INTERNAL-OVERRIDE"
+        )
+        Assert.True(diagnostic.IsUnsupported)
+        Assert.Equal(2, diagnostic.Location!!.GetLineSpan().StartLinePosition.Line)
+    }
+
     /// An accessor-level accessibility modifier (`{ get; private set; }`)
     /// must remain on the translated accessor.
     @Fact
