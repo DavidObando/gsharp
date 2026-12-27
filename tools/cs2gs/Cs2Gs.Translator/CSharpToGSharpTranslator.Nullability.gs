@@ -196,6 +196,32 @@ partial class CSharpToGSharpTranslator {
                 contractOnly: true
             )
 
+        private func IsPinnedObliviousProperty(symbol ISymbol?) bool {
+            if symbol is not IPropertySymbol{IsStatic: false, IsIndexer: false} property {
+                return false
+            }
+            var owner CSharpCompilation? = this.context.Compilation
+            var source ISymbol? = property.OriginalDefinition
+            if !SymbolEqualityComparer.Default.Equals(property.ContainingAssembly, this.context.Compilation.Assembly) &&
+                !this.TryGetDeclaringRepositoryMember(property, out owner, out source) {
+                return false
+            }
+            return owner != nil &&
+                source is IPropertySymbol sourceProperty &&
+                ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(
+                    TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
+                ) &&
+                sourceProperty.DeclaringSyntaxReferences.Any(
+                    (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax
+                ) &&
+                ObliviousNullabilityAnalyzer.HasPinnedLiteralPropertyWrite(
+                    owner,
+                    sourceProperty,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                ) &&
+                !ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty)
+        }
+
         /// Issue #4356 follow-up: whether a field, property, or method that another
         /// project of this run declares is emitted `T?` there, per
         /// (cref:TryGetDeclaringRepositoryMember) and
