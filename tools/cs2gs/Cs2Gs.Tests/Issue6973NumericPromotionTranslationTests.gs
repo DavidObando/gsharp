@@ -249,6 +249,75 @@ public static class Probe {
     }
 
     @Fact
+    func AwaitedGenericUpdates_PreserveStructStorageAndClassIdentity() {
+        let printed = Render(`
+using System;
+using System.Threading.Tasks;
+public interface I { byte P { get; set; } byte this[byte n] { get; set; } }
+public struct S : I {
+    public byte P { get; set; }
+    public byte this[byte n] { get => P; set => P = value; }
+}
+public class C : I {
+    public byte P { get; set; }
+    public byte this[byte n] { get => P; set => P = value; }
+}
+public static class Probe {
+    static async Task<byte> F(Action change) { await Task.Yield(); change(); return 1; }
+    static byte Index(Action change) { change(); return 0; }
+    static T Temporary<T>(T value) { Console.WriteLine("receiver"); return value; }
+    static async Task StructOnly<T>(T x, T other) where T : struct, I {
+        x.P += await F(() => x = other);
+        x[(byte)0] += (byte)await F(() => {});
+        Console.WriteLine(x.P);
+    }
+    static async Task Either<T>(T x, T other) where T : I {
+        var previous = x;
+        byte value = x.P += await F(() => x = other);
+        Console.WriteLine($"{value}:{previous.P}:{x.P}");
+    }
+    static async Task WithIndex<T>(T x, T other) where T : I {
+        var previous = x;
+        byte value = x[Index(() => x = other)] += await F(() => x = other);
+        Console.WriteLine($"{value}:{previous.P}:{x.P}");
+    }
+    static async Task BeforeIndex<T>(T[] values) where T : I {
+        try {
+            values[1][Index(() => Console.WriteLine("index"))] += await F(() => {});
+        } catch (IndexOutOfRangeException) { Console.WriteLine("bounds"); }
+    }
+    static async Task OnTemporary<T>(T x) where T : I {
+        var value = Temporary(x).P += await F(() => {});
+        Console.WriteLine($"{value}:{x.P}");
+    }
+    static async Task RunAsync() {
+        await StructOnly(new S { P = 200 }, new S { P = 10 });
+        await Either(new S { P = 200 }, new S { P = 10 });
+        await Either(new C { P = 200 }, new C { P = 10 });
+        await WithIndex(new S { P = 200 }, new S { P = 10 });
+        await WithIndex(new C { P = 200 }, new C { P = 10 });
+        await BeforeIndex(new S[1]);
+        await BeforeIndex(new C[1]);
+        await OnTemporary(new S { P = 200 });
+        await OnTemporary(new C { P = 200 });
+    }
+    public static void Run() => RunAsync().GetAwaiter().GetResult();
+}
+`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `202
+201:200:201
+201:201:10
+11:200:11
+201:201:10
+bounds
+bounds
+receiver
+201:200
+receiver
+201:201`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
     func UnsignedCompoundUpdates_KeepNativeFormAndStableTargets() {
         let printed = Render(`
 using System;
