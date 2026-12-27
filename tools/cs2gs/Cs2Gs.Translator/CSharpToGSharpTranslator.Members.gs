@@ -2118,19 +2118,20 @@ partial class CSharpToGSharpTranslator {
                         this.nameAllocator,
                         widenObliviousReferenceFields: this.widenObliviousReferenceFields
                     )
-                    return ownerVisitor.IsPreservedOwnedExtension(declared)
+                    // A compilation reference can expose a retargeted symbol.
+                    // Bind its declaration in the producer, not in the consumer.
+                    return ownerContext.GetDeclaredSymbol(reference.GetSyntax()) is IMethodSymbol ownerMethod &&
+                        ownerVisitor.IsPreservedLocalOwnedExtension(ownerMethod)
                 }
             }
-            return original != nil &&
-                original.DeclaringSyntaxReferences.Any(
-                    (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
-                        this.ownedExtensions.Contains(declaration) &&
-                        (
-                            original.DeclaredAccessibility == Accessibility.Private ||
-                                this.CanLowerOwnedExtension(declaration)
-                        )
-                )
+            return original != nil && this.IsPreservedLocalOwnedExtension(original)
         }
+
+        private func IsPreservedLocalOwnedExtension(method IMethodSymbol) bool -> method.DeclaringSyntaxReferences.Any(
+            (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
+                this.ownedExtensions.Contains(declaration) &&
+                (method.DeclaredAccessibility == Accessibility.Private || this.CanLowerOwnedExtension(declaration))
+        )
 
         private func IsStaticExtensionHelper(method IMethodSymbol?) bool {
             let original IMethodSymbol? = method?.ReducedFrom ?? method
