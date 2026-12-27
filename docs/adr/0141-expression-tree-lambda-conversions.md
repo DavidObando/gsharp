@@ -91,6 +91,7 @@ Supported inside an expression-tree lambda:
 
 Explicitly rejected with GS0473:
 
+- nested lambdas that capture an enclosing expression-tree parameter
 - statement-bodied lambdas
 - async / `await`
 - assignment expressions

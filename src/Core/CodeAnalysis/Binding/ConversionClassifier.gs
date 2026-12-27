@@ -140,6 +140,7 @@ internal class ConversionClassifier {
         )
     )?
     private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
+    private var nilLambdaRebinds HashSet[LambdaExpressionSyntax]?
 
     /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
     /// creates after this classifier.
@@ -1420,6 +1421,19 @@ internal class ConversionClassifier {
                     )
             ) {
             return BindUserMethodGroupConversion(diagnosticLocation, userMethodGroup, type!!)
+        }
+        if TryGetOpenNilLambda(expression, type, out var nilLambda, out _) {
+            let active = nilLambdaRebinds ?? HashSet[LambdaExpressionSyntax]()
+            nilLambdaRebinds = active
+            if !active.Add(nilLambda) {
+                Diagnostics.ReportCannotConvert(nilLambda.Location, expression.Type, type!!)
+                return BoundErrorExpression(nilLambda)
+            }
+            try {
+                return bindExpressionWithTargetType(nilLambda, type!!)
+            } finally {
+                active.Remove(nilLambda)
+            }
         }
         if expression is BoundFunctionLiteralExpression expressionTreeLiteral &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(type, out var expressionTreeDelegateType) {
@@ -2939,7 +2953,10 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if !isExpressionTreeLiteralTarget &&
+                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                        // A nil-only result supplies no bound. Bind it against the selected delegate.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
+                    } else if !isExpressionTreeLiteralTarget &&
                         MemberLookup.HasExpressionTreeRepresentationMismatch(argument.Type, rejectionTargetType) {
                         let sourceArgument = if call != nil &&
                             rejectionSourceIndex >= 0 &&
@@ -5842,6 +5859,38 @@ internal class ConversionClassifier {
             }
         }
         return BindConversion(diagnosticLocation, call, targetType, allowExplicit, trackNarrowing: false)
+    }
+
+    internal func TryGetOpenNilLambda(
+        expression BoundExpression,
+        targetType TypeSymbol?,
+        @NotNullWhen(true) out syntax LambdaExpressionSyntax?,
+        @NotNullWhen(true) out target FunctionTypeSymbol?
+    ) bool {
+        syntax = nil
+        target = nil
+        if targetType == nil ||
+            !LambdaBinder.TryGetFunctionLiteral(expression, out var literal) ||
+            literal.Function.Type != TypeSymbol.Null ||
+            literal.Syntax is not LambdaExpressionSyntax lambda ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var functionType) ||
+            functionType.ReturnType == TypeSymbol.Error ||
+            ConversionMetadataHelpers.ContainsOpenGenericParameters(functionType) ||
+            TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
+            return false
+        }
+        let effectiveReturn = if literal.Function.IsAsync &&
+            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited) {
+            awaited
+        } else {
+            functionType.ReturnType
+        }
+        if effectiveReturn == TypeSymbol.Void && lambda.Body is BlockExpressionSyntax {
+            return false
+        }
+        syntax = lambda
+        target = functionType
+        return true
     }
 
     internal func RequiresRuntimeDelegateReturnValidation(

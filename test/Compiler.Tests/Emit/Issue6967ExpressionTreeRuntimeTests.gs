@@ -8,6 +8,41 @@ import System.Linq
 import Xunit
 
 class Issue6967ExpressionTreeRuntimeTests {
+    @Theory
+    @InlineData(`let direct Expression[Func[int32, int32]] = (row int32) -> Calls.Apply(() -> row)`, "() -> row")
+    @InlineData(`Tuple((1, (row int32) -> Calls.Apply(() -> row)))`, "() -> row")
+    @InlineData(`Factory(() -> (row int32) -> Calls.Apply(() -> row))`, "() -> row")
+    @InlineData(`TupleFactory((1, () -> (row int32) -> Calls.Apply(() -> row)))`, "() -> row")
+    @InlineData(
+        `let direct Expression[Func[int32, int32]] = (row int32) -> Calls.ApplyTree(() -> () -> row)`,
+        "() -> () -> row"
+    )
+    func TreeParameterCapturesDiagnoseOnceThroughNestedTargets(statement string, offending string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package Repro
+import System
+import System.Linq.Expressions
+
+class Calls {
+    shared {
+        func Apply(value Func[int32]) int32 -> value()
+        func ApplyTree(value Func[Expression[Func[int32]]]) int32 -> value().Compile()()
+    }
+}
+func Tuple(value (int32, Expression[Func[int32, int32]])) {}
+func Factory(value Func[Expression[Func[int32, int32]]]) {}
+func TupleFactory(value (int32, Func[Expression[Func[int32, int32]]])) {}
+func Main() {
+` + statement + "\n}\n", "NestedTreeParameterCapture", true)
+        let column = statement.IndexOf(offending, StringComparison.Ordinal) + 1
+        Assert.NotEqual(0, code)
+        Assert.Matches("\\.gs\\(15,$column,15,\\d+\\): error GS0473: .*expression-tree parameter 'row'", output)
+        Assert.Single(
+            output.Split('\n').Where((line string) -> line.Contains("error GS0473:", StringComparison.Ordinal))
+        )
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
     @Fact
     func VoidTreesMayDiscardTheValueOfACall() {
         using let fixture = NativeSliceLanguageTests.Fixture()
