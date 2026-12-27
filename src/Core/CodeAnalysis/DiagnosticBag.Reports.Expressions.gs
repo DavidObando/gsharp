@@ -1524,10 +1524,19 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         "Bare 'default' has no target type in this context. Write 'default(T)' with an explicit type clause, or use the bare form in a target-typed position (let/var initializer with explicit type, 'return' when the return type is known, an argument to a typed parameter, or a branch of '?:' typed by the sibling branch)."
     )
 
-    internal func ReportNilLambdaNoTargetType(location TextLocation) -> ReportContextualTypeRequired(
-        location,
-        "Cannot infer the return type of a lambda that returns only 'nil'. Supply a function or delegate type, or give a result an explicit type."
-    )
+    internal func ReportNilLambdaNoTargetType(syntax LambdaExpressionSyntax) {
+        let mark = Count
+        ReportContextualTypeRequired(syntax.Location, NilLambdaNoTargetMessage)
+        if Count > mark && syntax.Ancestors().OfType[CallExpressionSyntax]().FirstOrDefault() is {} call {
+            NilLambdaTargetFailures.AddOrUpdate(diagnostics[mark], call.Location)
+        }
+    }
+
+    internal func HasNilLambdaNoTargetSince(mark int32) bool ->
+    VisibleSince(mark).Any(IsNilLambdaNoTarget)
+
+    private func IsNilLambdaNoTarget(diagnostic Diagnostic) bool ->
+    diagnostic.Id == DiagnosticDescriptors.ContextualTypeRequired.Id && diagnostic.Message == NilLambdaNoTargetMessage
 
     private func ReportContextualTypeRequired(location TextLocation, message string) -> Report(
         location,

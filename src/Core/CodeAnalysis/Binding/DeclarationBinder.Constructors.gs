@@ -413,6 +413,21 @@ internal partial class DeclarationBinder {
             }
         }
         if bestCtor == nil {
+            if boundArguments.Count == 1 && TypeSymbol.ContainsNullLiteralType(boundArguments[0].Type) {
+                let matching = ctors.Where((ctor ConstructorInfo) -> AcceptsArgumentCount(ctor, 1)).Take(2).ToArray()
+                if matching.Length == 1 &&
+                    matching[0].GetParameters().Length == 1 &&
+                    conversions.RejectUntargetedLambdaResult(
+                        boundArguments[0],
+                        if importedBaseType is {} receiverType {
+                            MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, matching[0], 0)
+                        } else {
+                            ClrNullability.GetParameterTypeSymbol(matching[0].GetParameters()[0])
+                        }
+                    ) {
+                    return nil
+                }
+            }
             if argsAllTyped {
                 for var pass = 0; pass < 2; pass++ {
                     for var index = 0; index < boundArguments.Count; index++ {
@@ -932,6 +947,7 @@ internal partial class DeclarationBinder {
         for argument in initializer.Arguments {
             ProtectedReceiverDiagnostics.Report(argument, getCurrentFunction(), Diagnostics)
             MethodGroupDiagnostics.ReportUnresolved(argument, Diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(argument, Diagnostics)
         }
     }
 

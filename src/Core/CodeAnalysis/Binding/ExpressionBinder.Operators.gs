@@ -1268,6 +1268,13 @@ internal partial class ExpressionBinder {
             whenFalse = UnwrapSynthesizedRefDelegateBranch(whenFalse)
         }
         var resultType TypeSymbol? = ComputeConditionalResultType(whenTrue.Type, whenFalse.Type, targetType)
+        if resultType == nil && targetType == nil && !deferOnFailure {
+            if conversions.TryGetOpenNilLambda(whenTrue, whenFalse.Type, out _, out _) {
+                resultType = whenFalse.Type
+            } else if conversions.TryGetOpenNilLambda(whenFalse, whenTrue.Type, out _, out _) {
+                resultType = whenTrue.Type
+            }
+        }
         if !binderCtx.ValidateSourceNullableResult(
             resultType,
             syntax.QuestionToken.Location,
@@ -2510,7 +2517,10 @@ internal partial class ExpressionBinder {
             } finally {
                 this.binderCtx.DeferTargetlessConditional = prevRightDefer
             }
-            if rightIsBranchy && coalesceTargetType != nil {
+            let nilLambdaTarget = coalesceTargetType ?? boundLeft.Type.StripTopLevelReferenceNullability()
+            let rebindTarget = if conversions.TryGetOpenNilLambda(boundRight, nilLambdaTarget, out _, out _) {
+                nilLambdaTarget
+            } else if rightIsBranchy && coalesceTargetType != nil {
                 let isDeferredRight = IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
                 let shouldRebindRight = isDeferredRight ||
                     (
@@ -2523,12 +2533,19 @@ internal partial class ExpressionBinder {
                             CanRebindUnifiedBranchyArgumentTo(boundRight, coalesceTargetType, conversions)
                     )
                 if shouldRebindRight {
-                    Diagnostics.TruncateTo(rightDiagMark)
-                    Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
-                    RestoreExpressionNarrowingFrames(beforeRight)
-                    RestoreNarrowingBindSnapshot(preRightSnapshot)
-                    boundRight = BindExpression(syntax.Right, coalesceTargetType)
+                    coalesceTargetType
+                } else {
+                    default(TypeSymbol?)
                 }
+            } else {
+                default(TypeSymbol?)
+            }
+            if rebindTarget != nil {
+                Diagnostics.TruncateTo(rightDiagMark)
+                Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
+                RestoreExpressionNarrowingFrames(beforeRight)
+                RestoreNarrowingBindSnapshot(preRightSnapshot)
+                boundRight = BindExpression(syntax.Right, rebindTarget)
             }
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)

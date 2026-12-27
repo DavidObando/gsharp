@@ -1196,50 +1196,6 @@ internal class LambdaBinder {
         return nil
     }
 
-    private func CanReceiveCallTarget(syntax LambdaExpressionSyntax) bool {
-        var value SyntaxNode? = syntax
-        var isReturnValue = false
-        while value != nil {
-            if binderCtx.IsExpectedCallArgument(value) {
-                return true
-            }
-            let parent = value.Parent
-            switch parent {
-                case LambdaExpressionSyntax {
-                    isReturnValue = false
-                }
-                case ReturnStatementSyntax {
-                    isReturnValue = true
-                }
-                case ParenthesizedExpressionSyntax,
-                CheckedExpressionSyntax,
-                TupleLiteralExpressionSyntax,
-                NamedTupleElementSyntax { }
-                case block is BlockExpressionSyntax when isReturnValue ||
-                    object.ReferenceEquals(value, block.Expression) { }
-                case _ is StatementSyntax when isReturnValue { }
-                case conditional is ConditionalExpressionSyntax when !object.ReferenceEquals(
-                    value,
-                    conditional.Condition
-                ) { }
-                case conditional is IfExpressionSyntax when object.ReferenceEquals(value, conditional.ThenBlock) ||
-                    object.ReferenceEquals(value, conditional.ElseExpression) { }
-                case conditional is IfLetExpressionSyntax when object.ReferenceEquals(value, conditional.ThenBlock) ||
-                    object.ReferenceEquals(value, conditional.ElseExpression) { }
-                case arm is SwitchExpressionArmSyntax when object.ReferenceEquals(value, arm.Result) { }
-                case _ is SwitchExpressionSyntax when value is SwitchExpressionArmSyntax { }
-                case binary is BinaryExpressionSyntax when binary
-                    .OperatorToken
-                    .Kind == SyntaxKind.QuestionQuestionToken { }
-                default {
-                    return false
-                }
-            }
-            value = parent
-        }
-        return false
-    }
-
     /// Issue #2810 / #6396 / #6405: checks whether [`targetParameterType`](paramref)
     /// converts implicitly to an explicitly typed lambda parameter
     /// [`parameterType`](paramref) (preserving #2810 runtime equivalence and
@@ -1947,11 +1903,6 @@ internal class LambdaBinder {
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {
             returnType = placeholderReturnType
-        }
-        // Keep an open result only when overload resolution can supply a delegate type.
-        if returnType == TypeSymbol.Null && targetFunctionType == nil && !CanReceiveCallTarget(syntax) {
-            Diagnostics.ReportNilLambdaNoTargetType(syntax.Location)
-            return BoundErrorExpression(nil)
         }
         if TypeSymbol.ContainsTypeParameter(returnType) {
             let sourceReturns = ReturnTypeCollector()
@@ -4473,7 +4424,7 @@ internal class LambdaBinder {
                 if literal.Function.Type == TypeSymbol.Null &&
                     literal.Syntax is LambdaExpressionSyntax syntax &&
                     reported.Add(syntax) {
-                    diagnostics.ReportNilLambdaNoTargetType(syntax.Location)
+                    diagnostics.ReportNilLambdaNoTargetType(syntax)
                 }
                 VisitStatement(literal.Body)
             }
@@ -5601,14 +5552,18 @@ internal class LambdaBinder {
 
         internal func ReportUntargetedNilLambdas(expression BoundExpression, diagnostics DiagnosticBag) bool {
             if TryGetNilOnlyLambda(expression, out var literal) {
-                diagnostics.ReportNilLambdaNoTargetType(literal.Location)
+                diagnostics.ReportNilLambdaNoTargetType(literal)
                 return true
             }
             if expression.Type == TypeSymbol.Null || !TypeSymbol.ContainsNullLiteralType(expression.Type) {
                 return false
             }
+            return ReportUnmaterializedNilLambdas(expression, diagnostics)
+        }
+
+        internal func ReportUnmaterializedNilLambdas(root BoundNode, diagnostics DiagnosticBag) bool {
             let reporter = NilLambdaReporter(diagnostics)
-            reporter.VisitExpression(expression)
+            reporter.Visit(root)
             return reporter.HasErrors
         }
 

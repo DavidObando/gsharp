@@ -6876,6 +6876,7 @@ internal partial class ExpressionBinder {
             return false
         }
         let parameters = sole.GetParameters()
+        var reportedNilLambda = false
         for var i = 0; i < arguments.Length; i++ {
             let paramIndex = soleMapping?[i] ?? i
             if paramIndex < 0 || paramIndex >= parameters.Length || i >= ce.Arguments.Count {
@@ -6895,7 +6896,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             if conversions.RejectUntargetedLambdaResult(argument, target) {
-                return true
+                reportedNilLambda = true
+                continue
             }
             if !IsNonDeferredClrArgumentApplicable(argument, parameter, target) {
                 Diagnostics.ReportWrongArgumentType(
@@ -6907,7 +6909,7 @@ internal partial class ExpressionBinder {
                 return true
             }
         }
-        return false
+        return reportedNilLambda
     }
 
     /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot

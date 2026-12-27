@@ -194,8 +194,6 @@ internal class BinderContext {
         }
     }
 
-    internal func IsExpectedCallArgument(syntax SyntaxNode) bool -> expectedArgumentKeys?.ContainsKey(syntax) == true
-
     /// Declares the arguments of the call that [`syntax`](paramref) spells, if any.
     /// @param syntax The expression about to be bound.
     internal func ExpectCallSyntax(syntax ExpressionSyntax) {

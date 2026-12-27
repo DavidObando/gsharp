@@ -2571,12 +2571,14 @@ internal partial class ExpressionBinder {
             syntax.Value.Location
         )
         if binaryResult == nil {
-            Diagnostics.ReportUndefinedBinaryOperator(
-                syntax.OperatorToken.Location,
-                syntax.OperatorToken.Text,
-                leftType,
-                boundRhs.Type
-            )
+            if !LambdaBinder.ReportUntargetedNilLambdas(boundRhs, Diagnostics) {
+                Diagnostics.ReportUndefinedBinaryOperator(
+                    syntax.OperatorToken.Location,
+                    syntax.OperatorToken.Text,
+                    leftType,
+                    boundRhs.Type
+                )
+            }
             // The target and the value keep their answers in the semantic model (#6187).
             return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftExpr, boundRhs)
         }
@@ -5001,7 +5003,7 @@ internal partial class ExpressionBinder {
             TryBindMultiIndexUserAssignment(
                 target,
                 indexSyntaxes,
-                (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
+                (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
                     valueSyntax,
                     elementType
                 ),
@@ -5099,7 +5101,7 @@ internal partial class ExpressionBinder {
                 TryBindMultiIndexUserAssignment(
                     target,
                     syntax.Target.Indices,
-                    (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
+                    (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
                         syntax.Value,
                         elementType
                     ),
