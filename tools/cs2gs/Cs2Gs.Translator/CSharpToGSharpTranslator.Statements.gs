@@ -9197,8 +9197,158 @@ partial class CSharpToGSharpTranslator {
                 }
                 return OutArgumentExpression("out", name)
             }
+            if single.Parent is DeclarationExpressionSyntax{
+                Type: NullableTypeSyntax,
+                Parent: ArgumentSyntax argument
+            } &&
+                this.context.GetDeclaredSymbol(single) is ILocalSymbol declaredLocal &&
+                TranslationContext.GetRawCSharpLocalType(declaredLocal, RawRoslynTypeReason.SyntaxDispatch)
+            is {IsReferenceType: true} && this.ExplicitOutParameter(argument) is {} parameter {
+                let (requiresNullableStorage, hasValueWrite) = this.ClassifyOutLocalWrites(single, declaredLocal)
+                let parameterType = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                let originalType = TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if this.IsSourceSymbol(parameter) &&
+                    (
+                        originalType is not ITypeParameterSymbol typeParameter ||
+                            CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(typeParameter)
+                    ) &&
+                    (
+                        NullabilityImportAdapter.IsDeclaredNullable(originalType) ||
+                            this.ShouldPromoteToNullableReference(parameter.OriginalDefinition)
+                    ) {
+                    return OutArgumentExpression("out var", name)
+                }
+                if !requiresNullableStorage {
+                    if !hasValueWrite && NullabilityImportAdapter.IsDeclaredNonNull(parameterType) {
+                        this.effectiveTypes.SetEmittedLocalStorageAcceptsNil(declaredLocal, false)
+                    }
+                    return OutArgumentExpression("out var", name)
+                }
+                let type = this.typeMapper.MapExplicitType(
+                    TranslationContext.GetRawCSharpLocalType(declaredLocal, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    single.GetLocation()
+                )
+                this.state.EmittedLocalTypeClauses.Add(declaredLocal)
+                this.effectiveTypes.SetEmittedLocalStorageAcceptsNil(declaredLocal, type?.IsNullable == true)
+                this.RecordEmittedLocalNullability(declaredLocal, type, nil, nil)
+                return OutArgumentExpression("out var", name){DeclaredType = type}
+            }
             return OutArgumentExpression("out var", name)
         }
+
+        private func ExplicitOutLocalStorageAcceptsNil(expression ExpressionSyntax?) bool? {
+            if Unparenthesize(expression) is IdentifierNameSyntax identifier &&
+                this.context.GetSymbolInfo(identifier).Symbol is ILocalSymbol local &&
+                local
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is SingleVariableDesignationSyntax{
+                        Parent: DeclarationExpressionSyntax{Type: NullableTypeSyntax, Parent: ArgumentSyntax argument}
+                    } single {
+                if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                    return acceptsNil
+                }
+                if this.state.OutLocalStorageInProgress.Contains(local) {
+                    return false
+                }
+                if this.context.IsFlowNonNull(identifier) &&
+                    this.ExplicitOutParameter(argument) is {} parameter &&
+                    !this.ShouldPromoteToNullableReference(parameter) &&
+                    !this.OutDeclarationRequiresNullablePredeclaration(single, local) {
+                    let (requiresNullableStorage, hasValueWrite) = this.ClassifyOutLocalWrites(single, local)
+                    if requiresNullableStorage {
+                        return true
+                    }
+                    if !hasValueWrite &&
+                        NullabilityImportAdapter.IsDeclaredNonNull(
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                        ) {
+                        return false
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func ExplicitOutParameter(argument ArgumentSyntax) IParameterSymbol? ->
+        (this.context.SemanticModel.GetOperation(argument) as IArgumentOperation)?.Parameter ??
+            this.GetArgumentParameter(argument)
+
+        private func ClassifyOutLocalWrites(single SingleVariableDesignationSyntax, local ILocalSymbol)(
+            Nullable bool,
+            ValueWrite bool
+        ) {
+            if this.state.OutLocalStorageWrites.TryGetValue(local, out var cached) {
+                return cached
+            }
+            if !this.state.OutLocalStorageInProgress.Add(local) {
+                return (false, false)
+            }
+            try {
+                let result = this.ComputeOutLocalWrites(single, local)
+                this.state.OutLocalStorageWrites[local] = result
+                return result
+            } finally {
+                this.state.OutLocalStorageInProgress.Remove(local)
+            }
+        }
+
+        private func ComputeOutLocalWrites(single SingleVariableDesignationSyntax, local ILocalSymbol)(
+            Nullable bool,
+            ValueWrite bool
+        ) {
+            let scope_ = this.GetNullabilityScope(local) ?? this.GetPredeclaredOutBodyScope(single)
+            var hasValueWrite = false
+            for node in this.ScopeSymbolWriteCandidates(scope_, local) {
+                if node is not AssignmentExpressionSyntax assignment || assignment.SpanStart <= single.SpanStart {
+                    continue
+                }
+                if this.BindsTo(assignment.Left, local) {
+                    if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                        assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
+                        if this.ExplicitOutWriteMayBeNull(assignment.Right) {
+                            return (true, hasValueWrite)
+                        }
+                        hasValueWrite = hasValueWrite ||
+                            SkipValuePreservingParents(assignment)?.Parent is not ExpressionStatementSyntax
+                    }
+                } else if assignment.Left is TupleExpressionSyntax &&
+                    this
+                        .context
+                        .SemanticModel
+                        .GetOperation(assignment) is IDeconstructionAssignmentOperation deconstruction {
+                    var storesNull = false
+                    this.ForEachDeconstructionPair(
+                        deconstruction.Target,
+                        deconstruction.Value,
+                        (target IOperation, value IOperation?, type ITypeSymbol?) -> {
+                            if this.DeconstructionElementMatchesSymbol(target, local, ownReceiverOnly: false) {
+                                storesNull = storesNull ||
+                                    (
+                                        value?.Syntax is ExpressionSyntax expression &&
+                                            this.ExplicitOutWriteMayBeNull(expression)
+                                    ) ||
+                                    NullabilityImportAdapter.IsDeclaredNullable(type)
+                            }
+                        }
+                    )
+                    if storesNull {
+                        return (true, hasValueWrite)
+                    }
+                }
+            }
+            return (false, hasValueWrite)
+        }
+
+        private func ExplicitOutWriteMayBeNull(value ExpressionSyntax) bool ->
+        IsNullOrSuppressedNull(value) || this.NullableReferenceValueMayBeNull(value, respectDeclaredCallResults: true)
 
         private func ScopeReferencesLocal(scope_ SyntaxNode?, local ILocalSymbol) bool {
             if scope_ == nil {

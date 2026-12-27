@@ -13327,6 +13327,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if translated is NonNullAssertionExpression ||
+                this.ExplicitOutLocalStorageAcceptsNil(value) == false ||
                 resultAcceptsNil ||
                 IsNullOrSuppressedNull(value) ||
                 value is PostfixUnaryExpressionSyntax &&
@@ -14944,6 +14945,9 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             if checkNullableForEachBinding && this.IsNullableForEachBindingUse(expression) {
                 return false
+            }
+            if this.ExplicitOutLocalStorageAcceptsNil(expression) == false {
+                return true
             }
             // Issue #5537: G# types an element of oblivious container storage `T?`.
             if this.ReadsObliviousContainerStorageElement(expression) {
