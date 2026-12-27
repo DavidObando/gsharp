@@ -866,7 +866,8 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil,
         relaxDefaultConstructorConstraint bool = false,
-        anonymousFunctionArgumentCheck((int32) -> bool)? = nil
+        anonymousFunctionArgumentCheck((int32) -> bool)? = nil,
+        preferDerivedDeclaringType bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1056,7 +1057,8 @@ internal shared class ClrOverloadResolution {
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore,
                     symbolicParameterType,
-                    relaxDefaultConstructorConstraint: true
+                    relaxDefaultConstructorConstraint: true,
+                    preferDerivedDeclaringType: preferDerivedDeclaringType
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1146,12 +1148,14 @@ internal shared class ClrOverloadResolution {
                 applicable.AddRange(matched)
             }
         }
-        if applicable.Count == 1 {
-            let only = applicable[0]
+        // Collection Add hides applicable base methods before comparing conversions.
+        let pool = if preferDerivedDeclaringType { FilterToMostDerivedDeclaringType(applicable) } else { applicable }
+        if pool.Count == 1 {
+            let only = pool[0]
             return Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
         }
         return RankApplicable(
-            applicable,
+            pool,
             argTypes,
             argumentNames,
             trailingParameterCountToIgnore,
@@ -1320,7 +1324,7 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let paramType Type? = parameter.ParameterType
-        if paramType == nil || GetParamsElementClrType(paramType) == nil {
+        if paramType == nil {
             return false
         }
         var attrs IList[CustomAttributeData]?
@@ -1342,7 +1346,7 @@ internal shared class ClrOverloadResolution {
                     "System.Runtime.CompilerServices.ParamCollectionAttribute",
                     StringComparison.Ordinal
                 ) {
-                return true
+                return GetParamsElementClrType(paramType) != nil
             }
         }
         return false
@@ -1357,12 +1361,12 @@ internal shared class ClrOverloadResolution {
                 return knownElement
             }
         }
-        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
-            return element
+        if VariadicCarriers.HasCollectionBuilder(type) {
+            return VariadicCarriers.GetIterationElementType(type)
         }
         // Issue #6625: any other collection type with a parameterless constructor
         // and an applicable `Add` is a C#13 params collection carrier too.
-        if VariadicCarriers.TryGetAddCarrier(type, out var addElement, out _) {
+        if VariadicCarriers.TryGetAddCarrier(type, out var addElement) {
             return addElement
         }
         return nil
@@ -1372,8 +1376,11 @@ internal shared class ClrOverloadResolution {
     /// @param type The generic carrier type.
     /// @param element The element type, when the carrier is a known one.
     /// @returns `true` when [`type`](paramref) is a known params collection.
-    private func TryGetKnownParamsElementClrType(type Type, out element Type?) bool {
+    internal func TryGetKnownParamsElementClrType(type Type, out element Type?) bool {
         element = nil
+        if !type.IsGenericType {
+            return false
+        }
         let name = type.GetGenericTypeDefinition().FullName
         if name is "System.Span`1" or
             "System.ReadOnlySpan`1" or

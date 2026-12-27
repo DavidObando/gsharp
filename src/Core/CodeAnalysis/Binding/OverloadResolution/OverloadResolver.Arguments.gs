@@ -142,7 +142,6 @@ internal partial class OverloadResolver {
                 }
             }
         }
-        let sliceType = SliceTypeSymbol.Get(elementTypeSymbol)
         let carrierType = overrideParamType ??
             (
                 if method != nil {
@@ -199,7 +198,7 @@ internal partial class OverloadResolver {
                 )
             }
             ordered[paramsIndex] = WrapCarrier(
-                BoundArrayCreationExpression(callSyntax, sliceType, paramsElementBuilder.ToImmutable())
+                VariadicCarriers.PackParamsElements(callSyntax, elementTypeSymbol, paramsElementBuilder.ToImmutable())
             )
             for var i = 0; i < parameters.Length; i++ {
                 if ordered[i] == nil {
@@ -234,7 +233,7 @@ internal partial class OverloadResolver {
                 )
             )
         }
-        let arrayExpr = BoundArrayCreationExpression(callSyntax, sliceType, packed.MoveToImmutable())
+        let arrayExpr = VariadicCarriers.PackParamsElements(callSyntax, elementTypeSymbol, packed.MoveToImmutable())
         let result = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
         for var i = 0; i < suppliedFixedCount; i++ {
             result.Add(conversions.ResolveReboundSibling(arguments[i]))
@@ -290,7 +289,8 @@ internal partial class OverloadResolver {
         if ClrOverloadResolution.IsMethodGroupArgument(arg) {
             return conversions.BindConversion(location, arg, elementTypeSymbol)
         }
-        return conversions.BindParamsElementConversion(location, arg, parameter, elementTypeSymbol)
+        let converted = conversions.BindParamsElementConversion(location, arg, parameter, elementTypeSymbol)
+        return VariadicCarriers.KeepOriginalAddElement(parameter.ParameterType, arg, converted)
     }
 
     /// Issue #1281: C# §10.2.11 implicit constant expression conversion at a call
@@ -1428,7 +1428,11 @@ internal partial class OverloadResolver {
             // PR #6879 review: a custom `Add` carrier's element is the argument at its
             // iteration type's position, which CLR identity cannot pick when two
             // arguments erase alike (`Multi<string, string?>`).
-            if VariadicCarriers.TryGetReflectedAddCarrierElement(parameterType, out var carrierElement) {
+            if VariadicCarriers.TryGetCustomCollectionElement(
+                parameterType,
+                parameter.ParameterType,
+                out var carrierElement
+            ) {
                 return carrierElement
             }
             // A parameter that states nothing about its element positions (no
