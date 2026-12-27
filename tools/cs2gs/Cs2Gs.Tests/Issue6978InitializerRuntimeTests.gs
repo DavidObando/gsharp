@@ -105,4 +105,20 @@ public static class Demo {
 }
 `, strictIl: true, expectedOutput: "Clear:2:False")
     }
+
+    @Fact
+    func ObjectInitializerRunsTheParameterlessChainedConstructor() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public class Item {
+    public int Value, Original;
+    public Item(int n) { Original = n; }
+    public Item() : this(3) {}
+}
+public static class Demo {
+    public static string Run() {
+        var item = new Item() { Value = 5 };
+        return $"{item.Value}:{item.Original}";
+    }
+}
+`, strictIl: true, expectedOutput: "5:3")
+    }
 }
