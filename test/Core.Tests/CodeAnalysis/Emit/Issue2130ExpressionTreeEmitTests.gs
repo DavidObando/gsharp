@@ -98,7 +98,7 @@ let result = "$before;${first(offset)},${second(offset)},${query.Single()},${get
             references
         )
         try {
-            asm.EntryPoint!!.Invoke(nil, []object?{Array.Empty[string]()})
+            asm.EntryPoint!!.Invoke(nil, []object? {Array.Empty[string]()})
             let field = asm
                 .GetType("ExprGlobalCapture.<Program>")!!
                 .GetField("result", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
@@ -366,11 +366,10 @@ func main() int32 {
             return method!!
         }
 
-        private func CompileToAssembly(
-            source string,
-            contextName string,
-            references ReferenceResolver? = nil
-        ) (asm Assembly, ctx AssemblyLoadContext) {
+        private func CompileToAssembly(source string, contextName string, references ReferenceResolver? = nil)(
+            asm Assembly,
+            ctx AssemblyLoadContext
+        ) {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, tree)
