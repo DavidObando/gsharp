@@ -92,9 +92,9 @@ operand suppressions do not become throwing G# checks at that sink.
 Non-string reference operands and generic operands that can be null use `string.Concat(object?)`.
 Interpolated strings keep their native format holes, which also render null as empty.
 
-Collection initializers use the selected `Add` parameter types to preserve
-constant numeric conversions and array covariance. An array cast keeps the
-original array instance.
+Collection initializers and collection expressions lowered to `Add` calls use
+the selected parameter types to preserve constant numeric conversions and array
+covariance. An array cast keeps the original array instance.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded

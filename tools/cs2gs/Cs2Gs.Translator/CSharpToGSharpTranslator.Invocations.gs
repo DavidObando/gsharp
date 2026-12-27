@@ -5016,17 +5016,35 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 return translated
             }
-            let value = if targetType?.TypeKind == TypeKind.Enum &&
-                this.context.SemanticModel.GetConversion(expression).IsEnumeration {
-                this.CoerceOperandTo(translated, targetType, expression.GetLocation())
-            } else {
-                this.CoerceCovariantArrayConversion(
-                    expression,
-                    this.CoerceNumericArgumentToConverted(expression, translated, targetType, targetsConcrete: true),
-                    targetType
-                )
-            }
+            let value = this.CoerceCollectionAddValue(expression, translated, targetType)
             return this.ForgiveInitializerElementValue(expression, value, targetType, targetParameter)
+        }
+
+        private func CoerceCollectionAddValue(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            targetType ITypeSymbol?,
+            explicitNumericTarget GTypeReference? = nil
+        ) GExpression? {
+            if targetType?.TypeKind == TypeKind.Enum &&
+                this.context.SemanticModel.GetConversion(expression).IsEnumeration {
+                return this.CoerceOperandTo(translated, targetType, expression.GetLocation())
+            }
+            if explicitNumericTarget != nil {
+                let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+                if sourceType != nil &&
+                    targetType != nil &&
+                    IsPrimitiveNumeric(sourceType) &&
+                    IsPrimitiveNumeric(targetType) &&
+                    !SymbolEqualityComparer.Default.Equals(sourceType, targetType) {
+                    return ConversionExpression(explicitNumericTarget, translated)
+                }
+            }
+            return this.CoerceCovariantArrayConversion(
+                expression,
+                this.CoerceNumericArgumentToConverted(expression, translated, targetType, targetsConcrete: true),
+                targetType
+            )
         }
 
         private func TryAnalyzeStructConstructor(

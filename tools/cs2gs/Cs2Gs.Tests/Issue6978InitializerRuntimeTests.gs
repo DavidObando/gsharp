@@ -63,4 +63,46 @@ public static class Demo {
 }
 `, strictIl: true, expectedOutput: "3:4:5:8:6:Clear:5")
     }
+
+    @Fact
+    func CollectionExpressionsPreserveCovarianceAndEvaluationOrder() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
+using System.Collections.Generic;
+
+public static class Demo {
+    static string trace = "";
+    static string[] Next(string s) { trace += s; return new[] { s }; }
+    static object[][] Spread() { trace += "s"; return new[] { new object[] { "spread" } }; }
+    static object Take(List<object[]> value) => value[0][0];
+    static List<object[]> Return() => [new[] { "d", "e" }];
+    public static string Run() {
+        List<object[]> direct = [new[] { "a" }];
+        var v = new[] { "b" };
+        List<object[]> mixed = [v, new object[] { 1 }];
+        List<Exception[]> errors = [new[] { new ArgumentException("c") }];
+        var arg = Take([new[] { "f" }]);
+        var cast = (List<object[]>)[new[] { "g" }];
+        var nested = new Dictionary<string, List<object[]>> { { "key", [new[] { "h" }] } };
+        List<object[]> ordered = [Next("i"), ..Spread(), Next("j")];
+        return $"{direct[0][0]}:{ReferenceEquals(v, mixed[0])}:{mixed[1][0]}:{errors[0][0].Message}:" +
+               $"{arg}:{Return()[0][1]}:{cast[0][0]}:{nested["key"][0][0]}:{ordered[1][0]}:{trace}";
+    }
+}
+`, strictIl: true, expectedOutput: "a:True:1:c:f:e:g:h:spread:isj")
+    }
+
+    @Fact
+    func CollectionExpressionsConvertEnumZeroAndNullableConstants() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System.Collections.Generic;
+
+public enum Flag { Clear, Set }
+public static class Demo {
+    public static string Run() {
+        List<Flag> flags = [0];
+        List<byte?> bytes = [1 + 1, null];
+        return $"{flags[0]}:{bytes[0]}:{bytes[1].HasValue}";
+    }
+}
+`, strictIl: true, expectedOutput: "Clear:2:False")
+    }
 }
