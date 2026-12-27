@@ -3564,9 +3564,14 @@ partial class CSharpToGSharpTranslator {
         ) {
             let receiverType = this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
+            let concreteReceiver = receiverType is INamedTypeSymbol{
+                TypeKind: TypeKind.Struct,
+                IsTupleType: false
+            } named &&
+                named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
-                (!genericReceiver && receiverType?.IsValueType != true) ||
+                (!genericReceiver && !concreteReceiver) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
                 return (nil, false, false, false)
@@ -3612,6 +3617,13 @@ partial class CSharpToGSharpTranslator {
             if method == nil || method.IsStatic || method.IsExtensionMethod {
                 return (nil, false, false, false)
             }
+            let mayMutate = !method.IsReadOnly &&
+                method.ContainingType?.IsReadOnly != true &&
+                method
+                    .ContainingType
+                    ?.SpecialType is not(
+                        SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
+                    )
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
             while storage is PostfixUnaryExpressionSyntax suppression &&
@@ -3635,15 +3647,17 @@ partial class CSharpToGSharpTranslator {
             return (
                 storage,
                 genericReceiver && suppressed,
-                !method.IsReadOnly &&
-                    MayTranslateAsConstrainedStorage(operation) &&
-                    !writable &&
-                    !conditionalPropertyValue,
-                genericReceiver &&
-                    !method.IsReadOnly &&
+                mayMutate && MayTranslateAsConstrainedStorage(operation) && !writable && !conditionalPropertyValue,
+                mayMutate &&
                     writable &&
-                    (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
-                    operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}
+                    operation is IFieldReferenceOperation{Field: {IsReadOnly: true}} field &&
+                    (
+                        (
+                            genericReceiver &&
+                                (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member))
+                        ) ||
+                            this.IsStaticFieldInitializerReceiver(field, recv.SpanStart)
+                    )
             )
         }
 
@@ -3718,8 +3732,19 @@ partial class CSharpToGSharpTranslator {
             .SemanticModel
             .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false, IsIterator: false}
 
+        private func IsStaticFieldInitializerReceiver(field IFieldReferenceOperation, position int32) bool {
+            let enclosing = this.context.SemanticModel.GetEnclosingSymbol(position)
+            return field.Field.IsStatic &&
+                enclosing != nil &&
+                enclosing.IsStatic &&
+                enclosing is IFieldSymbol or
+                IPropertySymbol &&
+                SymbolEqualityComparer.Default.Equals(enclosing.ContainingType, field.Field.ContainingType)
+        }
+
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
-        this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
+        this.IsStaticFieldInitializerReceiver(field, position) ||
+            this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
             SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
             (
                 if field.Field.IsStatic {

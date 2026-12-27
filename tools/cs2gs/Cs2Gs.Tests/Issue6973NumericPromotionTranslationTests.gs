@@ -384,6 +384,76 @@ O1I2M3I5MG5:6:6
     }
 
     @Fact
+    func ReadonlyStaticReceivers_KeepStorageOnlyInDeclaringStaticInitializers() {
+        let printed = Render(`
+using System;
+public interface IM { int Mv(); }
+public struct M : IM { int n; public int Mv() => ++n; }
+public class Box {
+    static readonly M Next = new M();
+    static readonly int First = Next.Mv();
+    static int Second = Next.Mv();
+    static int Third { get; } = Next.Mv();
+    static Func<int> Del = () => Next.Mv();
+    int Instance = Next.Mv();
+    public void Run() {
+        Console.WriteLine($"{First}:{Second}:{Third}:{Del()}:{Del()}:{Instance}:{Next.Mv()}");
+    }
+}
+public class Generic<T> where T : struct, IM {
+    static readonly T Next = default(T);
+    static readonly int First = Next.Mv();
+    static int Second = Next.Mv();
+    static int Third { get; } = Next.Mv();
+    public static void Run() { Console.WriteLine($"{First}:{Second}:{Third}:{Next.Mv()}"); }
+}
+public static class Probe {
+    public static void Run() { new Box().Run(); Generic<M>.Run(); }
+}
+`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "1:2:3:4:4:4:4\n1:2:3:4",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
+    func ReadonlyIntrinsicReceivers_KeepOrdinaryCallSpelling() {
+        let printed = Render(`
+public enum Level { None, High }
+public struct S {
+    int n;
+    public int Change() => ++n;
+    public readonly int Pure() => n;
+}
+public readonly struct Passive { public int See() => 7; }
+public class Probe {
+    readonly S value;
+    readonly Passive passive;
+    readonly Level level = Level.High;
+    readonly int? number = 5;
+    readonly (int, int) pair = (1, 2);
+    public string Run() =>
+        $"{value.Change()}:{value.Pure()}:{value.GetType().Name}:{passive.See()}:{level}:{number}:{pair}";
+    public string Display() => level.ToString() + number.ToString() + pair.ToString();
+}
+`)
+        for expression in[]string{
+            "value.Pure()",
+            "value.GetType()",
+            "passive.See()",
+            "level.ToString()",
+            "number.ToString()",
+            "pair.ToString()"
+        } {
+            Assert.Contains(expression, printed)
+        }
+        Assert.DoesNotContain("value.Change()", printed)
+    }
+
+    @Fact
     func SimpleGenericReceivers_KeepNativeMutationSpelling() {
         let printed = Render(`
 using System;

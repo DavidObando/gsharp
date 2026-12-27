@@ -315,11 +315,15 @@ partial class CSharpToGSharpTranslator {
             let unstableGenericReceiver = this.UnstableMixedNumericReceiver(operation.Target) is {} instance &&
                 !IsSimpleNumericMutationReceiver(instance)
             let narrow = IsNarrowInteger(kind) || NarrowEnumUnderlying(target) != nil
-            let intEnum = IsInt32BackedEnum(target)
+            let enumWidth = EnumUnderlying(target)
+            let nativeInt = kind is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
             if NarrowEnumUnderlying(target) == nil &&
                 (
                     !(narrow && operation.IsChecked) &&
-                        !(unstableGenericReceiver && (intEnum || TryGetNumericKind(target, out _)))
+                        !(
+                            unstableGenericReceiver &&
+                                (enumWidth != nil || nativeInt || TryGetNumericKind(target, out _))
+                        )
                 ) {
                 return nil
             }
@@ -329,7 +333,13 @@ partial class CSharpToGSharpTranslator {
                 !unstableGenericReceiver {
                 return nil
             }
-            let computation = if narrow || intEnum { this.Int32OperatorType(operation.IsLifted) } else { target }
+            let computation = if narrow {
+                this.Int32OperatorType(operation.IsLifted)
+            } else if enumWidth != nil && operation.IsLifted {
+                this.NullableOperatorType(enumWidth)
+            } else {
+                enumWidth ?? target
+            }
             return this.LowerNumericUpdate(
                 source,
                 operand,
@@ -337,7 +347,7 @@ partial class CSharpToGSharpTranslator {
                 target,
                 computation,
                 if operatorText == "++" { "+" } else { "-" },
-                () -> if narrow || intEnum || kind == SpecialType.System_Int32 {
+                () -> if narrow || UnwrapNullable(computation)?.SpecialType == SpecialType.System_Int32 {
                     LiteralExpression.Int("1")
                 } else {
                     this.CoerceOperandTo(LiteralExpression.Int("1"), UnwrapNullable(computation), source.GetLocation())
@@ -697,10 +707,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 resultValue = this.CoerceOperandTo(resultValue, storage, location)
                 intermediate = storage
-            } else if IsInt32BackedEnum(result) {
-                intermediate = this.Int32OperatorType(
-                    !SymbolEqualityComparer.Default.Equals(result, UnwrapNullable(result))
-                )
+            } else if EnumUnderlying(result) is {} width {
+                intermediate = if SymbolEqualityComparer.Default.Equals(result, UnwrapNullable(result)) {
+                    width
+                } else {
+                    this.NullableOperatorType(width)
+                }
             }
             resultValue = this.ConvertNumericWidth(resultValue, intermediate, result, location)
             return this.PreserveProjectChecked(resultValue, source)
@@ -741,13 +753,7 @@ partial class CSharpToGSharpTranslator {
         ) GExpression {
             let scalarSource = UnwrapNullable(source)
             let scalarDestination = UnwrapNullable(destination)
-            if scalarSource == nil ||
-                (
-                    NarrowEnumUnderlying(source) == nil &&
-                        NarrowEnumUnderlying(destination) == nil &&
-                        !IsInt32BackedEnum(source) &&
-                        !IsInt32BackedEnum(destination)
-                ) {
+            if scalarSource == nil || (EnumUnderlying(source) == nil && EnumUnderlying(destination) == nil) {
                 return this.CoerceOperandTo(value, destination, location)
             }
             let liftedDestination = !SymbolEqualityComparer.Default.Equals(destination, scalarDestination)
@@ -816,8 +822,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
-            private func IsInt32BackedEnum(type ITypeSymbol?) bool -> UnwrapNullable(type) is
-            INamedTypeSymbol{TypeKind: TypeKind.Enum, EnumUnderlyingType: {SpecialType: SpecialType.System_Int32}}
+            private func EnumUnderlying(type ITypeSymbol?) ITypeSymbol? ->
+            (UnwrapNullable(type) as INamedTypeSymbol)?.EnumUnderlyingType
 
             private func ProbeNumericReceiverStorage(
                 receiver GExpression,
