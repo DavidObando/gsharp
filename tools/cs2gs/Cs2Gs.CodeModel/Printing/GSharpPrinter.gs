@@ -8,6 +8,7 @@ import Cs2Gs.CodeModel.Ast
 import FunctionDeclarationSyntax = GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax
 import IfStatementSyntax = GSharp.Core.CodeAnalysis.Syntax.IfStatementSyntax
 import ParenthesizedExpressionSyntax = GSharp.Core.CodeAnalysis.Syntax.ParenthesizedExpressionSyntax
+import PropertyPatternSyntax = GSharp.Core.CodeAnalysis.Syntax.PropertyPatternSyntax
 import SyntaxKind = GSharp.Core.CodeAnalysis.Syntax.SyntaxKind
 import SyntaxNode = GSharp.Core.CodeAnalysis.Syntax.SyntaxNode
 import SyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
@@ -639,9 +640,11 @@ shared class GSharpPrinter {
         }
     }
 
-    // Array literals and property patterns can use braces without ending the head.
+    private const BracedHeadPrefix string = "func __head() {\nif "
+
+    // Array literals can use braces without ending the head.
     private func ParsesAsBracedHead(text string) bool {
-        let prefix = "func __head() {\nif "
+        let prefix = BracedHeadPrefix
         let bare = ParseBracedHead(prefix, text)
         if bare == nil {
             return false
@@ -660,6 +663,18 @@ shared class GSharpPrinter {
                     .DescendantNodesAndSelf()
                     .Select((node SyntaxNode) -> (node.Kind, node.Span.Start - prefix.Length - 1, node.Span.Length))
             )
+    }
+
+    // Only the parser's property-pattern braces are safe. A pattern operand can contain an initializer.
+    private func FindPatternBraceStarts(text string) HashSet[int32] {
+        let starts = HashSet[int32]()
+        let parsed = ParseBracedHead(BracedHeadPrefix, "($text)")
+        if parsed?.Condition is ParenthesizedExpressionSyntax group {
+            for pattern in group.Expression.DescendantNodesAndSelf().OfType[PropertyPatternSyntax]() {
+                starts.Add(pattern.OpenBraceToken.Span.Start - BracedHeadPrefix.Length - 1)
+            }
+        }
+        return starts
     }
 
     private func ParseBracedHead(prefix string, text string) IfStatementSyntax? {
@@ -686,8 +701,7 @@ shared class GSharpPrinter {
         let delimiters = Stack[bool]()
         var protectedDepth = 0
         var overflowContext = false
-        var propertyPatternDepth = 0
-        var followsIs = false
+        var patternBraces HashSet[int32]? = nil
         let tokens = SyntaxTree.ParseTokens(text, out var diagnostics)
         for token in tokens {
             switch token.Kind {
@@ -715,24 +729,20 @@ shared class GSharpPrinter {
                 }
                 case SyntaxKind.OpenBraceToken {
                     if protectedDepth == 0 {
-                        // `is { ... }` starts a property pattern, not a body or initializer.
-                        if !shieldBrackets || !followsIs && propertyPatternDepth == 0 {
+                        if !shieldBrackets {
                             return true
                         }
-                        propertyPatternDepth++
-                    }
-                }
-                case SyntaxKind.CloseBraceToken {
-                    if protectedDepth == 0 && propertyPatternDepth > 0 {
-                        propertyPatternDepth--
+                        patternBraces ??= FindPatternBraceStarts(text)
+                        if !patternBraces.Contains(token.Span.Start) {
+                            return true
+                        }
                     }
                 }
                 default { }
             }
             overflowContext = token.Text == "checked" || token.Text == "unchecked"
-            followsIs = token.Kind == SyntaxKind.IsKeyword
         }
-        return delimiters.Count != 0 || propertyPatternDepth != 0 || !diagnostics.IsEmpty
+        return delimiters.Count != 0 || !diagnostics.IsEmpty
     }
 
     private func RenderWrappable(expression GExpression?, indent int32, prefixWidth int32) string {

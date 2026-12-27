@@ -71,15 +71,17 @@ public static class Demo {
         int n = 0;
         foreach (int i in new[] { 1, 2 }) { n += i; }
         if (value is Leaf { Kind: 1 } leaf && leaf.Kind == 1) { n++; }
+        if (value is Leaf { Kind: var kind }) { n += kind; }
         switch (value) {
             case Leaf item when item is Leaf { Kind: 1 }: n++; break;
         }
         return n.ToString();
     }
 }
-`, strictIl: true, expectedOutput: "5")
+`, strictIl: true, expectedOutput: "6")
         Assert.Contains("in []int32{1, 2}", translated)
         Assert.DoesNotContain("if (value is Leaf", translated)
+        Assert.Contains("if value is Leaf { Kind: var kind } {", translated)
         Assert.DoesNotContain("when (item is Leaf", translated)
     }
 
