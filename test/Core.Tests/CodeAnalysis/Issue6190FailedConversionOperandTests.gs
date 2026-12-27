@@ -18,6 +18,29 @@ import Xunit
 /// Issue #6190: the operand of a failed implicit conversion keeps its symbol and type in the
 /// semantic model without changing diagnostics or emitting an image.
 open class Issue6190FailedConversionOperandTests {
+    @Theory
+    @InlineData(`let f = () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`let f object = () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`let f () -> object = () -> () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`func T(f () -> object) {}
+T(() -> () -> { Console.WriteLine(value)
+return nil })`)
+    func NilLambdaDiagnosticKeepsTheBodyInTheSemanticModel(statement string) {
+        let source = "import System\nlet value = 1\n" + statement
+        let tree = SyntaxTree.Parse(SourceText.From(source, "open_nil_lambda.gs"))
+        using let compilation = Compilation(tree)
+        let error = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        Assert.Equal("GS0362", error.Id)
+        let reference = Assert.Single(Names(tree, "value"))
+        let symbol = Assert.IsAssignableFrom[VariableSymbol](
+            compilation.GetSemanticModel(tree).GetSymbolInfo(reference).Symbol
+        )
+        Assert.Equal("value", symbol.Name)
+    }
+
     @Fact
     func OriginalRepro_OperandsAnswerSymbolAndType_WithUnchangedDiagnosticsAndNoEmit() {
         let source = `package P
