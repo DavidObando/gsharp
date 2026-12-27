@@ -645,6 +645,12 @@ internal partial class ExpressionBinder {
             if constructedReceiverFailureHandled {
                 return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
+            if staticLeftName != nil &&
+                binderCtx.CurrentTypeParameters is {} parameters &&
+                parameters.TryGetValue(staticLeftName.IdentifierToken.ValueText, out var parameter) &&
+                $scope.TryLookupSymbol(staticLeftName.IdentifierToken.ValueText) is not VariableSymbol {
+                return BindConstrainedStaticPropertyCompound(parameter, eventNameSyntax, syntax, baseOpSyntaxKind)
+            }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
                 let _ = ReportUnresolvedTargetlessValues(boundReceiver)
@@ -778,9 +784,42 @@ internal partial class ExpressionBinder {
             // token at the constructed TypeSpec for a generic interface).
             if isEventCapableOperator &&
                 boundReceiver.Type is InterfaceSymbol userIface &&
-                TypeMemberModel.TryGetEvent(userIface, eventName, out var ifaceEv) {
-                let ifaceHandler = BindEventSubscriptionHandler(syntax.Value, ifaceEv.Type)
-                return BoundEventSubscriptionExpression(nil, boundReceiver, userIface, ifaceEv, ifaceHandler, isAdd)
+                TypeMemberModel.TryGetEvent(userIface, eventName, out var ifaceEv, out var ifaceEventOwner) {
+                let eventType = ifaceEventOwner.SubstituteMemberType(ifaceEv.Type)
+                let ifaceHandler = BindEventSubscriptionHandler(syntax.Value, eventType)
+                return BoundEventSubscriptionExpression(
+                    nil,
+                    boundReceiver,
+                    ifaceEventOwner,
+                    ifaceEv,
+                    ifaceHandler,
+                    isAdd,
+                    eventType
+                )
+            }
+            if isEventCapableOperator &&
+                boundReceiver.Type is TypeParameterSymbol{InterfaceConstraint: {} constraint} constrainedParameter &&
+                TypeMemberModel.TryGetEvent(constraint, eventName, out var sourceEvent, out var sourceOwner) {
+                let eventType = sourceOwner.SubstituteMemberType(sourceEvent.Type)
+                let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
+                let method = if isAdd { sourceEvent.AddMethodSymbol } else { sourceEvent.RemoveMethodSymbol }
+                if method == nil {
+                    Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                    return BoundErrorExpression.WithFailedOperands(boundReceiver, handler)
+                }
+                let call = BoundUserInstanceCallExpression(
+                    syntax,
+                    boundReceiver,
+                    method,
+                    ImmutableArray.Create[BoundExpression](handler),
+                    TypeSymbol.Void,
+                    constrainedParameter,
+                    sourceOwner
+                )
+                let selection = binderCtx.UseSiteSelections(eventNameSyntax.Location)
+                selection.Member(sourceEvent)
+                call.RecordSelectedUseSites(selection)
+                return call
             }
             if isEventCapableOperator &&
                 boundReceiver.Type is TypeParameterSymbol tpReceiver &&

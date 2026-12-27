@@ -685,6 +685,34 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func PreservePinnedObliviousGetterResult(
+            source Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            translated GExpression?,
+            target ISymbol?
+        ) GExpression? {
+            if source == nil || translated == nil {
+                return nil
+            }
+            let property = switch target {
+                case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p}: p
+                case p is IPropertySymbol when source
+                    .Ancestors()
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is ArrowExpressionClauseSyntax arrow &&
+                            SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p)
+                    ): p
+                default: default(IPropertySymbol?)
+            }
+            if property == nil || !this.IsPinnedObliviousProperty(property) {
+                return nil
+            }
+            return this.CastObliviousPropertyValue(
+                source,
+                translated,
+                TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+            )
+        }
+
         private func IsWithinQuotedQueryClause(node Microsoft.CodeAnalysis.SyntaxNode) bool {
             if !node.Ancestors().Any((parent Microsoft.CodeAnalysis.SyntaxNode) -> parent is QueryExpressionSyntax) {
                 return false
@@ -3492,32 +3520,50 @@ partial class CSharpToGSharpTranslator {
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
                 this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             is not ITypeParameterSymbol{IsReferenceType: false} ||
-                recv.Parent is not MemberAccessExpressionSyntax member ||
-                this.IsWithinExpressionTreeLambda(recv) {
+                this.IsWithinExpressionTreeLambda(recv) ||
+                this.IsWithinQuotedQueryClause(recv) {
                 return false
             }
-            var access Microsoft.CodeAnalysis.SyntaxNode = member
+            let member = switch recv.Parent {
+                case MemberAccessExpressionSyntax or ElementAccessExpressionSyntax: recv.Parent
+                case conditional is ConditionalAccessExpressionSyntax when conditional.Expression == recv:
+                FindLeadingConditionalBinding(conditional.WhenNotNull)
+                default: default(Microsoft.CodeAnalysis.SyntaxNode?)
+            }
+            if member == nil {
+                return false
+            }
+            var access = member
             while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
                 access = parenthesized
             }
             let method = if access.Parent is InvocationExpressionSyntax invocation && invocation.Expression == access {
                 this.context.GetSymbolInfo(member).Symbol as IMethodSymbol
-            } else if this.IsElementAssignmentTarget(member) {
-                (this.context.GetSymbolInfo(member).Symbol as IPropertySymbol)?.SetMethod
             } else {
-                default(IMethodSymbol?)
+                let symbol = this.context.GetSymbolInfo(member).Symbol
+                if IsWriteTarget(member) {
+                    switch symbol {
+                        case property is IPropertySymbol: property.SetMethod
+                        case ev is IEventSymbol when access.Parent is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .AssignmentExpressionSyntax assignment:
+                        if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddAssignmentExpression) {
+                            ev.AddMethod
+                        } else {
+                            ev.RemoveMethod
+                        }
+                        default: default(IMethodSymbol?)
+                    }
+                } else if member is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax {
+                    (symbol as IPropertySymbol)?.GetMethod
+                } else {
+                    default(IMethodSymbol?)
+                }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
                 return false
-            }
-            // Keep the implicit receiver in a conditional continuation.
-            // Query clauses can lower to expression trees.
-            for ancestor in recv.Ancestors() {
-                if ancestor is QueryExpressionSyntax ||
-                    ancestor is ConditionalAccessExpressionSyntax conditional &&
-                    conditional.WhenNotNull.Span.Contains(recv.Span) {
-                    return false
-                }
             }
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
@@ -3530,6 +3576,11 @@ partial class CSharpToGSharpTranslator {
             let copy = !method.IsReadOnly &&
                 MayTranslateAsConstrainedStorage(operation) &&
                 !this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            if copy &&
+                DependsOnEnclosingConditionalReceiver(storage) &&
+                this.state.ConditionalReceiverReplacement == nil {
+                return false
+            }
             if !suppressed && !copy {
                 return false
             }
@@ -3544,6 +3595,15 @@ partial class CSharpToGSharpTranslator {
                 IdentifierExpression(temp)
             )
             return true
+        }
+
+        private func TranslateConditionalStorageReceiver(
+            recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) GExpression? ->
+        if this.TryTranslateConstrainedReceiver(recv, out var receiver) {
+            receiver
+        } else {
+            this.TranslateExpression(recv)
         }
 
         // These expressions can use a storage address in G#, even when C# reads a value.
@@ -4566,6 +4626,9 @@ partial class CSharpToGSharpTranslator {
                 !this.IsNilableOnlyInEmittedGSharp(value) &&
                 !this.TryGetEmittedNonNullGenericSlotType(targetSymbol, value?.GetLocation(), out _, value) &&
                 this.ReceiverNeedsNullForgiveness(value) {
+                if this.PreservePinnedObliviousGetterResult(value, translated, targetSymbol) is {} getterResult {
+                    return getterResult
+                }
                 return this.BridgeWidenedImplicitArrayConsumer(
                     value,
                     this.ReportStoreBridge(value, translated, EnsureNonNullAssertion(translated), targetSymbol),
@@ -13881,6 +13944,10 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?,
             operatorInput bool
         ) GExpression? {
+            if !operatorInput &&
+                this.PreservePinnedObliviousGetterResult(value, operand, targetSymbol) is {} getterResult {
+                return getterResult
+            }
             let asserted = EnsureNonNullAssertion(operand)
             if value != nil && !object.ReferenceEquals(asserted, operand) {
                 this.ReportInsertedNullAssertion(
