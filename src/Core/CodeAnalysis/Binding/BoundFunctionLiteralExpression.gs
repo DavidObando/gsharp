@@ -64,6 +64,9 @@ class BoundFunctionLiteralExpression : BoundExpression {
     /// revalidated if a runtime delegate overload is selected.
     internal prop DeferredExpressionTreeReturnValidation bool
 
+    // Only the natural bind of this body can prove that its returns need no target.
+    internal prop HasTargetIndependentNilReturns bool
+
     // Arrow lambdas bind their body with a provisional function symbol.
     internal prop BodyBindingFunction FunctionSymbol?
 
