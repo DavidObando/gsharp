@@ -122,7 +122,7 @@ literal would run member initializers that C# skips, the translation starts
 from `default(T)` and applies the member writes. This also skips boxing,
 nullable wrapping, and user-defined conversions of primary parameters.
 
-Calls and initializers pin a wide integer constant to the C# parameter type
+Calls and initializers pin an integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
 argument makes the narrower overload competitive. If the other call arguments
 can match their parameter types with literal suffixes, those suffixes keep the
