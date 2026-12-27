@@ -149,12 +149,18 @@ internal class ConversionClassifier {
     /// @param lambda The function literal.
     /// @param target The candidate's delegate shape.
     /// @param parameterType The candidate's parameter type.
+    /// @param natural The literal already bound without the candidate's target, if available.
     /// @returns `true` when the literal converts to the candidate's parameter.
     internal func IsLambdaApplicableToTarget(
         lambda LambdaExpressionSyntax,
         target FunctionTypeSymbol,
-        parameterType TypeSymbol
+        parameterType TypeSymbol,
+        natural BoundExpression? = nil
     ) bool {
+        if natural is BoundFunctionLiteralExpression{HasTargetIndependentNilReturns: true} literal &&
+            TryClassifyNilLambdaResult(lambda, literal, target, parameterType) is {} applicable {
+            return applicable
+        }
         let diagnosticMark = Diagnostics.Count
         try {
             let bound = Invariant.Required(
@@ -166,6 +172,60 @@ internal class ConversionClassifier {
             return !(converted is BoundErrorExpression) && !Diagnostics.HasErrorSince(diagnosticMark)
         } finally {
             Diagnostics.TruncateTo(diagnosticMark)
+        }
+    }
+
+    private func TryClassifyNilLambdaResult(
+        lambda LambdaExpressionSyntax,
+        literal BoundFunctionLiteralExpression,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool? {
+        if target.Arity != 0 || ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+            return nil
+        }
+        var result = target.ReturnType
+        if literal.Function.IsAsync {
+            if !AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(result, out var awaited) {
+                return nil
+            }
+            result = awaited
+        }
+        let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate)
+        if result == TypeSymbol.Void ||
+            result == TypeSymbol.Error ||
+            binderCtx.ContainsOutOfScopeTypeParameter(result, getCurrentFunction()) ||
+            HasByRefDelegateReturn(treeDelegate ?? parameterType) ||
+            (isTree && (literal.Function.IsAsync || lambda.Body is BlockExpressionSyntax)) {
+            return nil
+        }
+        if isTree &&
+            (
+                result.StripToBareShape() is TupleTypeSymbol or
+                    ByRefTypeSymbol or
+                    PointerTypeSymbol ||
+                    TypeSymbol.IsByRefLike(result)
+            ) {
+            return nil
+        }
+        // Use the ordinary nil conversion. Bind the selected lambda normally to retain its diagnostics.
+        let mark = Diagnostics.Count
+        try {
+            if !binderCtx.ValidateSourceNullableResult(result, lambda.ArrowToken.Location) {
+                return false
+            }
+            let nilValue = BoundLiteralExpression(nil, nil, TypeSymbol.Null)
+            let converted = BindConversionCore(
+                lambda.Body.Location,
+                nilValue,
+                result,
+                allowExplicit: false,
+                callParameter: nil,
+                trackNarrowing: false
+            )
+            return converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark)
+        } finally {
+            Diagnostics.TruncateTo(mark)
         }
     }
 
