@@ -42,6 +42,10 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+When a call can infer a delegate from an assignment or increment/decrement
+lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
+overload. Void delegates still discard the result.
+
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
 their entire cycles on the existing lift fallback. G# now supports consecutive
