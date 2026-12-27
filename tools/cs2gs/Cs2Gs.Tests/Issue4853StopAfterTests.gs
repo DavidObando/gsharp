@@ -22,7 +22,11 @@ class Issue4853StopAfterTests : IDisposable {
     func Dispose() {
         try {
             Directory.Delete(this.root, recursive: true)
-        } catch (DirectoryNotFoundException) { } catch (IOException) { }
+        } catch (DirectoryNotFoundException) {
+            /* The directory is already absent. */
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     @Theory

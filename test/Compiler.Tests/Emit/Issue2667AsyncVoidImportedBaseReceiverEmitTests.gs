@@ -200,7 +200,9 @@ Console.WriteLine(MainWindow().DescribeAsync().Result)`)
         func Dispose() {
             try {
                 Directory.Delete(directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         shared {

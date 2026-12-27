@@ -51,7 +51,9 @@ class Issue3920Gsa0002ImportedOperandDispatchTests : IDisposable {
     func Dispose() {
         try {
             workDirectory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     /// GSA0002, end to end, positive AND negatives on one path: the translated

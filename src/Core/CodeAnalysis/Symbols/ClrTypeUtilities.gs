@@ -1842,7 +1842,9 @@ shared class ClrTypeUtilities {
                     if methodInfo.IsGenericMethod && !methodInfo.IsGenericMethodDefinition {
                         openMethod = methodInfo.GetGenericMethodDefinition()
                     }
-                } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException { }
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
+                    /* Compare with the available method when its generic definition cannot be obtained. */
+                }
             }
         }
         return object.Equals(declaringMethod, openMethod) || AreSameDeclaringMethod(declaringMethod, openMethod)
@@ -1896,7 +1898,9 @@ shared class ClrTypeUtilities {
                 SafeModuleVersionIdsMatch(selfMethod.Module, otherMethod.Module) {
                 return selfMethod.MetadataToken == otherMethod.MetadataToken
             }
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException { }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
+            /* An unreadable method identity cannot establish that the methods match. */
+        }
         try {
             if selfMethod.GetGenericArguments().Length != otherMethod.GetGenericArguments().Length {
                 return false

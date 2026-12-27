@@ -408,7 +408,9 @@ internal shared class KnownAttributes {
         try {
             token = member.MetadataToken
             module = member.Module.Name
-        } catch (ex Exception) when ex is InvalidOperationException or NotSupportedException { }
+        } catch (ex Exception) when ex is InvalidOperationException or NotSupportedException {
+            /* Record the attribute read even if its metadata location is unavailable. */
+        }
         CompilerEventSource.Log.UseSiteAttributeRead(
             "$purpose|$module|${token.ToString("X8")}|${member.DeclaringType}|$member",
             CompilationMeasurements.CurrentTool

@@ -416,7 +416,7 @@ func Run(callback () -> void) int32 {
             } finally {
                 throw InvalidOperationException("g")
             }
-        } catch (InvalidOperationException) {
+        } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
         }
         if s != nil {
             action()
@@ -451,7 +451,7 @@ func Run(flag bool) int32 {
                 } finally {
                     throw g
                 }
-            } catch (InvalidOperationException) {
+            } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
             }
         } else {
             s = "b"
@@ -480,7 +480,7 @@ func Run(callback () -> void) int32 {
         throw Exception("x")
     } catch when flip() {
         return 1
-    } catch {
+    } catch { /* This handler leaves the tested state unchanged. */
     }
     if s != nil {
         action()
@@ -535,7 +535,7 @@ func Run(callback () -> void, flag bool) int32 {
             throw Exception("x")
         } catch when flip() {
             return 1
-        } catch {
+        } catch { /* This handler leaves the tested state unchanged. */
         }
     }
     if s != nil {

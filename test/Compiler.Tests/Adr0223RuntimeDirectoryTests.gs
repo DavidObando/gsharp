@@ -172,7 +172,11 @@ open class Adr0223RuntimeDirectoryTests {
             Environment.SetEnvironmentVariable(Variable, previous)
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (UnauthorizedAccessException) { } catch (IOException) { }
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

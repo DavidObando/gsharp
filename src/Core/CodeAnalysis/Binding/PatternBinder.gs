@@ -256,7 +256,7 @@ internal class PatternBinder {
         discriminantType TypeSymbol,
         bindingContext PatternBindingContext
     ) BoundPattern {
-        if syntax.Designation.Text == "_" {
+        if syntax.Designation.Kind == SyntaxKind.UnderscoreKeyword {
             return BoundDiscardPattern(syntax, discriminantType)
         }
         let isExpressionBinding = bindingContext == PatternBindingContext.IsExpression ||
@@ -606,7 +606,7 @@ internal class PatternBinder {
             targetType = nullableTargetUnderlying
         }
         let nameToken SyntaxToken? = identifier ?? designation
-        let bindingIdentifier SyntaxToken? = if nameToken != nil && nameToken.ValueText != "_" {
+        let bindingIdentifier SyntaxToken? = if nameToken != nil && nameToken.Kind != SyntaxKind.UnderscoreKeyword {
             nameToken
         } else {
             default(SyntaxToken?)

@@ -12,8 +12,8 @@ import Xunit
 class Issue3420VarPatternParserTests {
     @Fact
     func VarPattern_ParsesInIsPropertyListAndSwitchPositions() {
-        let tree = SyntaxTree.Parse(`if value is var captured { }
-if box is { Value: var member, Values: [var first, ..] } { }
+        let tree = SyntaxTree.Parse(`if value is var captured { /* Only the pattern is under test. */ }
+if box is { Value: var member, Values: [var first, ..] } { /* Only the pattern is under test. */ }
 switch value {
     case var arm { }
 }`)

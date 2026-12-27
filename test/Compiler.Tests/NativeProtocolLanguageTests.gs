@@ -424,9 +424,13 @@ return read.Target
 
     @Theory
     @InlineData("func Bad(value Holder) object? -> value as object")
-    @InlineData("func Bad(value Holder) { if value is object escaped {} }")
+    @InlineData(
+        "func Bad(value Holder) { if value is object escaped { /* Only the condition affects the tested path. */ } }"
+    )
     @InlineData("func Bad(value Holder) { switch value { case object escaped {} default {} } }")
-    @InlineData("func Bad(value Wrapper) { if value is { Item: object escaped } {} }")
+    @InlineData(
+        "func Bad(value Wrapper) { if value is { Item: object escaped } { /* Only the condition affects the tested path. */ } }"
+    )
     @InlineData("func Bad(value Holder) { let hash () -> int32 = value.GetHashCode }")
     func RoundThreeStorageErasureAndHashGroupsRequireAdmission(declaration string) {
         using let fixture = NativeSliceLanguageTests.Fixture()

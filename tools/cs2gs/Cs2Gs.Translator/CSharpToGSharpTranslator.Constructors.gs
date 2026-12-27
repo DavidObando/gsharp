@@ -3757,7 +3757,22 @@ partial class CSharpToGSharpTranslator {
                 }
                 index = end + 1
             }
-            this.AppendDanglingComments(statements, block!!.CloseBraceToken)
+            let sourceBlock = block!!
+            if statements.Count == 0 {
+                let start = sourceBlock.OpenBraceToken.Span.End
+                let end = sourceBlock.CloseBraceToken.Span.Start
+                this.AppendDanglingComments(
+                    statements,
+                    sourceBlock
+                        .DescendantTrivia()
+                        .Where(
+                            (trivia Microsoft.CodeAnalysis.SyntaxTrivia) ->
+                            trivia.Span.Start >= start && trivia.Span.End <= end
+                        )
+                )
+            } else {
+                this.AppendDanglingComments(statements, sourceBlock.CloseBraceToken.LeadingTrivia)
+            }
             return BlockStatement(statements)
         }
 
@@ -5309,14 +5324,28 @@ partial class CSharpToGSharpTranslator {
         // standalone comment lines so they survive.
         private func AppendDanglingComments(
             statements List[GStatement],
-            closeBrace Microsoft.CodeAnalysis.SyntaxToken
+            triviaList IEnumerable[Microsoft.CodeAnalysis.SyntaxTrivia]
         ) {
-            for trivia in closeBrace.LeadingTrivia {
+            for trivia in triviaList {
                 switch trivia.Kind() {
                     case Microsoft.CodeAnalysis.CSharp.SyntaxKind.SingleLineCommentTrivia {
                         statements.Add(RawStatement(trivia.ToString().TrimEnd()))
                     }
-                    case Microsoft.CodeAnalysis.CSharp.SyntaxKind.MultiLineCommentTrivia {
+                    case Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .SyntaxKind
+                        .MultiLineCommentTrivia,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .SyntaxKind
+                        .SingleLineDocumentationCommentTrivia,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .SyntaxKind
+                        .MultiLineDocumentationCommentTrivia {
                         var block = trivia.ToString()
                         block = if block.StartsWith("/*", StringComparison.Ordinal) {
                             block.Substring(2)
@@ -6267,7 +6296,9 @@ partial class CSharpToGSharpTranslator {
                     case refReturn is ReturnStatement when refReturn.IsRef && !allowRefReturn: default(GStatement?)
                     case r is ReturnStatement when r.Expression != nil: cast[GStatement](r)
                     case _ is ExpressionStatement: only
-                    case _ is AssignmentStatement: only
+                    // `_ = value` is a statement, not an arrow-body expression.
+                    case assignment is AssignmentStatement when
+                    assignment.Target !is IdentifierExpression{Name: "_"}: only
                     default: default(GStatement?)
                 }
             }

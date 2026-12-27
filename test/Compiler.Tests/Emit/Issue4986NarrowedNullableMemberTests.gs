@@ -2876,7 +2876,9 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
 
@@ -2973,7 +2975,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
     }

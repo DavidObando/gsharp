@@ -407,7 +407,9 @@ internal shared class TriageCommand {
                 issueNumber = doc.RootElement[0].GetProperty("number").GetInt32()
                 return true
             }
-        } catch (JsonException) { }
+        } catch (JsonException) {
+            /* An invalid response supplies no issue number to reuse. */
+        }
         return false
     }
 

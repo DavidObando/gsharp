@@ -1042,7 +1042,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         var full = path
         try {
             full = System.IO.Path.GetFullPath(path)
-        } catch (Exception) { }
+        } catch (Exception) {
+            /* Use the given path when it cannot be expanded to a full path. */
+        }
         return if OperatingSystem.IsWindows() { full.ToUpperInvariant() } else { full }
     }
 

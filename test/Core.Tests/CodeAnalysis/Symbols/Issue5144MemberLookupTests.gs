@@ -538,7 +538,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -598,7 +602,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -642,7 +650,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -777,7 +789,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -836,7 +852,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -861,7 +881,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -882,7 +906,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -905,7 +933,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -926,7 +958,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -961,7 +997,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1022,7 +1062,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1076,7 +1120,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1103,7 +1151,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1126,7 +1178,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1207,7 +1263,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1260,7 +1320,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1321,7 +1385,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1351,7 +1419,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1377,7 +1449,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1432,7 +1508,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1495,7 +1575,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1522,7 +1606,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1573,7 +1661,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1615,7 +1707,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1654,7 +1750,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1693,7 +1793,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1723,7 +1827,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1762,7 +1870,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1799,7 +1911,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1844,7 +1960,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1907,7 +2027,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1931,7 +2055,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -1977,7 +2105,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2013,7 +2145,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2035,7 +2171,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2083,7 +2223,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2147,7 +2291,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2182,7 +2330,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2234,7 +2386,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2259,7 +2415,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 
@@ -2296,7 +2456,11 @@ open class Issue5144MemberLookupTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 

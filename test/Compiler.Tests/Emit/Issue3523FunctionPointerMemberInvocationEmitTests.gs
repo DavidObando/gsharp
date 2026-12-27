@@ -410,7 +410,9 @@ stderr:
             } catch (exception Exception) when exception.Message.Contains(
                 "ImportCalli not implemented",
                 StringComparison.Ordinal
-            ) { }
+            ) {
+                /* The execution assertions still apply when ILVerify is unavailable. */
+            }
         }
 
         private func ContainsCalli(outputPath string) bool -> CountCalli(outputPath) != 0
@@ -484,7 +486,9 @@ stderr:
         private func DeleteDirectory(path string) {
             try {
                 Directory.Delete(path, recursive: true)
-            } catch { }
+            } catch {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

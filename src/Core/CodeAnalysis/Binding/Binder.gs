@@ -196,7 +196,6 @@ partial class Binder {
             } else {
                 returnType
             },
-            isLvalue: ExpressionBinder.IsLvalue,
             getRefKindFromModifier: GetRefKindFromModifier,
             refKindToString: RefKindToString,
             bindNativeProtocolConversion: (location TextLocation, source BoundExpression, target TypeSymbol) ->
@@ -742,11 +741,6 @@ partial class Binder {
             () -> expressions.EnterTupleConversion(),
             () -> expressions.LeaveTupleConversion(),
             (original BoundExpression, syntax ExpressionSyntax) -> expressions.RebindInSavedScope(original, syntax),
-            (
-                conditionSyntax ExpressionSyntax,
-                whenTrueSyntax ExpressionSyntax,
-                whenFalseSyntax ExpressionSyntax
-            ) -> expressions.BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax),
             (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path),
             (declaringType Type?, receiver BoundExpression?) ->
             expressions.IsFamilyAccessibleClrMember(declaringType, receiver)
@@ -771,14 +765,18 @@ partial class Binder {
             // instance-vs-parameter precedence — instance pseudo-vars win
             // today via TryDeclareVariable's silent-skip — is preserved
             // verbatim for backward compatibility).
-            let paramNames = HashSet[string](function.Parameters.Select((p ParameterSymbol) -> p.Name))
+            let paramNames = HashSet[string](
+                function.Parameters.Where((p ParameterSymbol) -> !p.IsDiscard).Select((p ParameterSymbol) -> p.Name)
+            )
             // `seenMembers` tracks names already consumed by an instance
             // field/property so we can refuse to expose a same-named static
             // member by bare name (instance wins). It is also reused as the
             // de-dup set within the instance-member inheritance walk below.
             let seenMembers = HashSet[string]()
             if function.ThisParameter is {} thisParameter {
-                $scope.TryDeclareVariable(thisParameter)
+                if !thisParameter.IsDiscard {
+                    $scope.TryDeclareVariable(thisParameter)
+                }
                 // ADR-0058 / ADR-0184 / issue #376: EVERY struct instance member's
                 // `this` is implicitly `scoped ref` in C#, not just a `ref struct`'s
                 // — its REF-safe-context is the method body, so a reference into the
@@ -1043,7 +1041,7 @@ partial class Binder {
                 // it occupies a positional slot in the signature but is not
                 // added to the body's lookup scope, so `_` does not resolve to
                 // a parameter and repeated `_` parameters never collide.
-                if p.Name == "_" {
+                if p.IsDiscard {
                     continue
                 }
                 $scope.TryDeclareVariable(p)
@@ -5066,6 +5064,10 @@ partial class Binder {
 
     private func BindTypeClause(syntax TypeClauseSyntax?) TypeSymbol? {
         if syntax == nil {
+            return nil
+        }
+        if syntax.Identifier is {Kind: SyntaxKind.UnderscoreKeyword} placeholder {
+            Diagnostics.ReportReservedUnderscore(placeholder.Location)
             return nil
         }
         // Issue #3336: merged partial type clauses retain the declaring part's tree.
@@ -13566,7 +13568,9 @@ partial class Binder {
                     if allClr {
                         try {
                             closed = definition.MakeGenericType(clrArguments)
-                        } catch (ArgumentException) { }
+                        } catch (ArgumentException) {
+                            /* Use the symbolic type if reflection cannot construct the closed type. */
+                        }
                     }
                 }
                 return ImportedTypeSymbol.GetConstructed(closed, definition, arguments)
@@ -13732,7 +13736,9 @@ partial class Binder {
                 } else {
                     ClrNullability.GetGenericParameterConstraintTypeSymbols(openParameter)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Use the CLR constraints when their nullable annotations cannot be read. */
+            }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawConstraints.Length)
             for var c = 0; c < rawConstraints.Length; c++ {
                 let constraint = rawConstraints[c]
@@ -14696,10 +14702,9 @@ partial class Binder {
                 baseTypeIdentifier = syntaxBaseTypeClause.ToNameToken()
                 let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
                 nodesAndSeparators.Add(syntaxBaseTypeClause)
+                nodesAndSeparators.AddRange(syntax.AdditionalBaseTypeClauses.GetWithSeparators())
                 let addlBuilder = ImmutableArray.CreateBuilder[SyntaxToken?]()
                 for addl in syntax.AdditionalBaseTypeClauses {
-                    nodesAndSeparators.Add(SyntaxToken(tree, SyntaxKind.CommaToken, position, ",", nil))
-                    nodesAndSeparators.Add(addl)
                     addlBuilder.Add(addl.ToNameToken())
                 }
                 additionalBaseIdentifiers = addlBuilder.ToImmutable()
@@ -16167,7 +16172,9 @@ partial class Binder {
             var parameterNullability = ReferenceNullabilityKind.Platform
             try {
                 parameterNullability = ClrNullability.GetGenericParameterTypeSymbol(typeParameter).ReferenceNullability
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Keep platform nullability when the nullable metadata cannot be read. */
+            }
             if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                 return "struct"
             }
@@ -16177,7 +16184,9 @@ partial class Binder {
             var hasNotNull = false
             try {
                 hasNotNull = ClrNullability.HasNotNullConstraint(typeParameter)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Omit the notnull annotation when its metadata cannot be read. */
+            }
             if hasNotNull {
                 return "notnull"
             }

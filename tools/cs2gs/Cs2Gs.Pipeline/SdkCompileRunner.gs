@@ -653,7 +653,11 @@ class SdkCompileRunner {
             }
             try {
                 Directory.Delete(temporaryDirectory, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The build result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* The build result does not depend on deleting its temporary directory. */
+            }
         }
 
         /// Issue #6823: reads the MSBuild node-startup crash reports a build left behind.

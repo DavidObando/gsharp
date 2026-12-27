@@ -70,7 +70,7 @@ var assigned string = value
 Consume(value)
 var length = value.Length
 var indexed = dict[value]
-for item in values {}`)
+for item in values { /* The loop header is under test. */ }`)
         Assert.True(result.Diagnostics.Count() >= 5)
         Assert.Contains(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0158")
         Assert.Contains(

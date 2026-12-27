@@ -851,7 +851,11 @@ shared class GSharpFormatter {
             // Index expressions and generic arguments stay glued: their `[` is not the
             // first token of a type clause.
             if StartsTypeClause(current) &&
-                (left == SyntaxKind.IdentifierToken || left == SyntaxKind.CloseParenthesisToken) {
+                (
+                    left is SyntaxKind.IdentifierToken or
+                        SyntaxKind.UnderscoreKeyword or
+                        SyntaxKind.CloseParenthesisToken
+                ) {
                 return Doc.Text(" ")
             }
             if right == SyntaxKind.OpenSquareBracketToken &&

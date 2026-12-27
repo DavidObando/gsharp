@@ -250,7 +250,14 @@ open partial class Parser {
         // Issue #143: `typeof(T)` — the argument is a type clause, not an expression.
         let typeOfIdentifier = MatchToken(SyntaxKind.IdentifierToken)
         let openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
-        let typeClause = ParseTypeClause()
+        let saved = allowOpenGenericTypeArgument
+        allowOpenGenericTypeArgument = true
+        var typeClause TypeClauseSyntax
+        try {
+            typeClause = ParseTypeClause()
+        } finally {
+            allowOpenGenericTypeArgument = saved
+        }
         let closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
         return TypeOfExpressionSyntax(syntaxTree, typeOfIdentifier, openParen, typeClause, closeParen)
     }
@@ -326,7 +333,14 @@ open partial class Parser {
             Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
             NameOfGenericArgumentScansToCloseParen(1) {
             let identifier = MatchToken(SyntaxKind.IdentifierToken)
-            let typeArguments = ParseTypeArgumentList()
+            let saved = allowOpenGenericTypeArgument
+            allowOpenGenericTypeArgument = true
+            var typeArguments TypeArgumentListSyntax
+            try {
+                typeArguments = ParseTypeArgumentList()
+            } finally {
+                allowOpenGenericTypeArgument = saved
+            }
             return GenericNameExpressionSyntax(syntaxTree, identifier, typeArguments)
         }
         return ParseExpression()
@@ -344,7 +358,9 @@ open partial class Parser {
             return false
         }
         while true {
-            if !TryScanTypeClause(&pos) {
+            if Peek(pos).Kind == SyntaxKind.UnderscoreKeyword {
+                pos++
+            } else if !TryScanTypeClause(&pos) {
                 return false
             }
             if Peek(pos).Kind == SyntaxKind.CommaToken {
@@ -502,7 +518,7 @@ open partial class Parser {
             // position. That is what makes `f(x = v)` legal; the ambiguous case
             // (the target also naming a parameter of the callee) is diagnosed at
             // bind time rather than silently reinterpreted.
-            if Current.Kind == SyntaxKind.IdentifierToken &&
+            if IsBindingName(Current) &&
                 (
                     Peek(1).Kind == SyntaxKind.ColonToken ||
                         (attributeArguments && Peek(1).Kind == SyntaxKind.EqualsToken)
@@ -568,14 +584,13 @@ open partial class Parser {
             return false
         }
         let nextKind = Peek(1).Kind
-        let nextText = Peek(1).Text
         if text == "out" {
             // `out var <ident>`, `out let <ident>`, `out _`, `out <ident>`,
             // or `out (`. Reject the `out` if the next token isn't a legal
             // payload start (so a parameter actually named `out` still binds).
             let payloadIsDecl = (nextKind == SyntaxKind.VarKeyword || nextKind == SyntaxKind.LetKeyword) &&
-                Peek(2).Kind == SyntaxKind.IdentifierToken
-            let payloadIsDiscard = nextKind == SyntaxKind.IdentifierToken && nextText == "_"
+                IsBindingName(Peek(2))
+            let payloadIsDiscard = nextKind == SyntaxKind.UnderscoreKeyword
             let payloadIsLvalueStart = nextKind == SyntaxKind.IdentifierToken ||
                 nextKind == SyntaxKind.OpenParenthesisToken
             // ADR-0061: `out` may also be followed by a conditional-ref
@@ -601,12 +616,16 @@ open partial class Parser {
             let outToken = NextToken()
             if payloadIsDecl {
                 let keyword = NextToken()
-                let ident = MatchToken(SyntaxKind.IdentifierToken)
+                let ident = MatchBindingName()
                 var declType TypeClauseSyntax? = nil
                 if CanStartTypeClause(Current) {
                     declType = ParseTypeClause()
                 }
-                result = RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, ident, discardToken: nil, declType)
+                result = if ident.Kind == SyntaxKind.UnderscoreKeyword {
+                    RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, nil, ident, declType)
+                } else {
+                    RefArgumentExpressionSyntax(syntaxTree, outToken, keyword, ident, nil, declType)
+                }
                 return true
             }
             if payloadIsDiscard {
@@ -802,7 +821,12 @@ open partial class Parser {
         let closeBraceToken = MatchToken(SyntaxKind.CloseBraceToken)
         // If the last statement is an expression statement, treat its
         // expression as the block's trailing value-producing expression.
-        if statements.Count > 0 && statements[^1] is ExpressionStatementSyntax exprStmt {
+        if statements.Count > 0 &&
+            statements[^1] is ExpressionStatementSyntax exprStmt &&
+            !(
+                exprStmt.Expression is AssignmentExpressionSyntax assignment &&
+                    assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword
+            ) {
             statements.RemoveAt(statements.Count - 1)
             trailingExpression = exprStmt.Expression
         }
@@ -1376,7 +1400,7 @@ open partial class Parser {
         // inside plain parens is the ADR-0061 conditional-ref form
         // `(cond ? a : b)`, whose colon never immediately follows the first
         // identifier, so one token of lookahead disambiguates.
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+        if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
             return ParseLabeledTupleLiteral(left)
         }
         // Issue #522: a parenthesised expression is a fresh inner context —
@@ -1435,7 +1459,7 @@ open partial class Parser {
     /// ADR-0172: parses one tuple-literal element — an optional
     /// `name :` label followed by the element expression.
     private func ParseTupleLiteralElement() ExpressionSyntax {
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+        if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
             let nameToken = MatchToken(SyntaxKind.IdentifierToken)
             let colonToken = MatchToken(SyntaxKind.ColonToken)
             let value = ParseExpression()

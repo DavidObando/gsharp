@@ -57,7 +57,9 @@ internal shared class EditorConfigSeverityReader {
                     return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
                 }
             }
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Keep searching for the root when this editorconfig file is unreadable. */
+        }
         return false
     }
 

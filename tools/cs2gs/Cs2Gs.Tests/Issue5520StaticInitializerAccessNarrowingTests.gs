@@ -541,7 +541,11 @@ Translated G#:
             } finally {
                 try {
                     Directory.Delete(workDir, recursive: true)
-                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on removing its build output. */
+                } catch (UnauthorizedAccessException) {
+                    /* Keep the test result if permissions prevent removing its files. */
+                }
             }
         }
 

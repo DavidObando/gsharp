@@ -641,7 +641,9 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         // Reject any direct identifier-token write target (`items = ...`, `items[i] = ...`, `items.F = ...`).
         for node in body.DescendantNodesAndSelf() {
             switch node {
-                case assign is AssignmentExpressionSyntax when assign.IdentifierToken.ValueText == parameter.Name {
+                case assign is AssignmentExpressionSyntax when
+                assign.IdentifierToken.Kind != SyntaxKind.UnderscoreKeyword &&
+                    assign.IdentifierToken.ValueText == parameter.Name {
                     let sym = model.GetSymbolInfo(assign, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false

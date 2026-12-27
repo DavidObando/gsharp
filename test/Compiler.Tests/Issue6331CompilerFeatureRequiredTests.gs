@@ -235,7 +235,7 @@ let b = opt.OptionalMethod()
 let d = default(MarkedCtorStruct)
 let rs = RealRefStruct(3)
 let reqOk = RealRequiredType(7)
-for _ in UnusedDisposeClassEnumerable() { }
+for _ in UnusedDisposeClassEnumerable() { /* The loop header is under test. */ }
 let _ = MarkedIndexerList() is [_]
 let _ = MarkedIndexerGetterList() is [_, ..]
 HandlerApi.LogLiteral("${1}")

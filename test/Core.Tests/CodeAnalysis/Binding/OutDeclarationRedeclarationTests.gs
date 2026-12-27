@@ -17,8 +17,7 @@ import Xunit
 /// The imported-call by-reference check must not report GS9002 for it, because
 /// the argument is an `out` argument.
 open class OutDeclarationRedeclarationTests {
-    /// The repro from the Oats compiler-as-library notes. The second `out let _`
-    /// is a redeclaration of the local `_`, because only `out _` is a discard.
+    /// Preserve the redeclaration diagnostic for a named `out let` local.
     @Fact
     func RedeclaredOutLetAtImportedCall_ReportsOnlyGs0102() {
         const source = `
@@ -27,8 +26,8 @@ import System
 import System.Collections.Generic
 
 let d = Dictionary[string, int32]()
-let a = d.TryGetValue("x", out let _)
-let b = d.TryGetValue("y", out let _)
+let a = d.TryGetValue("x", out let v)
+let b = d.TryGetValue("y", out let v)
 Console.WriteLine(a || b)
 `
         let diagnostic = Assert.Single(GetDiagnostics(source))
@@ -56,20 +55,23 @@ Console.WriteLine(a || b)
         Assert.Equal(35, diagnostic.Location.StartCharacter)
     }
 
-    /// Regression guard: two `out _` discards in one scope stay legal (ADR-0060).
-    @Fact
-    func RepeatedOutDiscardAtImportedCall_HasNoDiagnostics() {
+    /// None of the three out discard spellings declares a name.
+    @Theory
+    @InlineData("out _")
+    @InlineData("out let _")
+    @InlineData("out var _")
+    func RepeatedOutDiscardAtImportedCall_HasNoDiagnostics(spelling string) {
         const source = `
 package R
 import System
 import System.Collections.Generic
 
 let d = Dictionary[string, int32]()
-let a = d.TryGetValue("x", out _)
-let b = d.TryGetValue("y", out _)
+let a = d.TryGetValue("x", DISCARD)
+let b = d.TryGetValue("y", DISCARD)
 Console.WriteLine(a || b)
 `
-        Assert.Empty(GetDiagnostics(source))
+        Assert.Empty(GetDiagnostics(source.Replace("DISCARD", spelling)))
     }
 
     shared {

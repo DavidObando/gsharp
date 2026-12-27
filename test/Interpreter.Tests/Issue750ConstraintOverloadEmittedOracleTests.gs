@@ -100,7 +100,9 @@ Console.WriteLine(first ?? "<none>")`
             if extPath != nil {
                 try {
                     Assembly.LoadFrom(extPath)
-                } catch { }
+                } catch {
+                    /* The emitted test can still resolve the fixture through its load context. */
+                }
             }
             let result = EmittedOracle.Evaluate(source)
             let errors = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError).ToList()

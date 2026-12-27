@@ -181,7 +181,7 @@ Run(Dog{Name: "R"})
         // bare `.Bark()` on the parameter must be rejected.
         let result = Evaluate(AnimalHierarchy + `
 func Run(a Animal) string {
-    if a is Dog {
+    if a is Dog { /* Only the condition affects the tested path. */
     }
     return a.Bark()
 }

@@ -71,13 +71,9 @@ internal partial class DeclarationBinder {
         baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
-        let hasPrimaryOnlyDataBase = baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor
-        let hasImplicitBaseConstructorToResolve = importedBaseType != nil ||
-            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-            hasPrimaryOnlyDataBase
         if !syntax.HasBaseConstructorArguments &&
             (
-                (!hasImplicitBaseConstructorToResolve) ||
+                !MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType) ||
                     (
                         !$scope.ConditionalCompilation.Filter(syntax.Constructors).IsDefaultOrEmpty &&
                             !structSymbol.HasPrimaryConstructor
@@ -127,6 +123,30 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func MayNeedImplicitBaseConstructorResolution(baseClass StructSymbol?, importedBase TypeSymbol?) bool ->
+    importedBase != nil ||
+        (
+            baseClass != nil &&
+                (
+                    NeedsImplicitSourceBaseConstructorResolution(baseClass) ||
+                        (baseClass.Definition ?? baseClass).HasPrimaryConstructor
+                )
+        )
+
+    // Check after base initializers bind. Forwarding optional arguments can remove the synthesized default constructor.
+    private func NeedsImplicitSourceBaseConstructorResolution(baseClass StructSymbol) bool {
+        let definition = baseClass.Definition ?? baseClass
+        return !definition.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
+            (definition.IsData && definition.HasDeclaredPrimaryConstructor) ||
+            (
+                definition.HasPrimaryConstructor &&
+                    (
+                        definition.Declaration?.HasBaseConstructorArguments == true ||
+                            definition.BaseConstructorInitializer != nil
+                    )
+            )
+    }
+
     private func BindImplicitBaseConstructorInitializer(
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol,
@@ -151,11 +171,7 @@ internal partial class DeclarationBinder {
                 location,
                 substituteCallerInfo: false
             )
-        } else if baseClassSymbol != nil &&
-            (
-                baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                    (baseClassSymbol.IsData && baseClassSymbol.HasDeclaredPrimaryConstructor)
-            ) {
+        } else if baseClassSymbol != nil && NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol) {
             initializer = ResolveGSharpBaseConstructor(
                 (_ int32) -> location,
                 structSymbol.Name,
@@ -1551,7 +1567,8 @@ internal partial class DeclarationBinder {
             // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
             // permitted on named functions/methods. Each `_` occupies a positional slot
             // but is not added to the body scope, so non-`_` duplicates still error.
-            if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+            if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                !seenParameterNames.Add(parameterName) {
                 Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
             } else {
                 let ctorParam = ParameterSymbol(
@@ -1610,18 +1627,16 @@ internal partial class DeclarationBinder {
         // later). Defer the argument binding and base-constructor resolution to
         // a post-pass that runs after every declared type's constructors exist.
         if ctorSyntax.HasBaseInitializer ||
-            (
-                !ctorSyntax.IsConvenience &&
-                    (
-                        importedBaseType != nil ||
-                            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                            (baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor)
-                    )
-            ) {
+            (!ctorSyntax.IsConvenience && MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType)) {
             let capturedScope = $scope
             let capturedUnsafeContext = binderCtx.InUnsafeContext
             pendingBaseInitializerBindings.Add(
                 () -> {
+                    if !ctorSyntax.HasBaseInitializer &&
+                        importedBaseType == nil &&
+                        (baseClassSymbol == nil || !NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol)) {
+                        return
+                    }
                     using let unsafeContext = binderCtx.PushUnsafeContext(capturedUnsafeContext)
                     let outerScope = $scope
                     $scope = capturedScope

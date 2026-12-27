@@ -19,6 +19,7 @@ func F() {
     value, _, _ = 4, 5, 6
     value, let fresh = (8, 9)
     for (item, _, _) in [1](int32, int32, int32){(7, 8, 9)} {
+        // Only the header is under test.
     }
 }`
         let tree = SyntaxTree.Parse(source)

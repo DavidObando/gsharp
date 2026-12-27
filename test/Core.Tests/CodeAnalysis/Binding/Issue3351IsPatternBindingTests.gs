@@ -97,9 +97,9 @@ func Speak(value Animal) string {
         // slice capture (`[..rest]`) now bind pattern variables; only the switch
         // spelling `name is Type` keeps GS0525 in boolean position.
         const Source = `let value object = "hello"
-if value is text is string { }
+if value is text is string { /* Only the pattern binding is under test. */ }
 let values = []int32{1, 2}
-if values is [..rest] { }`
+if values is [..rest] { /* Only the pattern binding is under test. */ }`
         let diagnostics = Bind(Source).Where((diagnostic Diagnostic) -> diagnostic.Id == "GS0525").ToArray()
         let diagnostic = Assert.Single(diagnostics)
         Assert.Equal("text", diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))

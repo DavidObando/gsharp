@@ -84,7 +84,7 @@ Use((v int32) -> { if v == 0 { return 1 } })`)
 func Use(f (int32) -> int32) { }
 Use(func(v int32) int32 {
     try { if v == 0 { return 1 } }
-    finally { }
+    finally { /* This finally leaves the tested state unchanged. */ }
 })`)
             yield Case("NestedFunctionLiteral", `package Issue2921.NestedFunctionLiteral
 let outer = func() (int32) -> int32 {
@@ -132,7 +132,7 @@ import System
 let box = Lazy[string](valueFactory: () -> {
     throw InvalidOperationException("not called")
 })
-let forever = func() int32 { for { } }
+let forever = func() int32 { for { /* The loop must not complete. */ } }
 
 var finalCount = 0
 let guarded = func(v int32) int32 {

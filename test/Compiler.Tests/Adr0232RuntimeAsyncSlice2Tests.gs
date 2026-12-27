@@ -1384,7 +1384,11 @@ public async func Main() int32 {
             if !process.WaitForExit(60_000) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                } catch (System.ComponentModel.Win32Exception) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 Assert.Fail("dotnet exec timed out after 60s for $appPath")
             }
             let stdout = stdoutTask.GetAwaiter().GetResult()
@@ -1399,7 +1403,11 @@ public async func Main() int32 {
         func Dispose() {
             try {
                 Directory.Delete(this.Root, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 

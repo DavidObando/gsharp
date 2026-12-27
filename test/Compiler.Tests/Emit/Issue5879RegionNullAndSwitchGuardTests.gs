@@ -85,12 +85,21 @@ Console.WriteLine(Probe())
                 "const First int32? = default(int32?)\n        const Local object? = cast[object?](First)\n        let matches = value is (Local)"
             } {
                 let test = body.Substring(body.LastIndexOf("let matches = ") + "let matches = ".Length)
-                yield []object{"null_" + body, Loop(body + "\n        if " + test + " { } else { return -1 }"), false}
+                yield []object{
+                    "null_" + body,
+                    Loop(
+                        body +
+                            "\n        if " +
+                            test +
+                            " { /* Only the condition affects the tested path. */ } else { return -1 }"
+                    ),
+                    false
+                }
             }
             yield []object{
                 "nested_const",
                 Loop(
-                    "const Local C? = nil\n        for var j = 0; j < 1; j++ {\n            let matches = value is (Local)\n            if value is (Local) { } else { return -1 }\n        }"
+                    "const Local C? = nil\n        for var j = 0; j < 1; j++ {\n            let matches = value is (Local)\n            if value is (Local) { /* Only the condition affects the tested path. */ } else { return -1 }\n        }"
                 ),
                 false
             }
@@ -100,25 +109,26 @@ Console.WriteLine(Probe())
                 "if !(value is (cast[object?](nil))) { return -1 }",
                 "const Local C? = nil\n        if !(value is (Local)) { return -1 }",
                 "const Local C? = nil\n        if !(value is (Local)) || (value is 1.5) { return -1 }",
-                "if !(value is string s and { Length: 2 }) { } else { return -1 }",
+                "if !(value is string s and { Length: 2 }) { /* Only the condition affects the tested path. */ } else { return -1 }",
                 "let matches = value is nil\n        if !matches { return -1 }",
                 "switch value { case _ when !(value is nil) { return -1 } default { } }"
             } {
                 yield []object{"negated_safe_" + negated, Loop(negated), false}
             }
             for unsafePattern in[]string{
-                "if !(value is 0) { }",
-                "if !(value is nil or 0) { }",
-                "let xs = []int32{1}\n        if !(xs is [1]) { }"
+                "if !(value is 0) { /* Only the condition affects the tested path. */ }",
+                "if !(value is nil or 0) { /* Only the condition affects the tested path. */ }",
+                "let xs = []int32{1}\n        if !(xs is [1]) { /* Only the condition affects the tested path. */ }"
             } {
                 yield []object{"negated_unsafe_" + unsafePattern, Loop(unsafePattern, true), true}
             }
             yield []object{
                 "negated_unsafe_property_pattern_getter",
-                Loop("if !(value is Prober { Flag: 1 }) { }", true).Replace(
-                    "class C {}",
-                    "class C {}\nclass Prober {\n    var Callback () -> void\n    prop Flag int32 { get { Callback() return 1 } }\n}"
-                ),
+                Loop("if !(value is Prober { Flag: 1 }) { /* Only the condition affects the tested path. */ }", true)
+                    .Replace(
+                        "class C {}",
+                        "class C {}\nclass Prober {\n    var Callback () -> void\n    prop Flag int32 { get { Callback() return 1 } }\n}"
+                    ),
                 true
             }
             yield []object{"relational_equality_subject_conversion_on_ref", `import System
@@ -131,7 +141,7 @@ func Read(ref text string?, src Source, target Target) int32 {
     if text == nil { return 0 }
     for var i = 0; i < 2; i++ {
         let length = text.Length
-        if !(src is == target) { }
+        if !(src is == target) { /* Only the condition affects the tested path. */ }
         if i == 1 { return length }
     }
     return 0
@@ -153,8 +163,8 @@ Console.WriteLine(Probe())
                 yield []object{"hidden_count_" + hiddenBody, HiddenCount(hiddenBody), true}
             }
             for basePattern in[]string{
-                "if value is Derived d and Base and { Flag: 1 } { }",
-                "if cast[Derived](value) is Base and { Flag: 1 } { }"
+                "if value is Derived d and Base and { Flag: 1 } { /* Only the condition affects the tested path. */ }",
+                "if cast[Derived](value) is Base and { Flag: 1 } { /* Only the condition affects the tested path. */ }"
             } {
                 yield []object{"hidden_base_flag_" + basePattern, `import System
 open class Base {

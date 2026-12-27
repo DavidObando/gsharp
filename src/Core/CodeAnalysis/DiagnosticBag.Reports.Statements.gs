@@ -17,6 +17,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     func ReportAllPathsMustReturn(location TextLocation) -> Report(location, DiagnosticDescriptors.AllPathsMustReturn)
 
+    internal func ReportEmptyStatementBlock(location TextLocation, keyword string) -> Report(
+        location,
+        DiagnosticDescriptors.EmptyStatementBlock,
+        keyword
+    )
+
     /// Reports that a 'try' statement has neither catch nor finally clauses.
     /// @param location The text location of the 'try' keyword.
     func ReportTryWithoutCatchOrFinally(location TextLocation) -> Report(

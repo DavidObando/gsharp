@@ -60,7 +60,9 @@ class Issue6714XunitAnalyzerLanguageServerTests : IDisposable {
     func Dispose() {
         try {
             directory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     shared {

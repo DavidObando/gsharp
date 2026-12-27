@@ -721,7 +721,7 @@ func F(
 func F() int64 {
     let result int32 = {
         let text = "s"
-        if false {
+        if false { /* Only the condition affects the tested path. */
         }
         1
     }

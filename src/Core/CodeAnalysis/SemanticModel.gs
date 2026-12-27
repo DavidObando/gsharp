@@ -98,6 +98,11 @@ partial class SemanticModel {
         if GetDirectBoundNode(node) is {} direct {
             return direct
         }
+        if node is AssignmentExpressionSyntax assignment &&
+            assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword &&
+            assignment.Parent is ExpressionStatementSyntax statement {
+            return GetBoundNodeCore(statement, cancellationToken)
+        }
         if EnsureReusedBodyIndexedForSpan(node.Span, cancellationToken) {
             if GetDirectBoundNode(node) is {} reboundDirect {
                 return reboundDirect
@@ -725,6 +730,11 @@ partial class SemanticModel {
     private func GetTypeInfoCore(node SyntaxNode, cancellationToken CancellationToken) TypeInfo {
         if GetBoundNodeCore(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
+        }
+        if node is AssignmentExpressionSyntax assignment &&
+            assignment.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword &&
+            GetBoundNodeCore(node, cancellationToken) is BoundVariableDeclaration declaration {
+            return TypeInfo(declaration.Variable.Type)
         }
         if node is DefinedExpressionSyntax {
             return TypeInfo(TypeSymbol.Bool)

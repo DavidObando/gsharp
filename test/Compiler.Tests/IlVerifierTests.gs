@@ -833,7 +833,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -893,7 +895,9 @@ public func Bad() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -936,7 +940,9 @@ unsafe func Visible(p *int32) int32 { return *p }`)
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1061,7 +1067,9 @@ public static class Holder
                     using let escaped = Process.GetProcessById(pid)
                     escaped.Kill(entireProcessTree: true)
                     escaped.WaitForExit(5_000)
-                } catch (ArgumentException) { }
+                } catch (ArgumentException) {
+                    /* The escaped child may no longer exist when cleanup reopens its PID. */
+                }
             }
             File.Delete(pidPath)
         }

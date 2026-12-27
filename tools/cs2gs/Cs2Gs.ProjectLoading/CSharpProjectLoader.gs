@@ -423,7 +423,9 @@ shared class CSharpProjectLoader {
                     await workspace
                         .OpenProjectAsync(fullPath, cancellationToken: cancellationToken)
                         .ConfigureAwait(false)
-                } catch (ex Exception) when ex is not OperationCanceledException { }
+                } catch (ex Exception) when ex is not OperationCanceledException {
+                    /* Use workspace state even if the project-open operation fails. */
+                }
             }
         }
         for fullPath in normalizedPaths {
@@ -829,7 +831,9 @@ shared class CSharpProjectLoader {
                     visitedFiles
                 )
             }
-        } catch (ex Exception) when ex is IOException || ex is XmlException || ex is UnauthorizedAccessException { }
+        } catch (ex Exception) when ex is IOException || ex is XmlException || ex is UnauthorizedAccessException {
+            /* An unreadable imported project file contributes no evaluated items or properties. */
+        }
     }
 
     private func EvaluateXmlProjectContainer(
@@ -917,7 +921,9 @@ shared class CSharpProjectLoader {
                     }
                 } catch (ex Exception) when ex is IOException ||
                     ex is XmlException ||
-                    ex is UnauthorizedAccessException { }
+                    ex is UnauthorizedAccessException {
+                    /* Skip this optional import when its project file cannot be read. */
+                }
             } else if localName.Equals("Choose", StringComparison.OrdinalIgnoreCase) {
                 var matchedBranch = false
                 for branch in child.Elements() {
@@ -1800,9 +1806,13 @@ shared class CSharpProjectLoader {
                         ) {
                             owned = captured ?? throw InvalidOperationException("The owned reference was not created.")
                         }
-                    } catch (error IOException) { } catch (error UnauthorizedAccessException) { } catch (
-                        error BadImageFormatException
-                    ) { }
+                    } catch (error IOException) {
+                        /* Retain the original metadata reference when its image cannot be captured. */
+                    } catch (error UnauthorizedAccessException) {
+                        /* Retain the original metadata reference when its image cannot be captured. */
+                    } catch (error BadImageFormatException) {
+                        /* Retain the original metadata reference when its image cannot be captured. */
+                    }
                 }
                 if seen.Add(owned) {
                     references.Add(owned)

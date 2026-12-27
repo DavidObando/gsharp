@@ -318,7 +318,9 @@ open class LspJsonFormatter : SystemTextJsonFormatter, IJsonRpcMessageTextFormat
                     obj.Remove("params")
                     return ReadOnlySequence[uint8](encoding.GetBytes(obj.ToJsonString()))
                 }
-            } catch (JsonException) { }
+            } catch (JsonException) {
+                /* Use the original message when its JSON cannot be rewritten. */
+            }
             return nil
         }
     }

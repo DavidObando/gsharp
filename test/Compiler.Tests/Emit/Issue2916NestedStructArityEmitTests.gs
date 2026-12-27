@@ -40,7 +40,9 @@ class Issue2916NestedStructArityEmitTests {
         } finally {
             try {
                 Directory.Delete(directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

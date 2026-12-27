@@ -628,7 +628,9 @@ class Bad : ExternalBase[int32] {
         func Dispose() {
             try {
                 Directory.Delete(DirectoryPath, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

@@ -55,7 +55,7 @@ letter     = unicode_letter | "_" .
 The reserved keywords are:
 
 ```text
-as async await break case catch chan class const continue default defer do else enum fallthrough false finally for func go goto guard if import interface internal is let lock map nil open operator override package private protected public range rethrow return scope sealed select sequence struct suspend switch throw true try using var while yield
+_ as async await break case catch chan class const continue default defer do else enum fallthrough false finally for func go goto guard if import interface internal is let lock map nil open operator override package private protected public range rethrow return scope sealed select sequence struct suspend switch throw true try using var while yield
 ```
 
 Several words are contextual rather than reserved: they retain identifier status except in the specific grammar contexts described below. Examples include:
@@ -319,6 +319,40 @@ VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
 An initializer-less `var` binds the named type's **zero value**: `0`/`false` for numeric and boolean types, `nil` for reference types, `""` for a local `string` (a `string` field, a top-level global and `default(string)` keep `nil`; issue #1714), the all-zero value for structs and enums, and — for the magic collection types — a **sound empty instance** rather than a null reference. `var m map[K,V]` is an empty map, `var s []T` an empty slice, `var a [N]T` a zeroed length-`N` array, and `var q sequence[T]` an empty sequence, so the bare (non-`?`) spelling's non-null promise holds and the slot is immediately usable. This applies to locals, top-level (REPL-hoisted) globals, and struct/class fields alike (fields receive a synthesized field initializer), and recurses into a struct-typed slot's own fields at any nesting depth — a bare `var s S` local/global/field binds a sound empty instance for every magic-collection field reachable through `S`'s own field composition, whether `S` is the slot's direct type or nested inside another struct or class. `chan[T]` is carved out — an auto-created channel has no sensible default, so a global or field channel declaration without an initializer is rejected (`GS0520`); locals require definite assignment before use (`GS0522`). Initialize with `chan[T]()`, `chan[T](capacity)`, or `Chan.Unbounded[T]()`. Array/slice *elements* of collection type keep the CLR default (null) — only declaration slots get empty instances — and the explicit `= default` spelling keeps its literal CLR meaning (null), including for a struct's magic-collection fields; only an *omitted* initializer gets the sound empty instance. A struct's non-magic field explicit initializer (e.g. `var Count int32 = 5`) still does not run for a bare declaration, at any nesting depth — only the sound zero value for a magic-collection field is synthesized.
 
 `let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
+
+### Discard
+
+Bare `_` is reserved and does not name a symbol. To spell an identifier whose
+name is `_`, use `$_`. Names like `_count` and `__` are ordinary identifiers.
+
+| Position | Example |
+| --- | --- |
+| Assignment statement target | `_ = Next()` |
+| Assignment list or deconstruction target | `x, _ = 2, 3` |
+| Parameter | `(_ int32, e int32) -> e + 1`, `set(_)`, `func (_ C) M()` |
+| Loop variable | `for _ in items { … }` |
+| Pattern | `case _: "other"` |
+| `out` argument | `Int32.TryParse("12", out _)` (also `out var _` and `out let _`) |
+| Open type argument | `typeof(Dictionary[_, _])`, `nameof(List[_])` |
+| Resource declaration | `using let _ = Open()` |
+| Declaration with a type clause | `let _ string = value` |
+| Inferred declaration (transition) | `let _ = Next()`, `var _ = Next()` |
+| Conditional binding | `if let _ = value`, `guard let _ = value`, `while let _ = value` |
+| Typed catch binding | `catch (_ IOException)`, `catch (_ IOException) when condition` |
+| Select binding | `case let _ = <-channel`, `case let _ = await task` |
+
+Bare `_` cannot name a constant, fixed binding, tuple element, label, `goto`
+target, import alias, type alias, type parameter, enum member, property, event,
+object initializer member, or named argument. It also cannot name a type,
+function, field, or primary-constructor parameter that introduces a member,
+or be read as a value. Escape a real identifier named `_` as `$_`.
+An escaped named argument such as `$_: value` selects a real parameter named
+`_`, never a discard slot.
+
+`_ = expr` evaluates `expr` once and discards its result. The expression
+uses the same initializer and conversion rules as an inferred discard
+declaration. A typed declaration still supplies a target type. A resource
+declaration still disposes the resource at the end of the scope.
 
 ## Types
 
@@ -744,6 +778,8 @@ Plain structs and data structs also support explicit `init(...)` constructors.
 Data structs also accept the existing `func init(...)` spelling and convenience constructors.
 Inline structs retain their primary-constructor-only form.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
+
+Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
 
 Classes are reference-like and can have primary constructors, explicit `init` constructors, base classes, interfaces, fields, methods, properties, events, and `shared` static members. Plain classes are sealed for inheritance unless marked `open`; overriding requires `override` and a compatible open base method. `sealed class` declares a Kotlin-style closed hierarchy (subclasses allowed in-package, exhaustiveness-bound in `switch`). Inside an instance member of a derived class, an `override` (or any other instance member) may invoke the **base class** implementation of an inherited virtual member non-virtually via the **base-class call** syntax `base.Member(args)` — the faithful mapping of C# `base.M(...)` — or the explicit bracketed form `base[BaseClass].Member(args)`. Postfix access applies normally to the result, as in `base.Member(args).Next()`. The call emits as `ldarg.0` followed by a non-virtual `call instance R BaseClass::Member(...)`, so the nearest base implementation runs without re-dispatching through the v-table; this lets an override delegate to the member it shadows without infinite recursion. The member is resolved by walking the base chain, so a grandparent's implementation is reached when the immediate base class does not declare its own override; parameters, generics, and return values are supported. `base.Member(...)` is valid only inside an instance member of a class, or inside a function literal nested in one (the literal keeps its enclosing member's `base`, as a C# lambda or local function does; the compiler routes such a base call, including a generic one or one with `ref`/`out`/`in` arguments or a `ref` return, through a private forwarder method on the class so it stays non-virtual and verifiable); otherwise the call is rejected with GS0383. A base-qualified field or property is also a valid target of compound assignment, `??=` and increment/decrement (`base.count += 1`, `base.Name ??= v`, `base.Position++`), which reads and writes it through the base accessors non-virtually. `base.E += handler` and `base.E -= handler` subscribe through a non-virtual event the base declares (source or imported); a virtual (`open`/`override`) base event is not supported through `base` yet. The base class may be an **imported / BCL** type — a class deriving from a CLR base (e.g. `System.IO.Stream`, `System.IO.MemoryStream`, or simply `System.Object`) can delegate to an inherited virtual member via `base.Dispose(disposing)`, `base.ToString()`, `base.Position`, etc. The inherited member is resolved against the class's CLR base type (honoring `protected`/`public` accessibility and walking a user → user → BCL chain) and emits the same non-virtual `call`; a base call into an **abstract** BCL member with no implementation (e.g. `base.Read(...)` on `System.IO.Stream`) is rejected with GS0413 (matching C# CS0205). A missing member on any base reports GS0384, and a `base[Type]` selector that is not the actual base class reports GS0385 — see the diagnostics reference. A class method MAY be declared **abstract** by giving an `open func` a `;` no-body marker instead of a `{ … }` block — `open func Area() float64;` — the canonical G# spelling of a C# `abstract` method. An abstract method declares a virtual slot with no implementation (emitted as `MethodAttributes.Abstract | Virtual | NewSlot`, no IL body); it is only valid as an `open` member of an `open class` (otherwise GS0388). A class that declares — or inherits without overriding — an abstract method is itself **abstract**: it is emitted with `TypeAttributes.Abstract` and cannot be instantiated (constructing it is the compile error GS0386, never a runtime failure). A concrete (non-`open`) subclass must `override` every inherited abstract member (otherwise GS0387); an `open` subclass may leave them abstract and remain abstract itself. Abstract methods support parameters, generic type parameters, and reference- or value-typed (including `ref`) return types, and dispatch virtually through the base/abstract slot. A class can also be declared **`abstract class`** explicitly: it is inheritable (the modifier implies `open`), is emitted with `TypeAttributes.Abstract` and cannot be instantiated even when it declares no abstract member; `Foo()` and `Foo{}` are both GS0386. A **`shared class`** is the spelling of a C# `static class`: it is emitted CLR `abstract sealed` and cannot be instantiated, and its body is the shared member list — every field, `const`, property, event and `func` declared directly in it is a shared (static) member, `init { }` is its static initializer, and it has no `shared { }` block of its own (a non-shared class keeps its trailing `shared { }` block). It cannot declare an `init(…)` constructor, a primary constructor, a `deinit`, a `shared { }` block, or an `open` or `override` method, property or event (GS0617), or have a base class or interface (GS0619), and it cannot be combined with `open`, `sealed`, `abstract` or `data` (GS0618). Every part of a `partial` shared class carries `shared` (GS0479). `abstract` and `shared` are contextual modifiers valid only on a `class` head.
 
@@ -1714,7 +1750,13 @@ The concise member-first form `Container{ Width: 320.0, child, ...rows }`
 is also supported. Existing `Type(args){ Member = value }` object initializers
 are unchanged. A leading `Type{ ...source }` without parentheses remains
 structural projection; `Type(){ ...source }` enumerates content. Normal
-constructor and generic constraints still apply.
+constructor and generic constraints still apply. For a source class without a
+primary constructor, brace construction selects its accessible parameterless
+`init()`, regardless of declaration order. If none is declared, normal
+zero-argument overload resolution applies, including optional and variadic
+arguments. An inaccessible declared `init()` is an error. The constructor
+runs once before the member entries. An empty class primary list `()` adds no
+overload if the class has an authored `init`.
 
 ### Structural projections and object spread
 

@@ -345,7 +345,23 @@ open partial class Parser {
         close = MatchToken(SyntaxKind.CloseSquareBracketToken)
     }
 
+    private var allowOpenGenericTypeArgument bool
+
     private func ParseGenericTypeArgument() TypeClauseSyntax {
+        if allowOpenGenericTypeArgument && Current.Kind == SyntaxKind.UnderscoreKeyword {
+            return TypeClauseSyntax(
+                syntaxTree,
+                nil,
+                nil,
+                nil,
+                NextToken(),
+                nil,
+                nil,
+                nil,
+                nil,
+                default(ImmutableArray[SyntaxToken])
+            )
+        }
         let typeArgument = ParseTypeClause()
         ReportIfPointerGenericTypeArgument(typeArgument)
         return typeArgument
@@ -384,7 +400,7 @@ open partial class Parser {
             // element types (`(int32, string)`, qualified `(System.Int32, …)`,
             // generic `(List[int32], …)`) parse exactly as before.
             var elementNameToken SyntaxToken? = nil
-            if Current.Kind == SyntaxKind.IdentifierToken && LooksLikeTupleElementName() {
+            if IsBindingName(Current) && LooksLikeTupleElementName() {
                 elementNameToken = MatchToken(SyntaxKind.IdentifierToken)
             }
             let elementClause = ParseTypeClause()

@@ -131,6 +131,10 @@ class Probe {
     func Dispose() {
         try {
             Directory.Delete(Root, recursive: true)
-        } catch (error IOException) { } catch (error UnauthorizedAccessException) { }
+        } catch (error IOException) {
+            /* The test result does not depend on removing the fixture files. */
+        } catch (error UnauthorizedAccessException) {
+            /* Keep the test result if permissions prevent removing its files. */
+        }
     }
 }
