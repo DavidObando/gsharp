@@ -46,10 +46,13 @@ Reassigned setter `value` parameters use a mutable local, like reassigned
 method parameters. A null literal stored by deconstruction into an oblivious
 reference property uses `default(T)` when its emitted setter requires `T`.
 This does not change the property's signature or metadata.
+Null writes to imported indexers in nullable-disabled code also use
+`default(T)` when the imported setter requires `T`.
 
-LINQ query syntax uses anonymous scope objects in quoted selectors so
-`IQueryable` queries stay expression trees. Unquoted selectors keep the
-existing tuple lowering.
+LINQ query syntax uses anonymous scope objects when the selected operator
+quotes its selectors. A `let` reference member can infer its nullable type
+from the emitted expression. Operators that take delegates keep the tuple
+lowering even if the query is inside an expression tree.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate

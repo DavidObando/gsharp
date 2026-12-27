@@ -12,6 +12,7 @@ class Issue6938NullableDisabledTranslationTests {
     @InlineData("from x in xs join y in ys on x equals y where x == 2 select x + y", "Select:4")
     @InlineData("from x in xs let y = x * 2 let z = y * 3 select x + z", "Select:7,14")
     @InlineData("from x in xs from y in ys select x + y", "SelectMany:3,4")
+    @InlineData("from x in xs let y = x * 2 select x + y into z where z > 3 select z + 1", "Select:7")
     @InlineData("from x in xs where x > 1 select x * 3", "Select:6")
     func QueryableSelectors(query string, expected string) {
         let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -27,6 +28,80 @@ public static class Demo {
     }
 }
 `, expectedOutput: expected, referenceQueryable: true)
+    }
+
+    @Theory
+    @InlineData("x == \"x\" ? null : x", "fallback,y")
+    @InlineData("xs.FirstOrDefault(p => p == \"missing\")", "fallback,fallback")
+    func QuotedLetInfersNullableMember(selector string, expected string) {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System.Linq;
+public static class Demo {
+    public static string Run() {
+        var xs = new[] { "x", "y" }.AsQueryable();
+        IQueryable<string> q = from x in xs let y = ` + selector + `
+                               let z = y ?? "fallback" select z;
+        return string.Join(",", q.ToArray());
+    }
+}
+`, expectedOutput: expected, referenceQueryable: true)
+    }
+
+    @Fact
+    func OuterExpressionTreeDoesNotQuoteEnumerableSelectors() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+public static class Demo {
+    public static string Run() {
+        Expression<Func<IEnumerable<int>, IEnumerable<int>>> e =
+            s => from a in s let b = a + 1 from c in new[] { 10, 20 } select b * c;
+        return string.Join(",", e.Compile()(new[] { 1, 2 }).ToArray());
+    }
+}
+`, expectedOutput: "20,40,30,60")
+    }
+
+    @Fact
+    func ImportedIndexerStoresNullWithoutWideningReceiverType() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System.Collections.Generic;
+public static class Demo {
+    public static string Run() {
+        var d = new Dictionary<string, string>();
+        List<string> l = new List<string> { "before" };
+        d["k"] = null;
+        l[0] = null;
+        return (d["k"] == null ? "nil" : d["k"]) + "|" + (l[0] == null ? "nil" : l[0]);
+    }
+}
+`, expectedOutput: "nil|nil")
+    }
+
+    @Fact
+    func Control_SourceIndexerAlreadyStoresNullOnMain() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+public class Box {
+    private string stored = "a";
+    public string this[int index] {
+        get => stored;
+        set => stored = value;
+    }
+}
+public static class Demo {
+    public static string Run() {
+        var b = new Box();
+        b[0] = null;
+        return b[0] == null ? "nil" : b[0];
+    }
+}
+`, expectedOutput: "nil")
     }
 
     @Fact
@@ -54,6 +129,7 @@ public static class Demo {
     }
 
     @Theory
+    // Control: the embedded assignment already returns the RHS on main.
     @InlineData("var y = x.Next.Next = new Node { Value = 7 }; return y.Value.ToString();", "7")
     @InlineData(
         "(x.Next.Next, x.Next.P) = (new Node { Value = 7 }, null); return x.Next.P == null ? x.Next.Next.Value.ToString() : \"not nil\";",

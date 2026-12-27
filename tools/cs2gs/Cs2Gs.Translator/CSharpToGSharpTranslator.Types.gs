@@ -4011,9 +4011,6 @@ partial class CSharpToGSharpTranslator {
                     ) {
                     return true
                 }
-                if clause is LetClauseSyntax letClause && this.IsWithinQuotedQueryClause(letClause.Expression) {
-                    return true
-                }
             }
             return body.Continuation is {} continuation && this.QueryUsesQuotedScope(continuation.Body)
         }
@@ -4523,7 +4520,8 @@ partial class CSharpToGSharpTranslator {
                 letBinding,
                 letValue!!,
                 []Parameter{param},
-                prologue
+                prologue,
+                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true
             )
             current = InvocationExpression(MemberAccessExpression(current, "Select"), List[GExpression]{lambda})
             $scope.Add(letBinding)
@@ -4933,7 +4931,8 @@ partial class CSharpToGSharpTranslator {
             rightVar(Name string, Type GTypeReference?, Symbol ISymbol?),
             rightValue GExpression,
             parameters IReadOnlyList[Parameter],
-            prologue List[GStatement]
+            prologue List[GStatement],
+            inferQuotedMemberType bool = false
         ) LambdaExpression {
             if this.state.CurrentQueryUsesQuotedScope {
                 let rightName = this.QueryBindingName(rightVar)
@@ -4953,7 +4952,11 @@ partial class CSharpToGSharpTranslator {
                 let projection = AnonymousClassLiteralExpression(
                     []AnonymousClassMemberInitializer{
                         leftMember,
-                        AnonymousClassMemberInitializer(rightName, rightVar.Type, rightValue)
+                        AnonymousClassMemberInitializer(
+                            rightName,
+                            if inferQuotedMemberType { nil } else { rightVar.Type },
+                            rightValue
+                        )
                     }
                 )
                 if prologue.Count == 0 {
