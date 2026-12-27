@@ -2617,6 +2617,8 @@ Guard      = "when" Expression .   (* evaluated once on entry; a false guard kee
 ### Throw, try, catch, and finally
 
 G# uses CLR-style exceptions. A `try` statement must have at least one catch or finally semantically.
+The statement does not yield a value, including when it is the last statement of a lambda body.
+Use `return` inside the `try` or `catch` blocks to return a value from the enclosing function.
 
 ```ebnf
 TryStmt       = "try" Block CatchClause* FinallyClause? .
