@@ -1013,11 +1013,7 @@ internal partial class ExpressionBinder {
         }
         target = ViewIndexerReceiver(originalTarget, finalView, location)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        var receiver = target
-        if !(target is BoundVariableExpression) {
-            let receiverLocal = DeclareRangeTemp("receiver", target.Type, target, statements)
-            receiver = BoundVariableExpression(nil, receiverLocal)
-        }
+        let receiver = CaptureCountedReceiver(target, statements, alreadyCaptured: false)
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](verifiedConvertedArguments.Length)
         var hasNonReconstructableAddress = false
         for converted in verifiedConvertedArguments {
@@ -1363,11 +1359,7 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        var receiver = target
-        if !(target is BoundVariableExpression) {
-            let receiverLocal = DeclareRangeTemp("receiver", target.Type, target, statements)
-            receiver = BoundVariableExpression(nil, receiverLocal)
-        }
+        let receiver = CaptureCountedReceiver(target, statements, alreadyCaptured: false)
         var finalClrIndexer PropertyInfo = indexer
         var converted = BindClrIndexerArguments(
             target.Type,
