@@ -6024,7 +6024,7 @@ internal partial class ExpressionBinder {
                     ) ??
                         openFunctionParameter
                     convertedArgs.Add(
-                        lambdas.CreateErasedFunctionLiteralAdapter(functionLiteralArgument, substitutedOpenTarget)
+                        lambdas.AdaptFunctionLiteralToSourceTarget(functionLiteralArgument, substitutedOpenTarget)
                     )
                     continue
                 }

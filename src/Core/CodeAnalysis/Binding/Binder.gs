@@ -295,7 +295,7 @@ partial class Binder {
             createErasedFunctionLiteralAdapter: (
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType),
+            ) -> Lambdas.AdaptFunctionLiteralToSourceTarget(literal, targetFunctionType),
             wrapAsTask: (t TypeSymbol, useValueTask bool) -> Lambdas.WrapAsTask(t, useValueTask),
             isAsyncIteratorReturnType: IsAsyncIteratorReturnType,
             completeSuspendingCall: (

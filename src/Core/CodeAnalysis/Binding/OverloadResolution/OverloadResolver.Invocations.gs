@@ -2464,6 +2464,7 @@ internal partial class OverloadResolver {
                 continue
             }
             if substitution != nil && tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {
+                let literal = functionLiteralArgument!!
                 if paramType is FunctionTypeSymbol openFunctionParameter {
                     // ADR-0087 §3 R6: substitute the open target so the
                     // identity-check inside the adapter drops the
@@ -2472,19 +2473,39 @@ internal partial class OverloadResolver {
                         substituteType(openFunctionParameter, substitution) as FunctionTypeSymbol
                     ) ??
                         openFunctionParameter
-                    convertedArgs.Add(
-                        createErasedFunctionLiteralAdapter(functionLiteralArgument!!, substitutedOpenTarget)
-                    )
+                    convertedArgs.Add(createErasedFunctionLiteralAdapter(literal, substitutedOpenTarget))
                     continue
                 }
                 if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
                     expectedType,
                     out var targetDelegateFunctionType
                 ) &&
-                    functionLiteralArgument!!.FunctionType != targetDelegateFunctionType {
+                    literal.FunctionType != targetDelegateFunctionType {
+                    let targetShape FunctionTypeSymbol = targetDelegateFunctionType
+                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
+                        literal.FunctionType is FunctionTypeSymbol sourceShape &&
+                        (
+                            sourceShape.Arity != targetShape.Arity ||
+                                Enumerable
+                                    .Range(0, sourceShape.Arity)
+                                    .Any(
+                                        (slot int32) ->
+                                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            sourceShape.ParameterTypes[slot],
+                                            targetShape.ParameterTypes[slot]
+                                        )
+                                    )
+                        ) {
+                        Diagnostics.ReportCannotConvert(
+                            literal.Syntax?.Location ?? ce.Location,
+                            sourceShape,
+                            expectedType
+                        )
+                        return BoundErrorExpression(ce)
+                    }
                     permutedArguments = permutedArguments.SetItem(
                         i,
-                        createErasedFunctionLiteralAdapter(functionLiteralArgument!!, targetDelegateFunctionType)
+                        createErasedFunctionLiteralAdapter(literal, targetShape)
                     )
                 }
             }
