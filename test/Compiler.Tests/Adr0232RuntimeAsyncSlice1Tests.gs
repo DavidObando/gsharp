@@ -135,7 +135,7 @@ public async func Main() int32 {
     @Fact
     func DuckTypedAwaiters_NotifyAndCriticalNotify_SyncAsyncAndLoops_ExecuteOnNet11() {
         using let work = Workspace()
-        using let fixture = CSharpFixture(`using System;
+        let fixture = work.CompileNet11CSharpLibrary("CustomAwaitersFixture", `using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -192,7 +192,7 @@ public sealed class RefAwaiter : INotifyCompletion
     public bool IsCompleted => false;
     public void OnCompleted(Action continuation) => ThreadPool.QueueUserWorkItem(_ => continuation());
     public string GetResult() => _text;
-}`, assemblyName: "CustomAwaitersFixture")
+}`)
 
         let source = `package Probe.Duck
 
@@ -223,12 +223,7 @@ public async func Main() int32 {
             "Duck.gs",
             source,
             runtimeAsync: true,
-            extraReferences: []string{fixture.AssemblyPath}
-        )
-        File.Copy(
-            fixture.AssemblyPath,
-            Path.Combine(work.Root, Path.GetFileName(fixture.AssemblyPath)),
-            overwrite: true
+            extraReferences: []string{fixture}
         )
 
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "RunCustomAsync", expected: true)
@@ -236,7 +231,7 @@ public async func Main() int32 {
         let refs = MemberRefNames(appPath)
         Assert.Contains("AsyncHelpers::AwaitAwaiter", refs)
         Assert.Contains("AsyncHelpers::UnsafeAwaitAwaiter", refs)
-        IlVerifier.Verify(appPath, []string{fixture.AssemblyPath})
+        IlVerifier.Verify(appPath, []string{fixture})
 
         // (1+2+3) * (1 + 10 + 100 + 1000) = 6 * 1111 = 6666
         let stdout = work.Run(appPath, expectedExitCode: 0)
@@ -246,7 +241,7 @@ public async func Main() int32 {
     @Fact
     func StructAwaitableAndAwaiter_WithExplicitInterfaceMembers_EmitConstrainedCallvirt_AndExecuteOnNet11() {
         using let work = Workspace()
-        using let fixture = CSharpFixture(`using System;
+        let fixture = work.CompileNet11CSharpLibrary("ExplicitInterfaceAwaitersFixture", `using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -280,7 +275,7 @@ public readonly struct ExplicitStructAwaitable : IExplicitAwaitable
     private readonly bool _completeSync;
     public ExplicitStructAwaitable(int value, bool completeSync) { _value = value; _completeSync = completeSync; }
     ExplicitStructAwaiter IExplicitAwaitable.GetAwaiter() => new ExplicitStructAwaiter(_value, _completeSync);
-}`, assemblyName: "ExplicitInterfaceAwaitersFixture")
+}`)
 
         let source = `package Probe.ExplicitIface
 
@@ -303,18 +298,13 @@ public async func Main() int32 {
             "ExplicitIface.gs",
             source,
             runtimeAsync: true,
-            extraReferences: []string{fixture.AssemblyPath}
-        )
-        File.Copy(
-            fixture.AssemblyPath,
-            Path.Combine(work.Root, Path.GetFileName(fixture.AssemblyPath)),
-            overwrite: true
+            extraReferences: []string{fixture}
         )
 
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "RunExplicitAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
-        IlVerifier.Verify(appPath, []string{fixture.AssemblyPath})
+        IlVerifier.Verify(appPath, []string{fixture})
         Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
