@@ -19202,6 +19202,14 @@ partial class CSharpToGSharpTranslator {
                 .Any((name Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax) -> this.BindsTo(name, symbol))
         }
 
+        private let closureAssignedVariables Dictionary[
+            (CSharpCompilation, SemanticModel, Microsoft.CodeAnalysis.SyntaxNode),
+            Dictionary[ISymbol, bool]
+        ] = Dictionary[
+            (CSharpCompilation, SemanticModel, Microsoft.CodeAnalysis.SyntaxNode),
+            Dictionary[ISymbol, bool]
+        ]()
+
         /// A local or parameter that a closure (lambda or local function) other than its declaring
         /// function writes, directly or through a `ref` local that names it.
         private func IsClosureAssignedVariable(symbol ISymbol?) bool {
@@ -19225,12 +19233,29 @@ partial class CSharpToGSharpTranslator {
             if symbol is ILocalSymbol{RefKind: not RefKind.None} {
                 return true
             }
+            // Use the active model, even when the write index reads a different tree.
+            let key = (this.context.Compilation, this.context.SemanticModel, declaringFunction)
+            if !this.closureAssignedVariables.TryGetValue(key, out var answers) {
+                answers = Dictionary[ISymbol, bool](SymbolEqualityComparer.Default)
+                this.closureAssignedVariables.Add(key, answers)
+            }
+            if !answers.TryGetValue(symbol!!, out var assigned) {
+                assigned = this.ComputeIsClosureAssignedVariable(symbol!!, declaringFunction)
+                answers.Add(symbol!!, assigned)
+            }
+            return assigned
+        }
+
+        private func ComputeIsClosureAssignedVariable(
+            symbol ISymbol,
+            declaringFunction Microsoft.CodeAnalysis.SyntaxNode
+        ) bool {
             // gsc records closure-assigned variables by name (EnsureClosureAssignedNames), so a write to another
             // variable of the same name in the function (a sibling block's local) counts too. The C# name stands for
             // the emitted name: a renamed namesake only adds an assertion that the polish pass removes.
-            let symbolName = symbol!!.Name
+            let symbolName = symbol.Name
             let index = this.GetScopeWriteIndex(declaringFunction)
-            let namesakes = List[ISymbol]{symbol!!}
+            let namesakes = List[ISymbol]{symbol}
             if index.Declarations.TryGetValue(symbolName, out var declarations) {
                 for declared in declarations {
                     CompilationMeasurements.Count("translation.scope_namesake_visits")
