@@ -637,6 +637,19 @@ internal partial class ExpressionBinder {
         let hasUserExtensions = !extensionCandidates.IsDefaultOrEmpty
         let hasAnyExtensions = hasUserExtensions ||
             this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
+        if collectedTargets == nil &&
+            !allowMixedInStorage &&
+            ce.TypeArgumentList == nil &&
+            boundArgs.Length > 1 &&
+            !instanceCandidates.IsDefaultOrEmpty &&
+            !hasAnyExtensions {
+            let prepared = ImmutableArray.Create(boundArgs).ToBuilder()
+            overloads.BindUserLambdaInputPhases(instanceCandidates, prepared, ce, argumentNames, receiver.Type)
+            for idx in deferredIndices {
+                boundArgs[idx] = prepared[idx]
+            }
+            deferredIndices.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
+        }
         let unblockedForImportedExtensions = List[int32]()
         for idx in deferredIndices.ToArray() {
             if collectedTargets != nil && collectedTargets.ContainsKey(idx) {
@@ -764,6 +777,34 @@ internal partial class ExpressionBinder {
             if collectedTargets != nil || IsUntypedArrowLambda(lambdaSyntax) {
                 unblockedForImportedExtensions.Add(idx)
             }
+        }
+        if collectedTargets == nil &&
+            !allowMixedInStorage &&
+            instanceCandidates.IsDefaultOrEmpty &&
+            hasUserExtensions &&
+            deferredIndices.Count > 0 &&
+            unblockedForImportedExtensions.Count == deferredIndices.Count {
+            PrependExtensionReceiverArguments(
+                receiver,
+                ImmutableArray.Create(boundArgs),
+                argumentNames,
+                out var supplied,
+                out var names
+            )
+            let prepared = supplied.ToBuilder()
+            overloads.BindUserLambdaInputPhases(
+                extensionCandidates,
+                prepared,
+                ce,
+                names,
+                receiver.Type,
+                receiverPrepended: true
+            )
+            for idx in deferredIndices {
+                boundArgs[idx] = prepared[idx + 1]
+            }
+            deferredIndices.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
+            unblockedForImportedExtensions.RemoveAll((idx int32) -> boundArgs[idx] is not BoundErrorExpression)
         }
         // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
         // imported extension probes. Probe each projected base/interface view for remaining
@@ -1718,6 +1759,62 @@ internal partial class ExpressionBinder {
                 return
             }
         }
+        if collectedTargets == nil && deferredIndices.Count > 1 {
+            BindImportedLambdaInputPhases(
+                probes,
+                receiverType,
+                ce,
+                explicitTypeArgSymbols,
+                deferredIndices,
+                boundArgs,
+                receiver
+            )
+        }
+    }
+
+    private func BindImportedLambdaInputPhases(
+        probes IReadOnlyList[MemberLookup.ImportedMethodProbe],
+        receiverType TypeSymbol?,
+        call CallExpressionSyntax,
+        explicitTypeArguments ImmutableArray[TypeSymbol],
+        indices List[int32],
+        arguments []BoundExpression,
+        receiver BoundExpression?
+    ) {
+        let pending = List[int32](indices)
+        OverloadResolver.BindLambdaInputPhases(
+            pending,
+            (i int32) -> {
+                let pendingSet = HashSet[int32](pending)
+                for probe in probes {
+                    if TryMapDeferredLambdaTargetsSymbolic(
+                        probe.Methods,
+                        probe.ReceiverParameterOffset,
+                        receiverType,
+                        call,
+                        explicitTypeArguments,
+                        pending,
+                        arguments,
+                        pendingSet,
+                        out var targets,
+                        out _,
+                        requireNonDeferredApplicability: true,
+                        receiver: receiver,
+                        allowPartialInputs: true
+                    ) &&
+                        targets.TryGetValue(i, out var target) &&
+                        OverloadResolver.GetLambdaArgumentSyntax(call.Arguments[i]) is {} lambda {
+                        arguments[i] = lambdas.BindLambdaExpression(
+                            lambda,
+                            target.FunctionType,
+                            inferReturnTypeFromBody: true
+                        )
+                        return true
+                    }
+                }
+                return false
+            }
+        )
     }
 
     /// Issue #6748: C# overload resolution for implicitly typed literals. (1) Each literal binds against the delegate
@@ -2545,7 +2642,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out targets Dictionary[int32, (DelegateType TypeSymbol, FunctionType FunctionTypeSymbol)]?,
         out exactReturnIndices HashSet[int32],
         requireNonDeferredApplicability bool = false,
-        receiver BoundExpression? = nil
+        receiver BoundExpression? = nil,
+        allowPartialInputs bool = false
     ) bool {
         exactReturnIndices = HashSet[int32]()
         targets = nil
@@ -2621,6 +2719,8 @@ internal partial class ExpressionBinder {
                     } else {
                         method.GetGenericMethodDefinition()
                     }
+                } else if allowPartialInputs {
+                    openMethod = method
                 } else {
                     continue
                 }
@@ -2704,7 +2804,11 @@ internal partial class ExpressionBinder {
                         continue
                     }
                     let srcIdx = sourceIndexByParam[p]
-                    if srcIdx >= 0 && deferred.Contains(srcIdx) {
+                    if srcIdx >= 0 &&
+                        (
+                            deferred.Contains(srcIdx) ||
+                                (allowPartialInputs && ExpressionBinder.IsAnonymousFunctionArgument(boundArgs[srcIdx]))
+                        ) {
                         continue
                     }
                     if !AllMethodTypeParametersResolved(openParameters[p].ParameterType, openMethod, inferred) {
@@ -2845,6 +2949,9 @@ internal partial class ExpressionBinder {
                         }
                     }
                     if unresolvedSlot {
+                        if allowPartialInputs {
+                            continue
+                        }
                         candidateUsable = false
                         break
                     }
@@ -2960,12 +3067,22 @@ internal partial class ExpressionBinder {
                     candidateHasSymbolicType = true
                 }
             }
-            if !candidateUsable || slotTargets.Count != deferredIndices.Count {
+            if !candidateUsable || (!allowPartialInputs && slotTargets.Count != deferredIndices.Count) {
                 continue
             }
             if agreed == nil {
                 agreed = slotTargets
                 agreedReturnTypes = slotReturnTypes
+            } else if allowPartialInputs {
+                for idx in deferredIndices {
+                    if agreed.TryGetValue(idx, out var prior) &&
+                        (
+                            !slotTargets.TryGetValue(idx, out var current) ||
+                                !prior.ParameterTypes.SequenceEqual(current.ParameterTypes)
+                        ) {
+                        agreed.Remove(idx)
+                    }
+                }
             } else if !SymbolicLambdaTargetsAgree(agreed, slotTargets) {
                 return false
             } else {
@@ -2993,7 +3110,9 @@ internal partial class ExpressionBinder {
         }
         let built = Dictionary[int32, (DelegateType TypeSymbol, FunctionType FunctionTypeSymbol)]()
         for kv in agreed {
-            if agreedReturnTypes != nil && agreedReturnTypes.TryGetValue(kv.Key, out var exactReturn) {
+            if !allowPartialInputs &&
+                agreedReturnTypes != nil &&
+                agreedReturnTypes.TryGetValue(kv.Key, out var exactReturn) {
                 // Issue #2345: the delegate's return shape was fully closed by
                 // unification (e.g. `void` for an Action-shaped parameter) —
                 // bind against the real target so the caller does NOT pass

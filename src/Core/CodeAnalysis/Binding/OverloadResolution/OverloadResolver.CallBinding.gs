@@ -157,7 +157,8 @@ internal partial class OverloadResolver {
         argumentCount int32,
         parameterTypeAt(int32) -> TypeSymbol,
         argumentAt(int32) -> BoundExpression?,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        bindDeferredLambdaArguments bool = true
     ) {
         for var pass = 0;
             pass <= typeParameters.Length && HasUnboundTypeParameter(typeParameters, substitution);
@@ -171,7 +172,8 @@ internal partial class OverloadResolver {
 
             if HasUnboundTypeParameter(typeParameters, substitution) {
                 for var i = 0; i < argumentCount; i++ {
-                    if argumentAt(i) is {} argument {
+                    if argumentAt(i) is {} argument &&
+                        (bindDeferredLambdaArguments || argument is not BoundErrorExpression) {
                         InferFromUserLambdaArgument(parameterTypeAt(i), argument, substitution)
                     }
                 }
@@ -2648,6 +2650,9 @@ internal partial class OverloadResolver {
             return BoundErrorExpression(nil)
         }
         var explicitOverloadTypeArguments = default(ImmutableArray[TypeSymbol])
+        if overloadSet.Length == 1 {
+            BindDeferredExpressionTreeArguments(overloadSet, boundArguments, syntax, argumentNames)
+        }
         if overloadSet.Length > 1 {
             if syntax.TypeArgumentList is {} explicitTypeArgumentList &&
                 !TrySelectCandidatesByExplicitTypeArguments(
