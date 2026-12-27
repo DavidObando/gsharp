@@ -5586,6 +5586,7 @@ internal partial class ExpressionBinder {
             if method == nil {
                 return BoundErrorExpression(nil)
             }
+            arguments = overloads.RetrySingleUserCallArguments(method, arguments, ce, argumentNames, ownerType)
             if originalMethods != nil && originalMethods.TryGetValue(method, out var originalMethod) {
                 method = originalMethod
             }

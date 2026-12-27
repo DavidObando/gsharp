@@ -92,4 +92,7 @@ class BoundAssignmentExpression : BoundExpression {
     prop AssignedValueType TypeSymbol {
         get;
     }
+
+    // This compound store can invalidate a non-nil proof for its target.
+    internal var MayClearNonNilCapture bool
 }
