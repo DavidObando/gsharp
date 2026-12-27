@@ -4657,15 +4657,8 @@ internal partial class ExpressionBinder {
                 elementTargetType != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementTargetType, out _) {
                 be = conversions.BindConversion(e.Location, targetedRefLiteral, elementTargetType)
-            } else if be is BoundFunctionLiteralExpression refLiteral &&
-                TypeSymbol.MaterializeNeverFunctionReturns(
-                    refLiteral.FunctionType
-                ) is FunctionTypeSymbol materializedFunctionType &&
-                $scope.TryGetSynthesizedRefDelegateForLiteral(
-                    refLiteral.Function,
-                    materializedFunctionType.ReturnType
-                ) is {} refDelegateType {
-                be = conversions.BindConversion(e.Location, be, refDelegateType)
+            } else {
+                be = conversions.MaterializeRefKindLiteral(e.Location, be)
             }
             let capturedRead = conversions.CaptureNarrowedValue(be, e)
             if capturedRead != nil && narrowedReads == nil {

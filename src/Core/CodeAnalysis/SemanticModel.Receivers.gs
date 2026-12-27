@@ -58,7 +58,7 @@ partial class SemanticModel {
         if anchor != nil &&
             Unwrap(node) is {} read &&
             ReferencedSymbol(read) is {} referenced &&
-            referenced.Name != anchor.Text {
+            referenced.Name != anchor.ValueText {
             return TypeInfo.None
         }
         return TypeInfo(compilation.MaterializeTypeForCaller(node.Type))
@@ -504,8 +504,8 @@ partial class SemanticModel {
         read BoundExpression
     ) bool {
         let name string? = switch member {
-            case syntax is NameExpressionSyntax: syntax.IdentifierToken.Text
-            case syntax is CallExpressionSyntax: syntax.Identifier.Text
+            case syntax is NameExpressionSyntax: syntax.IdentifierToken.ValueText
+            case syntax is CallExpressionSyntax: syntax.Identifier.ValueText
             default: default(string?)
         }
         if name == nil ||
