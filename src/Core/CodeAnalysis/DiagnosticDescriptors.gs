@@ -1899,7 +1899,7 @@ internal shared class DiagnosticDescriptors {
     internal let FieldAssignmentThroughStructTemporary DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0499",
         DiagnosticSeverity.Error,
-        "Cannot modify field '{0}' of struct type '{1}' because the receiver is not writable storage. Store the receiver in a mutable variable first."
+        "Cannot modify '{0}' through a struct value of type '{1}' because it is not writable storage."
     )
     internal let InvalidCompoundAssignmentOperatorShape DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0500",
