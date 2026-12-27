@@ -9,6 +9,29 @@ import System.Text
 import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
+    @Theory
+    @InlineData("RR")
+    @InlineData("this.RR")
+    func RefReadonlyProperty_RejectsBothIndexerWriteSpellings(receiver string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `struct S {
+    var n int32
+    prop this[i int32] int32 { get -> n; set -> n = value }
+}
+class B {
+    var f S
+    prop RR ref readonly S { get { return ref f } }
+    func Run() {
+        TARGET[0] = 5
+    }
+}
+`.Replace("TARGET", receiver)
+        let (code, output) = fixture.TryCompile(source, "RefReadonlyIndexer7017", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(9,9,", output)
+        Assert.Contains("error GS0127:", output)
+    }
+
     @Fact
     func BareRefProperty_IndexAssignmentKeepsTheReturnedStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()

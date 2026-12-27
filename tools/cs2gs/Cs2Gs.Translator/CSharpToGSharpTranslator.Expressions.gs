@@ -3566,10 +3566,7 @@ partial class CSharpToGSharpTranslator {
             let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
-                (
-                    !genericReceiver &&
-                        !(receiverType?.IsValueType == true && DependsOnEnclosingConditionalReceiver(recv))
-                ) ||
+                (!genericReceiver && receiverType?.IsValueType != true) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
                 return (nil, false, false, false)
@@ -3623,6 +3620,11 @@ partial class CSharpToGSharpTranslator {
                 storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
+            if !genericReceiver &&
+                operation is not IFieldReferenceOperation &&
+                !DependsOnEnclosingConditionalReceiver(storage) {
+                return (nil, false, false, false)
+            }
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
             // By-value properties are temporaries unless the translation can address readonly auto-property storage.
             let conditionalPropertyValue = operation is IPropertyReferenceOperation{

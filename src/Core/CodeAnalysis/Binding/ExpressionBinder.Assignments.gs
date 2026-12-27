@@ -4892,8 +4892,8 @@ internal partial class ExpressionBinder {
                 ) &&
                 !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}})
         ) ||
-            variable is ImplicitPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref}} or
-            ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref}} {
+            variable is ImplicitPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} or
+            ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} {
             // Bind value receivers through their field storage, not a copy of the field.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,

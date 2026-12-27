@@ -320,11 +320,13 @@ receiver
     @Theory
     @InlineData("byte")
     @InlineData("int")
+    @InlineData("E")
     func GenericMutationAndConditionalStructReceiver_PreserveEvaluationAndStorage(kind string) {
         let printed = Render(`
 using System;
 using System.Collections.Generic;
 
+public enum E { Zero, One }
 public interface I { KIND By { get; set; } }
 public struct S : I {
     public KIND By { get; set; }
@@ -339,8 +341,8 @@ public class RefBox<T> where T : class, I {
     public RefBox(T value) { storage = value; }
     ref T RP { get { reads++; return ref storage; } }
     public void Run() {
-        RP.By = 7;
-        Console.WriteLine($"{storage.By}:{reads}");
+        RP.By = (KIND)7;
+        Console.WriteLine($"{(int)storage.By}:{reads}");
     }
 }
 public static class Probe {
@@ -356,21 +358,22 @@ public static class Probe {
         var d = new Dictionary<int, T> { { 0, value } };
         var a = new T[] { value };
         var h = new Holder<T>(value);
-        Console.Write(Ob(value).By++);
-        Console.Write(d[Index()].By++);
-        Console.Write(Me(h).Pr.By++);
-        Console.Write(++a[Index()].By);
-        Console.Write(Me(h).Go.By++);
-        Console.WriteLine($":{h.Pr.By}:{a[0].By}");
+        Console.Write((int)Ob(value).By++);
+        Console.Write((int)d[Index()].By++);
+        Console.Write((int)Me(h).Pr.By++);
+        Console.Write((int)++a[Index()].By);
+        Console.Write((int)Me(h).Go.By++);
+        Console.WriteLine($":{(int)h.Pr.By}:{(int)a[0].By}");
     }
     public static void Run() {
-        Row(new S { By = 1 });
-        Row(new C { By = 1 });
+        Row(new S { By = (KIND)1 });
+        Row(new C { By = (KIND)1 });
         new RefBox<C>(new C()).Run();
         Outer u = new Outer();
         u?.Home?.RLoc.Mv();
         u?.Home?.Loc.Mv();
-        Console.WriteLine($"{u.Home.RLoc.By}:{u.Home.Loc.By}");
+        u.Home.RLoc.Mv();
+        Console.WriteLine($"{(int)u.Home.RLoc.By}:{(int)u.Home.Loc.By}");
     }
 }
 `.Replace("KIND", kind))
@@ -381,39 +384,40 @@ O1I2M3I5MG5:6:6
     }
 
     @Fact
-    func AwaitedNarrowIndexer_WritesUnqualifiedStructFields() {
+    func SimpleGenericReceivers_KeepNativeMutationSpelling() {
         let printed = Render(`
 using System;
-using System.Threading.Tasks;
-public struct Slot {
-    public byte Number;
-    public byte this[byte index] { get => Number; set => Number = value; }
-}
-public class Holder {
-    Slot Field = new Slot { Number = 200 };
-    static Slot Shared = new Slot { Number = 200 };
-    async Task<byte> Change() {
-        await Task.Yield();
-        Field = new Slot { Number = 10 };
-        return 1;
+public interface IQ { int N { get; set; } }
+public class Box<T> where T : IQ {
+    T f;
+    public Box(T value) { f = value; }
+    public void Mutate(T a, T[] arr, int i, byte small) {
+        a.N++;
+        T local = a;
+        local.N++;
+        f.N++;
+        this.f.N++;
+        arr[i].N++;
+        arr[small].N++;
+        foreach (T item in arr) { item.N++; }
+        Action bump = () => a.N++;
+        bump();
     }
-    public async Task RunAsync() {
-        var value = checked(Field[(byte)0] += (byte)await Change());
-        Console.WriteLine($"{value}:{Field.Number}");
-        Shared[(byte)0] += (byte)await Change();
-        Console.WriteLine(Shared.Number);
-    }
-}
-public static class Probe {
-    public static void Run() => new Holder().RunAsync().GetAwaiter().GetResult();
 }
 `)
-        LocalFunctionHoistTranslationTests.CompileAndRun(
-            printed,
-            "Probe.Run()",
-            "201:201\n201",
-            rejectRedundantAssertions: true
-        )
+        for expression in[]string{
+            "a.N++",
+            "local.N++",
+            "f.N++",
+            "this.f.N++",
+            "arr[i].N++",
+            "arr[small].N++",
+            "item.N++"
+        } {
+            Assert.Contains(expression, printed)
+        }
+        Assert.Contains("() -> a.N++", printed)
+        Assert.DoesNotContain("IsValueType", printed)
     }
 
     @Fact

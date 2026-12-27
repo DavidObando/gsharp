@@ -148,6 +148,9 @@ open class Issue4612StoreBridgeInventoryTests {
         )
         // The pinned C# archive has an independent inventory. Do not mask changes to either source tree.
         if !isGSharp {
+            expected.Remove("ConditionalGuardedReceiver")
+            expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
+            expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
             expected.Remove("BuildBridgedTupleLeaf")
             expected.Remove("BuildBridgedTupleLiteral")
             expected.Remove("BuildCachedSwitchTypeConversion")
@@ -203,6 +206,7 @@ open class Issue4612StoreBridgeInventoryTests {
             ["BuildNullConditionalStaticExtensionHelper"] = (1, "receiver of a ?. helper, guarded by its nil test"),
             ["BuildPatternNarrowingReplacement"] = (6, "pattern binding narrowed by the enclosing test"),
             ["BuildPositiveValueGuardHoist"] = (1, "value narrowed by the hoisted guard"),
+            ["ConditionalGuardedReceiver"] = (1, "receiver of a ?. access"),
             ["EmitGuardedFieldLocalCaptures"] = (1, "field capture narrowed by its guard"),
             ["ForgiveInitializerElementValueCore"] = (
                 1,
@@ -219,7 +223,6 @@ open class Issue4612StoreBridgeInventoryTests {
             ["TranslateAssignmentTarget"] = (2, "assignment-target receiver"),
             ["TranslateCast"] = (2, "cast operand"),
             ["TranslateCoalescingAssignmentAsExpression"] = (1, "result of ??=, not a store"),
-            ["TranslateConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateConversionCapturingAndPatternTest"] = (
                 2,
                 "two narrowed member receivers after successful conversion tests"
@@ -248,7 +251,6 @@ open class Issue4612StoreBridgeInventoryTests {
                 "pattern bindings and member receivers narrowed by type or nil guards, including cached record receivers"
             ),
             ["TranslateStaticExtensionReceiver"] = (1, "deferred coordinated-handler extension receiver dereference"),
-            ["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateYieldStatement"] = (1, "C# flow analysis proved the yielded value non-null"),
             ["TryBridgeTupleValue"] = (1, "nullable value-tuple unwrap before rebuilding elements"),
             ["TryBuildPositiveGuardHoist"] = (1, "value narrowed by the hoisted guard"),
