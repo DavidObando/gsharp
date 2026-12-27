@@ -12,6 +12,7 @@ import System.Linq
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator.Loading
+import CSharpConditionalExpressionSyntax = Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
@@ -2526,6 +2527,15 @@ partial class CSharpToGSharpTranslator {
             if this.state.HoistedHandlerArguments.TryGetValue(argument, out var hoistedHandlerArgument) {
                 return hoistedHandlerArgument
             }
+            if UnwrapParenthesesAndSuppressions(argument.Expression) is CSharpConditionalExpressionSyntax conditional &&
+                conditional.WhenTrue is RefExpressionSyntax &&
+                conditional.WhenFalse is RefExpressionSyntax &&
+                (
+                    refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword ||
+                        this.IsImplicitReadOnlyConditionalArgument(argument, conditional)
+                ) {
+                return UnaryExpression("in ", this.TranslateConditionalLocation(conditional))
+            }
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword {
                 if argument.Expression is DeclarationExpressionSyntax declaration {
                     return switch declaration.Designation {
@@ -2875,6 +2885,44 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return translated
+        }
+
+        private func IsImplicitReadOnlyConditionalArgument(
+            argument ArgumentSyntax,
+            conditional CSharpConditionalExpressionSyntax
+        ) bool {
+            // Roslyn can omit the argument operation. Compare the location type before conversion.
+            let parameter = this.GetArgumentParameter(argument)
+            return argument.RefKindKeyword.RawKind == 0 &&
+                parameter != nil &&
+                (parameter.RefKind == RefKind.In || parameter.RefKind == RefKind.RefReadOnlyParameter) &&
+                SymbolEqualityComparer.Default.Equals(
+                    this.context.GetRawCSharpExpressionType(conditional, RawRoslynTypeReason.OverloadResolution),
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                )
+        }
+
+        private func TranslateConditionalLocation(conditional CSharpConditionalExpressionSyntax) GExpression {
+            return ConditionalLocationExpression(
+                this.TranslateExpression(conditional.Condition)!!,
+                this.TranslateConditionalLocationBranch(conditional.WhenTrue),
+                this.TranslateConditionalLocationBranch(conditional.WhenFalse)
+            )
+        }
+
+        private func TranslateConditionalLocationBranch(
+            branch Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) GExpression {
+            let location = (branch as RefExpressionSyntax)!!.Expression
+            let (value, prologue) = this.TranslateConditionalValueBranch(
+                location,
+                () -> if UnwrapParenthesesAndSuppressions(location) is CSharpConditionalExpressionSyntax nested {
+                    this.TranslateConditionalLocation(nested)
+                } else {
+                    WithoutNonNullAssertion(this.TranslateExpression(location))!!
+                }
+            )
+            return if prologue.Count == 0 { value!! } else { cast[GExpression](BlockExpression(prologue, value)) }
         }
 
         // Issue #3644: resolves the element contract an argument binds to when

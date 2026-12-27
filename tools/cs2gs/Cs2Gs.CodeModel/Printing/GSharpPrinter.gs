@@ -937,6 +937,9 @@ shared class GSharpPrinter {
                     "${RenderBranch(ifExpression.ThenStatements, ifExpression.ThenExpression, indent)} else " +
                     "${RenderBranch(ifExpression.ElseStatements, ifExpression.ElseExpression, indent)}"
             }
+            case location is ConditionalLocationExpression {
+                return "(${RenderExpression(location.Condition, indent)} ? ${RenderExpression(location.WhenTrue, indent)} : ${RenderExpression(location.WhenFalse, indent)})"
+            }
             case ifLetExpression is IfLetExpression {
                 return RenderIfLetExpression(ifLetExpression, indent)
             }

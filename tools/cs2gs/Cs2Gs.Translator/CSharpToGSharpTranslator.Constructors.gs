@@ -5554,15 +5554,8 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{this.TranslateForStatement(forStatement)}
                 }
                 case forEach is ForEachStatementSyntax {
-                    if forEach.Type is RefTypeSyntax {
-                        return []GStatement{
-                            ThrowStatement(
-                                this.RejectRefOperation(
-                                    forEach.Type,
-                                    "G# range loops bind values, not references to elements."
-                                )
-                            )
-                        }
+                    if forEach.Type is RefTypeSyntax or ScopedTypeSyntax{Type: RefTypeSyntax} {
+                        return []GStatement{this.TranslateRefForEach(forEach)}
                     }
                     // The iterable receiver gets the same nullable-narrowing `!!`
                     // treatment as a member/element-access receiver: a declared-
@@ -5710,6 +5703,154 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{cast[GStatement](RawStatement("// unsupported: ${statement.Kind()}"))}
                 }
             }
+        }
+
+        private func TranslateRefForEach(loop ForEachStatementSyntax) GStatement {
+            let info = this.context.SemanticModel.GetForEachStatementInfo(loop)
+            let collectionType = this.context.GetRawCSharpExpressionType(
+                loop.Expression,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) as INamedTypeSymbol
+            let isSpan = collectionType != nil &&
+                collectionType.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                (
+                    SymbolEqualityComparer.Default.Equals(
+                        collectionType.OriginalDefinition,
+                        this.context.Compilation.GetTypeByMetadataName("System.Span`1")
+                    ) ||
+                        SymbolEqualityComparer.Default.Equals(
+                            collectionType.OriginalDefinition,
+                            this.context.Compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")
+                        )
+                )
+            let getEnumerator = info.GetEnumeratorMethod
+            let moveNext = info.MoveNextMethod
+            let current = info.CurrentProperty
+            let dispose = info.DisposeMethod
+            let enumeratorType INamedTypeSymbol? = if getEnumerator == nil {
+                nil
+            } else {
+                TranslationContext.GetRawCSharpReturnType(getEnumerator, RawRoslynTypeReason.SyntaxDispatch) as
+                INamedTypeSymbol
+            }
+            let valueTypeDispose = if dispose != nil && dispose.ContainingType.TypeKind == TypeKind.Interface {
+                enumeratorType?.FindImplementationForInterfaceMember(dispose) as IMethodSymbol
+            } else {
+                dispose
+            }
+            let directPattern = getEnumerator != nil &&
+                !getEnumerator.IsStatic &&
+                getEnumerator.ReducedFrom == nil &&
+                getEnumerator.Parameters.Length == 0 &&
+                getEnumerator.ContainingType.TypeKind != TypeKind.Interface &&
+                moveNext != nil &&
+                current != nil &&
+                enumeratorType != nil &&
+                (
+                    !enumeratorType.IsValueType ||
+                        dispose == nil ||
+                        valueTypeDispose is {
+                            DeclaredAccessibility: Accessibility.Public,
+                            MethodKind: MethodKind.Ordinary
+                        }
+                )
+            if loop.AwaitKeyword.RawKind != 0 ||
+                (!isSpan && !directPattern) ||
+                this.context.GetDeclaredSymbol(loop) is not ILocalSymbol local {
+                return ThrowStatement(
+                    this.RejectRefOperation(loop.Type, "G# cannot preserve this ref foreach enumerator pattern.")
+                )
+            }
+            let name = this.EmittedName(local, loop.Identifier.ValueText)
+            let isReadOnly = local.RefKind == RefKind.RefReadOnly
+            let isScoped = loop.Type is ScopedTypeSyntax
+            let receiver = this.TranslateReceiverWithNullForgiveness(loop.Expression)
+            let storageName = this.AllocateScopedSynthesizedLocalName(
+                if isSpan { "__span" } else { "__enumerator" },
+                loop
+            )
+            let storage = IdentifierExpression(storageName)
+            var indexName string? = nil
+            var element GExpression
+            if isSpan {
+                indexName = this.AllocateScopedSynthesizedLocalName("__index", loop)
+                element = IndexExpression(storage, IdentifierExpression(indexName))
+            } else {
+                element = MemberAccessExpression(storage, this.EmittedName(current, current!!.Name))
+            }
+            let binding = LocalDeclarationStatement(
+                BindingKind.Let,
+                name,
+                initializer: element,
+                isRefAlias: true,
+                isReadOnlyRefAlias: isReadOnly
+            ){IsScoped = isScoped}
+            let statements = List[GStatement]{binding}
+            statements.AddRange(this.TranslateStatementAsBlock(loop.Statement).Statements)
+            let body = BlockStatement(statements)
+            if isSpan {
+                let index = IdentifierExpression(indexName)
+                return BlockStatement(
+                    []GStatement{
+                        LocalDeclarationStatement(BindingKind.Let, storageName, initializer: receiver),
+                        ForStatement(
+                            LocalDeclarationStatement(
+                                BindingKind.Var,
+                                indexName,
+                                initializer: LiteralExpression.Int("0")
+                            ),
+                            BinaryExpression(index, "<", MemberAccessExpression(storage, "Length")),
+                            IncrementDecrementStatement(index, "++"),
+                            body
+                        )
+                    }
+                )
+            }
+            let initialize = InvocationExpression(
+                MemberAccessExpression(receiver, this.EmittedName(getEnumerator, getEnumerator!!.Name))
+            )
+            let iterate = WhileStatement(
+                InvocationExpression(MemberAccessExpression(storage, this.EmittedName(moveNext, moveNext!!.Name))),
+                body
+            )
+            let cursor = enumeratorType!!
+            var cleanup GStatement
+            if cursor.IsValueType && valueTypeDispose != nil {
+                let finish = InvocationExpression(
+                    MemberAccessExpression(storage, this.EmittedName(valueTypeDispose, valueTypeDispose.Name))
+                )
+                cleanup = ExpressionStatement(finish)
+            } else if !cursor.IsValueType && (!cursor.IsSealed || dispose != nil) {
+                let disposable = this.AllocateScopedSynthesizedLocalName("__disposable", loop)
+                cleanup = IfStatement(
+                    PatternTestExpression(
+                        storage,
+                        TypePattern(disposable, NamedTypeReference("System.IDisposable"), designationAfterType: true)
+                    ),
+                    BlockStatement(
+                        []GStatement{
+                            ExpressionStatement(
+                                InvocationExpression(
+                                    MemberAccessExpression(IdentifierExpression(disposable), "Dispose")
+                                )
+                            )
+                        }
+                    )
+                )
+            } else {
+                return BlockStatement(
+                    []GStatement{
+                        LocalDeclarationStatement(BindingKind.Var, storageName, initializer: initialize),
+                        iterate
+                    }
+                )
+            }
+            return BlockStatement(
+                []GStatement{
+                    LocalDeclarationStatement(BindingKind.Var, storageName, initializer: initialize),
+                    TryStatement(BlockStatement([]GStatement{iterate}), nil, BlockStatement([]GStatement{cleanup}))
+                }
+            )
         }
 
         private func GetProjectedForEachElementType(
