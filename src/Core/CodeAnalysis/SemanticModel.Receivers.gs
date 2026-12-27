@@ -1290,11 +1290,7 @@ partial class SemanticModel {
             !(token.Parent is AssignmentExpressionSyntax && IsImportedMemberSymbol(assigned)) {
             return if SpellsName(assigned, token.ValueText) { assigned } else { default(Symbol?) }
         }
-        var node = Unwrap(FindReferencedNode(token))
-        if node is BoundAddressOfExpression{IsReadOnly: true, Syntax: {} anchor} address &&
-            object.ReferenceEquals(anchor, address.Operand.Syntax) {
-            node = Unwrap(address.Operand)
-        }
+        let node = Unwrap(FindReferencedNode(token))
         let symbol = if node == nil {
             default(Symbol?)
         } else {

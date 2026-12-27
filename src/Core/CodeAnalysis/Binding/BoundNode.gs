@@ -42,11 +42,6 @@ abstract class BoundNode {
         private set;
     }
 
-    // Keep the syntax for sequence points, but index only the authored argument.
-    internal var IsNamedArgumentScaffolding bool
-
-    internal var NamedArgumentSource BoundExpression?
-
     /// Gets this node's immediate child statements, expressions and patterns,
     /// in source visitation order — the Roslyn
     /// `IOperation.ChildOperations` analogue (ADR-0169, issue #4436).

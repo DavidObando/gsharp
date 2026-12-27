@@ -734,16 +734,13 @@ internal partial class OverloadResolver {
 
         func Rewrite(expression BoundExpression) BoundExpression -> RewriteExpression(expression)
 
-        protected override func RewriteExpression(node BoundExpression) BoundExpression {
-            let rewritten = if replacements.TryGetValue(node, out var replacement) {
-                replacement
-            } else {
-                base.RewriteExpression(node)
-            }
-            if !object.ReferenceEquals(node, rewritten) {
-                rewritten.NamedArgumentSource = node
-            }
-            return rewritten
+        protected override func RewriteExpression(node BoundExpression) BoundExpression -> if replacements.TryGetValue(
+            node,
+            out var replacement
+        ) {
+            replacement
+        } else {
+            base.RewriteExpression(node)
         }
     }
 
@@ -1198,18 +1195,16 @@ internal partial class OverloadResolver {
                 }
                 argument = CanonicalizeCapturedArgument(argument)
                 let temp = LocalVariableSymbol("<>expandedNamedArg$sourceIndex", isReadOnly: true, argument.Type)
-                evaluations.Add(NamedArgumentScaffold(BoundVariableDeclaration(argument.Syntax, temp, argument)))
-                let tempLoad BoundExpression = NamedArgumentScaffold(BoundVariableExpression(argument.Syntax, temp))
+                evaluations.Add(BoundVariableDeclaration(argument.Syntax, temp, argument))
+                let tempLoad BoundExpression = BoundVariableExpression(argument.Syntax, temp)
                 sourceCaptures[sourceIndex] = tempLoad
                 var replacement = tempLoad
                 if addressCapturedValue {
-                    replacement = NamedArgumentScaffold(BoundAddressOfExpression(argument.Syntax, replacement))
+                    replacement = BoundAddressOfExpression(argument.Syntax, replacement)
                 } else if argument.Type is ByRefTypeSymbol {
-                    replacement = NamedArgumentScaffold(
-                        BoundAddressOfExpression(
-                            argument.Syntax,
-                            NamedArgumentScaffold(BoundDereferenceExpression(argument.Syntax, replacement))
-                        )
+                    replacement = BoundAddressOfExpression(
+                        argument.Syntax,
+                        BoundDereferenceExpression(argument.Syntax, replacement)
                     )
                 }
                 if parameterIndex == paramsIndex {
@@ -1231,30 +1226,19 @@ internal partial class OverloadResolver {
                 )
             )
             const carrier = 0
-            var orderedCarrier BoundExpression = NamedArgumentScaffold(
-                BoundBlockExpression(
-                    parameterOrderedArguments[carrier].Syntax,
-                    evaluations.ToImmutable(),
-                    replacements[carrier]
-                )
+            var orderedCarrier BoundExpression = BoundBlockExpression(
+                parameterOrderedArguments[carrier].Syntax,
+                evaluations.ToImmutable(),
+                replacements[carrier]
             )
             if replacements[carrier].Type is ByRefTypeSymbol {
-                orderedCarrier = NamedArgumentScaffold(
-                    BoundAddressOfExpression(
-                        parameterOrderedArguments[carrier].Syntax,
-                        NamedArgumentScaffold(
-                            BoundDereferenceExpression(parameterOrderedArguments[carrier].Syntax, orderedCarrier)
-                        )
-                    )
+                orderedCarrier = BoundAddressOfExpression(
+                    parameterOrderedArguments[carrier].Syntax,
+                    BoundDereferenceExpression(parameterOrderedArguments[carrier].Syntax, orderedCarrier)
                 )
             }
             replacements[carrier] = orderedCarrier
             return ImmutableArray.Create(replacements)
-        }
-
-        private func NamedArgumentScaffold[T BoundNode](node T) T {
-            node.IsNamedArgumentScaffolding = true
-            return node
         }
 
         private func FindPackedParamsArray(expression BoundExpression) BoundArrayCreationExpression? {
@@ -1907,7 +1891,7 @@ internal partial class OverloadResolver {
                             isReadOnly: true,
                             input.Type
                         )
-                        evaluations.Add(NamedArgumentScaffold(BoundVariableDeclaration(input.Syntax, inputTemp, input)))
+                        evaluations.Add(BoundVariableDeclaration(input.Syntax, inputTemp, input))
                         inputTemps[input] = BoundVariableExpression(input.Syntax, inputTemp)
                     }
                     argument = inputAddress.Update(CapturedInputRewriter(inputTemps).Rewrite(inputAddress.Operand))
@@ -1940,26 +1924,22 @@ internal partial class OverloadResolver {
                 // Even a fixed field address can initialize a type or throw before the next argument.
                 argument = CanonicalizeCapturedArgument(argument)
                 let temp = LocalVariableSymbol("<>namedArg$sourceIndex", isReadOnly: true, captureType ?? argument.Type)
-                evaluations.Add(NamedArgumentScaffold(BoundVariableDeclaration(argument.Syntax, temp, argument)))
-                let tempLoad BoundExpression = NamedArgumentScaffold(BoundVariableExpression(argument.Syntax, temp))
+                evaluations.Add(BoundVariableDeclaration(argument.Syntax, temp, argument))
+                let tempLoad BoundExpression = BoundVariableExpression(argument.Syntax, temp)
                 var replacement = tempLoad
                 if addressCapturedValue {
-                    replacement = NamedArgumentScaffold(
-                        BoundAddressOfExpression(
-                            argument.Syntax,
-                            replacement,
-                            unmanaged: false,
-                            isReadOnly: implicitInSpill
-                        )
+                    replacement = BoundAddressOfExpression(
+                        argument.Syntax,
+                        replacement,
+                        unmanaged: false,
+                        isReadOnly: implicitInSpill
                     )
                 } else if argument.Type is ByRefTypeSymbol {
-                    replacement = NamedArgumentScaffold(
-                        BoundAddressOfExpression(
-                            argument.Syntax,
-                            NamedArgumentScaffold(BoundDereferenceExpression(argument.Syntax, replacement)),
-                            unmanaged: false,
-                            isReadOnly: RefCapabilities.IsReadOnlyStorage(argument)
-                        )
+                    replacement = BoundAddressOfExpression(
+                        argument.Syntax,
+                        BoundDereferenceExpression(argument.Syntax, replacement),
+                        unmanaged: false,
+                        isReadOnly: RefCapabilities.IsReadOnlyStorage(argument)
                     )
                 }
                 // Handler forwarding must use the final argument, including any captured address.
@@ -1967,21 +1947,15 @@ internal partial class OverloadResolver {
                 replacements[slot] = replacement
             }
             let carrier = parameterOffset
-            var orderedCarrier BoundExpression = NamedArgumentScaffold(
-                BoundBlockExpression(
-                    parameterOrderedArguments[carrier].Syntax,
-                    evaluations.ToImmutable(),
-                    replacements[carrier]
-                )
+            var orderedCarrier BoundExpression = BoundBlockExpression(
+                parameterOrderedArguments[carrier].Syntax,
+                evaluations.ToImmutable(),
+                replacements[carrier]
             )
             if replacements[carrier].Type is ByRefTypeSymbol {
-                orderedCarrier = NamedArgumentScaffold(
-                    BoundAddressOfExpression(
-                        parameterOrderedArguments[carrier].Syntax,
-                        NamedArgumentScaffold(
-                            BoundDereferenceExpression(parameterOrderedArguments[carrier].Syntax, orderedCarrier)
-                        )
-                    )
+                orderedCarrier = BoundAddressOfExpression(
+                    parameterOrderedArguments[carrier].Syntax,
+                    BoundDereferenceExpression(parameterOrderedArguments[carrier].Syntax, orderedCarrier)
                 )
             }
             replacements[carrier] = orderedCarrier
