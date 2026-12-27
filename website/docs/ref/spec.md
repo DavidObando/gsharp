@@ -320,6 +320,11 @@ The arm-leader use of `default` inside `switch`/`select` is unchanged — the pa
 
 G# has `const`, `let`, and `var` declarations. A constant or `let` binding requires an initializer. A `var` binding may either have an initializer or name a type for a zero/default value.
 
+When a `var` of an imported struct type omits its initializer, collection
+fields get empty values. If the compiler cannot initialize a collection
+field or use a compiler-generated zero constructor, the declaration is
+rejected. A user-written constructor does not run.
+
 ```ebnf
 VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
              | "async" "let" identifier TypeClause? "=" Expression   (* starts a child of the enclosing scope; read with `await name` *)

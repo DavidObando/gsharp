@@ -14,6 +14,9 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    internal func ReportMissingImportedZeroConstructor(location TextLocation, typeName string, fieldName string) ->
+    Report(location, DiagnosticDescriptors.MissingImportedZeroConstructor, typeName, fieldName)
+
     private let pendingPartialImplementations Dictionary[
         FunctionDeclarationSyntax,
         (Order int32, NeedsRemainder bool)

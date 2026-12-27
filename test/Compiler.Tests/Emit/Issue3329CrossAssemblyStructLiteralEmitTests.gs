@@ -2378,6 +2378,67 @@ System.Console.Write(value.Value.Scalar)`, "downstream", true, "/r:" + consumer,
         Assert.Equal(Encoding.UTF8.GetBytes("0|0"), fixture.RunBytes(downstream))
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func BareImportedStructUsesItsOwningZeroConstructor(referenceOnly bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let reference = Path.Combine(fixture.Directory, "Zero7057.ref.dll")
+        let library = fixture.Compile(`package Zero7057
+public struct Buf[T] {
+    private let data []T
+    public let Frozen []T
+    public var Items []T
+    public init(values []T) {
+        this.data = values
+        this.Frozen = values
+    }
+    public prop Count int32 -> data.Length
+}
+public struct Container[T] { public var Inner Buf[T] }
+`, "Zero7057", executable: false, "/refout:" + reference)
+        let app = fixture.Compile(`import Zero7057
+import System
+class Fields {
+    public var Value Buf[int32]
+    shared { public var Shared Buf[int32] }
+}
+struct Local { public var Value Buf[int32] }
+func Run() {
+    var direct Buf[int32]
+    var nested Container[int32]
+    var owned Local
+    Console.Write("${direct.Count}:${direct.Frozen.Length}:${nested.Inner.Count}:${nested.Inner.Items.Length}:")
+    Console.Write("${Fields().Value.Count}:${Fields.Shared.Count}:${owned.Value.Count}:")
+    direct = Buf[int32]([]int32{1, 2, 3})
+    Console.Write(direct.Count)
+}
+Run()
+`, "Zero7057Consumer", executable: true, "/r:" + (if referenceOnly { reference } else { library }))
+        IlVerifier.Verify(app, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("0:0:0:0:0:0:0:3"), fixture.RunBytes(app))
+    }
+
+    @Fact
+    func BareImportedStructDoesNotRunAuthoredParameterlessConstructor() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.Compile(`package UnsafeZero7057
+public struct Buf {
+    private let data []int32
+    public init() { this.data = []int32{1} }
+}
+`, "UnsafeZero7057", executable: false)
+        let (code, output) = fixture.TryCompile(
+            "import UnsafeZero7057\nvar value Buf",
+            "UnsafeZeroConsumer7057",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("(2,1,2,14): error GS0704:", output)
+        Assert.Contains("collection field 'data'", output)
+    }
+
     @Fact
     func PlainStruct_EmptyLiteral_SliceField_ZeroInitializesToEmptyNotNull() {
         const library = `package i3329lib1

@@ -514,7 +514,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             "zero initialization would synthesize a null non-null managed-reference field '${storage.Key.Name}'; explicitly construct the aggregate"
                         )
                     }
-                } else if storage.Key.Accessibility != Accessibility.Public &&
+                } else if !zeroValue.StructType.RequiresImportedZeroConstructor &&
+                    storage.Key.Accessibility != Accessibility.Public &&
                     MagicCollectionZeroValue.TrySynthesizeEmptyInstance(zeroValue.Syntax, storage.Value) != nil &&
                     zeroValue.Syntax is {} syntax {
                     // No in-type store exists, and an external private-field
