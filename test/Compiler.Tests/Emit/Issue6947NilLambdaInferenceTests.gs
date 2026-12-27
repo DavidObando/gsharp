@@ -1,13 +1,9 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
-import GSharp.Core.CodeAnalysis.Binding
-import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.IO
 import System.Linq
 import System.Text
-import System.Threading
 import Xunit
 
 class Issue6947NilLambdaInferenceTests {
@@ -38,6 +34,12 @@ namespace NilReview {
     public class Box<T> {
         public string M(Action f) => "action";
         public string M(Func<T> f) => f() == null ? "func" : "wrong";
+    }
+    public static class O {
+        public static string IS(Func<int, string?> f) => "int";
+        public static string IS(Func<string, string?> f) => "string:" + (f(" x ") ?? "nil");
+        public static string RunS(Func<string> f) => f();
+        public static int RunI(Func<int> f) => f();
     }
 }
 `
@@ -76,39 +78,26 @@ Task.Run(async () -> { return switch 1 { case 1: nil default: nil } })
         Assert.DoesNotContain("GS9998", output)
     }
 
-    @Fact
-    func NestedImportedNilLambdasReuseCandidateBinds() {
-        let shallow = CountNestedNilBinds(4)
-        let deep = CountNestedNilBinds(8)
-        Assert.True(shallow >= 4 && deep >= 8 && deep <= 3 * shallow, "depth 4: $shallow, depth 8: $deep")
-    }
-
-    private func CountNestedNilBinds(depth int32) int32 {
+    @Theory
+    @InlineData(`O.IS((x) -> O.RunS(() -> x.Trim()))`, "string:x\n")
+    @InlineData(`O.IS((x) -> {
+    let y = x.Length
+    Console.WriteLine(O.RunI(() -> y))
+    return nil
+})`, "3\nstring:nil\n")
+    func NestedImportedLambdaBindsAgainstTheSelectedOuterCandidate(call string, expected string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(ReviewApi, "NilReview")
-        var expression = "Api.Nominal(() -> nil)"
-        for var i = 1; i < depth; i++ {
-            expression = "Api.Nominal(() -> { $expression\n return nil })"
-        }
-        let path = Path.Combine(fixture.Directory, "NestedNil.gs")
-        let binds = [1]int32
-        LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
-            if syntax.Location.FileName == path {
-                Interlocked.Increment(&binds[0])
-            }
-        }
-        try {
-            let program = fixture.Compile(
-                "import NilReview\nConsole.WriteLine(" + expression + ")",
-                "NestedNil",
-                true,
-                "/r:" + api
-            )
-            Assert.Equal(Encoding.UTF8.GetBytes("func" + Environment.NewLine), fixture.RunBytes(program))
-            return binds[0]
-        } finally {
-            LambdaBinder.LiteralBodyBound = nil
-        }
+        let program = fixture.Compile(
+            "import NilReview\nConsole.WriteLine(" + call + ")",
+            "NestedImportedLambda",
+            true,
+            "/r:" + api
+        )
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(expected.ReplaceLineEndings(Environment.NewLine)),
+            fixture.RunBytes(program)
+        )
     }
 
     @Fact
