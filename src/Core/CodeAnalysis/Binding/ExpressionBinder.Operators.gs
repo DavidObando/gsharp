@@ -4856,11 +4856,17 @@ internal partial class ExpressionBinder {
             } else {
                 target ?? TypeSymbol.Error
             }
-            return argument != nil &&
-                IsIntegerType(argument.Type) &&
-                IsIntegerType(integerType) &&
-                TryGetConstantIntegerValue(argument, out var value) &&
-                TryAdaptIntegerLiteral(value, integerType, out converted)
+            if argument == nil ||
+                !IsIntegerType(argument.Type) ||
+                !TryGetConstantIntegerValue(argument, out var value) {
+                return false
+            }
+            if IsIntegerType(integerType) {
+                return TryAdaptIntegerLiteral(value, integerType, out converted)
+            }
+            return value.IsZero &&
+                ConversionMetadataHelpers.TryGetEnumUnderlyingType(integerType, out var underlying) &&
+                TryAdaptIntegerLiteral(value, underlying, out converted)
         }
 
         // Issue #1311: builds the per-call constant-narrowing applicability hook for
@@ -5054,9 +5060,10 @@ internal partial class ExpressionBinder {
                             IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
                                 TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
                         )
-                    if !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter)) ||
+                    if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) ||
                         (
-                            !isInUnionTarget &&
+                            !requireSubstitutedParameter &&
+                                !isInUnionTarget &&
                                 !isInBranchyArgument &&
                                 !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
                                 !TypeSymbol.ContainsFunctionPointer(boundArguments[argIndex].Type)
@@ -5248,32 +5255,11 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
-                // An erased CLR slot cannot make an incompatible symbolic argument applicable.
                 if requireSubstitutedParameter &&
-                    (
-                        TypeSymbol.ContainsTypeParameter(nativeTarget) ||
-                            TypeSymbol.ContainsSameCompilationUserType(nativeTarget)
-                    ) &&
+                    (RequiresSymbolicCallSlot(sourceType) || RequiresSymbolicCallSlot(nativeTarget)) &&
                     sourceType != TypeSymbol.Error &&
-                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(boundArguments[argIndex]) &&
-                    !IsDeferredBranchyClrArgumentPlaceholder(boundArguments[argIndex]) {
-                    let symbolic = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
-                    if symbolic.IsIdentity &&
-                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceType, nativeTarget) {
-                        return ClrOverloadResolution.ImplicitConversionKind.Identity
-                    }
-                    if symbolic.IsImplicit &&
-                        (
-                            sourceType == TypeSymbol.Null ||
-                                Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget) ||
-                                Conversion.ProvesNominalReference(sourceType, nativeTarget)
-                        ) {
-                        return ClrOverloadResolution.ImplicitConversionKind.Reference
-                    }
-                    if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
-                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
-                    }
-                    return ClrOverloadResolution.ImplicitConversionKind.None
+                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(boundArguments[argIndex]) {
+                    return ClassifySubstitutedCallArgument(boundArguments[argIndex], nativeTarget, nativeConversions)
                 }
                 // Issue #4321 / #6311: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
                 // beat an incompatible invariant container or wrong-result operator overload while still resolving a
@@ -5289,6 +5275,7 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
                     }
                 }
+
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.
                 if !clrParameterType.IsByRef &&
@@ -5408,6 +5395,72 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+        }
+
+        private func RequiresSymbolicCallSlot(type TypeSymbol) bool ->
+        TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type)
+
+        private func ClassifySubstitutedCallArgument(
+            argument BoundExpression,
+            target TypeSymbol,
+            conversions ConversionClassifier?
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            let source = argument.Type
+            let conversion = conversions?.ClassifyArgumentConversion(argument, target) ??
+                Conversion.Classify(source, target)
+            if conversion.IsIdentity {
+                return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+                    ClrOverloadResolution.ImplicitConversionKind.Identity
+                } else {
+                    ClrOverloadResolution.ImplicitConversionKind.None
+                }
+            }
+            if conversion.IsImplicit {
+                if conversion.IsStructuralProjection {
+                    return ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
+                }
+                if Conversion.OneDimensionalArrayElement(source) is {} element &&
+                    Conversion.IsInterfaceLikeType(target) &&
+                    !Conversion.ArrayElementConvertsToInterfaceSymbolically(element, target, nominalOnly: true) {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                if Conversion.IsReferenceLikeTarget(source.StripToBareShape()) &&
+                    !ConversionMetadataHelpers.GetElementPositions(target).IsDefaultOrEmpty &&
+                    !Conversion.ProvesNominalReference(source, target) &&
+                    !Conversion.HasClrArgumentRuntimeRelation(source, target) &&
+                    argument is not BoundFunctionLiteralExpression {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                if target.IsValueTypeNullable && !source.IsValueTypeNullable {
+                    return ClrOverloadResolution.ImplicitConversionKind.NullableWrap
+                }
+                if !ConversionMetadataHelpers.IsValueType(target) &&
+                    (
+                        ConversionMetadataHelpers.IsValueType(source) ||
+                            source.StripToBareShape() is TypeParameterSymbol
+                    ) {
+                    return ClrOverloadResolution.ImplicitConversionKind.Boxing
+                }
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            if Conversion.IsCovariantArrayUpcast(source, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            if conversions != nil &&
+                argument.Syntax is ExpressionSyntax syntax &&
+                OverloadResolver.GetLambdaArgumentSyntax(syntax) is {} lambda &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var signature) &&
+                conversions.IsLambdaApplicableToTarget(lambda, signature, target, argument) {
+                return ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
+            }
+            if IsImplicitConstantNarrowingArgument(argument, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.ConstantNarrowing
+            }
+            if conversions?.CanApplyUserDefinedImplicitArgumentConversion(argument, target) == true {
+                return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+            }
+            return ClrOverloadResolution.ImplicitConversionKind.None
         }
 
         internal func TryResolveSymbolicByRefParameterPointee(

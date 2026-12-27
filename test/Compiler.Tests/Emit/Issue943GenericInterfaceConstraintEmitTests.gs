@@ -267,6 +267,130 @@ func Main() {
         Assert.Equal("6\n", fixture.Run(dll))
     }
 
+    @Fact
+    func ConcreteImportedSlotsRejectArgumentsThatOnlyFitAfterErasure() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package P
+import System
+import System.Collections.Generic
+interface IArray : IComparable[[]object] {}
+func Array[E](probe IArray, value []E) int32 -> probe.CompareTo(value)
+func ListArg[E](probe IComparable[List[object]], value List[E]) int32 -> probe.CompareTo(value)
+func SequenceArg[E, T ICollection[IEnumerable[object]]](probe T, value IEnumerable[E]) { probe.Add(value) }
+func DelegateArg[E, T ICollection[Action[object]]](probe T, value Action[E]) { probe.Add(value) }
+func ClassArg[E, T List[List[object]]](probe T, value List[E]) { probe.Add(value) }
+func Reverse[E, T ICollection[IEnumerable[E]]](probe T, value []object) { probe.Add(value) }`, "concrete-erased-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("concrete-erased-slots.gs(5,55,5,71): error GS0159:", output)
+        Assert.Contains("concrete-erased-slots.gs(6,90,6,95): error GS0154:", output)
+        Assert.Contains("concrete-erased-slots.gs(7,96,7,106): error GS0159:", output)
+        Assert.Contains("concrete-erased-slots.gs(8,86,8,96): error GS0159:", output)
+        Assert.Contains("concrete-erased-slots.gs(9,72,9,82): error GS0159:", output)
+        Assert.Contains("concrete-erased-slots.gs(10,81,10,91): error GS0159:", output)
+    }
+
+    @Fact
+    func SubstitutedSlotsRetainBoxingAndNullableLifting() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+interface IShape { func Number() int32; }
+struct Square : IShape { public func Number() int32 -> 7 }
+enum Kind { First, Second }
+func Add[T IShape](items ICollection[IShape], value T) { items.Add(value) }
+func AddKind(items IList[Kind?], value Kind) { items.Add(value) }
+func Main() {
+    let shapes = List[IShape]()
+    Add[Square](shapes, Square{})
+    Console.WriteLine(shapes[0].Number())
+    let kinds = List[Kind?]()
+    AddKind(kinds, Kind.Second)
+    Console.WriteLine(kinds[0] == Kind.Second)
+}`, "boxing-and-nullable", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("7\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func SubstitutedConstraintSlotsRetainArrayUpcastsAndForwardedBounds() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+open class Base {}
+class Derived : Base {}
+enum Kind { First, Second }
+func Array[T ICollection[[]Base]](probe T, value []Derived) { probe.Add(value) }
+func Forward[F, E F, T ICollection[F]](probe T, value E) { probe.Add(value) }
+func Zero[T ICollection[Kind]](probe T) { probe.Add(0) }
+func Main() {
+    let arrays = List[[]Base]()
+    let source = []Derived{Derived()}
+    Array[List[[]Base]](arrays, source)
+    Console.WriteLine(object.ReferenceEquals(source, arrays[0]))
+    let values = List[Base]()
+    let value = Derived()
+    Forward[Base, Derived, List[Base]](values, value)
+    Console.WriteLine(object.ReferenceEquals(value, values[0]))
+    let kinds = List[Kind]()
+    Zero[List[Kind]](kinds)
+    Console.WriteLine(kinds[0] == Kind.First)
+}`, "constraint-conversions", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func OverlappingErasedSlotsAreTestedBeforeTheyAreDeduplicated() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+class D1 {}
+class D2 {}
+interface IBoth : IEquatable[D1], IEquatable[D2] {}
+class Both : IBoth {
+    private func (IEquatable[D1]) Equals(value D1?) bool -> true
+    private func (IEquatable[D2]) Equals(value D2?) bool -> false
+    public override func Equals(value object?) bool -> value is string
+    public override func GetHashCode() int32 -> 0
+}
+func Check[T IBoth](receiver T, value object) {
+    Console.WriteLine(receiver.Equals(value))
+    Console.WriteLine(receiver.Equals(D1()))
+    Console.WriteLine(receiver.Equals(D2()))
+}
+func Main() { Check[Both](Both(), "object") }`, "collapsed-owners", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nFalse\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ConcreteEquatableSlotsDoNotHideObjectEqualsAfterErasure() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+enum K { A }
+interface IProbe : IEquatable[List[object]], IEquatable[IEnumerable[object]], IEquatable[int32] {}
+class Probe : IProbe {
+    private func (IEquatable[List[object]]) Equals(value List[object]?) bool -> false
+    private func (IEquatable[IEnumerable[object]]) Equals(value IEnumerable[object]?) bool -> false
+    private func (IEquatable[int32]) Equals(value int32) bool -> false
+    public override func Equals(value object?) bool -> true
+    public override func GetHashCode() int32 -> 0
+}
+func Check[E](receiver IProbe, list List[E], array []E) {
+    Console.WriteLine(receiver.Equals(list))
+    Console.WriteLine(receiver.Equals(array))
+    Console.WriteLine(receiver.Equals(K.A))
+    Console.WriteLine(receiver.Equals(1))
+}
+func Main() { Check[int32](Probe(), List[int32]{1}, []int32{2}) }`, "concrete-equals-slots", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nTrue\nFalse\n", fixture.Run(dll))
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue943_emit_").FullName

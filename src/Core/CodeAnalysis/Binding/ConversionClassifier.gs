@@ -2993,7 +2993,10 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    if parameterTypeOverrides != nil &&
+                        Conversion.IsCovariantArrayUpcast(argument.Type, rejectionTargetType) {
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: true)
+                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&

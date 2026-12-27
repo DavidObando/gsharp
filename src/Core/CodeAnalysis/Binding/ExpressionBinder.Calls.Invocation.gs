@@ -6361,6 +6361,18 @@ internal partial class ExpressionBinder {
                                 receiverType: effectiveReceiverType,
                                 hasConversionReceiverTypeOverride: true,
                                 conversionReceiverType: instConversionReceiverType,
+                                parameterTypeOverrides: if effectiveReceiverClr.IsInterface &&
+                                    effectiveReceiverType != nil {
+                                    GetSubstitutedCallParameterOverrides(
+                                        arguments,
+                                        method,
+                                        effectiveReceiverType,
+                                        instTypeArgSymbolsForCall,
+                                        instMapping
+                                    )
+                                } else {
+                                    nil
+                                },
                                 isExpanded: resolution.IsExpanded
                             )
                             instArguments = OverloadResolver.BuildOrderedCallArguments(

@@ -3572,6 +3572,7 @@ internal partial class ExpressionBinder {
             )
             parameterMapping = default(ImmutableArray[int32])
         }
+
         let delegateArgs = if delegateRebindMode == ClrCallDelegateRebindMode.Full {
             RebindFunctionLiteralDelegateArguments(
                 handlerArgs,
@@ -3616,6 +3617,31 @@ internal partial class ExpressionBinder {
         } else {
             converted
         }
+    }
+
+    private func GetSubstitutedCallParameterOverrides(
+        arguments ImmutableArray[BoundExpression],
+        method MethodInfo,
+        receiver TypeSymbol,
+        methodTypeArguments ImmutableArray[TypeSymbol?],
+        mapping ImmutableArray[int32]
+    ) IReadOnlyDictionary[int32, TypeSymbol]? {
+        var overrides Dictionary[int32, TypeSymbol]? = nil
+        let parameters = method.GetParameters()
+        for var i = 0; i < arguments.Length; i++ {
+            let slot = if mapping.IsDefault { i } else { mapping[i] }
+            if uint32(slot) >= uint32(parameters.Length) ||
+                parameters[slot].ParameterType.IsByRef ||
+                overrides?.ContainsKey(slot) == true {
+                continue
+            }
+            let target = MemberLookup.GetClrMethodParameterTypeSymbol(receiver, method, slot, methodTypeArguments)
+            if RequiresSymbolicCallSlot(arguments[i].Type) || RequiresSymbolicCallSlot(target) {
+                overrides ??= Dictionary[int32, TypeSymbol]()
+                overrides.Add(slot, target)
+            }
+        }
+        return overrides
     }
 
     private func RebindFunctionLiteralDelegateArguments(
@@ -5447,6 +5473,7 @@ internal partial class ExpressionBinder {
             roots.Add(directConstraint)
         }
         let owners = Dictionary[MethodInfo, TypeSymbol]()
+        let ownerCollisions = Dictionary[MethodInfo, List[TypeSymbol]]()
         let candidates = List[MethodInfo]()
         let reflectionRoots = List[Type]()
         for root in roots {
@@ -5465,14 +5492,16 @@ internal partial class ExpressionBinder {
                     candidates.Add(candidate)
                     CallCandidateRecorder.RecordMethods([]MethodInfo{candidate}, owner)
                 } else if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(owners[candidate], owner) {
-                    Diagnostics.ReportAmbiguousOverload(
-                        ce.Location,
-                        methodName,
-                        2,
-                        []string{owners[candidate].Name, owner.Name}
-                    )
-                    result = BoundErrorExpression(ce)
-                    return true
+                    if !ownerCollisions.TryGetValue(candidate, out var alternatives) {
+                        alternatives = List[TypeSymbol](){owners[candidate]}
+                        ownerCollisions.Add(candidate, alternatives)
+                    }
+                    if !alternatives.Any(
+                        (alternative TypeSymbol) ->
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(alternative, owner)
+                    ) {
+                        alternatives.Add(owner)
+                    }
                 }
             }
         }
@@ -5588,8 +5617,8 @@ internal partial class ExpressionBinder {
             recoveredTypeArgsCache[(closed, isExpanded)] = validated
             return validated
         }
-        let resolution = ClrOverloadResolution.Resolve(
-            candidates,
+        let ResolveCandidates = (methods IReadOnlyList[MethodInfo]) -> ClrOverloadResolution.Resolve(
+            methods,
             argTypes,
             explicitTypeArgs,
             $scope.References!!.MapClrTypeToReferences,
@@ -5637,6 +5666,41 @@ internal partial class ExpressionBinder {
             )?(index, parameterType, parameter, methodTypeArgs),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
+        // One MethodInfo can represent several symbolic slots. Test each owner before deduplication.
+        for var i = candidates.Count - 1; i >= 0; i-- {
+            let candidate = candidates[i]
+            if !ownerCollisions.TryGetValue(candidate, out var alternatives) {
+                continue
+            }
+            var applicable TypeSymbol? = nil
+            for owner in alternatives {
+                owners[candidate] = owner
+                recoveredTypeArgsCache.Clear()
+                if ResolveCandidates([]MethodInfo{candidate}).Outcome != ClrOverloadResolution
+                    .ResolutionOutcome
+                    .Resolved {
+                    continue
+                }
+                if applicable != nil {
+                    Diagnostics.ReportAmbiguousOverload(
+                        ce.Location,
+                        methodName,
+                        2,
+                        []string{applicable.Name, owner.Name}
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
+                applicable = owner
+            }
+            if applicable != nil {
+                owners[candidate] = applicable
+            } else {
+                candidates.RemoveAt(i)
+            }
+            recoveredTypeArgsCache.Clear()
+        }
+        let resolution = ResolveCandidates(candidates)
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
                 ce.Location,
@@ -5730,6 +5794,13 @@ internal partial class ExpressionBinder {
             method: method,
             symbolicMethodTypeArgs: symbolicMethodTypeArgs,
             receiverType: constraintType,
+            parameterTypeOverrides: GetSubstitutedCallParameterOverrides(
+                arguments,
+                method,
+                constraintType,
+                symbolicMethodTypeArgs,
+                resolution.ParameterMapping
+            ),
             isExpanded: resolution.IsExpanded
         )
         let downstreamMapping = if resolution.IsExpanded {

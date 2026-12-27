@@ -1010,6 +1010,11 @@ class Conversion {
             if from == TypeSymbol.Never {
                 return Conversion.Implicit
             }
+            if from is TypeParameterSymbol sourceParameter &&
+                to is TypeParameterSymbol targetParameter &&
+                TypeParameterCanForwardTo(sourceParameter, targetParameter) {
+                return Conversion.Implicit
+            }
             // Issue #1196: a generic type parameter `T` is implicitly convertible
             // to any interface (or base class) in its (transitive) constraint set.
             // Mirrors C# §10.2.12 (implicit reference conversions involving type
@@ -4199,6 +4204,18 @@ class Conversion {
         /// `T -> object` rule here cannot be distinguished from the identity
         /// argument conversion `T -> !0` and would cause the emitter to box
         /// the argument, yielding invalid IL.
+        internal func TypeParameterCanForwardTo(source TypeParameterSymbol, target TypeParameterSymbol) bool {
+            let visited = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            var bound = source.TypeParameterBound
+            while bound != nil && visited.Add(bound) {
+                if object.ReferenceEquals(bound, target) {
+                    return true
+                }
+                bound = bound.TypeParameterBound
+            }
+            return false
+        }
+
         private func TypeParameterConvertsTo(typeParam TypeParameterSymbol, target TypeSymbol) bool {
             // `object` (and any target whose CLR type erases to `object`) is
             // excluded: an erased open generic parameter slot is represented as the

@@ -842,6 +842,8 @@ An instance call on a source interface or a type parameter constrained to it
 can reach methods declared by an imported base interface. The compiler checks
 argument conversions and `ref`/`out` storage against the parameter types after
 substitution of the interface's type arguments, not against their CLR erasures.
+This check applies if either the argument or the parameter has a type that
+the compiler cannot represent exactly through reflection.
 
 A constrained generic function can also write a source static-virtual interface
 property with `T.Name = value` if the property declares a setter. This calls

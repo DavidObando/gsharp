@@ -464,6 +464,15 @@ internal partial class MethodBodyEmitter {
         if TryEmitEnumConversion(from, to, conv.IsChecked) {
             return
         }
+        if from is TypeParameterSymbol sourceParameter &&
+            to is TypeParameterSymbol targetParameter &&
+            Conversion.TypeParameterCanForwardTo(sourceParameter, targetParameter) {
+            this.il.OpCode(ILOpCode.Box)
+            this.il.Token(this.ResolveElementTypeToken(sourceParameter))
+            this.il.OpCode(ILOpCode.Unbox_any)
+            this.il.Token(this.ResolveElementTypeToken(targetParameter))
+            return
+        }
         if (MetadataTypeSymbolQueries.IsObjectType(to) || IsInterfaceTargetType(to)) &&
             MethodBodyHandleQueries.IsValueType(from) {
             this.il.OpCode(ILOpCode.Box)
