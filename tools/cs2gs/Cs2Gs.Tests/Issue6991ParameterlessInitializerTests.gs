@@ -8,6 +8,83 @@ import Xunit
 
 class Issue6991ParameterlessInitializerTests {
     @Fact
+    func FiltersCheckedExpressionsAndCollectionHeadsKeepTheirBraces() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
+using System.Collections.Generic;
+
+public struct S {
+    public int V;
+    public S() { V = -1; }
+    public int this[int offset] => V + offset;
+}
+public record struct R(int X);
+public static class Demo {
+    public static string Run() {
+        int n = 0;
+        try { throw new Exception(); }
+        catch (Exception) when (new S { V = 0 }.V == 1) { n += 100; }
+        catch (Exception) { n++; }
+        if (checked(new S { V = 1 }.V + 1) == 2) { n += 2; }
+        if ((default(R) with { X = 1 }) == default(R)) { n += 100; }
+        var list = new List<int>();
+        if (list == new List<int> { ++n }) { n += 100; }
+        if (new Dictionary<int, int> { { 1, 2 } }[1] == 2) { n++; }
+        if (new HashSet<int> { 1 }.Contains(1)) { n++; }
+        for (var s = new S { V = 1 }; s.V < 3; s.V++) { n += s.V; }
+        for (var i = default(S)[new S { V = 1 }.V]; i < 2; i++) { n++; }
+        return n.ToString();
+    }
+}
+`, strictIl: true, expectedOutput: "10")
+    }
+
+    @Fact
+    func KeepsEquivalentPrimaryStructLiteralsAndPreservesSetterEffects() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Item { public int V; }
+public record struct Plain(int X) { public int V { get; set; } }
+public record struct Init(int X) { public int V { get; init; } }
+public record struct Nested(int X) { public Item I; }
+public struct Captured(int x) {
+    public int X => x;
+    public int V;
+}
+public struct Auto(int x) { public int X { get; set; } = x; }
+public struct Effect(int x) { public int V = Demo.Next(); }
+public record struct Custom(int X) {
+    public int F = 6;
+    public int Log;
+    public int Value { get => Log; set => Log = value + 1; }
+}
+public struct Primary(int x) {
+    public int A = x + 5;
+    public int F = 6;
+}
+public record struct Initialized(int X) { public int F = 9; }
+public static class Demo {
+    static int count;
+    public static int Next() => ++count;
+    public static string Run() {
+        var p = new Plain { V = 5 };
+        var i = new Init { V = 5 };
+        var n = new Nested { I = { V = 5 } };
+        var c = new Custom { Value = 5 };
+        var captured = new Captured { V = 5 };
+        var auto = new Auto { X = 5 };
+        var effect = new Effect { V = 5 };
+        var s = new Primary();
+        var r = new Initialized();
+        return $"{p.V}:{i.V}:{n.I.V}:{c.F}:{c.Log}:{captured.X}:{captured.V}:{auto.X}:{effect.V}:{count}:{s.A}:{s.F}:{r.F}";
+    }
+}
+`, strictIl: true, expectedOutput: "5:5:5:0:6:0:5:5:5:0:0:0:0")
+        Assert.Contains("Plain{V: 5}", translated)
+        Assert.Contains("Init{V: 5}", translated)
+        Assert.Contains("Nested{I:", translated)
+        Assert.Contains("Captured{V: 5}", translated)
+        Assert.Contains("Auto{X: 5}", translated)
+    }
+
+    @Fact
     func ImplicitParameterlessConstructionStartsFromZeroForPrimaryStructs() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct S(int a) {
     public int A = a + 5;

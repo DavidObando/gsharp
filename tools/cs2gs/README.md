@@ -115,10 +115,11 @@ covariance. An array cast keeps the original array instance.
 Object initializers keep the literal form when it runs the same construction.
 If a literal would skip the selected parameterless constructor, cs2gs emits
 `T() { Member = value }` so the constructor runs before the member writes.
-In control-flow heads, parentheses separate this initializer from the body.
-For implicit parameterless construction of a primary-constructor struct, the
-translator starts from `default(T)` and applies the member writes; unsupported
-writes get a translation diagnostic instead of running the primary constructor.
+In control-flow heads and exception filters, parentheses separate exposed
+braces from the body. For implicit parameterless construction of a
+primary-constructor struct, the translator keeps equivalent literals. If a
+literal would run member initializers that C# skips, the translation starts
+from `default(T)` and applies the member writes.
 
 Calls and initializers pin a wide integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different

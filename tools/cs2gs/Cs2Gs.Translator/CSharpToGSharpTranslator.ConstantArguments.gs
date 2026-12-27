@@ -219,6 +219,24 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             let exactTarget = SymbolEqualityComparer.Default.Equals(sourceType, target)
+            if exactTarget &&
+                !operatorCall &&
+                arguments.All(
+                    (argument ExpressionSyntax) -> {
+                        let own = this.context.GetRawCSharpExpressionType(
+                            argument,
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                        let converted = this.context.GetRawCSharpConvertedType(
+                            argument,
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                        return SymbolEqualityComparer.Default.Equals(own, converted) ||
+                            argument is DeclarationExpressionSyntax
+                    }
+                ) {
+                return nil
+            }
             let model = this.context.SemanticModel
             let within ISymbol = (model.GetEnclosingSymbol(source.SpanStart)?.ContainingType as ISymbol) ??
                 this.context.Compilation.Assembly
@@ -325,7 +343,8 @@ partial class CSharpToGSharpTranslator {
 
         private func PinExactWideConstant(source ExpressionSyntax, value GExpression?, target ITypeSymbol) GExpression {
             // An identity conversion keeps constant narrowing enabled. Convert from a different integer type.
-            if this.IntegralConstantFits(source, SpecialType.System_Int32) {
+            if UnwrapTranslatedValue(value) is LiteralExpression &&
+                this.IntegralConstantFits(source, SpecialType.System_Int32) {
                 let raw = this.context.SemanticModel.GetConstantValue(source).Value
                 return this.CoerceOperandTo(
                     LiteralExpression.Int(
@@ -335,24 +354,14 @@ partial class CSharpToGSharpTranslator {
                     source.GetLocation()
                 )
             }
-            let other = this
-                .context
-                .Compilation
-                .GetSpecialType(
-                    if target.SpecialType == SpecialType.System_Int64 {
-                        SpecialType.System_UInt64
-                    } else {
-                        SpecialType.System_Int64
-                    }
-                )
-            return CheckedExpression(
-                this.CoerceOperandTo(
-                    this.CoerceOperandTo(value, other, source.GetLocation()),
-                    target,
-                    source.GetLocation()
-                ),
-                isChecked: false
-            )
+            // G# can fold nested conversions back to a constant. A zero mask retains the name and prevents narrowing.
+            let zero GExpression = switch target.SpecialType {
+                case SpecialType.System_Int64: LiteralExpression.Int("0L")
+                case SpecialType.System_UInt32: LiteralExpression.Int("0u")
+                case SpecialType.System_UInt64: LiteralExpression.Int("0UL")
+                default: DefaultValueExpression(this.typeMapper.Map(target, this.context, source.GetLocation()))
+            }
+            return this.CoerceOperandTo(BinaryExpression(value, "|", zero), target, source.GetLocation())
         }
 
         private func ContainsUnboundArgumentType(type ITypeSymbol?) bool -> switch type {

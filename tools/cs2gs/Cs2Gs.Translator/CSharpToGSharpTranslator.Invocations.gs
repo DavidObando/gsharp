@@ -4014,12 +4014,13 @@ partial class CSharpToGSharpTranslator {
                     initializer == nil ||
                         initializer.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ObjectInitializerExpression)
                 ) {
-                if initializer != nil &&
+                if valueType != nil &&
                     GetPrimaryConstructorParameterList(valueType) != nil &&
                     this
                         .context
                         .GetSymbolInfo(creationNode)
-                        .Symbol is IMethodSymbol{Parameters: {Length: 0}, DeclaringSyntaxReferences: {IsEmpty: true}} {
+                        .Symbol is IMethodSymbol{Parameters: {Length: 0}, DeclaringSyntaxReferences: {IsEmpty: true}} &&
+                    this.LiteralWouldRunStructMemberInitializer(valueType, initializer) {
                     return this.BuildZeroedPrimaryStructInitializer(initializer, valueType, type)
                 }
                 let builtStructFields = this.TryBuildSourceStructConstructorFields(
@@ -4124,52 +4125,138 @@ partial class CSharpToGSharpTranslator {
                 GetPrimaryConstructorParameterList(ctor.ContainingType) == nil
         }
 
+        private func LiteralWouldRunStructMemberInitializer(
+            type INamedTypeSymbol,
+            initializer InitializerExpressionSyntax?
+        ) bool {
+            let assigned = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if initializer != nil {
+                for element in initializer.Expressions {
+                    if element is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AssignmentExpressionSyntax{Right: not InitializerExpressionSyntax} assignment &&
+                        this.context.GetSymbolInfo(assignment.Left).Symbol is {} member {
+                        assigned.Add(member.OriginalDefinition)
+                    }
+                }
+            }
+            return type.GetMembers().Any(
+                (member ISymbol) ->
+                !member.IsStatic &&
+                    member.DeclaringSyntaxReferences.Any(
+                        (reference SyntaxReference) -> {
+                            let value = switch reference.GetSyntax() {
+                                case field is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax:
+                                field.Initializer?.Value
+                                case property is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax:
+                                property.Initializer?.Value
+                                default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                            }
+                            if value == nil {
+                                return false
+                            }
+                            if !assigned.Contains(member.OriginalDefinition) {
+                                return true
+                            }
+                            // An overwritten initializer can still run user code before the write.
+                            let compilation = this.context.Compilation
+                            if !compilation.ContainsSyntaxTree(value.SyntaxTree) {
+                                return true
+                            }
+                            let model = TranslationContext.GetSemanticModel(compilation, value.SyntaxTree)
+                            return !model.GetConstantValue(value).HasValue &&
+                                model.GetSymbolInfo(value).Symbol is not IParameterSymbol
+                        }
+                    )
+            )
+        }
+
         private func BuildZeroedPrimaryStructInitializer(
-            initializer InitializerExpressionSyntax,
+            initializer InitializerExpressionSyntax?,
             constructedType INamedTypeSymbol?,
             type GTypeReference?
         ) GExpression? {
             let zero = DefaultValueExpression(type)
-            if initializer.Expressions.Count == 0 {
+            if initializer == nil || initializer.Expressions.Count == 0 {
                 return zero
             }
             let record = constructedType?.IsRecord == true
-            if this.IsWithinExpressionTreeLambda(initializer) ||
-                !initializer.Expressions.All(
-                    (element Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
-                    element is Microsoft
-                        .CodeAnalysis
-                        .CSharp
-                        .Syntax
-                        .AssignmentExpressionSyntax{
-                            Left: IdentifierNameSyntax,
-                            Right: not InitializerExpressionSyntax
-                        } assignment &&
-                        (
-                            this.GetProjectedInitializerMember(assignment, constructedType) is IFieldSymbol ||
-                                record &&
-                                this.GetProjectedInitializerMember(assignment, constructedType) is IPropertySymbol{
-                                    SetMethod: {IsImplicitlyDeclared: true}
-                                }
-                        )
-                ) {
+            if this.IsWithinExpressionTreeLambda(initializer) {
                 this.context.ReportUnsupported(
                     initializer,
-                    "this object initializer requires zero-initialized struct storage and has no equivalent G# member writes (issue #6991)."
+                    "this expression tree requires zero-initialized struct storage and member writes (issue #6991)."
                 )
                 return zero
-            }
-            let fields = this.TranslateObjectInitializerFields(initializer, constructedType)
-            if record {
-                return WithExpression(zero, fields)
             }
             let name = this.NewSpillName()
             let local = IdentifierExpression(name)
             let statements = List[GStatement]{LocalDeclarationStatement(BindingKind.Var, name, nil, zero)}
-            for field in fields {
-                statements.Add(AssignmentStatement(MemberAccessExpression(local, field.Name), field.Value))
+            let fields = this.TranslateObjectInitializerFields(initializer, constructedType)
+            if fields.Count != initializer.Expressions.Count {
+                return zero
+            }
+            for var i = 0; i < fields.Count; i++ {
+                let field = fields[i]
+                let assignment = cast[Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax](
+                    initializer.Expressions[i]
+                )
+                let member = this.GetProjectedInitializerMember(assignment, constructedType)
+                if field.Value is CollectionInitializerExpression{Target: nil} nested {
+                    this.AppendZeroedInitializerMembers(statements, MemberAccessExpression(local, field.Name), nested)
+                } else if member is IPropertySymbol property &&
+                    (
+                        property.SetMethod?.IsInitOnly == true ||
+                            record &&
+                            GetPrimaryConstructorParameterList(constructedType)?.Parameters.Any(
+                                (parameter Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax) ->
+                                parameter.Identifier.ValueText == property.Name
+                            ) == true
+                    ) {
+                    if !record {
+                        this.context.ReportUnsupported(
+                            assignment,
+                            "this init-only property cannot be assigned after zero-initialization (issue #6991)."
+                        )
+                        return zero
+                    }
+                    statements.Add(AssignmentStatement(local, WithExpression(local, []FieldInitializer{field})))
+                } else {
+                    statements.Add(AssignmentStatement(MemberAccessExpression(local, field.Name), field.Value))
+                }
             }
             return BlockExpression(statements, local)
+        }
+
+        private func AppendZeroedInitializerMembers(
+            statements List[GStatement],
+            receiver GExpression,
+            nested CollectionInitializerExpression
+        ) {
+            for element in nested.Elements {
+                if element.Kind == CollectionInitializerElementKind.Assignment {
+                    let target = MemberAccessExpression(receiver, element.MemberName)
+                    if element.Value is CollectionInitializerExpression{Target: nil} child {
+                        this.AppendZeroedInitializerMembers(statements, target, child)
+                    } else {
+                        statements.Add(AssignmentStatement(target, element.Value))
+                    }
+                } else if element.Kind == CollectionInitializerElementKind.Indexed {
+                    statements.Add(
+                        AssignmentStatement(IndexExpression(receiver, []GExpression{element.Key}), element.Value)
+                    )
+                } else {
+                    let arguments = if element.Kind == CollectionInitializerElementKind.Keyed {
+                        []GExpression{element.Key, element.Value}
+                    } else {
+                        []GExpression{element.Value}
+                    }
+                    statements.Add(
+                        ExpressionStatement(InvocationExpression(MemberAccessExpression(receiver, "Add"), arguments))
+                    )
+                }
+            }
         }
 
         private func InitializerAssignsImportedBaseField(

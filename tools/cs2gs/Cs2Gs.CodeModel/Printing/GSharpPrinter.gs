@@ -6,6 +6,7 @@ package Cs2Gs.CodeModel.Printing
 
 import Cs2Gs.CodeModel.Ast
 import FunctionDeclarationSyntax = GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax
+import SyntaxKind = GSharp.Core.CodeAnalysis.Syntax.SyntaxKind
 import SyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import System
 import System.Collections.Generic
@@ -616,57 +617,76 @@ shared class GSharpPrinter {
     // each operator and long argument lists break after `(` and each comma —
     // both continuations gsc's parser accepts (trailing-operator and
     // open-delimiter line joining). Anything else keeps the one-line form.
-    private func RenderHead(expression GExpression?, indent int32, precedence int32 = 0, prefixWidth int32 = 0) string {
-        if ExposesObjectInitializer(expression) {
-            return "(${RenderExpression(expression, indent)})"
-        }
-        return if prefixWidth > 0 {
+    private func RenderHead(
+        expression GExpression?,
+        indent int32,
+        precedence int32 = 0,
+        prefixWidth int32 = 0,
+        shieldBrackets bool = true
+    ) string {
+        let text = if prefixWidth > 0 {
             RenderWrappable(expression, indent, prefixWidth)
         } else {
             RenderExpression(expression, indent, precedence)
         }
+        return if HasExposedBrace(text, shieldBrackets) { "($text)" } else { text }
     }
 
-    // The parser suppresses initializer suffixes in heads, except inside delimiters.
-    private func ExposesObjectInitializer(expression GExpression?) bool -> switch expression {
-        case ObjectCreationInitializerExpression: true
-        case binary is BinaryExpression: ExposesObjectInitializer(binary.Left) || ExposesObjectInitializer(binary.Right)
-        case unary is UnaryExpression: ExposesObjectInitializer(unary.Operand)
-        case await_ is AwaitExpression: ExposesObjectInitializer(await_.Operand)
-        case member is MemberAccessExpression: ExposesObjectInitializer(member.Target)
-        case invocation is InvocationExpression: ExposesObjectInitializer(invocation.Target)
-        case index is IndexExpression: ExposesObjectInitializer(index.Target)
-        case conditional is ConditionalAccessExpression:
-        ExposesObjectInitializer(conditional.Target) || ExposesObjectInitializer(conditional.WhenNotNull)
-        case conditional is IfExpression: ExposesObjectInitializer(conditional.ThenExpression) ||
-            ExposesObjectInitializer(conditional.ElseExpression) ||
-            conditional.ThenStatements.Any(StatementExposesInitializer) ||
-            conditional.ElseStatements.Any(StatementExposesInitializer)
-        case conditional is IfLetExpression:
-        ExposesObjectInitializer(conditional.ThenExpression) || ExposesObjectInitializer(conditional.ElseExpression)
-        case selection is SwitchExpression:
-        selection.Arms.Any((arm SwitchArm) -> ExposesObjectInitializer(arm.Body))
-        case block is BlockExpression: ExposesObjectInitializer(block.Value) ||
-            block.Statements.Any(StatementExposesInitializer)
-        case lambda is LambdaExpression:
-        ExposesObjectInitializer(lambda.ExpressionBody) ||
-            lambda.BlockBody?.Statements.Any(StatementExposesInitializer) == true
-        case pattern is PatternTestExpression: ExposesObjectInitializer(pattern.Value)
-        case assertion is NonNullAssertionExpression: ExposesObjectInitializer(assertion.Operand)
-        case with_ is WithExpression: ExposesObjectInitializer(with_.Target)
-        case collection is CollectionInitializerExpression: ExposesObjectInitializer(collection.Target)
-        case throwing is ThrowExpression: ExposesObjectInitializer(throwing.Operand)
-        default: false
-    }
-
-    private func StatementExposesInitializer(statement GStatement) bool -> switch statement {
-        case assignment is AssignmentStatement:
-        ExposesObjectInitializer(assignment.Target) || ExposesObjectInitializer(assignment.Value)
-        case local is LocalDeclarationStatement: ExposesObjectInitializer(local.Initializer)
-        case expression is ExpressionStatement: ExposesObjectInitializer(expression.Expression)
-        case returning is ReturnStatement: ExposesObjectInitializer(returning.Expression)
-        case block is BlockStatement: block.Statements.Any(StatementExposesInitializer)
-        default: false
+    // Inspect tokens, not AST shapes. Checked expressions inherit the head's parser context.
+    private func HasExposedBrace(text string, shieldBrackets bool) bool {
+        if !text.Contains('{') {
+            return false
+        }
+        let delimiters = Stack[bool]()
+        var protectedDepth = 0
+        var overflowContext = false
+        var propertyPatternDepth = 0
+        var followsIs = false
+        let tokens = SyntaxTree.ParseTokens(text, out var diagnostics)
+        for token in tokens {
+            switch token.Kind {
+                case SyntaxKind.WhitespaceToken, SyntaxKind.CommentToken, SyntaxKind.DocumentationCommentToken {
+                    continue
+                }
+                case SyntaxKind.OpenParenthesisToken, SyntaxKind.OpenSquareBracketToken {
+                    let protects = if token.Kind == SyntaxKind.OpenSquareBracketToken {
+                        shieldBrackets
+                    } else {
+                        !overflowContext
+                    }
+                    delimiters.Push(protects)
+                    if protects {
+                        protectedDepth++
+                    }
+                }
+                case SyntaxKind.CloseParenthesisToken, SyntaxKind.CloseSquareBracketToken {
+                    if !delimiters.TryPop(out var protects) {
+                        return true
+                    }
+                    if protects {
+                        protectedDepth--
+                    }
+                }
+                case SyntaxKind.OpenBraceToken {
+                    if protectedDepth == 0 {
+                        // `is { ... }` starts a property pattern, not a body or initializer.
+                        if !shieldBrackets || !followsIs && propertyPatternDepth == 0 {
+                            return true
+                        }
+                        propertyPatternDepth++
+                    }
+                }
+                case SyntaxKind.CloseBraceToken {
+                    if protectedDepth == 0 && propertyPatternDepth > 0 {
+                        propertyPatternDepth--
+                    }
+                }
+                default { }
+            }
+            overflowContext = token.Text == "checked" || token.Text == "unchecked"
+            followsIs = token.Kind == SyntaxKind.IsKeyword
+        }
+        return delimiters.Count != 0 || propertyPatternDepth != 0 || !diagnostics.IsEmpty
     }
 
     private func RenderWrappable(expression GExpression?, indent int32, prefixWidth int32) string {
@@ -1669,7 +1689,12 @@ shared class GSharpPrinter {
         return sb.ToString()
     }
 
-    private func RenderStatementCore(statement GStatement?, indent int32, nextStatement string = "") string {
+    private func RenderStatementCore(
+        statement GStatement?,
+        indent int32,
+        nextStatement string = "",
+        inHead bool = false
+    ) string {
         let pad = Indent(indent)
         switch statement {
             case local is LocalDeclarationStatement {
@@ -1688,20 +1713,23 @@ shared class GSharpPrinter {
                 let initClause = if local.Initializer == nil {
                     string.Empty
                 } else {
-                    " = ${SeparateFromNextStatement(RenderWrappable(local.Initializer, indent, declHead.Length + 3), nextStatement)}"
+                    let value = RenderInlineValue(local.Initializer, indent, declHead.Length + 3, inHead)
+                    " = ${SeparateFromNextStatement(value, nextStatement)}"
                 }
                 return "$declHead$initClause"
             }
             case expression is ExpressionStatement {
-                let text = SeparateFromPreviousStatement(RenderWrappable(expression.Expression, indent, pad.Length))
+                let text = SeparateFromPreviousStatement(
+                    RenderInlineValue(expression.Expression, indent, pad.Length, inHead)
+                )
                 return "$pad${SeparateFromNextStatement(text, nextStatement)}"
             }
             case assignment is AssignmentStatement {
-                let target = SeparateFromPreviousStatement(RenderExpression(assignment.Target, indent))
+                let target = SeparateFromPreviousStatement(RenderInlineValue(assignment.Target, indent, -1, inHead))
                 let assignmentHead = "$pad$target ${assignment.Operator} "
                 return assignmentHead +
                     SeparateFromNextStatement(
-                        RenderWrappable(assignment.Value, indent, assignmentHead.Length),
+                        RenderInlineValue(assignment.Value, indent, assignmentHead.Length, inHead),
                         nextStatement
                     )
             }
@@ -1719,9 +1747,9 @@ shared class GSharpPrinter {
                             ) +
                                 (
                                     if index == 0 {
-                                        SeparateFromPreviousStatement(RenderExpression(target, indent))
+                                        SeparateFromPreviousStatement(RenderInlineValue(target, indent, -1, inHead))
                                     } else {
-                                        RenderExpression(target, indent)
+                                        RenderInlineValue(target, indent, -1, inHead)
                                     }
                                 )
                         )
@@ -1731,7 +1759,7 @@ shared class GSharpPrinter {
                         ", ",
                         multiAssignment.Values.Select(
                             (value GExpression, i int32) -> SeparateFromNextStatement(
-                                RenderExpression(value, indent),
+                                RenderInlineValue(value, indent, -1, inHead),
                                 if i == multiAssignment.Values.Count - 1 { nextStatement } else { string.Empty }
                             )
                         )
@@ -1775,7 +1803,7 @@ shared class GSharpPrinter {
                 return RenderForStatement(forStatement, indent)
             }
             case incDec is IncrementDecrementStatement {
-                return "$pad${SeparateFromPreviousStatement(RenderExpression(incDec.Target, indent))}${incDec.Operator}"
+                return "$pad${SeparateFromPreviousStatement(RenderInlineValue(incDec.Target, indent, -1, inHead))}${incDec.Operator}"
             }
             case fixedStatement is FixedStatement {
                 return "${pad}fixed ${fixedStatement.Name} ${RenderType(fixedStatement.PointerType)} = ${RenderHead(fixedStatement.Source, indent)} ${RenderBlock(fixedStatement.Body, indent)}"
@@ -1901,36 +1929,30 @@ shared class GSharpPrinter {
         } else {
             RenderSimpleStatement(forStatement.Initializer, indent)
         }
-        let cond = if forStatement.Condition == nil {
-            string.Empty
-        } else {
-            RenderExpression(forStatement.Condition, indent)
-        }
+        let cond = if forStatement.Condition == nil { string.Empty } else { RenderHead(forStatement.Condition, indent) }
         let incr = if forStatement.Incrementor == nil {
             string.Empty
         } else {
-            RenderSimpleStatement(forStatement.Incrementor, indent, inHead: true)
+            RenderSimpleStatement(forStatement.Incrementor, indent)
         }
         return "${pad}for $init; $cond; $incr ${RenderControlBlock(forStatement.Body, indent)}"
     }
 
-    private func RenderSimpleStatement(statement GStatement?, indent int32, inHead bool = false) string {
+    private func RenderSimpleStatement(statement GStatement?, indent int32) string {
         // A "simple" statement (init/incr clause of a C-style for) is rendered
         // inline with no leading indentation — and no leading comments, which
         // would corrupt the single-line clause (issue #3469).
-        if inHead {
-            if statement is AssignmentStatement assignment &&
-                (ExposesObjectInitializer(assignment.Target) || ExposesObjectInitializer(assignment.Value)) {
-                return "${RenderHead(assignment.Target, indent)} ${assignment.Operator} ${RenderHead(assignment.Value, indent)}"
-            }
-            if statement is ExpressionStatement expression && ExposesObjectInitializer(expression.Expression) {
-                return RenderHead(expression.Expression, indent)
-            }
-            if statement is IncrementDecrementStatement update && ExposesObjectInitializer(update.Target) {
-                return "${RenderHead(update.Target, indent)}${update.Operator}"
-            }
-        }
-        return RenderStatementCore(statement, indent).TrimStart()
+        return RenderStatementCore(statement, indent, inHead: true).TrimStart()
+    }
+
+    private func RenderInlineValue(expression GExpression?, indent int32, prefixWidth int32, inHead bool) string ->
+    if inHead {
+        // The C-style for lookahead does not count square brackets.
+        RenderHead(expression, indent, prefixWidth: prefixWidth, shieldBrackets: false)
+    } else if prefixWidth >= 0 {
+        RenderWrappable(expression, indent, prefixWidth)
+    } else {
+        RenderExpression(expression, indent)
     }
 
     private func RenderIfLet(ifLet IfLetStatement, indent int32) string {
@@ -2006,7 +2028,7 @@ shared class GSharpPrinter {
             // ADR-0177: `when` is contextual, and the filter sits in body-header
             // position, so it renders as a bare expression ahead of the block.
             if catchClause.Filter != nil {
-                sb.Append(" when ${RenderExpression(catchClause.Filter, indent)}")
+                sb.Append(" when ${RenderHead(catchClause.Filter, indent)}")
             }
             sb.Append(" ${RenderControlBlock(catchClause.Body, indent)}")
         }

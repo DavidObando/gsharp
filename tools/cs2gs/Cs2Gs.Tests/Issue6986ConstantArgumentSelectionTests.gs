@@ -8,6 +8,30 @@ import Xunit
 
 class Issue6986ConstantArgumentSelectionTests {
     @Fact
+    func ExactArgumentsStayBareAndPinsKeepNamedConstants() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
+using System.Threading;
+public static class Demo {
+    const long TimeoutTicks = 30L;
+    const long Pending = 1L, Idle = 0L;
+    static long Put(long x, long y) => x + y;
+    static int Put(int x, int y) => -1;
+    public static string Run() {
+        long st = 0;
+        var old = Interlocked.CompareExchange(ref st, Pending, Idle);
+        var div = Math.DivRem(7L, 2L, out var rem);
+        return $"{old}:{st}:{Put(Pending, Idle)}:{Math.Min(1u, 2u)}:{div}:{rem}:{Math.Max(TimeoutTicks, 5) << 40}";
+    }
+}
+`, strictIl: true, expectedOutput: "0:1:1:1:3:1:32985348833280")
+        Assert.Contains("Pending, Idle)", translated)
+        Assert.Contains("Put(Pending, Idle)", translated)
+        Assert.Contains("Math.Min(1u, 2u)", translated)
+        Assert.Contains("Math.DivRem(7L, 2L,", translated)
+        Assert.Contains("int64(TimeoutTicks | 0L)", translated)
+    }
+
+    @Fact
     func CastsAndOtherArgumentSlotsCannotStealTheSelectedOverload() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
 using System.Collections;
