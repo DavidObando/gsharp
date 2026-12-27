@@ -58,6 +58,28 @@ static class P {
 }`, expectedOutput: output)
     }
 
+    @Fact
+    func SpanIterationWritesThroughNestedStructFields() {
+        LiteralConstructionRuntimeParity.AssertMatches(`using System;
+struct M {
+    public int X;
+    public void Mv() { X++; }
+}
+struct Item { public M In; }
+static class P {
+    static void Main() => Run();
+    static void Run() {
+        Item[] a = [new Item { In = new M { X = 1 } }];
+        foreach (ref var e in a.AsSpan()) e.In.Mv();
+        Console.Write(a[0].In.X);
+        foreach (ref var e in a.AsSpan()) e.In.X = 5;
+        Console.Write(a[0].In.X);
+        foreach (ref var e in a.AsSpan()) e = new Item { In = new M { X = 9 } };
+        Console.Write(a[0].In.X);
+    }
+}`, expectedOutput: "259")
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)
