@@ -2404,6 +2404,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.

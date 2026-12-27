@@ -7338,6 +7338,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let suspensionContext = if suspensionKeyword == "yield" { "an iterator" } else { "an async function" }
             let article = if suspensionKeyword == "yield" { "a" } else { "an" }
             if IsNativeRefAlias(v) {
+                if v is LocalVariableSymbol{IsSpilledBorrowedReceiver: true} {
+                    bag.ReportManagedReference(
+                        location,
+                        "a borrowed receiver cannot survive suspension; evaluate the suspending value before selecting the location"
+                    )
+                    continue
+                }
                 // The async rewriter reconstructs compiler-owned aliases to fields and array elements.
                 if suspensionKeyword == "await" &&
                     v is LocalVariableSymbol{DeclaringSyntax: nil, ManagedReferenceOrigin: {} origin} &&

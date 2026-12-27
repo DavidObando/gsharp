@@ -61,4 +61,5 @@ open class LocalVariableSymbol : VariableSymbol {
     internal prop HoldsScopedManagedReference bool
     internal prop IsManagedPointerSlot bool
     internal prop IsReadOnlyManagedPointer bool
+    internal prop IsSpilledBorrowedReceiver bool
 }

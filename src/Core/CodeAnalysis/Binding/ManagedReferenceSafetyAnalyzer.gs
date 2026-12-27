@@ -85,20 +85,38 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
     }
 
     protected override func VisitBlockStatement(node BoundBlockStatement) {
-        if !this.analyzingStateMachine {
+        if this.analyzingStateMachine {
+            this.VisitBorrowSequence(node.Statements)
+        } else {
             base.VisitBlockStatement(node)
-            return
         }
+    }
+
+    protected override func VisitBlockExpression(node BoundBlockExpression) {
+        if this.analyzingStateMachine {
+            this.VisitBorrowSequence(
+                node.Statements,
+                node.Expression,
+                node.Syntax is NullCoalescingAssignmentExpressionSyntax
+            )
+        } else {
+            base.VisitBlockExpression(node)
+        }
+    }
+
+    private func VisitBorrowSequence(
+        statements ImmutableArray[BoundStatement],
+        result BoundExpression? = nil,
+        resultMayWriteAfterSuspension bool = false
+    ) {
         // Lowering can put the capture, suspension and write in separate statements.
         var captures HashSet[VariableSymbol]? = nil
         var suspendedCaptures HashSet[VariableSymbol]? = nil
         var suspension BoundStatement? = nil
         var reported = false
-        for statement in node.Statements {
+        for statement in statements {
             if !reported && suspendedCaptures != nil {
-                let uses = CapturedBorrowUse(suspendedCaptures)
-                uses.VisitStatement(statement)
-                if uses.Found {
+                if CapturedBorrowUse(suspendedCaptures).ContainsUse(statement) {
                     this.Report(statement, "a borrowed assignment target cannot survive suspension", suspension)
                     reported = true
                 }
@@ -118,12 +136,28 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 captures.Add(capture)
             }
         }
+        if result != nil {
+            let crossing = if resultMayWriteAfterSuspension && captures != nil && this.HasSuspension(result) {
+                captures
+            } else {
+                suspendedCaptures
+            }
+            if !reported && crossing != nil && CapturedBorrowUse(crossing).ContainsUse(result) {
+                this.Report(result, "a borrowed assignment target cannot survive suspension", suspension)
+            }
+            this.VisitExpression(result)
+        }
     }
 
     private class CapturedBorrowUse(captures HashSet[VariableSymbol]) : BoundTreeWalker {
-        internal prop Found bool {
+        private prop Found bool {
             get;
             private set;
+        }
+
+        internal func ContainsUse(node BoundNode) bool {
+            this.Visit(node)
+            return Found
         }
 
         override func VisitExpression(node BoundExpression?) {
@@ -135,31 +169,6 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 return
             }
             base.VisitExpression(node)
-        }
-    }
-
-    protected override func VisitBlockExpression(node BoundBlockExpression) {
-        if node.Syntax is NullCoalescingAssignmentExpressionSyntax {
-            this.CheckCapturedWriteLocations(node.Statements, node.Expression)
-        }
-        base.VisitBlockExpression(node)
-    }
-
-    private func CheckCapturedWriteLocations(statements ImmutableArray[BoundStatement], result BoundExpression? = nil) {
-        var captured BoundVariableDeclaration? = nil
-        for statement in statements {
-            if captured != nil && this.HasSuspension(statement) {
-                this.Report(statement, "a borrowed assignment target cannot survive suspension", captured)
-                return
-            }
-            if statement is BoundVariableDeclaration{Variable: {Type: ByRefTypeSymbol}} declaration &&
-                declaration.Initializer != nil &&
-                this.IsManagedLocation(declaration.Initializer) {
-                captured ??= declaration
-            }
-        }
-        if captured != nil && result != nil && this.HasSuspension(result) {
-            this.Report(result, "a borrowed assignment target cannot survive suspension", captured)
         }
     }
 
