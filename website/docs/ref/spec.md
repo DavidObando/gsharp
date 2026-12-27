@@ -997,6 +997,15 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+A ref struct value or managed reference cannot retain a borrow of a local
+variable's storage slot in a local declared in an outer block. This rule
+also applies to loop and pattern variables. Calls respect `scoped` contracts:
+a `scoped` reference parameter does not contribute its argument's slot to
+the escaping result or to another argument. A same-block or outer-block
+slot can be borrowed. G# permits assigning a `stackalloc` span from an
+inner block to an outer local because the allocation lives until the function
+returns, rather than in a slot whose lifetime ends with the block.
+
 ## Declarations and scope
 
 ### Packages and imports
