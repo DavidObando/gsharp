@@ -33,10 +33,12 @@ internal class IndependentBodyClassifier {
         }
         let locals = Dictionary[string, TypeSymbol]()
         for parameter in function.Parameters {
-            if parameter.RefKind != RefKind.None || !IsPrimitive(parameter.Type) || locals.ContainsKey(parameter.Name) {
+            if parameter.RefKind != RefKind.None || !IsPrimitive(parameter.Type) {
                 return false
             }
-            locals.Add(parameter.Name, parameter.Type)
+            if !parameter.IsDiscard && !locals.TryAdd(parameter.Name, parameter.Type) {
+                return false
+            }
         }
         return VisitStatement(body, locals, function.Type)
     }
@@ -81,14 +83,19 @@ internal class IndependentBodyClassifier {
                     declaration.IsGeneric ||
                     !declaration.Annotations.IsDefaultOrEmpty ||
                     declaration.Initializer is not{} initializer ||
-                    locals.ContainsKey(declaration.Identifier.ValueText) {
+                    (
+                        declaration.Identifier.Kind != SyntaxKind.UnderscoreKeyword &&
+                            locals.ContainsKey(declaration.Identifier.ValueText)
+                    ) {
                     return false
                 }
                 let type = ExpressionType(initializer, locals)
                 if type == nil {
                     return false
                 }
-                locals.Add(declaration.Identifier.ValueText, type)
+                if declaration.Identifier.Kind != SyntaxKind.UnderscoreKeyword {
+                    locals.Add(declaration.Identifier.ValueText, type)
+                }
                 return true
             }
             case ReturnStatementSyntax ret {
@@ -188,7 +195,7 @@ internal class IndependentBodyClassifier {
                 }
             }
             case NameExpressionSyntax name {
-                return LookupLocal(name.IdentifierToken.ValueText, locals)
+                return LookupLocal(name.IdentifierToken, locals)
             }
             case ParenthesizedExpressionSyntax paren {
                 return ExpressionType(paren.Expression, locals)
@@ -212,7 +219,7 @@ internal class IndependentBodyClassifier {
             }
             case AssignmentExpressionSyntax assignment {
                 let value = ExpressionType(assignment.Expression, locals)
-                let type = LookupLocal(assignment.IdentifierToken.ValueText, locals)
+                let type = LookupLocal(assignment.IdentifierToken, locals)
                 return if type != nil && value == type { type } else { default(TypeSymbol?) }
             }
             case AccessorExpressionSyntax accessor {
@@ -272,8 +279,11 @@ internal class IndependentBodyClassifier {
         }
     }
 
-    private func LookupLocal(name string, locals Dictionary[string, TypeSymbol]) TypeSymbol? {
-        // Discards do not create lookup-visible local bindings.
-        return if name != "_" && locals.TryGetValue(name, out var type) { type } else { default(TypeSymbol?) }
+    private func LookupLocal(token SyntaxToken, locals Dictionary[string, TypeSymbol]) TypeSymbol? {
+        return if token.Kind != SyntaxKind.UnderscoreKeyword && locals.TryGetValue(token.ValueText, out var type) {
+            type
+        } else {
+            default(TypeSymbol?)
+        }
     }
 }

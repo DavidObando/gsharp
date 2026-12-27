@@ -776,7 +776,7 @@ async func Run() {
     var xs = []int32{1}
     unsafe {
         fixed p *int32 = xs {
-            await for item in Source() {
+            await for item in Source() { /* The loop header is under test. */
             }
         }
     }
@@ -875,7 +875,9 @@ async func Run() {
         func Dispose() {
             try {
                 Directory.Delete(this.directory, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

@@ -59,7 +59,7 @@ if !String.IsNullOrEmpty(s) {
     func If_IsNullOrWhiteSpace_NarrowsElseArm() {
         let result = Evaluate(`
 let s string? = "world"
-if String.IsNullOrWhiteSpace(s) {
+if String.IsNullOrWhiteSpace(s) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = s.Length
 }
@@ -137,7 +137,7 @@ func TryFetch(@NotNullWhen(true) s string?) bool {
 }
 
 let v string? = "hello"
-if !TryFetch(v) {
+if !TryFetch(v) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = v.Length
 }
@@ -155,7 +155,7 @@ func IsMissing(@NotNullWhen(false) s string?) bool {
 }
 
 let v string? = "hello"
-if IsMissing(v) {
+if IsMissing(v) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = v.Length
 }
@@ -201,7 +201,7 @@ func TryGet(@MaybeNullWhen(false) s string) bool {
 }
 
 let v = "hello"
-if TryGet(v) {
+if TryGet(v) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = v.Length
 }
@@ -317,7 +317,7 @@ import System.Collections.Generic
 
 var dict = Dictionary[string, string]()
 var value = ""
-if dict.TryGetValue("key", &value) {
+if dict.TryGetValue("key", &value) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = value.Length
 }
@@ -366,7 +366,7 @@ import System.Collections.Generic
 var dict = Dictionary[string, string]()
 dict["key"] = "hello"
 var value = ""
-if !dict.TryGetValue("key", &value) {
+if !dict.TryGetValue("key", &value) { /* The assertion checks the narrowing fact on the other branch. */
 } else {
     var len = value.Length
 }
@@ -522,7 +522,7 @@ class Box {
     }
 
     func Run() int32 {
-        if this.TryGet() {
+        if this.TryGet() { /* The assertion checks the narrowing fact on the other branch. */
         } else {
             return _name.Length
         }
@@ -559,7 +559,7 @@ class Box {
     }
 
     func Run() int32 {
-        if !this.TryGet() {
+        if !this.TryGet() { /* The assertion checks the narrowing fact on the other branch. */
         } else {
             return _name.Length
         }

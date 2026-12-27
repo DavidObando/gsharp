@@ -14145,7 +14145,9 @@ internal partial class ExpressionBinder {
                         }
                     }
                     return nil
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException { }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException {
+                    /* Continue method resolution without the interface map. */
+                }
             }
             if TryFindExplicitMethodImplInterfaceTarget(
                 receiverClrType,
@@ -14235,7 +14237,9 @@ internal partial class ExpressionBinder {
                         return nil
                     }
                 }
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                /* An unreadable MethodImpl row cannot identify the interface target. */
+            }
             return nil
         }
 

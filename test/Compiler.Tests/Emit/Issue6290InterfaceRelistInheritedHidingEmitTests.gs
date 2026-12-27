@@ -769,7 +769,9 @@ class Derived : ExtMid, IUnconstrained {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1036,7 +1038,9 @@ class Derived : Mid, I {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1119,7 +1123,9 @@ class BadDerived : ExtMidNoAllows, IAllowRef {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1220,7 +1226,9 @@ class Derived : Mid, I {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         // [T Animal, U T] proves U is a non-universal reference class, so forwarding to [T Animal, U class] succeeds.
@@ -1345,7 +1353,9 @@ class Derived : ExtMidBound, INullableBound { }`, true)}
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }
@@ -1542,7 +1552,9 @@ class Derived : Mid, I { }`)}
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -1747,7 +1759,9 @@ class Derived : Mid, I[Animal] {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1795,7 +1809,9 @@ class Derived : ExtMid, IArrNull {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1847,7 +1863,9 @@ class Derived : Mid, I {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -1965,7 +1983,9 @@ class Derived : Mid, I {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2036,7 +2056,9 @@ class Derived : Mid, I {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2141,7 +2163,9 @@ class Derived : ExtMidTightened, I[string?] {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         // Positive guard: matching IBound[string?] compiles, verifies, and dispatches to ExtMidMatching.
@@ -2210,7 +2234,9 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

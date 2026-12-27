@@ -1672,7 +1672,9 @@ func G(s string?, tag string = "") string {
                 Directory.Delete(this.directory, recursive: true)
             } catch (IOException) {
                 // A locked assembly on a test host is not a test failure.
-            } catch (UnauthorizedAccessException) { }
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
 
         internal func Compile(

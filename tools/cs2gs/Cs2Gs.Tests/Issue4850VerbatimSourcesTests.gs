@@ -27,7 +27,11 @@ class Issue4850VerbatimSourcesTests : IDisposable {
     func Dispose() {
         try {
             Directory.Delete(this.root, recursive: true)
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        } catch (UnauthorizedAccessException) {
+            /* Keep the test result if permissions prevent removing its files. */
+        }
     }
 
     @Fact

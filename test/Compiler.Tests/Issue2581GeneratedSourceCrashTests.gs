@@ -40,7 +40,9 @@ func Sum(values Dictionary[string, int32]) int32 {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

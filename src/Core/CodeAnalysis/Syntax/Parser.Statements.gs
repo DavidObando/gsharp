@@ -37,6 +37,31 @@ open partial class Parser {
         return GlobalStatementSyntax(syntaxTree, statement)
     }
 
+    private func ParseControlStatementBody(keyword SyntaxToken) StatementSyntax {
+        let statement = ParseStatement()
+        if statement is BlockStatementSyntax block {
+            ReportEmptyStatementBlock(keyword, block)
+        }
+        return statement
+    }
+
+    private func ReportEmptyStatementBlock(keyword SyntaxToken, block BlockStatementSyntax) {
+        if skimBraceBodies > 0 ||
+            !block.Statements.IsEmpty ||
+            block.OpenBraceToken.IsMissing ||
+            block.CloseBraceToken.IsMissing {
+            return
+        }
+        // The parser omits comment tokens. Check the source between the braces.
+        let text = syntaxTree.Text
+        for var offset = block.OpenBraceToken.Span.End; offset < block.CloseBraceToken.Span.Start; offset++ {
+            if !char.IsWhiteSpace(text[offset]) {
+                return
+            }
+        }
+        Diagnostics.ReportEmptyStatementBlock(keyword.Location, keyword.Text)
+    }
+
     // Issue #1602: depth-guarded wrapper — statements self-nest through blocks
     // (`{{{{…`), if/for/while bodies, switch cases, etc.
     private func ParseStatement() StatementSyntax {
@@ -124,7 +149,7 @@ open partial class Parser {
         // commits here, so existing identifiers named `fixed` are unaffected.
         if Current.Kind == SyntaxKind.IdentifierToken &&
             Current.Text == "fixed" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            IsBindingName(Peek(1)) &&
             Peek(2).Kind == SyntaxKind.StarToken {
             return ParseFixedStatement()
         }
@@ -249,7 +274,7 @@ open partial class Parser {
                 fallthrough
             }
             default {
-                if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonToken {
+                if IsBindingName(Current) && Peek(1).Kind == SyntaxKind.ColonToken {
                     // ADR-0070 / issue #1884: `label: statement`. A label on a
                     // loop names it for `break`/`continue`; a label on any
                     // other statement is a `goto` target. The binder tells
@@ -268,6 +293,9 @@ open partial class Parser {
                 }
                 if LooksLikeMultiAssignment() {
                     return ParseMultiAssignmentStatement()
+                }
+                if Current.Kind == SyntaxKind.UnderscoreKeyword && Peek(1).Kind == SyntaxKind.EqualsToken {
+                    return ParseExpressionStatement()
                 }
                 return ParseExpressionOrChannelSendStatement()
             }
@@ -503,13 +531,21 @@ open partial class Parser {
         return SeparatedSyntaxList[ExpressionSyntax](nodesAndSeparators.ToImmutable())
     }
 
+    private var parsingMultiAssignmentTarget bool
+
     private func ParseMultiAssignmentTarget() ExpressionSyntax {
         if (Current.Kind is SyntaxKind.LetKeyword or SyntaxKind.VarKeyword) {
             let keyword = NextToken()
-            let identifier = MatchToken(SyntaxKind.IdentifierToken)
+            let identifier = MatchBindingName()
             return MultiAssignmentDeclarationExpressionSyntax(syntaxTree, keyword, identifier)
         }
-        return ParseRangeExpression()
+        let saved = parsingMultiAssignmentTarget
+        parsingMultiAssignmentTarget = true
+        try {
+            return ParseRangeExpression()
+        } finally {
+            parsingMultiAssignmentTarget = saved
+        }
     }
 
     private func ParseMultiValueList() SeparatedSyntaxList[ExpressionSyntax] {
@@ -549,9 +585,7 @@ open partial class Parser {
         return true
     }
 
-    private func ParseVariableDeclaration() StatementSyntax {
-        return ParseVariableDeclaration(accessibilityModifier: nil)
-    }
+    private func ParseVariableDeclaration() StatementSyntax -> ParseVariableDeclaration(accessibilityModifier: nil)
 
     // ADR-0174 D15: `async let name = expr`. The declaration is an ordinary
     // `let` carrying the `async` modifier, so every existing shape — a type
@@ -559,14 +593,17 @@ open partial class Parser {
     // the binder is what turns it into a spawn.
     private func ParseAsyncLetStatement() StatementSyntax {
         let asyncKeyword = MatchToken(SyntaxKind.AsyncKeyword)
-        let declaration = ParseVariableDeclaration()
+        let declaration = ParseVariableDeclaration(accessibilityModifier: nil, allowDiscard: false)
         if declaration is VariableDeclarationSyntax variable {
             variable.AsyncModifier = asyncKeyword
         }
         return declaration
     }
 
-    private func ParseVariableDeclaration(accessibilityModifier SyntaxToken?) StatementSyntax {
+    private func ParseVariableDeclaration(
+        accessibilityModifier SyntaxToken?,
+        allowDiscard bool = true
+    ) StatementSyntax {
         var expected SyntaxKind
         switch Current.Kind {
             case SyntaxKind.ConstKeyword {
@@ -588,10 +625,10 @@ open partial class Parser {
             Current.Kind == SyntaxKind.OpenParenthesisToken {
             let openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
             let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
-            nodesAndSeparators.Add(MatchToken(SyntaxKind.IdentifierToken))
+            nodesAndSeparators.Add(MatchBindingName())
             while Current.Kind == SyntaxKind.CommaToken {
                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
-                nodesAndSeparators.Add(MatchToken(SyntaxKind.IdentifierToken))
+                nodesAndSeparators.Add(MatchBindingName())
             }
             let idents = SeparatedSyntaxList[SyntaxToken](nodesAndSeparators.ToImmutable())
             let closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
@@ -627,9 +664,7 @@ open partial class Parser {
         // keyword and the identifier. Disambiguate: `scoped` is only a modifier when
         // followed by another identifier (the variable name).
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken &&
-            Current.Text == "scoped" &&
-            Peek(1).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && IsBindingName(Peek(1)) {
             scopedModifier = NextToken()
         }
         // Issue #491 (ADR-0060 follow-up): optional `ref` contextual modifier on
@@ -645,12 +680,20 @@ open partial class Parser {
             refKindModifier = NextToken()
         }
         let readOnlyRefModifier = ParseOptionalReadOnlyRefModifier(refKindModifier)
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = if allowDiscard && expected != SyntaxKind.ConstKeyword && refKindModifier == nil {
+            MatchBindingName()
+        } else {
+            MatchToken(SyntaxKind.IdentifierToken)
+        }
         // Issue #1886: `let Name[T] = func (...) ... { ... }` attaches a generic
         // type-parameter list to a let-bound function literal, since the literal
         // itself (being anonymous) has nowhere to carry one. Only meaningful on
         // `let` bindings; `var`/`const` simply never see a `[` here in practice.
-        let typeParameterList = ParseOptionalTypeParameterList()
+        let typeParameterList = if identifier.Kind != SyntaxKind.UnderscoreKeyword {
+            ParseOptionalTypeParameterList()
+        } else {
+            default(TypeParameterListSyntax?)
+        }
         let typeClause TypeClauseSyntax? = ParseOptionalTypeClause()
         // A `var` declaration may omit its initializer when an explicit type
         // clause is present (e.g. `var x int32`), in which case the variable
@@ -700,7 +743,7 @@ open partial class Parser {
         while parseNext && Current.Kind != SyntaxKind.CloseBraceToken && Current.Kind != SyntaxKind.EndOfFileToken {
             let field = MatchToken(SyntaxKind.IdentifierToken)
             let equals = MatchToken(SyntaxKind.EqualsToken)
-            let local = MatchToken(SyntaxKind.IdentifierToken)
+            let local = MatchBindingName()
             nodesAndSeparators.Add(NamedDeconstructionFieldSyntax(syntaxTree, field, equals, local))
             if Current.Kind == SyntaxKind.CommaToken {
                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
@@ -714,7 +757,7 @@ open partial class Parser {
     private func ParseIfStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.IfKeyword)
         let (initializer, semicolon, condition) = ParseIfHeader()
-        let statement = ParseStatement()
+        let statement = ParseControlStatementBody(keyword)
         let elseClause = ParseElseClause()
         return IfStatementSyntax(syntaxTree, keyword, initializer, semicolon, condition, statement, elseClause)
     }
@@ -774,7 +817,7 @@ open partial class Parser {
             return nil
         }
         let keyword = NextToken()
-        let statement = ParseStatement()
+        let statement = ParseControlStatementBody(keyword)
         return ElseClauseSyntax(syntaxTree, keyword, statement)
     }
 
@@ -786,7 +829,7 @@ open partial class Parser {
         // Issue #4961 / ADR-0201: the same header routine as the expression
         // form, so a top-level `&&` after the final binding starts the guard.
         let (bindings, guardOperator, guard_) = ParseIfLetHeader()
-        let thenStatement = ParseStatement()
+        let thenStatement = ParseControlStatementBody(ifKeyword)
         let elseClause = ParseElseClause()
         return IfLetStatementSyntax(syntaxTree, ifKeyword, bindings, guardOperator, guard_, thenStatement, elseClause)
     }
@@ -838,12 +881,12 @@ open partial class Parser {
         // `for (x > 0) { ... }` (no comma) or a single-name grouped
         // expression `for (x) in xs { ... }` isn't legal G# anyway, but the
         // 2+ identifier requirement keeps this check unambiguous and cheap.
-        if Peek(1).Kind != SyntaxKind.OpenParenthesisToken || Peek(2).Kind != SyntaxKind.IdentifierToken {
+        if Peek(1).Kind != SyntaxKind.OpenParenthesisToken || !IsBindingName(Peek(2)) {
             return false
         }
         var o = 3
         var sawComma = false
-        while Peek(o).Kind == SyntaxKind.CommaToken && Peek(o + 1).Kind == SyntaxKind.IdentifierToken {
+        while Peek(o).Kind == SyntaxKind.CommaToken && IsBindingName(Peek(o + 1)) {
             sawComma = true
             o += 2
         }
@@ -857,16 +900,16 @@ open partial class Parser {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
         let openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
         let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
-        nodesAndSeparators.Add(MatchToken(SyntaxKind.IdentifierToken))
+        nodesAndSeparators.Add(MatchBindingName())
         while Current.Kind == SyntaxKind.CommaToken {
             nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
-            nodesAndSeparators.Add(MatchToken(SyntaxKind.IdentifierToken))
+            nodesAndSeparators.Add(MatchBindingName())
         }
         let identifiers = SeparatedSyntaxList[SyntaxToken](nodesAndSeparators.ToImmutable())
         let closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
         let inToken = MatchToken(SyntaxKind.IdentifierToken) // contextual `in`, guarded by LooksLikeForTupleRange
         let collection = ParseExpressionInBodyHeader(allowEmptyStructLiteralCollection: true)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForTupleRangeStatementSyntax(
             syntaxTree,
             keyword,
@@ -889,13 +932,13 @@ open partial class Parser {
         // (ellipsis) form (ADR-0077). The shared `in` token means we must
         // peek past the collection / lower-bound expression to see whether
         // an ellipsis follows — if so, this is *not* the range form.
-        if Peek(1).Kind != SyntaxKind.IdentifierToken {
+        if !IsBindingName(Peek(1)) {
             return false
         }
         var o = 2
         var hasCommaSecondId = false
         if Peek(o).Kind == SyntaxKind.CommaToken {
-            if Peek(o + 1).Kind != SyntaxKind.IdentifierToken {
+            if !IsBindingName(Peek(o + 1)) {
                 return false
             }
             hasCommaSecondId = true
@@ -972,7 +1015,7 @@ open partial class Parser {
         // Legacy (removed by ADR-0077 / issue #717, but still recognised by
         // the parser so it can emit GS0305 instead of a parse cascade):
         //   `for <ident> := <expr> ... <expr> { ... }`
-        if Peek(1).Kind != SyntaxKind.IdentifierToken {
+        if !IsBindingName(Peek(1)) {
             return false
         }
         let separator = Peek(2)
@@ -1030,7 +1073,7 @@ open partial class Parser {
     private func ParseForConditionStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
         let condition = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForConditionStatementSyntax(syntaxTree, keyword, condition, body)
     }
 
@@ -1084,7 +1127,7 @@ open partial class Parser {
                 suppressStructLiteral--
             }
         }
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForClauseStatementSyntax(
             syntaxTree,
             keyword,
@@ -1119,19 +1162,19 @@ open partial class Parser {
 
     private func ParseForInfiniteStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForInfiniteStatementSyntax(syntaxTree, keyword, body)
     }
 
     private func ParseForRangeStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
-        let firstIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+        let firstIdentifier = MatchBindingName()
         var typeClause TypeClauseSyntax? = nil
         var commaToken SyntaxToken? = nil
         var secondIdentifier SyntaxToken? = nil
         if Current.Kind == SyntaxKind.CommaToken {
             commaToken = MatchToken(SyntaxKind.CommaToken)
-            secondIdentifier = MatchToken(SyntaxKind.IdentifierToken)
+            secondIdentifier = MatchBindingName()
         } else if !(Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "in") &&
             Current.Kind != SyntaxKind.ColonEqualsToken {
             typeClause = ParseTypeClause()
@@ -1160,7 +1203,7 @@ open partial class Parser {
             rangeKeyword = nil
         }
         let collection = ParseExpressionInBodyHeader(allowEmptyStructLiteralCollection: true)
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForRangeStatementSyntax(
             syntaxTree,
             keyword,
@@ -1178,7 +1221,7 @@ open partial class Parser {
 
     private func ParseForEllipsisStatement() StatementSyntax {
         let keyword = MatchToken(SyntaxKind.ForKeyword)
-        let identifier = MatchToken(SyntaxKind.IdentifierToken)
+        let identifier = MatchBindingName()
         var colonEqualsToken SyntaxToken?
         var inToken SyntaxToken? = nil
         if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "in" {
@@ -1194,7 +1237,7 @@ open partial class Parser {
         let lowerBound = ParseExpressionInBodyHeader()
         let toKeyword = MatchToken(SyntaxKind.EllipsisToken)
         let upperBound = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return ForEllipsisStatementSyntax(
             syntaxTree,
             keyword,
@@ -1255,7 +1298,7 @@ open partial class Parser {
         // ADR-0070: `while cond { body }` — same lowering as `for cond { body }`.
         let keyword = MatchToken(SyntaxKind.WhileKeyword)
         let condition = ParseExpressionInBodyHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return WhileStatementSyntax(syntaxTree, keyword, condition, body)
     }
 
@@ -1265,7 +1308,7 @@ open partial class Parser {
         // stay identical across if/guard/while let.
         let keyword = MatchToken(SyntaxKind.WhileKeyword)
         let (bindings, guardOperator, guard_) = ParseIfLetHeader()
-        let body = ParseStatement()
+        let body = ParseControlStatementBody(keyword)
         return WhileLetStatementSyntax(syntaxTree, keyword, bindings, guardOperator, guard_, body)
     }
 

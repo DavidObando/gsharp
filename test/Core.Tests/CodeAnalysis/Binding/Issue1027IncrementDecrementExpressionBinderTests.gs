@@ -42,7 +42,7 @@ func F(n int32) int32 {
 package p
 func G(n int32) int32 {
   var i = n
-  for i > 0 && i-- > 1 { }
+  for i > 0 && i-- > 1 { /* Only the condition changes i. */ }
   return i
 }
 `

@@ -385,7 +385,11 @@ open class IlVerifyRunner {
                 if Directory.Exists(shadowDir) {
                     Directory.Delete(shadowDir, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* Verification does not depend on removing the shadow assemblies. */
+            } catch (UnauthorizedAccessException) {
+                /* Verification does not depend on removing the shadow assemblies. */
+            }
         }
     }
 
@@ -464,7 +468,11 @@ open class IlVerifyRunner {
                 if Directory.Exists(shadowDir) {
                     Directory.Delete(shadowDir, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* Verification does not depend on removing the shadow assemblies. */
+            } catch (UnauthorizedAccessException) {
+                /* Verification does not depend on removing the shadow assemblies. */
+            }
         }
     }
 

@@ -174,7 +174,7 @@ func F(x int32) {
         let tree = SyntaxTree.Parse(`
 package P
 func F(c Container, flag bool) {
-    if (Container{ Text{Content: "a"} }) == c { }
+    if (Container{ Text{Content: "a"} }) == c { /* Only the condition is under test. */ }
     let x = if flag { 0 } + 1
 }
 `)

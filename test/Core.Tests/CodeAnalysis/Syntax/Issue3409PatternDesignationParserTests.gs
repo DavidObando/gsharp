@@ -12,7 +12,9 @@ import Xunit
 class Issue3409PatternDesignationParserTests {
     @Fact
     func TypeDesignation_ParsesAsTypePatternWithDesignation() {
-        let expression = ParseIsExpression("if value is string text { }")
+        let expression = ParseIsExpression(
+            "if value is string text { /* Only the condition affects the tested path. */ }"
+        )
         let typePattern = Assert.IsType[TypePatternSyntax](expression.Pattern)
         Assert.Null(typePattern.Identifier)
         Assert.Null(typePattern.IsKeyword)
@@ -33,7 +35,9 @@ class Issue3409PatternDesignationParserTests {
 
     @Fact
     func TypePropertyPatternDesignation_AttachesToTypePatternNotSuffix() {
-        let expression = ParseIsExpression("if value is Dog { Name: \"Rex\" } dog { }")
+        let expression = ParseIsExpression(
+            "if value is Dog { Name: \"Rex\" } dog { /* Only the condition affects the tested path. */ }"
+        )
         let typePattern = Assert.IsType[TypePatternSyntax](expression.Pattern)
         Assert.Equal("dog", typePattern.Designation?.Text)
         Assert.NotNull(typePattern.PropertyPattern)
@@ -65,7 +69,9 @@ class Issue3409PatternDesignationParserTests {
 
     @Fact
     func NestedDesignations_ParseInsidePropertyPatternFields() {
-        let expression = ParseIsExpression("if box is { Value: Dog d, Inner: { Size: > 0 } inner } { }")
+        let expression = ParseIsExpression(
+            "if box is { Value: Dog d, Inner: { Size: > 0 } inner } { /* Only the condition affects the tested path. */ }"
+        )
         let property = Assert.IsType[PropertyPatternSyntax](expression.Pattern)
         Assert.Null(property.Designation)
         Assert.Equal(2, property.Fields.Count)
@@ -75,7 +81,9 @@ class Issue3409PatternDesignationParserTests {
 
     @Fact
     func Designation_DoesNotSwallowContextualPatternWords() {
-        let expression = ParseIsExpression("if value is string and not nil { }")
+        let expression = ParseIsExpression(
+            "if value is string and not nil { /* Only the condition affects the tested path. */ }"
+        )
         let binary = Assert.IsType[BinaryPatternSyntax](expression.Pattern)
         let candidate = Assert.IsType[TypeOrConstantPatternSyntax](binary.Left)
         Assert.Null(candidate.PropertyPattern)
@@ -98,7 +106,7 @@ class Issue3409PatternDesignationParserTests {
 
     @Fact
     func ExistingBodyDisambiguation_IsUnchanged() {
-        let statement = ParseSingleIf("if value is string { }")
+        let statement = ParseSingleIf("if value is string { /* Only the condition affects the tested path. */ }")
         let candidate = Assert.IsType[TypeOrConstantPatternSyntax](
             Assert.IsType[IsExpressionSyntax](statement.Condition).Pattern
         )

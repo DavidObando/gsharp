@@ -334,7 +334,7 @@ async func run() Task {
         p = &c.Value
         mayThrow()
         p = &x
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -458,7 +458,7 @@ async func run() Task {
     var p = &x
     try {
         mayThrow()
-    } catch when { p = &c.Value; true } { }
+    } catch when { p = &c.Value; true } { /* This handler leaves the tested state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -491,7 +491,7 @@ async func run(flag bool) Task {
         } else {
             0
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -621,7 +621,7 @@ async func run() Task {
     var p = &c.Value
     try {
         p = &x
-    } finally { }
+    } finally { /* The selected address is unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -1434,7 +1434,7 @@ try {
 } catch when ({
     c = Counter{Value: 42}
     false
-}) { } catch {
+}) { /* Only the catch filter effects are under test. */ } catch {
     Console.WriteLine(c.Value)
 }
 `)
@@ -1457,7 +1457,7 @@ let ignored = {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } catch {
+    }) { /* Only the catch filter effects are under test. */ } catch {
         Console.WriteLine(c.Value)
     }
     0
@@ -1481,7 +1481,7 @@ try {
 } catch (ex ArgumentException) when ({
     c = Counter{Value: 42}
     false
-}) { } catch {
+}) { /* Only the catch filter effects are under test. */ } catch {
     Console.WriteLine(c.Value)
 }
 `)
@@ -1507,7 +1507,7 @@ async func run(flag bool) Task {
         }
         c = Counter{Value: 42}
         false
-    }) { } catch {
+    }) { /* The handler leaves the tested pointer state unchanged. */ } catch {
         Console.WriteLine(c.Value)
     }
 }
@@ -1590,7 +1590,7 @@ async func run(n int32) Task {
     if n is _ or > ({
         p = &c.Value
         0
-    }) { }
+    }) { /* Only the condition affects the tested flow path. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -1646,7 +1646,7 @@ let ignored = {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } finally {
+    }) { /* Only the catch filter effects are under test. */ } finally {
         Console.WriteLine(c.Value)
     }
     0
@@ -1718,7 +1718,7 @@ try {
 } catch (ex Exception) when ({
     c = Counter{Value: 42}
     false
-}) { } catch {
+}) { /* Only the catch filter effects are under test. */ } catch {
     Console.WriteLine(c.Value)
 }
 `)
@@ -1855,7 +1855,7 @@ async func run() Task {
     } catch when ({
         p = q
         false
-    }) { } catch { }
+    }) { /* Only the catch filter effects are under test. */ } catch { /* Only the catch filter effects are under test. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -1881,7 +1881,7 @@ async func run() Task {
     } catch when ({
         p = &x
         false
-    }) { } catch { }
+    }) { /* Only the catch filter effects are under test. */ } catch { /* Only the catch filter effects are under test. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -1971,7 +1971,7 @@ async func run() Task {
         mayThrow()
         p = &x
         false
-    }) { } catch { }
+    }) { /* Only the catch filter effects are under test. */ } catch { /* Only the catch filter effects are under test. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2062,7 +2062,7 @@ async func run(flag bool) Task {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } finally {
+    }) { /* Only the catch filter effects are under test. */ } finally {
         Console.WriteLine(c.Value)
     }
 }
@@ -2095,7 +2095,7 @@ async func run(flag bool) Task {
         } catch when ({
             c = Counter{Value: 42}
             false
-        }) { } finally {
+        }) { /* Only the catch filter effects are under test. */ } finally {
             Console.WriteLine(c.Value)
         }
         0
@@ -2133,7 +2133,7 @@ async func run(flag bool) Task {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } finally {
+    }) { /* Only the catch filter effects are under test. */ } finally {
         Console.WriteLine(c.Value)
     }
 }
@@ -2162,7 +2162,7 @@ async func run(flag bool) Task {
     } catch when ({
         c = Counter{Value: 42}
         false
-    }) { } finally {
+    }) { /* Only the catch filter effects are under test. */ } finally {
         Console.WriteLine(c.Value)
     }
 done:
@@ -2695,7 +2695,7 @@ async func run() Task {
     try {
         p = &x
         throw InvalidOperationException()
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2722,7 +2722,7 @@ async func run(value object) Task {
         let n = int32(value)
         p = &x
         Console.WriteLine(n)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2786,7 +2786,7 @@ async func run(n int32) Task {
         if wide >= 0 {
             throw InvalidOperationException()
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2817,7 +2817,7 @@ async func run(probe Probe) Task {
         let ok = probe is { Value: _ }
         p = &x
         Console.WriteLine(ok)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2849,7 +2849,7 @@ async func run(probe Probe) Task {
             case { Value: _ } { }
         }
         p = &x
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -2992,7 +2992,7 @@ async func run(f float64) Task {
         let d = decimal(f)
         p = &x
         Console.WriteLine(d)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3024,7 +3024,7 @@ async func run() Task {
         let q = &a[99]
         p = q
         return
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3052,7 +3052,7 @@ async func run(items List[int32]) Task {
         let ok = items is []
         p = &x
         Console.WriteLine(ok)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3112,7 +3112,7 @@ async func run() Task {
         } finally {
             p = &c.Value
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3146,7 +3146,7 @@ async func run() Task {
         } finally {
             p = &x
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3241,7 +3241,7 @@ async func run(n int32) Task {
                 p = &x
             }
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3275,7 +3275,7 @@ async func run(a Key, b Key) Task {
         let eq = a == b
         p = &x
         Console.WriteLine(eq)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3312,7 +3312,7 @@ async func run(probe Probe) Task {
         } finally {
             p = &c.Value
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3347,8 +3347,8 @@ async func run() Task {
     var p = &c.Value
     try {
         throw InvalidOperationException()
-    } catch (ex ArgumentException) when (reseatAndThrow(() -> { p = &x })) {
-    } catch { }
+    } catch (ex ArgumentException) when (reseatAndThrow(() -> { p = &x })) { /* Only the catch filter effects are under test. */
+    } catch { /* Only the catch filter effects are under test. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3581,7 +3581,7 @@ async func run(a object) Task {
         let ok = a is 42
         p = &x
         Console.WriteLine(ok)
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3619,7 +3619,7 @@ async func run(a object) Task {
         } finally {
             p = &c.Value
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3664,7 +3664,7 @@ async func run() Task {
                                                             try { Console.WriteLine(0) } finally {
                                                                 try { Console.WriteLine(0) } finally {
                                                                     try { Console.WriteLine(0) } finally {
-                                                                        try { Console.WriteLine(1) } finally { }
+                                                                        try { Console.WriteLine(1) } finally { /* The finally leaves the tested pointer state unchanged. */ }
                                                                     }
                                                                 }
                                                             }
@@ -3867,7 +3867,7 @@ async func run() Task {
         p = &c.Value
         dst = 1
         p = &x
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }
@@ -3900,7 +3900,7 @@ async func run() Task {
         } finally {
             c = Counter{Value: 99}
         }
-    } catch when (c.Value == 42) { }
+    } catch when (c.Value == 42) { /* Only the catch filter effects are under test. */ }
 }
 
 run().GetAwaiter().GetResult()
@@ -4029,7 +4029,7 @@ async func run(readPtr bool) Task {
             }
             default: 0
         }
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     if readPtr {
         Console.WriteLine(*p)
@@ -4100,7 +4100,7 @@ async func run() Task {
         p = &c.Value
         dst.Value = 1
         p = &x
-    } catch { }
+    } catch { /* The handler leaves the tested pointer state unchanged. */ }
     await Task.Delay(1)
     Console.WriteLine(*p)
 }

@@ -181,7 +181,7 @@ func Run(s string?, c bool) int32 {
     if t == nil { return 0 }
     if c {
         t = nil
-    } else {
+    } else { /* This path leaves the tested state unchanged. */
     }
     return t.Length
 }
@@ -195,7 +195,7 @@ func Run(s string?, c bool, k int32) int32 {
         if k == 1 && ({
             t = nil
             false
-        }) {
+        }) { /* Only the condition affects the tested path. */
         }
     } else if k == 0 {
         return t.Length
@@ -211,7 +211,7 @@ func Run(s string?, k int32) int32 {
     if ({
         t = nil
         false
-    }) && k == 1 {
+    }) && k == 1 { /* Only the condition affects the tested path. */
     } else if k == 0 {
         return t.Length
     }

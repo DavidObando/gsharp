@@ -29,17 +29,21 @@ case let v = <-ch { let x = v }
         Assert.Empty(result.Diagnostics)
     }
 
-    @Fact
-    func Select_ReceiveDiscard_Binds() {
-        let source = `
+    @Theory
+    @InlineData("case <-ch")
+    @InlineData("case let _ = <-ch")
+    func Select_ReceiveDiscard_Binds(header string) {
+        let source = `import System
 let ch = chan[int32](1)
 ch <- 1
+let $_ = 42
 select {
-case <-ch { let x = 0 }
+` + header + ` { Console.WriteLine($_) }
 }
 `
         let result = Evaluate(source)
         Assert.Empty(result.Diagnostics)
+        Assert.Equal("42\n", result.Output.Replace("\r\n", "\n"))
     }
 
     @Fact

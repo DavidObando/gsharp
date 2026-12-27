@@ -145,6 +145,8 @@ shared class GSharpPrinter {
         }
     }
 
+    private func EscapeUnderscoreName(name string) string -> if name == "_" { "$$_" } else { name }
+
     private func RenderKindKeyword(kind TypeDeclarationKind) string {
         switch kind {
             case TypeDeclarationKind.Class {
@@ -226,7 +228,7 @@ shared class GSharpPrinter {
                         ", ",
                         tuple.ElementTypes.Select(
                             (t GTypeReference, i int32) -> if tuple.ElementNames?[i] is {} elementName {
-                                "$elementName ${RenderType(t)}"
+                                "${EscapeUnderscoreName(elementName)} ${RenderType(t)}"
                             } else {
                                 RenderType(t)
                             }
@@ -732,7 +734,7 @@ shared class GSharpPrinter {
                 return "${RenderPostfixTarget(invocation.Target, indent)}$typeArgs($args)"
             }
             case namedArgument is NamedArgumentExpression {
-                return "${namedArgument.Name}: ${RenderExpression(namedArgument.Value, indent)}"
+                return "${EscapeUnderscoreName(namedArgument.Name)}: ${RenderExpression(namedArgument.Value, indent)}"
             }
             case index is IndexExpression {
                 return "${RenderPostfixTarget(index.Target, indent)}[${string.Join(", ", index.Indices.Select((i GExpression) -> RenderExpression(i, indent)))}]"
@@ -819,7 +821,7 @@ shared class GSharpPrinter {
                     ", ",
                     tuple.Elements.Select(
                         (e GExpression, i int32) -> if tuple.ElementNames?[i] is {} label {
-                            "$label: ${RenderExpression(e, indent)}"
+                            "${EscapeUnderscoreName(label)}: ${RenderExpression(e, indent)}"
                         } else {
                             RenderExpression(e, indent)
                         }
@@ -1708,10 +1710,10 @@ shared class GSharpPrinter {
                 return RenderIfLet(ifLetStatement, indent)
             }
             case whileStatement is WhileStatement {
-                return "${pad}while ${RenderWrappable(whileStatement.Condition, indent, pad.Length + 6)} ${RenderBlock(whileStatement.Body, indent)}"
+                return "${pad}while ${RenderWrappable(whileStatement.Condition, indent, pad.Length + 6)} ${RenderControlBlock(whileStatement.Body, indent)}"
             }
             case whileLetStatement is WhileLetStatement {
-                return "${pad}while ${RenderLetBindings(whileLetStatement.Bindings, indent)} ${RenderBlock(whileLetStatement.Body, indent)}"
+                return "${pad}while ${RenderLetBindings(whileLetStatement.Bindings, indent)} ${RenderControlBlock(whileLetStatement.Body, indent)}"
             }
             case lockStatement is LockStatement {
                 return "${pad}lock ${RenderExpression(lockStatement.Target, indent)} ${RenderBlock(lockStatement.Body, indent)}"
@@ -1738,11 +1740,11 @@ shared class GSharpPrinter {
                     "${forIn.VariableName}, ${forIn.ValueName}"
                 }
                 let forKeyword = if forIn.IsAwait { "await for" } else { "for" }
-                return "$pad$forKeyword $loopVars in ${RenderExpression(forIn.Iterable, indent)} ${RenderBlock(forIn.Body, indent)}"
+                return "$pad$forKeyword $loopVars in ${RenderExpression(forIn.Iterable, indent)} ${RenderControlBlock(forIn.Body, indent)}"
             }
             case forTupleIn is ForTupleInStatement {
                 let tupleLoopVars = string.Join(", ", forTupleIn.Names)
-                return "${pad}for ($tupleLoopVars) in ${RenderExpression(forTupleIn.Iterable, indent)} ${RenderBlock(forTupleIn.Body, indent)}"
+                return "${pad}for ($tupleLoopVars) in ${RenderExpression(forTupleIn.Iterable, indent)} ${RenderControlBlock(forTupleIn.Body, indent)}"
             }
             case defer_ is DeferStatement {
                 return "${pad}defer ${SeparateFromNextStatement(RenderExpression(defer_.Call, indent), nextStatement)}"
@@ -1856,7 +1858,7 @@ shared class GSharpPrinter {
         } else {
             RenderSimpleStatement(forStatement.Incrementor, indent)
         }
-        return "${pad}for $init; $cond; $incr ${RenderBlock(forStatement.Body, indent)}"
+        return "${pad}for $init; $cond; $incr ${RenderControlBlock(forStatement.Body, indent)}"
     }
 
     private func RenderSimpleStatement(statement GStatement?, indent int32) string {
@@ -1871,7 +1873,7 @@ shared class GSharpPrinter {
         let bindings = RenderLetBindings(ifLet.Bindings, indent)
         let guard_ = if ifLet.Guard == nil { string.Empty } else { " && ${RenderExpression(ifLet.Guard, indent)}" }
         let sb = StringBuilder()
-        sb.Append("${pad}if $bindings$guard_ ${RenderBlock(ifLet.Then, indent)}")
+        sb.Append("${pad}if $bindings$guard_ ${RenderControlBlock(ifLet.Then, indent)}")
         if ifLet.Else is IfStatement elseIf {
             sb.Append(" else ")
             sb.Append(RenderIf(elseIf, indent).TrimStart())
@@ -1880,7 +1882,7 @@ shared class GSharpPrinter {
             sb.Append(RenderIfLet(elseIfLet, indent).TrimStart())
         } else if ifLet.Else is BlockStatement elseBlock {
             sb.Append(" else ")
-            sb.Append(RenderBlock(elseBlock, indent))
+            sb.Append(RenderControlBlock(elseBlock, indent))
         }
         return sb.ToString()
     }
@@ -1906,7 +1908,7 @@ shared class GSharpPrinter {
         let pad = Indent(indent)
         let sb = StringBuilder()
         sb.Append(
-            "${pad}if ${RenderWrappable(ifStatement.Condition, indent, pad.Length + 3)} ${RenderBlock(ifStatement.Then, indent)}"
+            "${pad}if ${RenderWrappable(ifStatement.Condition, indent, pad.Length + 3)} ${RenderControlBlock(ifStatement.Then, indent)}"
         )
         if ifStatement.ElseBranch is IfStatement elseIf {
             sb.Append(" else ")
@@ -1916,7 +1918,7 @@ shared class GSharpPrinter {
             sb.Append(RenderIfLet(elseIfLet, indent).TrimStart())
         } else if ifStatement.ElseBranch is BlockStatement elseBlock {
             sb.Append(" else ")
-            sb.Append(RenderBlock(elseBlock, indent))
+            sb.Append(RenderControlBlock(elseBlock, indent))
         }
         return sb.ToString()
     }
@@ -1941,10 +1943,10 @@ shared class GSharpPrinter {
             if catchClause.Filter != nil {
                 sb.Append(" when ${RenderExpression(catchClause.Filter, indent)}")
             }
-            sb.Append(" ${RenderBlock(catchClause.Body, indent)}")
+            sb.Append(" ${RenderControlBlock(catchClause.Body, indent)}")
         }
         if tryStatement.FinallyBlock != nil {
-            sb.Append(" finally ${RenderBlock(tryStatement.FinallyBlock, indent)}")
+            sb.Append(" finally ${RenderControlBlock(tryStatement.FinallyBlock, indent)}")
         }
         return sb.ToString()
     }
@@ -1960,7 +1962,13 @@ shared class GSharpPrinter {
         return "@SuppressDiagnostic(" + string.Join(", ", ids.Select((id string) -> "\"" + id + "\"")) + ") "
     }
 
-    private func RenderBlock(block BlockStatement?, indent int32) string {
+    private func RenderControlBlock(block BlockStatement?, indent int32) string -> RenderBlock(
+        block,
+        indent,
+        markEmpty: true
+    )
+
+    private func RenderBlock(block BlockStatement?, indent int32, markEmpty bool = false) string {
         let prefix = if block!!.IsUnsafe {
             "unsafe "
         } else {
@@ -1973,7 +1981,8 @@ shared class GSharpPrinter {
             )
         }
         if block!!.Statements.Count == 0 {
-            return prefix + "{\n" + Indent(indent) + "}"
+            let comment = if markEmpty { " /* No statements after translation. */ " } else { "\n" + Indent(indent) }
+            return prefix + "{" + comment + "}"
         }
         let sb = StringBuilder()
         sb.Append(prefix)

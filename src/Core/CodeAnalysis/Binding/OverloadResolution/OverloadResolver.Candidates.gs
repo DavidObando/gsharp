@@ -1057,7 +1057,7 @@ internal partial class OverloadResolver {
             } else {
                 for var p = 0; p < arity; p++ {
                     let paramName string? = if !parameters.IsDefaultOrEmpty {
-                        parameters[p].Name
+                        parameters[p].CallSiteName
                     } else if !parameterNames.IsDefaultOrEmpty && p < parameterNames.Length {
                         parameterNames[p]
                     } else {
@@ -4207,7 +4207,7 @@ internal partial class OverloadResolver {
                 return argumentIndex
             }
             for var p = 0; p < paramLen; p++ {
-                if candidate.Parameters[p + parameterOffset].Name == name {
+                if candidate.Parameters[p + parameterOffset].CallSiteName == name {
                     return p
                 }
             }

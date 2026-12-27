@@ -589,7 +589,9 @@ class DiagnosticSeverityOptions {
             for file in chain {
                 try {
                     ParseEditorConfigLinesCore(File.ReadAllLines(file), severities)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* Retain the current severities when an editorconfig file cannot be read. */
+                }
             }
             return severities
         }
@@ -606,7 +608,9 @@ class DiagnosticSeverityOptions {
                         return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
                     }
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* An unreadable editorconfig file does not stop the search for parent settings. */
+            }
             return false
         }
 

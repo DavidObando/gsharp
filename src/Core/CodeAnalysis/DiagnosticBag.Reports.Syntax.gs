@@ -58,6 +58,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         type
     )
 
+    internal func ReportReservedUnderscore(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.ReservedUnderscore
+    )
+
     /// Reports an unexpected token while parsing.
     /// @param location The text location where the error was found.
     /// @param actualKind The kind of syntax encountered.

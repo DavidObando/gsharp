@@ -156,7 +156,9 @@ open class ProjectStateTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -191,7 +193,9 @@ open class ProjectStateTests {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -270,7 +274,9 @@ var value = Uri("https://example.com")
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

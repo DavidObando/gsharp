@@ -131,7 +131,7 @@ open class Adr0213RegionEffectScannerTests {
     @Fact
     func W6_ANodeOfAnUnlistedKindMarksTheRecordUnknown() {
         // A region with such a node loses every fact (the consumer rule empties the entry state).
-        let tree = SyntaxTree.Parse(Wrap("while c { }"))
+        let tree = SyntaxTree.Parse(Wrap("while c { /* The loop condition is under test. */ }"))
         let effects = RegionEffectScanner().ScanStatements([]SyntaxNode{UnlistedKindSyntax(tree)})
         Assert.True(effects.ContainsUnknownKind)
         Assert.Equal("flags=[unknown-kind] writes=[]", effects.ToString())
@@ -484,7 +484,12 @@ open class Adr0213RegionEffectScannerTests {
                 "flags=[closure] writes=[s]"
             )
             // W8: a catch clause in the region.
-            Add("W8", "catch", "while c { try { } catch (e Exception) { } }", "flags=[handler] writes=[]")
+            Add(
+                "W8",
+                "catch",
+                "while c { try { } catch (e Exception) { /* This handler leaves the tested state unchanged. */ } }",
+                "flags=[handler] writes=[]"
+            )
             Add(
                 "W8",
                 "catch-with-write",
@@ -492,16 +497,26 @@ open class Adr0213RegionEffectScannerTests {
                 "flags=[handler] writes=[s]"
             )
             // Table 9: the region of each loop kind.
-            Add("T", "T3-initializer-is-outside", "for s = nil; c; c2 = true { }", "flags=[] writes=[c2]")
+            Add(
+                "T",
+                "T3-initializer-is-outside",
+                "for s = nil; c; c2 = true { /* The loop header is under test. */ }",
+                "flags=[] writes=[c2]"
+            )
             Add("T", "T3-post-and-condition", "for var i = 0; i < n; i++ { i = 5 }", "flags=[operator] writes=[i]")
-            Add("T", "T5-iteration", "for x in xs { }", "flags=[call,iteration] writes=[]")
+            Add(
+                "T",
+                "T5-iteration",
+                "for x in xs { /* The loop header is under test. */ }",
+                "flags=[call,iteration] writes=[]"
+            )
             Add("T", "T6-do-while", "do { s = nil } while c", "flags=[] writes=[s]")
             Add("T", "T2-while-let", "while let t = Next() { s = nil }", "flags=[call] writes=[s]")
             Add("T", "T4-infinite", "for {\ns = nil\nbreak\n}", "flags=[] writes=[s]")
             Add(
                 "W7",
                 "handler-in-a-closure",
-                "while c { let f = func() { try { } catch (e Exception) { } } }",
+                "while c { let f = func() { try { } catch (e Exception) { /* This handler leaves the tested state unchanged. */ } } }",
                 "flags=[closure] writes=[]"
             )
             Add(
@@ -534,9 +549,24 @@ open class Adr0213RegionEffectScannerTests {
                 "while c {\nvar t = \"x\"\nlet ref a = t\na = nil\n}",
                 "flags=[alias-take] writes=[]"
             )
-            Add("W5", "list-pattern", "while c { if xs is [1] { } }", "flags=[member-read] writes=[]")
-            Add("W5", "property-pattern-field", "while c { if v is { Value: 1 } { } }", "flags=[member-read] writes=[]")
-            Add("W5", "empty-property-pattern-is-a-null-test", "while c { if v is { } { } }", "flags=[] writes=[]")
+            Add(
+                "W5",
+                "list-pattern",
+                "while c { if xs is [1] { /* Only the condition affects the tested path. */ } }",
+                "flags=[member-read] writes=[]"
+            )
+            Add(
+                "W5",
+                "property-pattern-field",
+                "while c { if v is { Value: 1 } { /* Only the condition affects the tested path. */ } }",
+                "flags=[member-read] writes=[]"
+            )
+            Add(
+                "W5",
+                "empty-property-pattern-is-a-null-test",
+                "while c { if v is { } { /* Only the condition affects the tested path. */ } }",
+                "flags=[] writes=[]"
+            )
             Add(
                 "W1",
                 "block-expression-scope",
@@ -546,7 +576,7 @@ open class Adr0213RegionEffectScannerTests {
             Add(
                 "W1",
                 "if-initializer-covers-the-else-arm",
-                "while c { if var s string? = nil; c2 { } else { s = nil } }",
+                "while c { if var s string? = nil; c2 { /* Only the condition affects the tested path. */ } else { s = nil } }",
                 "flags=[] writes=[]"
             )
             Add(

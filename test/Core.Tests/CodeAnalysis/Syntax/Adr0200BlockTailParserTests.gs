@@ -243,7 +243,7 @@ func noTail(x int32) int32 -> {
     return 2
 }
 func noValue(x int32) -> {
-    for var i = 0; i < x; i++ { }
+    for var i = 0; i < x; i++ { /* The loop has no value-producing tail. */ }
 }
 func continued() string -> { 1 }.ToString()`)
         let value = Body(tree, "value")

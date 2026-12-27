@@ -3931,7 +3931,9 @@ try {
         if !process.WaitForExit(30_000) {
             try {
                 process.Kill(entireProcessTree: true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The timed-out child may exit before cleanup can terminate it. */
+            }
             Assert.Fail("OwnerHostMismatchChild timed out")
         }
         let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
@@ -11712,7 +11714,9 @@ public static class FixedClient {
             if !process.WaitForExit(30_000) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch { }
+                } catch {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 return (-1, "isolated child timed out")
             }
             return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())
@@ -11738,7 +11742,9 @@ public static class FixedClient {
             if !process.WaitForExit(30_000) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch { }
+                } catch {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 return (-1, "isolated gsc child timed out")
             }
             return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())

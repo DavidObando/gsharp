@@ -215,7 +215,9 @@ stderr:
         private func TryDeleteDirectory(dir string) {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

@@ -49,7 +49,7 @@ open class Issue2891TryRegionFlowEmitTests {
         break
     } finally {
         Console.WriteLine("entered")
-        for {
+        for { /* The loop must not complete. */
         }
     }
 }`
@@ -58,7 +58,7 @@ open class Issue2891TryRegionFlowEmitTests {
     var value = 1
 } finally {
     Console.WriteLine("entered")
-    for {
+    for { /* The loop must not complete. */
     }
 }`
         }
@@ -352,7 +352,7 @@ try {
     for {
         try {
             break
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
     return 7
@@ -410,7 +410,7 @@ public var result = F()`)
     } finally {
         try {
             var value = 2
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     }
 }
@@ -422,7 +422,7 @@ public var result = F()`)
         } finally {
             try {
                 break
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }
