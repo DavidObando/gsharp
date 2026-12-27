@@ -308,6 +308,52 @@ Console.WriteLine(Api.K(0, x -> x))`, "percandidate6747generic", true, "/r:" + p
         Assert.True(deep <= 2 * shallow, "depth 6: ${shallow} binds, depth 12: ${deep} binds")
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedNestedNilLambdas_DoNotBindTheBodyForEachCandidate(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`#nullable enable
+namespace NestedNil {
+    using System;
+    public static class Api {
+        public static string M(Func<object?> f) => throw new InvalidOperationException();
+        public static string M(Func<string?> f) => f() == null ? "nil" : "wrong";
+    }
+}
+`, "NestedNil")
+        let CountBinds = func(depth int32) int32 {
+            var expression = "Api.M(() -> nil)"
+            for var i = 1; i < depth; i++ {
+                expression = "Api.M(() -> {\n${expression}\nreturn nil\n})"
+            }
+            let name = "nestednil${depth}"
+            let file = Path.Combine(fixture.Directory, name + ".gs")
+            let binds = [1]int32
+            LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
+                if syntax.Location.FileName == file {
+                    Interlocked.Increment(&binds[0])
+                }
+            }
+            try {
+                let program = fixture.Compile(
+                    "import System\nimport NestedNil\nConsole.WriteLine(" + expression + ")",
+                    name,
+                    true,
+                    "/r:" + producer
+                )
+                Assert.Equal("nil\n", fixture.Run(program))
+            } finally {
+                LambdaBinder.LiteralBodyBound = nil
+            }
+            return binds[0]
+        }
+        let shallow = CountBinds(3)
+        let deep = CountBinds(4)
+        Assert.True(shallow >= 3 && deep <= 2 * shallow + 2, "depth 3: ${shallow} binds, depth 4: ${deep} binds")
+    }
+
     private func CountNestedLiteralBinds(prefix string, callee string, depth int32, csharp string) int32 {
         using let fixture = NativeSliceLanguageTests.Fixture()
         var extra = []string{}
