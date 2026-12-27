@@ -2938,6 +2938,17 @@ internal partial class OverloadResolver {
                     (i int32) -> boundArguments[i],
                     substitution
                 )
+                var hasUntargetedLambda = false
+                for var i = 0; i < Math.Min(outputParameters.Length, boundArguments.Count); i++ {
+                    if outputParameters[i].Type is TypeParameterSymbol unbound &&
+                        !substitution.ContainsKey(unbound) &&
+                        LambdaBinder.ReportUntargetedNilLambdas(boundArguments[i], Diagnostics) {
+                        hasUntargetedLambda = true
+                    }
+                }
+                if hasUntargetedLambda {
+                    return BoundErrorExpression(nil)
+                }
                 for tp in function.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(

@@ -270,6 +270,71 @@ Console.WriteLine(q.Select((n) -> nil).Count())
         Assert.DoesNotContain("GS9998", output)
     }
 
+    @Theory
+    @InlineData(`let f = () -> nil`, "(3,9,3,18)")
+    @InlineData(`let f object = () -> { return nil }`, "(3,16,3,36)")
+    @InlineData(`let _ = async () -> nil`, "(3,9,3,24)")
+    @InlineData(`let f Delegate = () -> () -> nil`, "(3,24,3,33)")
+    @InlineData(`let f = () -> true ? nil : nil`, "(3,9,3,31)")
+    @InlineData(`let f = () -> switch 1 { case 1: nil default: nil }`, "(3,9,3,52)")
+    @InlineData(`class C { let F object = () -> nil }`, "(3,26,3,35)")
+    @InlineData(`func Id[T](x T) T -> x
+let result = Id(() -> nil)`, "(4,17,4,26)")
+    @InlineData(`func Id[T](x T) T -> x
+let result = Id[object](() -> nil)`, "(4,25,4,34)")
+    @InlineData(`let f = System.Threading.Tasks.Task.FromResult(() -> nil)`, "(3,48,3,57)")
+    @InlineData(`func Accept(x object) {}
+Accept(() -> () -> nil)`, "(4,14,4,23)")
+    @InlineData(`func Accept(x bool) {}
+Accept((() -> nil) != nil)`, "(4,9,4,18)")
+    @InlineData(`let f = List[object]{ () -> nil }`, "(3,23,3,32)")
+    func NilOnlyLambdaWithoutADelegateTypeReportsOneError(statement string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport System.Collections.Generic\n" + statement,
+            "UntargetedNilLambda",
+            true
+        )
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs$span: error GS0362", line)
+        Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func MultipleNilOnlyLambdasInAnArrayReportOneErrorEach() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            `let fs = []object{ () -> nil, () -> nil }`,
+            "UntargetedNilLambdas",
+            true
+        )
+        Assert.NotEqual(0, code)
+        let lines = output.Split('\n').Where((line string) -> line.Contains(": error ")).ToArray()
+        Assert.Equal(2, lines.Length)
+        Assert.Contains(".gs(1,20,1,29): error GS0362", lines[0])
+        Assert.Contains(".gs(1,31,1,40): error GS0362", lines[1])
+        Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func CandidateDelegateTypesReachNilOnlyLambdasInNestedAndConditionalArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+
+func Pick(f () -> () -> int32) string -> "int"
+func Pick(f () -> () -> string?) string -> if f()() == nil { "nested" } else { "wrong" }
+func Accept(f () -> string?) bool -> f() == nil
+var c = true
+Console.WriteLine(Pick(() -> () -> nil))
+Console.WriteLine(Accept(c ? (() -> nil) : (() -> nil)))
+`, "ContextualNilLambdas", true)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("nested\nTrue\n".ReplaceLineEndings(Environment.NewLine)),
+            fixture.RunBytes(program)
+        )
+    }
+
     @Fact
     func NonNullExpressionReturnRejectsNil() {
         using let fixture = NativeSliceLanguageTests.Fixture()

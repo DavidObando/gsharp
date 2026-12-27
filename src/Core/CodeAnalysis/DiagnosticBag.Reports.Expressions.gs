@@ -1519,9 +1519,20 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// branch. Outside these contexts, write the explicit form
     /// `default(T)`.
     /// @param location The offending bare-`default` location.
-    func ReportBareDefaultNoTargetType(location TextLocation) -> Report(
+    func ReportBareDefaultNoTargetType(location TextLocation) -> ReportContextualTypeRequired(
         location,
-        DiagnosticDescriptors.BareDefaultNoTargetType
+        "Bare 'default' has no target type in this context. Write 'default(T)' with an explicit type clause, or use the bare form in a target-typed position (let/var initializer with explicit type, 'return' when the return type is known, an argument to a typed parameter, or a branch of '?:' typed by the sibling branch)."
+    )
+
+    internal func ReportNilLambdaNoTargetType(location TextLocation) -> ReportContextualTypeRequired(
+        location,
+        "Cannot infer the return type of a lambda that returns only 'nil'. Supply a function or delegate type, or give a result an explicit type."
+    )
+
+    private func ReportContextualTypeRequired(location TextLocation, message string) -> Report(
+        location,
+        DiagnosticDescriptors.ContextualTypeRequired,
+        message
     )
 
     /// Reports GS0333 — ADR-0089 / issue #755: the dispatch expression

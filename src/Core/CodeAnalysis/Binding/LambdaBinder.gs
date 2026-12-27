@@ -1196,6 +1196,50 @@ internal class LambdaBinder {
         return nil
     }
 
+    private func CanReceiveCallTarget(syntax LambdaExpressionSyntax) bool {
+        var value SyntaxNode? = syntax
+        var isReturnValue = false
+        while value != nil {
+            if binderCtx.IsExpectedCallArgument(value) {
+                return true
+            }
+            let parent = value.Parent
+            switch parent {
+                case LambdaExpressionSyntax {
+                    isReturnValue = false
+                }
+                case ReturnStatementSyntax {
+                    isReturnValue = true
+                }
+                case ParenthesizedExpressionSyntax,
+                CheckedExpressionSyntax,
+                TupleLiteralExpressionSyntax,
+                NamedTupleElementSyntax { }
+                case block is BlockExpressionSyntax when isReturnValue ||
+                    object.ReferenceEquals(value, block.Expression) { }
+                case _ is StatementSyntax when isReturnValue { }
+                case conditional is ConditionalExpressionSyntax when !object.ReferenceEquals(
+                    value,
+                    conditional.Condition
+                ) { }
+                case conditional is IfExpressionSyntax when object.ReferenceEquals(value, conditional.ThenBlock) ||
+                    object.ReferenceEquals(value, conditional.ElseExpression) { }
+                case conditional is IfLetExpressionSyntax when object.ReferenceEquals(value, conditional.ThenBlock) ||
+                    object.ReferenceEquals(value, conditional.ElseExpression) { }
+                case arm is SwitchExpressionArmSyntax when object.ReferenceEquals(value, arm.Result) { }
+                case _ is SwitchExpressionSyntax when value is SwitchExpressionArmSyntax { }
+                case binary is BinaryExpressionSyntax when binary
+                    .OperatorToken
+                    .Kind == SyntaxKind.QuestionQuestionToken { }
+                default {
+                    return false
+                }
+            }
+            value = parent
+        }
+        return false
+    }
+
     /// Issue #2810 / #6396 / #6405: checks whether [`targetParameterType`](paramref)
     /// converts implicitly to an explicitly typed lambda parameter
     /// [`parameterType`](paramref) (preserving #2810 runtime equivalence and
@@ -1903,6 +1947,11 @@ internal class LambdaBinder {
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {
             returnType = placeholderReturnType
+        }
+        // Keep an open result only when overload resolution can supply a delegate type.
+        if returnType == TypeSymbol.Null && targetFunctionType == nil && !CanReceiveCallTarget(syntax) {
+            Diagnostics.ReportNilLambdaNoTargetType(syntax.Location)
+            return BoundErrorExpression(nil)
         }
         if TypeSymbol.ContainsTypeParameter(returnType) {
             let sourceReturns = ReturnTypeCollector()
@@ -4412,6 +4461,26 @@ internal class LambdaBinder {
         }
     }
 
+    private sealed class NilLambdaReporter(diagnostics DiagnosticBag) : BoundTreeWalker {
+        private let reported HashSet[LambdaExpressionSyntax] = HashSet[LambdaExpressionSyntax](
+            ReferenceEqualityComparer.Instance
+        )
+
+        internal prop HasErrors bool -> reported.Count > 0
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.Function.Type == TypeSymbol.Null &&
+                    literal.Syntax is LambdaExpressionSyntax syntax &&
+                    reported.Add(syntax) {
+                    diagnostics.ReportNilLambdaNoTargetType(syntax.Location)
+                }
+                VisitStatement(literal.Body)
+            }
+            base.VisitExpression(node)
+        }
+    }
+
     // ADR-0076 / issue #716: walks a bound block-expression body collecting
     // the types of each `return` statement's expression. Stops at nested
     // function literals (the body is a separate lexical scope) — the
@@ -5515,6 +5584,33 @@ internal class LambdaBinder {
     shared {
         /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
         internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
+
+        internal func TryGetNilOnlyLambda(
+            expression BoundExpression,
+            @NotNullWhen(true) out syntax LambdaExpressionSyntax?
+        ) bool {
+            syntax = nil
+            if !TryGetFunctionLiteral(expression, out var literal) ||
+                literal.Function.Type != TypeSymbol.Null ||
+                literal.Syntax is not LambdaExpressionSyntax lambda {
+                return false
+            }
+            syntax = lambda
+            return true
+        }
+
+        internal func ReportUntargetedNilLambdas(expression BoundExpression, diagnostics DiagnosticBag) bool {
+            if TryGetNilOnlyLambda(expression, out var literal) {
+                diagnostics.ReportNilLambdaNoTargetType(literal.Location)
+                return true
+            }
+            if expression.Type == TypeSymbol.Null || !TypeSymbol.ContainsNullLiteralType(expression.Type) {
+                return false
+            }
+            let reporter = NilLambdaReporter(diagnostics)
+            reporter.VisitExpression(expression)
+            return reporter.HasErrors
+        }
 
         /// Unwraps a bound expression to the underlying
         /// (cref:BoundFunctionLiteralExpression) if any. Handles
