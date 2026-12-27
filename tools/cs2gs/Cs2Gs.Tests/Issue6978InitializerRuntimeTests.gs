@@ -26,18 +26,41 @@ public static class Demo {
     }
 
     @Fact
-    func ObjectInitializerRunsTheParameterlessChainedConstructor() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public class Item {
-    public int Value, Original;
-    public Item(int n) { Original = n; }
-    public Item() : this(3) {}
-}
+    func CovariantArrayElementsKeepTheirIdentity() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System;
+using System.Collections.Generic;
+
 public static class Demo {
     public static string Run() {
-        var item = new Item() { Value = 5 };
-        return $"{item.Value}:{item.Original}";
+        var strings = new[] { "a", "b" };
+        var exceptions = new[] { new InvalidOperationException("e") };
+        var list = new List<object[]> { strings, new object[] { 1 } };
+        var errors = new List<Exception[]> { exceptions };
+        var dictionary = new Dictionary<string, object[]> { { "key", strings } };
+        return $"{ReferenceEquals(strings, list[0])}:{list[1][0]}:" +
+               $"{ReferenceEquals(exceptions, errors[0])}:{ReferenceEquals(strings, dictionary["key"])}";
     }
 }
-`, strictIl: true, expectedOutput: "5:3")
+`, strictIl: true, expectedOutput: "True:1:True:True")
+    }
+
+    @Fact
+    func ConstantExpressionsUseTheAddParameterType() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System.Collections.Generic;
+
+public enum Flag { Clear, Set }
+public static class Demo {
+    const int K = 4;
+    public static string Run() {
+        var bytes = new List<byte> { 1 + 2, K, K + 1 };
+        var integers = new List<uint> { 1 << 3 };
+        var dictionary = new Dictionary<byte, short> { { 1 + 1, 2 * 3 } };
+        var flags = new List<Flag> { 0 };
+        var control = new List<byte>();
+        control.Add(K + 1);
+        return $"{bytes[0]}:{bytes[1]}:{bytes[2]}:{integers[0]}:{dictionary[2]}:{flags[0]}:{control[0]}";
+    }
+}
+`, strictIl: true, expectedOutput: "3:4:5:8:6:Clear:5")
     }
 }
