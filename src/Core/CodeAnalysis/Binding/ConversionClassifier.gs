@@ -4919,7 +4919,7 @@ internal class ConversionClassifier {
     /// @param value The converted argument value.
     /// @param parameterType The parameter pointee type.
     /// @returns The readonly address-of expression.
-    func CreateImplicitInReference(value BoundExpression, parameterType TypeSymbol) BoundExpression {
+    func CreateImplicitInReference(value BoundExpression, parameterType TypeSymbol) BoundAddressOfExpression {
         if RefCapabilities.IsDirectlyAddressableForImplicitIn(value) &&
             DeclarationBinder.TypeSignaturesEquivalent(value.Type, parameterType) {
             return BoundAddressOfExpression(value.Syntax, value, unmanaged: false, isReadOnly: true)
@@ -7248,7 +7248,7 @@ internal class ConversionClassifier {
             value BoundExpression,
             parameterType TypeSymbol,
             tempName string
-        ) BoundExpression {
+        ) BoundAddressOfExpression {
             // The slot determines the temporary's type after implicit reference conversions.
             let tempType = if parameterType != TypeSymbol.Error { parameterType } else { value.Type }
             let temp = LocalVariableSymbol(tempName, isReadOnly: true, type: tempType)

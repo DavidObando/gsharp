@@ -2967,6 +2967,43 @@ internal partial class ExpressionBinder {
         var inits = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
         let callsDataConstructor = structSymbol!!.UsesConstructorOwnedDataConstruction
         let callsPrimary = BoundStructLiteralExpression.StagesPositionalInputs(structSymbol!!)
+        var explicitConstruction BoundExpression? = nil
+        if structSymbol!!.IsClass &&
+            !callsPrimary &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(structSymbol!!) &&
+            !structSymbol!!.EffectiveExplicitConstructors.IsDefaultOrEmpty {
+            let location = syntax.TypeIdentifier.Location
+            if BoundStructLiteralExpression.FindExplicitParameterlessConstructor(structSymbol!!) is {} constructor {
+                let declaringType = structSymbol!!.Definition ?? structSymbol!!
+                if !AccessibilityChecker.IsAccessible(
+                    constructor.Function.Accessibility,
+                    declaringType,
+                    this.function
+                ) {
+                    Diagnostics.ReportMemberInaccessible(
+                        location,
+                        "init",
+                        declaringType.Name,
+                        constructor.Function.Accessibility
+                    )
+                    return BoundErrorExpression(syntax)
+                }
+            } else {
+                let tree = syntax.SyntaxTree
+                let position = syntax.OpenBraceToken.Position
+                let call = CallExpressionSyntax(
+                    tree,
+                    syntax.TypeIdentifier,
+                    SyntaxToken.Synthesized(tree, SyntaxKind.OpenParenthesisToken, position, "("),
+                    SeparatedSyntaxList[ExpressionSyntax](ImmutableArray[SyntaxNode].Empty),
+                    SyntaxToken.Synthesized(tree, SyntaxKind.CloseParenthesisToken, position, ")")
+                )
+                explicitConstruction = overloads.BindConstructorCallExpression(call, structSymbol!!)
+                if explicitConstruction is BoundErrorExpression {
+                    return explicitConstruction
+                }
+            }
+        }
         if !BoundStructLiteralExpression.ValidateDataConstructor(
             structSymbol!!,
             Diagnostics,
@@ -2977,7 +3014,8 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(syntax)
         }
-        let orderedInitializers List[StructLiteralOrderedStep]? = if hasContentElement ||
+        let orderedInitializers List[StructLiteralOrderedStep]? = if explicitConstruction != nil ||
+            hasContentElement ||
             syntax.Initializers.Any(
                 (initializer FieldInitializerSyntax) -> (
                     initializer.Value is CollectionInitializerExpressionSyntax and {Target: nil}
@@ -3520,20 +3558,27 @@ internal partial class ExpressionBinder {
         // longer be readonly once any content element/spread is present.
         // Plain member-only literals (the pre-ADR-0180 shape) keep the
         // original readonly local unchanged.
-        let litTemp = LocalVariableSymbol(litTempName, isReadOnly: !hasContentElement, structSymbol!!)
+        let literalType = structSymbol!!
+        let litTemp = LocalVariableSymbol(
+            litTempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(literalType),
+            literalType
+        )
         $scope.TryDeclareVariable(litTemp)
         let bracedStatements = ImmutableArray.CreateBuilder[BoundStatement]()
         if argumentStatements != nil {
             bracedStatements.AddRange(argumentStatements)
         }
-        bracedStatements.Add(BoundVariableDeclaration(syntax, litTemp, structLiteral))
+        let construction = explicitConstruction ?? structLiteral
+        bracedStatements.Add(BoundVariableDeclaration(syntax, litTemp, construction))
         ApplySubExpressionNarrowingEffects(
             syntax.TypeIdentifier,
-            BoundStructLiteralExpression(
-                syntax.TypeIdentifier,
-                structSymbol!!,
-                ImmutableArray[BoundFieldInitializer].Empty
-            )
+            explicitConstruction ??
+                BoundStructLiteralExpression(
+                    syntax.TypeIdentifier,
+                    structSymbol!!,
+                    ImmutableArray[BoundFieldInitializer].Empty
+                )
         )
         let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
         for initializer in orderedInitializers {
@@ -3620,7 +3665,7 @@ internal partial class ExpressionBinder {
             }
             bracedStatements.Add(BoundExpressionStatement(memberSyntax, assignment))
         }
-        RequiredMembersMetadata.RecordAssignments(structLiteral, requiredAssignments.ToImmutable())
+        RequiredMembersMetadata.RecordAssignments(construction, requiredAssignments.ToImmutable())
         let litResult = BoundVariableExpression(syntax, litTemp)
         return BoundBlockExpression(syntax, bracedStatements.ToImmutable(), litResult)
     }
@@ -4153,7 +4198,11 @@ internal partial class ExpressionBinder {
         // (BindCollectionSpreadStatements), so it can no longer be readonly
         // once any content element/spread is present — mirroring the primary
         // struct-literal path.
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: !hasContentElement, resultType)
+        let tempVar = LocalVariableSymbol(
+            tempName,
+            isReadOnly: !hasContentElement && ReceiverTypeIsReference(resultType),
+            resultType
+        )
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         binderCtx.RecordImplicitUseSiteExpression?(syntax, construction)
@@ -4402,7 +4451,7 @@ internal partial class ExpressionBinder {
         }
         let tempName = "$$implit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, tp)
+        let tempVar = LocalVariableSymbol(tempName, isReadOnly: ReceiverTypeIsReference(tp), tp)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, BoundTypeParameterConstructionExpression(syntax, tp)))
@@ -4415,6 +4464,16 @@ internal partial class ExpressionBinder {
                 continue
             }
             let receiverExpr = BoundVariableExpression(initSyntax, tempVar)
+            if initSyntax.Value is CollectionInitializerExpressionSyntax{Target: nil} braced &&
+                TryEmitMemberCollectionInitializer(
+                    receiverExpr,
+                    memberName,
+                    initSyntax.FieldIdentifier,
+                    braced,
+                    statements
+                ) {
+                continue
+            }
             if tp.ClassConstraint is StructSymbol classConstraint {
                 if TypeMemberModel.TryGetFieldIncludingInherited(
                     classConstraint,

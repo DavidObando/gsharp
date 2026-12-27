@@ -143,6 +143,9 @@ class TranslateStage : IMigrationStage {
         // uses for non-fatal, informational events (test-parity.log).
         NoteNuGetAuditAdvisories(context, project)
         NoteCSharpBindingErrors(context, project)
+        if context.Options.CompileViaSdk || usedRepositoryLoadedProject {
+            NoteSourceReferenceFallback(context, project)
+        }
         let supportsScopedConditionalSymbols = SdkCompilerCapabilities.SupportsScopedConditionalSymbols(context)
         let usedOutputPaths = HashSet[string](StringComparer.OrdinalIgnoreCase)
         if context.Options.OutputLayout == MigrationOutputLayout.DiagnosticRun {
@@ -1144,6 +1147,24 @@ class TranslateStage : IMigrationStage {
                 (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == CSharpProjectLoader.NuGetAuditAdvisoryDiagnosticId
             ) {
                 Note(context, "NuGet audit advisory (CS2GS0003, non-fatal): " + advisory.GetMessage())
+            }
+        }
+
+        private func NoteSourceReferenceFallback(context StageExecutionContext, project LoadedCSharpProject) {
+            let names = project
+                .Compilation
+                .References
+                .OfType[CompilationReference]()
+                .Select((reference CompilationReference) -> reference.Compilation.SourceModule.Name)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy((name string) -> name, StringComparer.Ordinal)
+                .ToArray()
+            if names.Length > 0 {
+                let warning = "CS2GS-SOURCE-REFERENCE-FALLBACK: MSBuild loaded source instead of these reference " +
+                    "assemblies: ${string.Join(", ", names)}. The translation can differ from a built checkout. " +
+                    "Build the C# projects in the same configuration and retry."
+                Note(context, warning)
+                Console.Error.WriteLine("cs2gs: warning: ${context.App.Id}: $warning")
             }
         }
 

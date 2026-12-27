@@ -1937,6 +1937,18 @@ internal shared class RefCapabilities {
         )
     }
 
+    /// Returns whether the expression reads a constant of the source, which is
+    /// an lvalue in form but has no storage whose address can be passed.
+    /// O(1) time.
+    /// @param expression The bound expression.
+    /// @returns `true` for a global, local or member constant.
+    internal func IsConstantRead(expression BoundExpression) bool -> switch expression {
+        case BoundVariableExpression{Variable: GlobalVariableSymbol{IsConst: true}}: true
+        case BoundVariableExpression{Variable: LocalVariableSymbol{IsConst: true}}: true
+        case BoundFieldAccessExpression{Field: {IsConst: true}}: true
+        default: false
+    }
+
     /// Issue #4400: whether an argument written without a modifier at an
     /// `in` parameter passes its own storage's address (as C# does) —
     /// a variable (not a smart-cast narrowed read, whose storage has another
@@ -1948,6 +1960,7 @@ internal shared class RefCapabilities {
     /// @param value The converted argument.
     /// @returns `true` when its address is taken directly.
     internal func IsDirectlyAddressableForImplicitIn(value BoundExpression) bool -> switch value {
+        case _ when IsConstantRead(value): false
         case tuple is BoundTupleElementAccessExpression: IsDirectlyAddressableForImplicitIn(tuple.Receiver)
         case BoundVariableExpression{
             Variable: ParameterSymbol{IsReceiverParameter: true}
@@ -1955,12 +1968,7 @@ internal shared class RefCapabilities {
         case variable is BoundVariableExpression: !BinderContext.NarrowedReadChangesRuntimeType(
             variable.Variable.Type,
             variable.NarrowedType
-        ) &&
-            variable.Variable is not(GlobalVariableSymbol and {IsConst: true}) &&
-            variable.Variable is not(LocalVariableSymbol and {IsConst: true})
-        case boundFieldAccessExpression is BoundFieldAccessExpression when boundFieldAccessExpression
-            .Field
-            .IsConst == true: false
+        )
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsLiteral ||
             (field.IsStatic && field.IsInitOnly): false
         case BoundFieldAccessExpression{Receiver: {} receiver} access: !BinderContext.NarrowedReadChangesRuntimeType(

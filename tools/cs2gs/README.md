@@ -130,6 +130,12 @@ cs2gs migrate --help
 
 ### `migrate` — create and verify a mirrored G# repository
 
+Build the C# repository in the same configuration before migration to use its
+reference assemblies. If MSBuild loads a project reference from source instead,
+`CS2GS-SOURCE-REFERENCE-FALLBACK` names the assembly in stderr and `translate.log`.
+Translation can continue, but its output can differ from a built checkout even
+when there are no C# binding errors.
+
 ```sh
 dotnet out/bin/Release/Cs2Gs.Cli/cs2gs.dll migrate \
   --corpus /path/to/csharp-repository \
