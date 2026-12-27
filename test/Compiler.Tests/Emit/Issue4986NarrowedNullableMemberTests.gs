@@ -1252,7 +1252,6 @@ func CertainResult(input Certain?) int32 {
 }
 func ObliviousResult(input Oblivious?) int32 {
     var item = input
-    if item == nil { return 0 }
     OBLIVIOUS_WRITE
     return item?.Payload ?? 0
 }

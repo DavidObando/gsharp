@@ -2503,7 +2503,7 @@ internal partial class ExpressionBinder {
         }
         // Synthesize the binary expression: variable op rhs.
         let compoundTarget = BindNameExpressionCore(bareName)
-        let storeType = GetAssignmentTargetType(variable) ?? compoundTarget.Type
+        let declaredType = GetAssignmentTargetType(variable) ?? compoundTarget.Type
         ApplySubExpressionNarrowingEffects(bareName, compoundTarget)
         let boundRhs = BindExpression(syntax.Value)
         SyntaxFacts.TryGetCompoundAssignmentBaseOperator(syntax.OperatorToken.Kind, out var baseOpSyntaxKind)
@@ -2517,18 +2517,9 @@ internal partial class ExpressionBinder {
             syntax.Value.Location
         )
         if userCompound != nil {
-            if (
-                compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} ||
-                    IsBoxedValueView(storeType, compoundTarget.Type)
-            ) &&
+            if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
                 userCompound is BoundUserInstanceCallExpression valueOperator {
-                return BindNarrowedValueCompoundOperator(
-                    syntax,
-                    compoundTarget,
-                    storeType,
-                    valueOperator,
-                    (value BoundExpression) -> BindBareCompoundStore(syntax, variable, value, compoundTarget.Type)
-                )
+                return BindNullableValueCompoundOperator(syntax, variable, compoundTarget, declaredType, valueOperator)
             }
             if syntax.IsIncrementDecrement &&
                 (variable is ImplicitPropertyVariableSymbol or ImplicitStaticPropertyVariableSymbol) {
@@ -2573,67 +2564,57 @@ internal partial class ExpressionBinder {
             // The target and the value keep their answers in the semantic model (#6187).
             return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftExpr, boundRhs)
         }
-        let assignedValueType = binaryResult.Type
-        let convertedResult = conversions.BindConversion(syntax.Value.Location, binaryResult, storeType)
-        let assignment = BindBareCompoundStore(syntax, variable, convertedResult, assignedValueType)
-        // The store widens the value, but does not change the result of a reference-valued operator.
-        let result = if assignment.Type == storeType &&
-            assignedValueType != storeType &&
-            ReceiverTypeIsReference(assignedValueType) &&
-            ReceiverTypeIsReference(storeType) &&
-            Conversion.IsRepresentationPreservingImplicit(assignedValueType, storeType) &&
-            !(binaryResult is BoundBinaryExpression && binaryResult.Op.IsDelegateCombination == true) {
-            BoundConversionExpression(nil, assignedValueType, assignment)
+        // Issue #3792: a preceding assignment may smart-cast a nullable
+        // delegate read to its non-nullable underlying type. Compound
+        // assignment still stores into the variable's declared slot type;
+        // Delegate.Remove can produce nil, so converting through the narrowed
+        // read type would incorrectly reject a valid `D? -= handler`.
+        let resultType = if binaryResult is BoundBinaryExpression && binaryResult.Op.IsDelegateCombination == true {
+            declaredType
         } else {
-            FinishNarrowedPrefixValue(syntax, compoundTarget, convertedResult, assignment)
+            leftType
         }
-        return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, result)
-    }
-
-    private func FinishNarrowedPrefixValue(
-        syntax EventSubscriptionExpressionSyntax,
-        read BoundExpression,
-        converted BoundExpression,
-        assignment BoundExpression
-    ) BoundExpression {
-        if syntax.IsIncrementDecrement &&
-            !syntax.ReturnsPreviousValue &&
-            converted is BoundConversionExpression lift &&
-            lift.Expression.Type == read.Type {
-            if read is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowed &&
-                assignment.Type == narrowed.Operand.Type {
-                return BuildNarrowedRead(assignment, assignment.Type, read.Type, (_ TypeSymbol) -> assignment)
-            }
-            if IsBoxedValueView(assignment.Type, read.Type) {
-                return conversions.BindConversion(
-                    syntax.OperatorToken.Location,
-                    assignment,
-                    read.Type,
-                    allowExplicit: true
-                )
-            }
-        }
-        return assignment
-    }
-
-    private func BindCompoundMemberRead(declaredTarget BoundExpression, location TextLocation) BoundExpression {
-        let narrowed = ApplyMemberNarrowing(declaredTarget, location)
-        return if narrowed is BoundUnaryExpression{IsNarrowingUnwrap: true} ||
-            IsBoxedValueView(declaredTarget.Type, narrowed.Type) {
-            narrowed
+        let result = conversions.BindConversion(syntax.Value.Location, binaryResult, resultType)
+        let needsLift = compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true}
+        let needsBox = Binder.IsReferenceTypeForConstraint(declaredType.StripToBareShape()) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(resultType)
+        let storedValue = if needsLift || needsBox {
+            conversions.BindConversion(syntax.Value.Location, result, declaredType)
         } else {
-            declaredTarget
+            result
         }
+        // A lifted built-in cannot clear a present value when the right operand is non-nil.
+        let onlyPropagatesTargetNil = binaryResult is BoundBinaryExpression &&
+            declaredType.IsValueTypeNullable &&
+            !boundRhs.Type.AdmitsNil
+        if getCurrentFunction()?.LexicalEnclosingFunction != nil &&
+            declaredType.AdmitsNil &&
+            binaryResult.Type.AdmitsNil &&
+            !onlyPropagatesTargetNil {
+            binderCtx.RecordNilCompoundClosureWrite(variable)
+        }
+        let assignment = BindBareCompoundStore(syntax, variable, storedValue, result.Type)
+        let expressionResult = if assignment.Type == declaredType && resultType != declaredType {
+            if needsLift {
+                BuildNarrowedRead(assignment, declaredType, resultType, (_ TypeSymbol) -> assignment)
+            } else if needsBox {
+                BoundConversionExpression(nil, resultType, assignment)
+            } else {
+                assignment
+            }
+        } else {
+            assignment
+        }
+        return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, expressionResult)
     }
 
-    private func BindNarrowedValueCompoundOperator(
+    private func BindNullableValueCompoundOperator(
         syntax EventSubscriptionExpressionSyntax,
+        variable VariableSymbol,
         read BoundExpression,
         storageType TypeSymbol,
-        op BoundUserInstanceCallExpression,
-        createAssignment(BoundExpression) -> BoundExpression
+        op BoundUserInstanceCallExpression
     ) BoundExpression {
-        // Change a saved value, then put it back in the nullable storage.
         let saved = LocalVariableSymbol(
             "<compoundValue${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
             isReadOnly: false,
@@ -2655,7 +2636,7 @@ internal partial class ExpressionBinder {
         let invoke = BoundUserInstanceCallExpression(nil, savedRead, op.Method, op.Arguments, TypeSymbol.Void)
         statements.Add(BoundExpressionStatement(syntax, invoke))
         let converted = conversions.BindConversion(syntax.Value.Location, savedRead, storageType)
-        statements.Add(BoundExpressionStatement(syntax, createAssignment(converted)))
+        statements.Add(BoundExpressionStatement(syntax, BindBareCompoundStore(syntax, variable, converted, read.Type)))
         let result = if syntax.IsIncrementDecrement {
             previousValue ?? savedRead
         } else {
@@ -2738,7 +2719,7 @@ internal partial class ExpressionBinder {
         } else if variable.IsReadOnly {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
         }
-        return BoundAssignmentExpression(syntax, variable, convertedResult, assignedValueType)
+        return BoundAssignmentExpression(nil, variable, convertedResult, assignedValueType)
     }
 
     /// ADR-0053 / issue #2154: bind `Type.StaticField op= rhs` or
@@ -3371,8 +3352,6 @@ internal partial class ExpressionBinder {
             }
         }
         if hasCompoundField {
-            let declaredTarget BoundExpression = BoundFieldAccessExpression(nil, boundReceiver, declaringType, field!!)
-            let compoundTarget = BindCompoundMemberRead(declaredTarget, memberNameSyntax.Location)
             let boundRhs = BindExpression(syntax.Value)
             if field!!.IsReadOnly &&
                 !IsReadOnlyFieldAssignmentAllowed(field, declaringType, ReceiverExpressionIsThis(boundReceiver)) {
@@ -3403,15 +3382,7 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(syntax)
             }
-            let createAssignment = (value BoundExpression) -> cast[BoundExpression](
-                BoundFieldAssignmentExpression.WithExpressionReceiver(
-                    nil,
-                    boundReceiver,
-                    declaringType!!,
-                    field!!,
-                    value
-                )
-            )
+            let compoundTarget BoundExpression = BoundFieldAccessExpression(nil, boundReceiver, declaringType, field!!)
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
                 syntax.ReturnsPreviousValue,
@@ -3428,15 +3399,6 @@ internal partial class ExpressionBinder {
                 syntax.Value.Location
             )
             if userCompound != nil {
-                if compoundTarget != declaredTarget && userCompound is BoundUserInstanceCallExpression valueOperator {
-                    return BindNarrowedValueCompoundOperator(
-                        syntax,
-                        compoundTarget,
-                        declaredTarget.Type,
-                        valueOperator,
-                        createAssignment
-                    )
-                }
                 return FinishUserCompoundIncrement(
                     syntax,
                     compoundTarget,
@@ -3461,14 +3423,15 @@ internal partial class ExpressionBinder {
                 // The target and the value keep their answers in the semantic model (#6187).
                 return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
             }
-            let converted = conversions.BindConversion(syntax.Value.Location, binary, declaredTarget.Type)
-            let assignment = createAssignment(converted)
-            return FinishPostfixCompoundAssignment(
-                syntax,
-                previousDeclaration,
-                previousValue,
-                FinishNarrowedPrefixValue(syntax, compoundTarget, converted, assignment)
+            let converted = conversions.BindConversion(syntax.Value.Location, binary, field!!.Type)
+            let assignment = BoundFieldAssignmentExpression.WithExpressionReceiver(
+                nil,
+                boundReceiver,
+                declaringType!!,
+                field!!,
+                converted
             )
+            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, assignment)
         }
         // ADR-0051: check properties.
         if hasCompoundProperty {
@@ -3478,29 +3441,26 @@ internal partial class ExpressionBinder {
                 "a user-defined struct property has a declaring type",
                 expression: "compoundPropertyDeclaringType"
             )
-            let declaredTarget BoundExpression = BoundPropertyAccessExpression(nil, boundReceiver, structSym, prop)
-            let compoundTarget = BindCompoundMemberRead(declaredTarget, memberNameSyntax.Location)
+            let compoundTarget BoundExpression = BoundPropertyAccessExpression(nil, boundReceiver, structSym, prop)
             ApplySubExpressionNarrowingEffects(memberNameSyntax, compoundTarget)
             let boundRhs = BindExpression(syntax.Value)
             // Issue #2834: a user-defined compound-assignment operator mutates
             // the property's *value* in place, so it needs only a getter — no
             // setter, no accessibility-of-setter check, and no write-back. This
             // is resolved before the read/binary/write checks below.
-            let userPropCompound = if prop.HasGetter {
-                TryBindUserCompoundAssignmentOperator(
+            if prop.HasGetter {
+                let userPropCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
                     syntax.Value.Location
                 )
-            } else {
-                default(BoundExpression?)
-            }
-            if userPropCompound != nil && compoundTarget == declaredTarget {
-                return if syntax.IsIncrementDecrement {
-                    BindPropertyUserCompoundIncrement(syntax, compoundTarget, boundRhs)
-                } else {
-                    userPropCompound
+                if userPropCompound != nil {
+                    return if syntax.IsIncrementDecrement {
+                        BindPropertyUserCompoundIncrement(syntax, compoundTarget, boundRhs)
+                    } else {
+                        userPropCompound
+                    }
                 }
             }
             if !prop.HasGetter ||
@@ -3532,19 +3492,6 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(syntax)
             }
-            let createAssignment = (value BoundExpression) -> cast[BoundExpression](
-                BoundPropertyAssignmentExpression(nil, boundReceiver, structSym, prop, value)
-            )
-            if compoundTarget != declaredTarget && userPropCompound is BoundUserInstanceCallExpression valueOperator {
-                EnforceInitOnlyAssignment(prop, boundReceiver, syntax.OperatorToken.Location)
-                return BindNarrowedValueCompoundOperator(
-                    syntax,
-                    compoundTarget,
-                    declaredTarget.Type,
-                    valueOperator,
-                    createAssignment
-                )
-            }
             var leftRead = compoundTarget
             let previousValue = CapturePostfixCompoundValue(
                 syntax.ReturnsPreviousValue,
@@ -3568,15 +3515,10 @@ internal partial class ExpressionBinder {
                 // The target and the value keep their answers in the semantic model (#6187).
                 return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
             }
-            let converted = conversions.BindConversion(syntax.Value.Location, binary, declaredTarget.Type)
+            let converted = conversions.BindConversion(syntax.Value.Location, binary, prop.Type)
             EnforceInitOnlyAssignment(prop, boundReceiver, syntax.OperatorToken.Location)
-            let propertyAssignment = createAssignment(converted)
-            return FinishPostfixCompoundAssignment(
-                syntax,
-                previousDeclaration,
-                previousValue,
-                FinishNarrowedPrefixValue(syntax, compoundTarget, converted, propertyAssignment)
-            )
+            let propertyAssignment = BoundPropertyAssignmentExpression(nil, boundReceiver, structSym, prop, converted)
+            return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, propertyAssignment)
         }
         // Inherited CLR base member fallback (issue #1582: resolve through the
         // user base chain and include inherited protected members).
@@ -6728,11 +6670,6 @@ internal partial class ExpressionBinder {
     }
 
     shared {
-        private func IsBoxedValueView(declaredType TypeSymbol, readType TypeSymbol) bool ->
-        declaredType != readType &&
-            Binder.IsReferenceTypeForConstraint(declaredType.StripToBareShape()) &&
-            ReflectionMetadataEmitter.IsValueTypeSymbol(readType)
-
         /// Issue #1316: resolves the declared type of a simple-assignment target so
         /// it can be threaded into the RHS binder as the expected type. Mirrors the
         /// per-form types used by the conversions below: an implicit field/property

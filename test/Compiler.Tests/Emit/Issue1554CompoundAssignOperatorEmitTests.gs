@@ -65,16 +65,14 @@ func Check(input object, count int32?, box Box?) int32 {
         try {
             INC_WRITE
             DEC_WRITE
-            let answer int32 = n
-            Console.WriteLine(answer)
+            if n != nil { Console.WriteLine(n) }
         } catch (InvalidOperationException) { return -1 }
         i++
     }
     var bits Bits? = Bits.Left
     if bits != nil {
         ENUM_WRITE
-        let answer Bits = bits
-        Console.WriteLine(int32(answer))
+        if bits != nil { Console.WriteLine(int32(bits)) }
     }
     var number object = 5
     if number is int32 { BOXED_WRITE }
@@ -129,7 +127,8 @@ func Check(input Box?) int32 {
             .Replace("WRITE", if compound { "item -= Box()" } else { "item = item - Box()" })
         let (exit, output) = CompileOnly(source)
         Assert.NotEqual(0, exit)
-        Assert.Contains("(10,21,10,28): error GS0158:", output, StringComparison.Ordinal)
+        let expected = if compound { "(9,17,9,22): error GS0155:" } else { "(10,21,10,28): error GS0158:" }
+        Assert.Contains(expected, output, StringComparison.Ordinal)
     }
 
     @Fact
@@ -157,7 +156,6 @@ class Holder {
     init() {
         Count = 10
         if Count is int32 { Count += 2 }
-        if this.Count is int32 { ++this.Count }
     }
 }
 func Check() {
@@ -190,7 +188,7 @@ func Check() {
 }
 Check()`
         let nl = Environment.NewLine
-        Assert.Equal("6${nl}6${nl}5${nl}5${nl}7${nl}3.00:00:00${nl}13${nl}", CompileAndRun(source))
+        Assert.Equal("6${nl}6${nl}5${nl}5${nl}7${nl}3.00:00:00${nl}12${nl}", CompileAndRun(source))
     }
 
     @Fact
@@ -225,26 +223,6 @@ Check()`
     }
 
     @Fact
-    func CoalescingReadsDeclaredNullableStorageAfterNarrowing() {
-        const source = `package i6972coalesce
-import System
-func Fallback() int64 -> throw InvalidOperationException()
-func Check() {
-    var n int32? = 3
-    if n != nil {
-        let first int64 = n ?? Fallback()
-        Console.WriteLine(first)
-        n += 1
-        let second int64 = n ?? Fallback()
-        Console.WriteLine(second)
-    }
-}
-Check()`
-        let nl = Environment.NewLine
-        Assert.Equal("3${nl}4${nl}", CompileAndRun(source))
-    }
-
-    @Fact
     func NarrowedNullableCompoundWritesLiftBackToStorage() {
         const source = `package i6972storage
 import System
@@ -253,13 +231,14 @@ func Check(input int64?, branch bool) {
     var number = input
     if number != nil {
         let old int64 = (number++)
-        let next int64 = --number
-        checked { number += 2 }
-        if branch { number += 3 } else { number -= 3 }
-        let joined int64 = number
-        Console.WriteLine("$old,$next,$joined")
-        number = nil
-        Console.WriteLine(number ?? -1L)
+        if number != nil {
+            let next int64 = --number
+            checked { number += 2 }
+            if branch { number += 3 } else { number -= 3 }
+            Console.WriteLine("$old,$next,$number")
+            number = nil
+            Console.WriteLine(number ?? -1L)
+        }
     }
 }
 
@@ -268,8 +247,7 @@ func Loop(input int32?) {
     var count = 0
     while number != nil && count < 2 {
         number += 2
-        let result int32 = number
-        Console.WriteLine(result)
+        Console.WriteLine(number ?? -1)
         count++
     }
 }
@@ -298,45 +276,6 @@ Loop(10)`
     }
 
     @Fact
-    func NarrowedNullableUsesDeclaredTypeForCoalescingAndAddress() {
-        const source = `package i6972address
-import System
-
-func Change(ref n int32?) {
-    if n != nil { n += 1 }
-}
-func Reset(out n int32?) { n = nil }
-func Read(in n int32?) int32 -> n ?? -1
-func NoFallback() int32 -> throw InvalidOperationException()
-
-func Check(input int32?) {
-    var n = input
-    if n != nil {
-        let keep = n ??= NoFallback()
-        if n != nil { n ??= NoFallback() }
-        Console.WriteLine("$keep")
-        if n != nil {
-            var ref alias int32? = n
-            alias += 1
-        }
-        Console.WriteLine(Read(in n))
-        if n != nil {
-            let address = &n
-            *address = 12
-        }
-        Console.WriteLine(Read(in n))
-        Change(ref n)
-        Console.WriteLine(Read(in n))
-        Reset(out n)
-        Console.WriteLine(Read(in n))
-    }
-}
-Check(10)`
-        let nl = Environment.NewLine
-        Assert.Equal("10${nl}11${nl}12${nl}13${nl}-1${nl}", CompileAndRun(source))
-    }
-
-    @Fact
     func NarrowedNullableCompoundWritesBackUserAndClrOperatorResults() {
         const source = `package i6972operators
 import System
@@ -346,55 +285,67 @@ struct Counter {
     func operator +=(amount int32) { Total = Total + amount }
 }
 
-class Calendar {
-    let Date DateTime?
-    init() {
-        Date = DateTime(2026, 12, 25)
-        if this.Date != nil { this.Date += TimeSpan.FromDays(2.0) }
-    }
-}
-
 var counter Counter? = Counter{Total: 8}
 if counter != nil {
     counter += 5
 }
 if counter != nil {
     let old = counter++
-    let current int32 = counter.Total
     Console.WriteLine(old.Total)
-    Console.WriteLine(current)
 }
+if counter != nil { Console.WriteLine(counter.Total) }
 var date DateTime? = DateTime(2026, 12, 25)
 if date != nil {
     date += TimeSpan.FromDays(1.0)
-    Console.WriteLine(date.Day)
 }
-let calendar = Calendar()
-Console.WriteLine((calendar.Date ?? DateTime(1, 1, 1)).Day)`
+if date != nil { Console.WriteLine(date.Day) }`
         let nl = Environment.NewLine
-        Assert.Equal("13${nl}14${nl}26${nl}27${nl}", CompileAndRun(source))
+        Assert.Equal("13${nl}14${nl}26${nl}", CompileAndRun(source))
     }
 
     @Fact
     func NarrowedNullableCompoundClosureWriteInvalidatesNonNilProof() {
         const source = `package i6972closure
-import System
-struct Counter { var Total int32 }
-func (counter Counter) operator +(drop bool) Counter? -> nil
-func Main() {
-    var counter Counter? = Counter{Total: 8}
-    let clear = () -> {
-        if counter != nil { counter += true }
-    }
-    if counter != nil {
+func Null() int32? -> nil
+func Consume(value int32) int32 -> value
+func Check(input int32?) int32 {
+    var number = input
+    let clear = () -> { number *= Null() }
+    if number != nil {
         clear()
-        Console.WriteLine(counter.Total)
+        return Consume(number)
     }
-}`
+    return 0
+}
+Check(nil)`
         let (exit, output) = CompileOnly(source)
         Assert.NotEqual(0, exit)
-        Assert.Contains("(12,35,12,40): error GS0158:", output, StringComparison.Ordinal)
-        Assert.DoesNotContain("error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains("(9,24,9,30): error GS0154:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NonNilCaptureAndCompoundExpressionKeepMainBehavior() {
+        const source = `package i6972expression
+import System
+func Consume(value int32) int32 -> value
+func Check(input int32?) {
+    var captured = input
+    let increment = () -> { captured += 1 }
+    if captured != nil {
+        increment()
+        Console.WriteLine(Consume(captured))
+    }
+    var number = input
+    if number != nil {
+        var destination int32
+        destination = number += 1
+        Console.WriteLine(destination)
+        if number != nil { Console.WriteLine(number) }
+    }
+}
+Check(3)`
+        let nl = Environment.NewLine
+        Assert.Equal("4${nl}4${nl}4${nl}", CompileAndRun(source))
     }
 
     @Fact

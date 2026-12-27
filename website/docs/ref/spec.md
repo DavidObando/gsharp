@@ -72,19 +72,9 @@ Compound assignment recognizes `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `
 
 For a nullable value variable narrowed to `T`, compound assignment and
 increment or decrement read the `T` value and write back to the declared `T?`
-storage. Simple and compound assignments use the assigned value's type before
-conversion to the storage type to determine narrowing. A known non-nil value
-can establish narrowing for a plain variable, but not for a by-reference
-local or parameter. An address or ref
-alias of the variable still refers to `T?`, not to its unwrapped value.
-When a reference variable is narrowed to a boxed value type, compound
+storage. For a reference variable narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to
 the original box keep its previous value.
-
-A call through a closure that can compound-assign a captured nullable value
-variable invalidates the caller's narrowing, even if the operation cannot
-store `nil`. A method call on the value read from a narrowed nullable struct
-acts on a copy, not on the nullable variable.
 
 ### Integer literals
 
@@ -1498,9 +1488,6 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 
 The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand must be of a nullable type (a nullable reference type `T?` or a `Nullable<T>` value type); for a value-type `T?`, "is nil" is `HasValue == false`. The result type is the best common type of the operands: when both sides share an underlying type `T`, the result is `T` (when `b` is non-nullable) or `T?` (when `b` is itself nullable).
 
-When a nullable value variable has been narrowed to its underlying type,
-`??` still uses the declared nullable type of the left operand.
-
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 
 The right operand may be a [throw-expression](#throw-expressions) — `a ?? throw e` — in which case the result type is `a`'s underlying type and the `throw` runs only when `a` reads as nil.
@@ -2335,9 +2322,8 @@ short-circuited (not evaluated) when the lvalue is already non-nil.
 NullCoalescingAssignment = Expression "??=" Assignment .
 ```
 
-The left-hand side must have a nullable storage type (`T?`, for either a nullable
-reference type or `Nullable<T>`), even if a read is narrowed to `T`. A
-non-nullable lvalue reports `GS0298`.
+The left-hand side must be of a nullable type (`T?`, for either a nullable
+reference type or `Nullable<T>`); a non-nullable lvalue reports `GS0298`.
 The accepted lvalue shapes are the same as for the simple assignment
 statement: local / parameter / package-level variable, instance field on a
 struct or class, auto-property or computed property with a setter, CLR
@@ -2495,7 +2481,7 @@ Rules summary:
 - `&&` threads the left operand's then-frame into the right operand and into the combined then-branch.
 - `||` is the De Morgan dual of `&&`: the combined then-frame is the *intersection* of both operands' then-frames; the combined else-frame is the *merge* of both operands' else-frames; the right operand is bound with the left's else-frame.
 - A `switch` arm pattern of the shape `<ident> is T` narrows the discriminator inside the arm body. The post-switch state joins normal arm exits and reachable breaks targeting that switch, after pending cleanup effects. A non-exhaustive switch also includes the no-match path. Writes on paths that return or throw do not affect the join.
-- Reassignment to a narrowed receiver drops the prior narrowing unless the write proves the same fact. When entering a closure body (arrow lambda, `func` literal, or `async` lambda), a narrowing on a read-only plain variable (a `let` local or a by-value parameter, with no member-access path) is preserved inside the closure body, whereas narrowings on mutable (`var`) variables and member-access paths (`b.Pet`, `this.field`) are dropped so the closure body binds them at their declared types (capturing a `ref`, `out`, or `in` parameter or a `ref` local in a closure is rejected with `GS9010` / `GS9011`). In the enclosing function, any declared call, getter, or constructor that can run source code invalidates narrowings on a local or parameter that any closure in the function can assign (calls through a callable value instead use external-callable alias analysis, so invoking a proven-external callable preserves the narrowing), and so does a suspension point (`await` / `yield`).
+- Reassignment to a narrowed receiver inside the narrowed region drops the narrowing for the remainder of the region. When entering a closure body (arrow lambda, `func` literal, or `async` lambda), a narrowing on a read-only plain variable (a `let` local or a by-value parameter, with no member-access path) is preserved inside the closure body, whereas narrowings on mutable (`var`) variables and member-access paths (`b.Pet`, `this.field`) are dropped so the closure body binds them at their declared types (capturing a `ref`, `out`, or `in` parameter or a `ref` local in a closure is rejected with `GS9010` / `GS9011`). In the enclosing function, any declared call, getter, or constructor that can run source code invalidates narrowings on a local or parameter that any closure in the function can assign (calls through a callable value instead use external-callable alias analysis, so invoking a proven-external callable preserves the narrowing), and so does a suspension point (`await` / `yield`).
 - A *stable member-access path* narrows only when **every** link is provably immutable, matching Kotlin's smart-cast rules for members: the root must be a stable local, parameter, or read-only top-level `let`; each field link must be a `let`/read-only instance field (or an imported `initonly` instance field); each property link must be an immutable auto-property (no custom getter, no setter or `init`-only, not `open`/overridable, not `static`; or a non-virtual, non-static, get-only imported CLR auto-property backed by an `initonly` field). `var` fields, settable or custom-getter or overridable properties, static members, and other imported CLR members are never narrowed. A member-path narrowing is conservatively invalidated by reassigning its root, by a member/indexed/indirect assignment, or by any intervening call or operation that can run user code (including non-auto getters, `open` or `override` auto-properties on receivers whose type can have a subclass or through an interface, unlisted CLR property/indexer accesses, iteration/disposal, type-initializer triggers, and pattern tests that run user code, with condition effects applied before branches). Indexed expressions remain non-narrowable because their reads are not idempotent.
 - A loop computes from its syntax which inherited narrowings and external-callable aliases its header, body, and post-statement can write or invalidate, joining any pending forward `goto` into the loop into the entry state first, removes the invalidated facts at loop entry, and binds the header and body once; in a function without a user label or `goto`, a loop's exit state joins all reachable `break` states targeting that loop (after pending cleanup transfers) with the condition's false state when the header exit is reachable (minus any facts that the condition's own effects or an enclosing `catch ... when` filter can remove; or over the reachable `break` states alone when the header is unconditional such as `while true` or `for { }`).
 - A reachable forward `goto` records its narrowing and callable-alias state (together with any `finally` or cleanup regions exited along the jump) and joins with fall-through and other incoming forward jumps at the target label. When a function contains a reachable backward `goto`, the shallowest statement-list span `[firstStatement, lastStatement]` covering the earliest backward-targeted label through the last participant `goto` applies the same syntactic region lower bound at `firstStatement` and at each participant label in the span (joining pending forward jumps into the span first and reducing external-callable aliases for variables reassigned in the span), so reads after a label bind directly at the surviving narrowed or declared type in a single pass.

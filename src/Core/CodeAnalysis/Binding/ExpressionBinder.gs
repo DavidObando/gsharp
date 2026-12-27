@@ -2311,7 +2311,7 @@ internal partial class ExpressionBinder {
     /// view).
     /// @param node A freshly bound field- or property-access read.
     /// @returns The possibly-narrowed read.
-    private func ApplyMemberNarrowing(node BoundExpression, location TextLocation? = nil) BoundExpression {
+    private func ApplyMemberNarrowing(node BoundExpression) BoundExpression {
         if binderCtx.NarrowedVariables.Count == 0 {
             return node
         }
@@ -2328,7 +2328,7 @@ internal partial class ExpressionBinder {
             let narrowed TypeSymbol? = TryGetNarrowedType(
                 stablePath,
                 fieldAccess.SubstitutedType ?? fieldAccess.Field.Type,
-                location ?? fieldAccess.Syntax?.Location
+                fieldAccess.Syntax?.Location
             )
             if narrowed == nil {
                 return node
@@ -2371,7 +2371,7 @@ internal partial class ExpressionBinder {
             let narrowed TypeSymbol? = TryGetNarrowedType(
                 stablePath,
                 propertyAccess.SubstitutedType ?? propertyAccess.Property.Type,
-                location ?? propertyAccess.Syntax?.Location
+                propertyAccess.Syntax?.Location
             )
             if narrowed == nil {
                 return node
@@ -2416,11 +2416,7 @@ internal partial class ExpressionBinder {
             expression: "clrPath"
         )
         let declaredClrType = clrAccess.EffectiveDeclaredType
-        let clrNarrowed TypeSymbol? = TryGetNarrowedType(
-            stableClrPath,
-            declaredClrType,
-            location ?? clrAccess.Syntax?.Location
-        )
+        let clrNarrowed TypeSymbol? = TryGetNarrowedType(stableClrPath, declaredClrType, clrAccess.Syntax?.Location)
         if clrNarrowed == nil {
             return node
         }

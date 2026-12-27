@@ -228,7 +228,7 @@ internal partial class ExpressionBinder {
             if rawOperand is ConditionalExpressionSyntax generalCond {
                 return BindConditionalAddressFromGeneral(generalCond, outerModifier: nil)
             }
-            operand = UnwrapTerminalLvalueStorage(BindExpression(syntax.Operand))
+            operand = BindExpression(syntax.Operand)
         } finally {
             binderCtx.SuppressedMovableFixedBufferIndexSyntaxes = previousSuppressedIndices
         }
@@ -2422,9 +2422,6 @@ internal partial class ExpressionBinder {
                     boundLeft = BindExpression(syntax.Left)
                 }
             }
-        }
-        if isCoalesce {
-            boundLeft = UnwrapTerminalLvalueStorage(boundLeft, recoverBoxedStorage: true)
         }
         // ADR-0069 / issue #700: `&&` short-circuits — the right operand is
         // only evaluated when the left operand was true. Thread any
