@@ -70,6 +70,12 @@ Notable contextual roles: `prop`, `event`, `delegate`, `data`, `inline`, `partia
 
 Compound assignment recognizes `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `&^=`, `<<=`, `>>=`, and `>>>=`. Built-in operands use read/operate/write lowering; when the receiver type declares the matching compound-assignment operator, that in-place operator is called instead. `>>` is the signed (arithmetic) right shift, replicating the sign bit; `>>>` is the unsigned (logical) right shift, which always shifts in zero bits regardless of the operand's signedness. Prefix and postfix `++` and `--` are value-producing expressions on assignable numeric lvalues. The null-coalescing compound assignment `??=` writes the right-hand side into the left only when the lvalue currently reads as nil; like every other assignment operator it is an expression whose value is the left operand's final value; see [Null-coalescing compound assignment](#null-coalescing-compound-assignment). The `..` range operator slices a sliceable value inside an indexer (`a[lo..hi]`) and also forms a standalone `System.Range` value (`let r = 1..3`), and prefix `^n` is a first-class `System.Index` from-end expression (`a[^1]`, `let last = ^1`, `^3..^1`); prefix `~` is one's-complement; see [Range and slice expressions](#range-and-slice-expressions). `@` begins annotations on declarations.
 
+For a nullable value variable narrowed to `T`, compound assignment and
+increment or decrement read the `T` value and write back to the declared `T?`
+storage. For a reference variable narrowed to a boxed value type, compound
+assignment boxes a value-type result before storing it. Other references to
+the original box keep its previous value.
+
 ### Integer literals
 
 Integer literals may be decimal, hexadecimal, octal, or binary. Underscores may appear in digit bodies, including immediately after a base prefix, but not as the final digit and not as the only digit after a prefix.
