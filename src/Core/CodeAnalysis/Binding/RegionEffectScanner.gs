@@ -259,18 +259,23 @@ internal sealed class RegionEffectScanner {
         scopes.RemoveAt(scopes.Count - 1)
     }
 
-    private func Declare(token SyntaxToken?, declaration string = "local") {
-        if token == nil {
-            return
+    private func Declare(token SyntaxToken?, declaration string = "local", origin RegionReceiverPath? = nil) {
+        if SyntaxFacts.BindingName(token) is {} name {
+            DeclareName(name, declaration, origin)
         }
-        DeclareName(token.ValueText, declaration)
     }
 
-    private func DeclareName(name string, declaration string) {
+    private func DeclareName(name string, declaration string, origin RegionReceiverPath? = nil) {
         if name.Length > 0 && scopes.Count > 0 {
-            scopes[scopes.Count - 1].Names.Add(name)
-            scopes[scopes.Count - 1].Kinds[name] = declaration
-            scopes[scopes.Count - 1].Constants.Remove(name)
+            let frame = scopes[scopes.Count - 1]
+            frame.Names.Add(name)
+            frame.Kinds[name] = declaration
+            frame.Constants.Remove(name)
+            if origin == nil {
+                frame.Origins.Remove(name)
+            } else {
+                frame.Origins[name] = origin
+            }
             if declaration != "local" {
                 patternNames.Add(name)
             }
@@ -1327,11 +1332,9 @@ internal sealed class RegionEffectScanner {
             case typePattern is TypePatternSyntax {
                 {
                     let whenTrue = Dictionary[string, string]()
-                    if typePattern.BindingIdentifier is {} identifier &&
-                        identifier.ValueText != "" &&
-                        identifier.Kind != SyntaxKind.UnderscoreKeyword {
+                    if SyntaxFacts.BindingName(typePattern.BindingIdentifier) is {} bindingName {
                         let type = typePattern.Type
-                        whenTrue[identifier.ValueText] = if type.Identifier == nil ||
+                        whenTrue[bindingName] = if type.Identifier == nil ||
                             type.IsArray ||
                             type.IsNullable ||
                             type.HasTypeArguments ||
@@ -1397,7 +1400,9 @@ internal sealed class RegionEffectScanner {
         if Active() && declaration.Initializer is {} initialized && declaration.TypeClause != nil {
             RecordConversion(initialized, TypeOrigin(declaration.TypeClause))
         }
-        let name = declaration.Identifier.ValueText
+        if SyntaxFacts.BindingName(declaration.Identifier) is not{} name {
+            return
+        }
         // The storage that a `ref` local names is fixed where it is declared, before a later declaration
         // of the same name can hide it (rule W3).
         var target string? = nil
@@ -1420,8 +1425,7 @@ internal sealed class RegionEffectScanner {
                 }
             }
         }
-        Declare(declaration.Identifier)
-        SetOrigin(name, origin)
+        DeclareName(name, "local", origin)
         if constant is {} knownConstant && scopes.Count > 0 {
             scopes[scopes.Count - 1].Constants[name] = if TypeOrigin(declaration.TypeClause) is {} targetType {
                 knownConstant.Through(targetType)
@@ -1755,8 +1759,7 @@ internal sealed class RegionEffectScanner {
                     Visit(loop.UpperBound)
                 }
                 Push()
-                Declare(loop.Identifier)
-                SetOrigin(loop.Identifier.ValueText, BuildPath(loop.LowerBound))
+                Declare(loop.Identifier, origin: BuildPath(loop.LowerBound))
                 Visit(loop.Body)
                 Pop()
             }
@@ -1774,11 +1777,11 @@ internal sealed class RegionEffectScanner {
                     BuildPath(loop.Collection)?.Append(RegionReceiverStepKind.Element, nil)
                 }
                 Push()
-                Declare(loop.FirstIdentifier)
+                Declare(
+                    loop.FirstIdentifier,
+                    origin: if loop.SecondIdentifier == nil { element } else { default(RegionReceiverPath?) }
+                )
                 Declare(loop.SecondIdentifier)
-                if loop.SecondIdentifier == nil {
-                    SetOrigin(loop.FirstIdentifier.ValueText, element)
-                }
                 Visit(loop.Body)
                 Pop()
             }
@@ -1887,7 +1890,9 @@ internal sealed class RegionEffectScanner {
 
     private func VisitAssignment(assignment AssignmentExpressionSyntax) {
         Visit(assignment.Expression)
-        RecordWrite(assignment.IdentifierToken.ValueText, assignment.IdentifierToken.Span.Start, assignment.Expression)
+        if SyntaxFacts.BindingName(assignment.IdentifierToken) is {} name {
+            RecordWrite(name, assignment.IdentifierToken.Span.Start, assignment.Expression)
+        }
     }
 
     private func VisitCompound(subscription EventSubscriptionExpressionSyntax) {
@@ -1937,7 +1942,9 @@ internal sealed class RegionEffectScanner {
         }
         for target in statement.Targets {
             if target is NameExpressionSyntax name {
-                RecordWrite(name.IdentifierToken.ValueText, name.IdentifierToken.Span.Start, nil)
+                if SyntaxFacts.BindingName(name.IdentifierToken) is {} targetName {
+                    RecordWrite(targetName, name.IdentifierToken.Span.Start, nil)
+                }
             } else if target is MultiAssignmentDeclarationExpressionSyntax declaration {
                 NodesVisited++
                 Declare(declaration.Identifier)
@@ -2132,6 +2139,9 @@ internal sealed class RegionEffectScanner {
         if argument.IsInlineDeclaration {
             // `out var x` declares x in the scope of the statement.
             Declare(argument.DeclarationIdentifier)
+            return
+        }
+        if argument.Expression is NameExpressionSyntax{IdentifierToken: {Kind: SyntaxKind.UnderscoreKeyword}} {
             return
         }
         RecordReferenceOperand(argument.Expression, argument.RefKindModifier)
@@ -3242,7 +3252,7 @@ internal sealed class RegionEffectScanner {
             }
         }
         if node is NameExpressionSyntax name {
-            return name.IdentifierToken.ValueText
+            return SyntaxFacts.BindingName(name.IdentifierToken)
         }
         return nil
     }

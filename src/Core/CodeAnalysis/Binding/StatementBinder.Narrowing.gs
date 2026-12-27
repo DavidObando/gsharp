@@ -5734,8 +5734,8 @@ internal partial class StatementBinder {
             }
             let built = Dictionary[string, List[VariableDeclarationSyntax]](StringComparer.Ordinal)
             for child in container.GetChildren() {
-                if child is VariableDeclarationSyntax variable {
-                    let key = variable.Identifier.ValueText
+                if child is VariableDeclarationSyntax variable &&
+                    SyntaxFacts.BindingName(variable.Identifier) is {} key {
                     if !built.TryGetValue(key, out var list) {
                         list = List[VariableDeclarationSyntax]()
                         built[key] = list
@@ -5762,8 +5762,8 @@ internal partial class StatementBinder {
 
         private func CollectParameters(node SyntaxNode, names HashSet[string]) {
             for child in node.GetChildren() {
-                if child is ParameterSyntax{Identifier: {} identifier} {
-                    names.Add(identifier.ValueText)
+                if child is ParameterSyntax parameter && SyntaxFacts.BindingName(parameter.Identifier) is {} name {
+                    names.Add(name)
                 }
                 if !StatementBinder.IsScopeOwner(child) {
                     CollectParameters(child, names)
@@ -12362,8 +12362,8 @@ internal partial class StatementBinder {
                 }
                 case m is MultiAssignmentStatementSyntax {
                     for t in m.Targets {
-                        if t is NameExpressionSyntax ne {
-                            assigned.Add(ne.IdentifierToken.ValueText)
+                        if t is NameExpressionSyntax ne && SyntaxFacts.BindingName(ne.IdentifierToken) is {} name {
+                            assigned.Add(name)
                         } else if t is MultiAssignmentDeclarationExpressionSyntax {
                             // Fresh locals do not mutate pre-existing storage.
                         } else {
@@ -12707,8 +12707,8 @@ internal partial class StatementBinder {
                 case m is MultiAssignmentStatementSyntax {
                     ancestors.Add(m)
                     for t in m.Targets {
-                        if t is NameExpressionSyntax ne {
-                            AddIfEscaping(ne.IdentifierToken.ValueText, ne, names, index, ancestors)
+                        if t is NameExpressionSyntax ne && SyntaxFacts.BindingName(ne.IdentifierToken) is {} name {
+                            AddIfEscaping(name, ne, names, index, ancestors)
                         }
                     }
                     ancestors.RemoveAt(ancestors.Count - 1)

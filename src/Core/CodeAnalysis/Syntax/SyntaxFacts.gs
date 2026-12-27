@@ -9,6 +9,13 @@ import System.Collections.Generic
 
 /// Utility functions related to the language syntax.
 shared class SyntaxFacts {
+    internal func BindingName(token SyntaxToken?) string? {
+        if token == nil || token.IsMissing || token.Kind == SyntaxKind.UnderscoreKeyword {
+            return nil
+        }
+        return if token.ValueText.Length > 0 { token.ValueText } else { default(string?) }
+    }
+
     internal func IsUtf8LiteralRepresentation(syntax ExpressionSyntax) bool -> switch syntax {
         case literal is LiteralExpressionSyntax: literal.LiteralToken.Kind == SyntaxKind.Utf8StringToken
         case parenthesized is ParenthesizedExpressionSyntax: IsUtf8LiteralRepresentation(parenthesized.Expression)

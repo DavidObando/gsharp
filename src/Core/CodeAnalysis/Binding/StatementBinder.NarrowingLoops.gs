@@ -9807,9 +9807,11 @@ internal partial class StatementBinder {
         let isConstructor = isNamedCtor
         let parameters = Dictionary[string, ParameterSymbol](StringComparer.Ordinal)
         for p in orig.Parameters {
-            parameters[p.Name] = p
+            if !p.IsDiscard {
+                parameters[p.Name] = p
+            }
         }
-        if orig.ExplicitReceiverParameter is {} explicitThis {
+        if orig.ExplicitReceiverParameter is {IsDiscard: false} explicitThis {
             parameters[explicitThis.Name] = explicitThis
         }
         let calleeTypeParams = Dictionary[string, TypeParameterSymbol](StringComparer.Ordinal)
@@ -10192,9 +10194,9 @@ internal partial class StatementBinder {
             }
             case fnDecl is FunctionDeclarationSyntax {
                 for p in fnDecl.Parameters {
-                    if p.Identifier is {} pId && pId.ValueText.Length > 0 {
-                        localTypes[pId.ValueText] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
-                        refLocalsFromParams.Add(pId.ValueText)
+                    if SyntaxFacts.BindingName(p.Identifier) is {} pName {
+                        localTypes[pName] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
+                        refLocalsFromParams.Add(pName)
                     }
                 }
                 if fnDecl.Body is {} fnBody {
@@ -10209,25 +10211,28 @@ internal partial class StatementBinder {
                 return
             }
             case varDecl is VariableDeclarationSyntax {
-                if varDecl.Initializer is FunctionLiteralExpressionSyntax fnLit && fnLit.Body is {} litBody {
-                    for p in fnLit.Parameters {
-                        if p.Identifier is {} pId && pId.ValueText.Length > 0 {
-                            localTypes[pId.ValueText] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
-                            refLocalsFromParams.Add(pId.ValueText)
+                let varName = SyntaxFacts.BindingName(varDecl.Identifier)
+                if varName != nil {
+                    if varDecl.Initializer is FunctionLiteralExpressionSyntax fnLit && fnLit.Body is {} litBody {
+                        for p in fnLit.Parameters {
+                            if SyntaxFacts.BindingName(p.Identifier) is {} pName {
+                                localTypes[pName] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
+                                refLocalsFromParams.Add(pName)
+                            }
                         }
+                        localFunctions[varName] = litBody
+                        return
                     }
-                    localFunctions[varDecl.Identifier.ValueText] = litBody
-                    return
-                }
-                if varDecl.Initializer is LambdaExpressionSyntax lamInit && lamInit.Body is {} lamBody {
-                    for p in lamInit.Parameters {
-                        if p.Identifier is {} pId && pId.ValueText.Length > 0 {
-                            localTypes[pId.ValueText] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
-                            refLocalsFromParams.Add(pId.ValueText)
+                    if varDecl.Initializer is LambdaExpressionSyntax lamInit && lamInit.Body is {} lamBody {
+                        for p in lamInit.Parameters {
+                            if SyntaxFacts.BindingName(p.Identifier) is {} pName {
+                                localTypes[pName] = ResolveCalleeTypeClause(p.Type, calleeTypeParams)
+                                refLocalsFromParams.Add(pName)
+                            }
                         }
+                        localFunctions[varName] = lamBody
+                        return
                     }
-                    localFunctions[varDecl.Identifier.ValueText] = lamBody
-                    return
                 }
                 ScanCalleeSyntaxNode(
                     varDecl.Initializer,
@@ -10247,7 +10252,9 @@ internal partial class StatementBinder {
                     summary,
                     ref hitCycle
                 )
-                let varName = varDecl.Identifier.ValueText
+                if varName == nil {
+                    return
+                }
                 var varType = if varDecl.TypeClause != nil {
                     ResolveCalleeTypeClause(varDecl.TypeClause, calleeTypeParams)
                 } else {
@@ -10328,11 +10335,11 @@ internal partial class StatementBinder {
                 } else {
                     GetElementOrIndexerTypeOf(collType)
                 }
-                if forRange.SecondIdentifier is {} secondId {
-                    localTypes[forRange.FirstIdentifier.ValueText] = TypeSymbol.Int32
-                    localTypes[secondId.ValueText] = elemType
-                } else {
-                    localTypes[forRange.FirstIdentifier.ValueText] = elemType
+                if SyntaxFacts.BindingName(forRange.FirstIdentifier) is {} firstName {
+                    localTypes[firstName] = if forRange.SecondIdentifier != nil { TypeSymbol.Int32 } else { elemType }
+                }
+                if SyntaxFacts.BindingName(forRange.SecondIdentifier) is {} secondName {
+                    localTypes[secondName] = elemType
                 }
                 ScanCalleeSyntaxNode(
                     forRange.Body,
@@ -10393,11 +10400,15 @@ internal partial class StatementBinder {
                 if elemType is TupleTypeSymbol tupleElem &&
                     tupleElem.ElementTypes.Length == forTuple.Identifiers.Count {
                     for var i = 0; i < forTuple.Identifiers.Count; i++ {
-                        localTypes[forTuple.Identifiers[i].ValueText] = tupleElem.ElementTypes[i]
+                        if SyntaxFacts.BindingName(forTuple.Identifiers[i]) is {} name {
+                            localTypes[name] = tupleElem.ElementTypes[i]
+                        }
                     }
                 } else {
                     for id in forTuple.Identifiers {
-                        localTypes[id.ValueText] = nil
+                        if SyntaxFacts.BindingName(id) is {} name {
+                            localTypes[name] = nil
+                        }
                     }
                 }
                 ScanCalleeSyntaxNode(
@@ -10457,16 +10468,18 @@ internal partial class StatementBinder {
                     summary,
                     ref hitCycle
                 )
-                localTypes[forEllipsis.Identifier.ValueText] = InferCalleeExpressionType(
-                    forEllipsis.LowerBound,
-                    origCallee,
-                    enclosingType,
-                    parameters,
-                    calleeTypeParams,
-                    localTypes,
-                    out _
-                ) ??
-                    TypeSymbol.Int32
+                if SyntaxFacts.BindingName(forEllipsis.Identifier) is {} name {
+                    localTypes[name] = InferCalleeExpressionType(
+                        forEllipsis.LowerBound,
+                        origCallee,
+                        enclosingType,
+                        parameters,
+                        calleeTypeParams,
+                        localTypes,
+                        out _
+                    ) ??
+                        TypeSymbol.Int32
+                }
                 ScanCalleeSyntaxNode(
                     forEllipsis.Body,
                     nil,
@@ -10510,8 +10523,23 @@ internal partial class StatementBinder {
                     summary,
                     ref hitCycle
                 )
-                let usingVarName = usingStmt.Declaration.Identifier.ValueText
-                if localTypes.TryGetValue(usingVarName, out var dispType) && dispType != nil {
+                var dispType TypeSymbol? = nil
+                if SyntaxFacts.BindingName(usingStmt.Declaration.Identifier) is {} usingVarName {
+                    localTypes.TryGetValue(usingVarName, out dispType)
+                } else if usingStmt.Declaration.TypeClause != nil {
+                    dispType = ResolveCalleeTypeClause(usingStmt.Declaration.TypeClause, calleeTypeParams)
+                } else {
+                    dispType = InferCalleeExpressionType(
+                        usingStmt.Declaration.Initializer,
+                        origCallee,
+                        enclosingType,
+                        parameters,
+                        calleeTypeParams,
+                        localTypes,
+                        out _
+                    )
+                }
+                if dispType != nil {
                     ScanCalleeMemberCall(
                         dispType,
                         "Dispose",
@@ -10559,11 +10587,15 @@ internal partial class StatementBinder {
                 if initType is TupleTypeSymbol tupleType &&
                     tupleType.ElementTypes.Length == tupleDecon.Identifiers.Count {
                     for var i = 0; i < tupleDecon.Identifiers.Count; i++ {
-                        localTypes[tupleDecon.Identifiers[i].ValueText] = tupleType.ElementTypes[i]
+                        if SyntaxFacts.BindingName(tupleDecon.Identifiers[i]) is {} name {
+                            localTypes[name] = tupleType.ElementTypes[i]
+                        }
                     }
                 } else {
                     for id in tupleDecon.Identifiers {
-                        localTypes[id.ValueText] = nil
+                        if SyntaxFacts.BindingName(id) is {} name {
+                            localTypes[name] = nil
+                        }
                     }
                 }
                 return
@@ -10763,8 +10795,8 @@ internal partial class StatementBinder {
             }
             case typePat is TypePatternSyntax {
                 let patType = ResolveCalleeTypeClause(typePat.Type, calleeTypeParams)
-                if typePat.BindingIdentifier is {} bindId && bindId.ValueText.Length > 0 {
-                    localTypes[bindId.ValueText] = patType
+                if SyntaxFacts.BindingName(typePat.BindingIdentifier) is {} name {
+                    localTypes[name] = patType
                 }
                 ScanCalleeSyntaxNode(
                     typePat.PropertyPattern,
@@ -10810,8 +10842,8 @@ internal partial class StatementBinder {
                 return
             }
             case varPat is VarPatternSyntax {
-                if varPat.Designation is {} desig && desig.ValueText.Length > 0 {
-                    localTypes[desig.ValueText] = nil
+                if SyntaxFacts.BindingName(varPat.Designation) is {} name {
+                    localTypes[name] = nil
                 }
                 return
             }
@@ -10848,14 +10880,14 @@ internal partial class StatementBinder {
                     )
                 }
                 bindType = StripAllNullability(bindType) ?? bindType
-                if !IsDiscard(binding.Identifier) {
-                    localTypes[binding.Identifier.ValueText] = bindType
+                if SyntaxFacts.BindingName(binding.Identifier) is {} name {
+                    localTypes[name] = bindType
                 }
                 return
             }
             case catchClause is CatchClauseSyntax {
-                if catchClause.Identifier is {} catchId && !IsDiscard(catchId) && catchId.ValueText.Length > 0 {
-                    localTypes[catchId.ValueText] = if catchClause.TypeClause != nil {
+                if SyntaxFacts.BindingName(catchClause.Identifier) is {} name {
+                    localTypes[name] = if catchClause.TypeClause != nil {
                         ResolveCalleeTypeClause(catchClause.TypeClause, calleeTypeParams)
                     } else {
                         TypeSymbol.FromClrTypeWithoutNullability(
@@ -11381,7 +11413,9 @@ internal partial class StatementBinder {
                 }
                 for target in multi.Targets {
                     if target is MultiAssignmentDeclarationExpressionSyntax decl {
-                        localTypes[decl.Identifier.ValueText] = nil
+                        if SyntaxFacts.BindingName(decl.Identifier) is {} name {
+                            localTypes[name] = nil
+                        }
                     } else {
                         RecordCalleeExpressionTargetWrite(
                             target,
@@ -11409,8 +11443,8 @@ internal partial class StatementBinder {
             }
             case refArg is RefArgumentExpressionSyntax {
                 if refArg.IsInlineDeclaration {
-                    if refArg.DeclarationIdentifier is {} declId && declId.ValueText.Length > 0 {
-                        localTypes[declId.ValueText] = if refArg.DeclaredType != nil {
+                    if SyntaxFacts.BindingName(refArg.DeclarationIdentifier) is {} name {
+                        localTypes[name] = if refArg.DeclaredType != nil {
                             ResolveCalleeTypeClause(refArg.DeclaredType, calleeTypeParams)
                         } else {
                             default(TypeSymbol?)
@@ -13261,8 +13295,8 @@ internal partial class StatementBinder {
         switch pattern {
             case typePat is TypePatternSyntax {
                 let patType = ResolveCalleeTypeClause(typePat.Type, calleeTypeParams) ?? nonNullInput
-                if typePat.BindingIdentifier is {} bindId && bindId.ValueText.Length > 0 {
-                    localTypes[bindId.ValueText] = patType
+                if SyntaxFacts.BindingName(typePat.BindingIdentifier) is {} name {
+                    localTypes[name] = patType
                 }
                 if typePat.PropertyPattern is {} propPat {
                     RecordCalleePatternBindings(
@@ -13277,8 +13311,8 @@ internal partial class StatementBinder {
                 }
             }
             case propPat is PropertyPatternSyntax {
-                if propPat.BindingIdentifier is {} bindId && bindId.ValueText.Length > 0 {
-                    localTypes[bindId.ValueText] = nonNullInput
+                if SyntaxFacts.BindingName(propPat.BindingIdentifier) is {} name {
+                    localTypes[name] = nonNullInput
                 }
                 for field in propPat.Fields {
                     let fieldType = if nonNullInput != nil {
@@ -13298,8 +13332,8 @@ internal partial class StatementBinder {
                 }
             }
             case varPat is VarPatternSyntax {
-                if varPat.BindingIdentifier is {} bindId && bindId.ValueText.Length > 0 {
-                    localTypes[bindId.ValueText] = inputType
+                if SyntaxFacts.BindingName(varPat.BindingIdentifier) is {} name {
+                    localTypes[name] = inputType
                 }
             }
             case tcPat is TypeOrConstantPatternSyntax {
@@ -13373,8 +13407,8 @@ internal partial class StatementBinder {
                 }
             }
             case slicePat is SlicePatternSyntax {
-                if slicePat.CaptureIdentifier is {} capId && capId.ValueText.Length > 0 {
-                    localTypes[capId.ValueText] = nonNullInput
+                if SyntaxFacts.BindingName(slicePat.CaptureIdentifier) is {} name {
+                    localTypes[name] = nonNullInput
                 }
                 if slicePat.Pattern is {} subPat {
                     RecordCalleePatternBindings(
@@ -13989,8 +14023,11 @@ internal partial class StatementBinder {
         switch cur {
             case nil { }
             case name is NameExpressionSyntax {
+                if SyntaxFacts.BindingName(name.IdentifierToken) is not{} targetName {
+                    return
+                }
                 RecordCalleePlainNameWrite(
-                    name.IdentifierToken.ValueText,
+                    targetName,
                     origCallee,
                     enclosingType,
                     isConstructor,
@@ -15179,8 +15216,7 @@ internal partial class StatementBinder {
                 return
             }
             case varDecl is VariableDeclarationSyntax {
-                let name = varDecl.Identifier.ValueText
-                if name.Length > 0 {
+                if SyntaxFacts.BindingName(varDecl.Identifier) is {} name {
                     if !varDecl.HasRefKindModifier &&
                         (
                             varDecl.Initializer == nil ||

@@ -108,6 +108,111 @@ Console.WriteLine(Echo(12, $_: 42))
         Assert.Equal("42\n", result.Output.Replace("\r\n", "\n"))
     }
 
+    @Theory
+    @InlineData(`$_ != nil`, `for _ in 0 ... 2 {
+        READ
+        $_ = nil
+    }`)
+    @InlineData(`$_ is string`, `for i, _ in []int32{1, 2} {
+        READ
+        $_ = nil
+    }`)
+    @InlineData(`$_ != nil`, `for i in 0 ... 2 {
+        using let _ = System.IO.MemoryStream()
+        let (_, b) = (3, 4)
+        var n = b
+        n, let _ = 3, 4
+        READ
+        $_ = nil
+    }`)
+    @InlineData(`$_ != nil`, `while let _ = p {
+        READ
+        $_ = nil
+    }`)
+    @InlineData(`$_ != nil`, `repeat:
+    let _ = 3
+    READ
+    $_ = nil
+    goto repeat`)
+    @InlineData(`$_ != nil`, `for _ in 0 ... 2 {
+        READ
+        Clear(out $_)
+    }`)
+    @InlineData(`$_ != nil`, `for i in 0 ... 2 {
+        try { throw InvalidOperationException() }
+        catch (_ InvalidOperationException) {
+            READ
+            $_ = nil
+        }
+    }`)
+    @InlineData(`$_ != nil`, `let clear = () -> {
+        let _ = 3
+        $_ = nil
+    }
+    clear()
+    READ`)
+    @InlineData(`$_ != nil`, `let clear = (_ int32) -> { $_ = nil }
+    clear(1)
+    READ`)
+    func DiscardDoesNotHideWritesToEscapedUnderscore(condition string, body string) {
+        let source = `import System
+func Clear(out value string?) { value = nil }
+func F(p string?) {
+    var $_ = p
+    if CONDITION {
+        BODY
+    }
+}
+F("x")
+`.Replace("CONDITION", condition).Replace("BODY", body).Replace("READ", `Console.WriteLine($_.Length)`)
+        let error = Assert.Single(Evaluate(source).Diagnostics)
+        Assert.Equal("GS0158", error.Id)
+        Assert.Equal(source.IndexOf(".Length", System.StringComparison.Ordinal) + 1, error.Location.Span.Start)
+    }
+
+    @Fact
+    func DiscardAssignmentDoesNotWriteEscapedUnderscore() {
+        let result = Evaluate(`import System
+func F(p string?) {
+    var $_ = p
+    if $_ != nil {
+        for i in 0 ... 2 {
+            _ = nil
+            Console.WriteLine($_.Length)
+        }
+    }
+}
+F("x")
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("1\n1\n", result.Output.Replace("\r\n", "\n"))
+    }
+
+    @Fact
+    func CalleeDiscardsDoNotHideWritesToEscapedField() {
+        const source = `shared class Demo {
+    private var $_ string?
+    private func Clear(_ int32) {
+        let _ = 3
+        $_ = nil
+    }
+    private func Guard(ref value string?) int32 {
+        if value == nil { return 0 }
+        Clear(1)
+        return value.Length
+    }
+    func Run() int32 {
+        $_ = "safe"
+        return Guard(&$_)
+    }
+}
+Demo.Run()
+`
+        let error = Assert.Single(Evaluate(source).Diagnostics)
+        Assert.Equal("GS0158", error.Id)
+        Assert.Equal(source.IndexOf(".Length", System.StringComparison.Ordinal) + 1, error.Location.Span.Start)
+    }
+
     @Fact
     func RepeatedDiscardDeclarations_BindAndDispose() {
         let result = Evaluate(`import System
