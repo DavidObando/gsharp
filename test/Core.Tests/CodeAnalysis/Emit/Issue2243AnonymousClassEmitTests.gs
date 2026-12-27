@@ -52,6 +52,25 @@ Console.WriteLine(asIface.onClick())`
     }
 
     @Fact
+    func ImplementsAdditionalInterfaces_EmitsAndRuns() {
+        let output = CompileAndRun("Issue6940MultipleInterfaces", `import System
+interface IA { func A() int32; }
+interface IB { func B() int32; }
+interface IC { func C() int32; }
+let value = object : IA, IB, IC {
+    func A() int32 -> 1
+    func B() int32 -> 2
+    func C() int32 -> 3
+}
+let a IA = value
+let b IB = value
+let c IC = value
+Console.WriteLine(a.A() + b.B() + c.C())
+`)
+        Assert.Equal("6" + Environment.NewLine, output)
+    }
+
+    @Fact
     func ExtendsBaseClass_OverriddenMethodRuns_EmitsAndRuns() {
         const source = `package Corpus.Issue2243
 

@@ -1609,7 +1609,7 @@ partial class CSharpToGSharpTranslator {
                                     )
                                 }
                             }
-                            return this.TranslateExpressionStatements(expression, hoistPostfix: false)!!.ToList()
+                            return this.TranslateExpressionStatements(expression)!!.ToList()
                         }
                     )
                     .ToList()

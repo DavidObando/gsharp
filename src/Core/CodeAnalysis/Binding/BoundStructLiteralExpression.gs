@@ -171,7 +171,14 @@ class BoundStructLiteralExpression : BoundExpression {
         }
         let definition = StructType.Definition ?? StructType
         if StructType.IsClass {
-            return definition.ExplicitConstructors.FirstOrDefault()?.Function
+            return if CallsPrimaryConstructor {
+                definition
+                    .ExplicitConstructors
+                    .FirstOrDefault((candidate ConstructorSymbol) -> candidate.IsSynthesizedFromPrimaryConstructor)
+                    ?.Function
+            } else {
+                FindExplicitParameterlessConstructor(definition)?.Function
+            }
         }
         if CallsDataConstructor {
             return FindDataDefaultConstructor(definition)?.Function
@@ -265,6 +272,9 @@ class BoundStructLiteralExpression : BoundExpression {
     }
 
     shared {
+        internal func FindExplicitParameterlessConstructor(type StructSymbol) ConstructorSymbol? ->
+        type.EffectiveExplicitConstructors.FirstOrDefault((candidate ConstructorSymbol) -> candidate.Parameters.IsEmpty)
+
         internal func FindDataDefaultConstructor(definition StructSymbol) ConstructorSymbol? ->
         if !definition.IsClass && definition.IsData && !definition.HasDataConstructionPrimary {
             definition.EffectiveExplicitConstructors.FirstOrDefault(
@@ -302,8 +312,7 @@ class BoundStructLiteralExpression : BoundExpression {
         }
 
         internal func UsesPrimaryConstructor(type StructSymbol) bool -> if type.IsClass {
-            !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
-                (type.Definition ?? type).HasDeclaredPrimaryConstructor
+            !MetadataTypeSymbolQueries.IsImportedAggregate(type) && (type.Definition ?? type).HasPrimaryConstructor
         } else {
             type.HasDataConstructionPrimary
         }

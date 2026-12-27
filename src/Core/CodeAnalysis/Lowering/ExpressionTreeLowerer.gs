@@ -113,14 +113,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     )
                 }
                 return WrapNarrowingConversionIfNeeded(
-                    BuildRuntimeConstant(
-                        if variable.NarrowedType == nil {
-                            variable
-                        } else {
-                            BoundVariableExpression(variable.Syntax, variable.Variable)
-                        },
-                        variable.Variable.Type
-                    ),
+                    BuildCapturedVariableRead(variable),
                     variable.Variable.Type,
                     variable.NarrowedType
                 )
@@ -315,6 +308,29 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 BoundConversionExpression(nil, ObjectTypeSymbol, runtimeValue),
                 CreateTypeOf(runtimeType)
             )
+        )
+    }
+
+    private func BuildCapturedVariableRead(variable BoundVariableExpression) BoundExpression {
+        // Capture boxing already rewrites mutable locals to field reads. Globals keep their static field.
+        if variable.Variable is GlobalVariableSymbol{IsReadOnly: false} global {
+            return BoundClrStaticCallExpression(
+                variable.Syntax,
+                ExpressionFieldInfoMethod,
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberExpression), NullabilityFreeReason.TypeLiteral),
+                ImmutableArray.Create[BoundExpression](
+                    BoundLiteralExpression(nil, nil, TypeSymbol.Null),
+                    BoundLiteralExpression(nil, global, ReflectionFieldInfoTypeSymbol)
+                )
+            )
+        }
+        return BuildRuntimeConstant(
+            if variable.NarrowedType == nil {
+                variable
+            } else {
+                BoundVariableExpression(variable.Syntax, variable.Variable)
+            },
+            variable.Variable.Type
         )
     }
 

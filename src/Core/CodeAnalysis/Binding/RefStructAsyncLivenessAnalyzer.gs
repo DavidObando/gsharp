@@ -7338,6 +7338,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let suspensionContext = if suspensionKeyword == "yield" { "an iterator" } else { "an async function" }
             let article = if suspensionKeyword == "yield" { "a" } else { "an" }
             if IsNativeRefAlias(v) {
+                // The async rewriter reconstructs compiler-owned aliases to fields and array elements.
+                if suspensionKeyword == "await" &&
+                    v is LocalVariableSymbol{DeclaringSyntax: nil, ManagedReferenceOrigin: {} origin} &&
+                    !RefCapabilities.IsBorrowedLocation(origin) &&
+                    !RefInitializationHoister.ContainsOpaqueStorage(origin) {
+                    continue
+                }
                 // Issue #4222: GS0258 (not GS0219 — this is an alias local,
                 // not a by-ref-like value), precisely for the one case the
                 // old blanket declaration-site rejection used to cover

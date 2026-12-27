@@ -6,6 +6,7 @@ package GSharp.Core.Tests.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
@@ -57,6 +58,51 @@ func main() int32 {
         let (asm, ctx) = CompileToAssembly(Source, "ExpressionTree_CapturedLocalSeesLatestValueThroughBox")
         try {
             Assert.Equal(42, GetProgramMethod(asm, "main").Invoke(nil, nil))
+        } finally {
+            ctx.Unload()
+        }
+    }
+
+    @Fact
+    func ExpressionTree_MutableGlobalSeesWritesInDirectAndQuotedTrees() {
+        const Source = `package ExprGlobalCapture
+import System
+import System.Linq
+import System.Linq.Expressions
+
+class Helpers {
+    shared {
+        func Apply(f Expression[Func[int32, int32]], value int32) int32 {
+            return f.Compile()(value)
+        }
+    }
+}
+
+var k = 0
+let offset = 40
+k = 1
+let direct Expression[Func[int32, int32]] = (a int32) -> a + k
+let quoted Expression[Func[int32, int32]] = (a int32) -> Helpers.Apply((b int32) -> b + k, a)
+let get Func[int32] = () -> k
+let first = direct.Compile()
+let second = quoted.Compile()
+let query = ([]int32{offset}).AsQueryable().Select(direct)
+let before = "${first(offset)},${second(offset)},${query.Single()},${get()}"
+k = 2
+let result = "$before;${first(offset)},${second(offset)},${query.Single()},${get()}"
+`
+        using let references = SampleReferences.CreateResolver()
+        let (asm, ctx) = CompileToAssembly(
+            Source,
+            "ExpressionTree_MutableGlobalSeesWritesInDirectAndQuotedTrees",
+            references
+        )
+        try {
+            asm.EntryPoint!!.Invoke(nil, []object? {Array.Empty[string]()})
+            let field = asm
+                .GetType("ExprGlobalCapture.<Program>")!!
+                .GetField("result", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            Assert.Equal("41,41,41,1;42,42,42,2", field!!.GetValue(nil))
         } finally {
             ctx.Unload()
         }
@@ -320,10 +366,13 @@ func main() int32 {
             return method!!
         }
 
-        private func CompileToAssembly(source string, contextName string)(asm Assembly, ctx AssemblyLoadContext) {
+        private func CompileToAssembly(source string, contextName string, references ReferenceResolver? = nil)(
+            asm Assembly,
+            ctx AssemblyLoadContext
+        ) {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
-            let compilation = Compilation(tree)
+            let compilation = Compilation(references, tree)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
