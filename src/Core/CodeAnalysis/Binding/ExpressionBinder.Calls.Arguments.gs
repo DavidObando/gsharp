@@ -775,7 +775,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: delegateType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
     }
@@ -2367,7 +2368,8 @@ internal partial class ExpressionBinder {
                 receiverType: symbolicReceiverType,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3131,7 +3133,9 @@ internal partial class ExpressionBinder {
                     argumentOffset: 1,
                     explicitMethodTypeArguments: typeArgSymbols
                 ),
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver),
+                boundArguments: arguments,
+                boundArgumentOffset: 1
             )
         }
         let resolution = ResolveExtensionCandidates()
@@ -5664,7 +5668,8 @@ internal partial class ExpressionBinder {
                 explicitMethodTypeArguments: typeArgSymbols,
                 requireSubstitutedParameter: true
             )?(index, parameterType, parameter, methodTypeArgs),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         // One MethodInfo can represent several symbolic slots. Test each owner before deduplication.
         for var i = candidates.Count - 1; i >= 0; i-- {

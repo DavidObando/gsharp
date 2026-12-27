@@ -619,7 +619,8 @@ internal class MemberLookup {
                     }
                     return byRefClassifier(argumentIndex, clrParameterType, parameter, inferredMethodTypeArguments)
                 }
-            }
+            },
+            boundArguments: boundArguments
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
             if resolution.MissingAssemblyReference is {} missingIndexerRef {
