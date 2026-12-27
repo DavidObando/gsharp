@@ -59,6 +59,61 @@ Board().Qualified()
     }
 
     @Fact
+    func ReadonlyStructFields_WriteOnlyInTheirOwnInitializers() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+struct Cfg {
+    var n int32
+    prop V int32 -> n
+    prop this[i int32] int32 { get -> n; set -> n = value }
+    prop this[i int32, j int32] int32 { get -> n; set -> n = value }
+}
+struct Nest { var G Cfg }
+struct Record {
+    let F Cfg
+    init() { F = Cfg{n: 1} }
+    func Mutate() {
+        F[0,0]++
+        Console.Write("${F.V}:")
+    }
+}
+class C {
+    let F Cfg = Cfg{n: 1}
+    let O Nest = Nest{G: Cfg{n: 1}}
+    init() {
+        F[0] = 3
+        Console.Write("${F.V}:")
+        this.F[0,0] = 4
+        Console.Write("${F.V}:")
+    }
+    shared {
+        let Limit Cfg = Cfg{n: 1}
+        init {
+            Limit[0] = 3
+            Console.Write("${Limit.V}:")
+            C.Limit[0,0] = 4
+            Console.Write("${Limit.V}:")
+        }
+    }
+    func Mutate() {
+        F[0] = 98
+        this.F[0] += 1
+        Limit[0] = 98
+        F[0,0] = 99
+        this.F[0,0] += 5
+        this.O.G[0,0]++
+        C.Limit[0,0] = 99
+        Console.Write("${F.V}:${O.G.V}:${Limit.V}")
+    }
+}
+Record().Mutate()
+C().Mutate()
+`, "ReadonlyIndexerReceiverStorage7001", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("1:3:4:3:4:4:1:4"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func ImportedStructFields_KeepTheReceiverAcrossIndexSideEffects() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let producer = fixture.CompileCSharp(`namespace Slots7001;
@@ -66,6 +121,9 @@ public struct ImportedSlot {
     public int Value;
     public int this[int i] { get => Value; set => Value = value + i; }
     public int this[int i, int j] { get => Value; set => Value = value + i + j; }
+}
+public class ImportedBoard {
+    public readonly ImportedSlot Slot;
 }`, "ImportedSlot7001")
         let program = fixture.Compile(`import System
 import Slots7001
@@ -85,8 +143,11 @@ class Board {
     }
 }
 Board().Run()
+let imported = ImportedBoard()
+imported.Slot[1, 2] = 99
+Console.Write(":${imported.Slot.Value}")
 `, "ImportedStructStorage7001", executable: true, "/reference:$producer")
         IlVerifier.Verify(program, []string{producer})
-        Assert.Equal(Encoding.UTF8.GetBytes("8:1:8:11:2"), fixture.RunBytes(program))
+        Assert.Equal(Encoding.UTF8.GetBytes("8:1:8:11:2:0"), fixture.RunBytes(program))
     }
 }
