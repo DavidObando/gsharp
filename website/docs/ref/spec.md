@@ -999,9 +999,10 @@ CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as
 
 An async or iterator state machine cannot store a by-ref-like parameter, a
 by-ref-like instance receiver, or a by-ref parameter. This restriction applies
-even if the body only uses the parameter before its first suspension. A
-by-ref-like local is allowed if it is not live across suspension. This
-signature restriction does not apply when lowering does not create a state
+even if the body only uses the parameter before its first suspension. Async
+functions and async iterators permit a by-ref-like local that is not live
+across suspension. Synchronous iterators do not permit by-ref-like locals.
+The signature restriction does not apply when lowering does not create a state
 machine, such as for a function that returns an already constructed sequence
 or a method emitted directly with Runtime Async.
 

@@ -4,6 +4,7 @@ package GSharp.Compiler.Tests
 
 import System
 import System.IO
+import System.Linq
 import Xunit
 
 open class Issue7031StateMachineSignatureTests {
@@ -35,6 +36,10 @@ open class Issue7031StateMachineSignatureTests {
         "delegate Read(ref s int32) sequence[int32];\nlet read Read = func(ref s int32) sequence[int32] { yield s }",
         "(4,26,4,27): error GS9004:"
     )
+    @InlineData(
+        "delegate Read(in s int32) sequence[int32];\nlet read Read = func(in s int32) sequence[int32] { yield s }",
+        "(4,25,4,26): error GS9004:"
+    )
     func StateMachineRejectsStackOnlyInputsAtTheirDeclarations(body string, expectedDiagnostic string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let sourcePath = Path.Combine(fixture.Directory, "Signature.gs")
@@ -51,6 +56,62 @@ open class Issue7031StateMachineSignatureTests {
         Assert.NotEqual(0, code)
         Assert.Contains(expectedDiagnostic, stdout + stderr, StringComparison.Ordinal)
         Assert.False(File.Exists(outputPath))
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func HandleBasedCompilationReportsEveryBadLiteralAndNamedParameter(extraFunctions int32) {
+        var source = `import System
+import System.Threading.Tasks
+
+delegate Pair(left Span[int32], right ReadOnlySpan[int32]) Task[int32];
+delegate Single(value Span[int32]) Task[int32];
+let pair Pair = async func(left Span[int32], right ReadOnlySpan[int32]) int32 { return left.Length + right.Length }
+`
+        if extraFunctions >= 1 {
+            source += "let single Single = async func(value Span[int32]) int32 { return value.Length }\n"
+        }
+        if extraFunctions == 2 {
+            source += "async func Named(value Span[int32]) int32 { return value.Length }\n"
+        }
+        source += "Console.WriteLine(0)\n"
+        let locations = []string{"(6,28,6,32)", "(6,46,6,51)", "(7,32,7,37)", "(8,18,8,23)"}
+        let previousMode = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", "handles")
+            CheckErrors(source, locations.Take(2 + extraFunctions).ToArray())
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previousMode)
+        }
+    }
+
+    @Fact
+    func IteratorPropertyAndIndexerReportTheirReceiverAtTheMember() {
+        CheckErrors(`import System
+
+ref struct Box {
+    prop Items sequence[int32] { get { yield 1 } }
+    prop this[i int32] sequence[int32] { get { yield i } }
+}
+Console.WriteLine(0)
+`, []string{"(4,10,4,15)", "(5,10,5,14)"})
+    }
+
+    private func CheckErrors(source string, locations []string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(source, "SignatureErrors", true)
+        Assert.NotEqual(0, code)
+        let errors = log
+            .Split('\n')
+            .Where((line string) -> line.Contains(": error ", StringComparison.Ordinal))
+            .ToArray()
+        Assert.Equal(locations.Length, errors.Length)
+        for location in locations {
+            Assert.Contains("SignatureErrors.gs$location: error GS0219:", log, StringComparison.Ordinal)
+        }
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "SignatureErrors.dll")))
     }
 
     @Fact

@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System.Collections.Generic
 import System.Collections.Immutable
 
 /// Safety-net gate that prevents the emitter from crashing on async
@@ -80,7 +81,7 @@ shared class AsyncEmitPrecheck {
     }
 
     // Kickoff arguments become fields even when MoveNext never reads them.
-    internal func CheckStateMachineSignature(function FunctionSymbol, diagnostics DiagnosticBag?) {
+    internal func CheckStateMachineSignature(function FunctionSymbol, diagnostics DiagnosticBag) {
         if function.ThisParameter is {} receiver && TypeSymbol.IsByRefLike(receiver.Type) {
             ReportStateMachineParameter(receiver, function, diagnostics)
         }
@@ -96,33 +97,40 @@ shared class AsyncEmitPrecheck {
         }
     }
 
+    internal func CheckAsyncLiteralSignatures(program BoundProgram, diagnostics DiagnosticBag) {
+        let seen = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+        for literal in SlotPlanner.CollectFunctionLiterals(program) {
+            let function = literal.Function
+            if function.IsAsync &&
+                !AsyncIteratorDetection.IsAsyncIteratorFunction(function, literal.Body) &&
+                seen.Add(function) {
+                // Runtime Async falls back for a signature with stack-only arguments.
+                CheckStateMachineSignature(function, diagnostics)
+            }
+        }
+    }
+
     private func ReportStateMachineParameter(
         parameter ParameterSymbol,
         function FunctionSymbol,
-        diagnostics DiagnosticBag?
+        diagnostics DiagnosticBag
     ) {
-        let anchor = parameter.DeclaringSyntax ?? function.Declaration?.Identifier
+        let anchor = parameter.DeclaringSyntax ??
+            function.Declaration?.Identifier ??
+            (function.AssociatedSymbol as PropertySymbol)?.Declaration?.Identifier
         let subject = if parameter.IsReceiverParameter { "the receiver" } else { "parameter '${parameter.Name}'" }
         let location = anchor?.Location ?? default(TextLocation)
         if parameter.RefKind != RefKind.None || parameter.Type is ByRefTypeSymbol {
-            let reason = "$subject cannot be stored in an async or iterator state machine"
-            if diagnostics == nil {
-                EmitDiagnosticException.ThrowDiagnostic(anchor, DiagnosticDescriptors.ByRefCannotEscape, reason)
-            } else {
-                diagnostics.ReportByRefCannotEscape(location, reason)
-            }
+            diagnostics.ReportByRefCannotEscape(
+                location,
+                "$subject cannot be stored in an async or iterator state machine"
+            )
         } else {
-            let reason = "be stored as $subject in an async or iterator state machine"
-            if diagnostics == nil {
-                EmitDiagnosticException.ThrowDiagnostic(
-                    anchor,
-                    DiagnosticDescriptors.ByRefLikeEscape,
-                    parameter.Type,
-                    reason
-                )
-            } else {
-                diagnostics.ReportByRefLikeEscape(location, parameter.Type, reason)
-            }
+            diagnostics.ReportByRefLikeEscape(
+                location,
+                parameter.Type,
+                "be stored as $subject in an async or iterator state machine"
+            )
         }
     }
 }

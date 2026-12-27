@@ -2390,7 +2390,6 @@ internal class StateMachineEmitter {
             if plan == nil {
                 continue
             }
-            AsyncEmitPrecheck.CheckStateMachineSignature(literal.Function, diagnostics: nil)
             // Record nesting: capture-bearing async lambda SMs nest inside
             // their closure class (Subset A of the Roslyn nesting convention).
             if this.closures.ClosureInfos.TryGetValue(literal, out var closureForNesting) {

@@ -3153,6 +3153,7 @@ open class Compilation : IDisposable {
             for plan in asyncIteratorRewriteResult.Plans {
                 AsyncEmitPrecheck.CheckStateMachineSignature(plan.Function, signatureDiagnostics)
             }
+            AsyncEmitPrecheck.CheckAsyncLiteralSignatures(program, signatureDiagnostics)
             // Gate: fail fast on unsupported async constructs after lowering.
             // This runs after the rewriters because it inspects StateMachineType
             // which is set during AsyncStateMachineRewriter.Rewrite.
