@@ -346,7 +346,9 @@ stderr:
                 if !proc.WaitForExit(30_000) {
                     try {
                         proc.Kill(entireProcessTree: true)
-                    } catch { }
+                    } catch {
+                        /* The timed-out child may exit before cleanup can terminate it. */
+                    }
                     Assert.Fail("dotnet exec timed out")
                 }
                 let stdout = stdoutTask.GetAwaiter().GetResult()
@@ -360,7 +362,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -386,7 +390,9 @@ stderr:
                 if dir != nil && Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 }

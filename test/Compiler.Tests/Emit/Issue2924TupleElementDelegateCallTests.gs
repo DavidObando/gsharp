@@ -311,14 +311,18 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
 
         private func DeleteOutputDirectory(outputPath string) {
             try {
                 Directory.Delete(Path.GetDirectoryName(outputPath)!!, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its build output. */
+            }
         }
     }
 }

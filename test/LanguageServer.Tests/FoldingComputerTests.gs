@@ -90,7 +90,12 @@ open class FoldingComputerTests {
 
     @Fact
     func ComputeFoldings_ForBlockInsideMethod_Folds() {
-        const source = "package P\n" + "\n" + "func main() {\n" + "    for i in 0..10 {\n" + "    }\n" + "}\n" // 5
+        const source = "package P\n" +
+            "\n" +
+            "func main() {\n" +
+            "    for i in 0..10 { /* Loop folding. */\n" +
+            "    }\n" +
+            "}\n" // 5
         let folds = Fold(source)
         Assert.Equal([](int32, int32){(2, 5), (3, 4)}, folds)
     }
@@ -101,7 +106,7 @@ open class FoldingComputerTests {
             "\n" +
             "class C {\n" +
             "    func M() {\n" +
-            "        if true {\n" +
+            "        if true { /* Nested folding. */\n" +
             "        }\n" +
             "    }\n" +
             "}\n" // 7
@@ -116,8 +121,8 @@ open class FoldingComputerTests {
             "\n" +
             "func main() {\n" +
             "    try {\n" +
-            "    } catch (e error) {\n" +
-            "    } finally {\n" +
+            "    } catch (e error) { /* Catch folding. */\n" +
+            "    } finally { /* Finally folding. */\n" +
             "    }\n" +
             "}\n" // 7
         let folds = Fold(source)

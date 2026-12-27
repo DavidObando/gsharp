@@ -136,7 +136,7 @@ func Conditional(flag bool, fallback bool?, b bool) bool {
 }
 func Compound(a bool, b bool) {
     var cached bool? = true
-    if let v = cached &= a && b { }
+    if let v = cached &= a && b { /* This branch has no effect on the tested guard or join. */ }
 }
 Run(true, false)`)
         Assert.Equal([]string{"GS0624@3:16", "GS0624@4:23", "GS0624@7:16", "GS0624@12:16"}, Ids(result))
@@ -181,7 +181,7 @@ Derived().Run(true, false)`)
     func ExplicitNullableValueBeforeGuard_IsNotAnAmbiguousBooleanContinuation(initializer string) {
         let result = EmittedOracle.Evaluate(`func Run(b bool) bool {
     var cached bool? = nil
-    if let v = cached = VALUE && b { }
+    if let v = cached = VALUE && b { /* This branch has no effect on the tested guard or join. */ }
     return if let w = cached = VALUE && b { w } else { false }
 }
 Run(false)`.Replace("VALUE", initializer))
@@ -210,7 +210,7 @@ Run(true, true, false)`.Replace("INITIALIZER", initializer))
     func ClosedNestedInitializerBeforeGuard_IsNotAnAmbiguousContinuation(initializer string) {
         let source = `func Run(flag bool, fallback bool?, ok bool) bool {
     var cached bool? = nil
-    if let v = INITIALIZER && ok { }
+    if let v = INITIALIZER && ok { /* This branch has no effect on the tested guard or join. */ }
     return if let w = INITIALIZER && ok { w } else { false }
 }
 Run(false, nil, true)`.Replace("INITIALIZER", initializer)
@@ -327,13 +327,13 @@ Run(true, nil, false)`
         let source = `func Run(flag bool, s string?, t string?) int32 {
     var text string? = INITIAL
     if flag {
-        if let a = s, let b = t { MUTATE } else { }
+        if let a = s, let b = t { MUTATE } else { /* This branch has no effect on the tested guard or join. */ }
     } else { text = "ok" }
     return text.Length
 }
 Run(false, "s", "t")`
             .Replace("INITIAL", if initiallyNonNull { `"initial"` } else { "nil" })
-            .Replace("MUTATE", if initiallyNonNull { "text = nil" } else { "" })
+            .Replace("MUTATE", if initiallyNonNull { "text = nil" } else { "/* No writes on this path. */" })
         let result = EmittedOracle.Evaluate(source)
         Assert.Equal([]string{"GS0158@6:17"}, Ids(result))
     }

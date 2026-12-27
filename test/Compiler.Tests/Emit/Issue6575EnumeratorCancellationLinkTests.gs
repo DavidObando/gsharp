@@ -133,7 +133,7 @@ async func Run() {
     using let withCts = CancellationTokenSource()
     directCts.Cancel()
     try {
-        await for _ in Stream(directCts.Token).WithCancellation(withCts.Token) { }
+        await for _ in Stream(directCts.Token).WithCancellation(withCts.Token) { /* The loop header is under test. */ }
     } catch (OperationCanceledException) {
         directCanceled = 1
     }
@@ -142,7 +142,7 @@ async func Run() {
     using let withCts2 = CancellationTokenSource()
     withCts2.Cancel()
     try {
-        await for _ in Stream(directCts2.Token).WithCancellation(withCts2.Token) { }
+        await for _ in Stream(directCts2.Token).WithCancellation(withCts2.Token) { /* The loop header is under test. */ }
     } catch (OperationCanceledException) {
         withCanceled = 1
     }
@@ -371,7 +371,7 @@ async func Run() {
         await for _ in Stream(false, d2.Token).WithCancellation(w2.Token) {
             d2.Cancel()
         }
-    } catch (OperationCanceledException) { }
+    } catch (OperationCanceledException) { /* This handler leaves the tested state unchanged. */ }
     try {
         let _ = capturedFaultToken.WaitHandle
     } catch (ObjectDisposedException) {

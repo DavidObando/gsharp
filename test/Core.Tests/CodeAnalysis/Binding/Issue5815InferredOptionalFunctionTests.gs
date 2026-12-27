@@ -541,7 +541,7 @@ class Issue5864HeaderInitializerParsingTests {
             "while " + initializer + ".Length > 0",
             "switch " + initializer
         } {
-            let tree = SyntaxTree.Parse("func Run() { " + header + " { } }")
+            let tree = SyntaxTree.Parse("func Run() { " + header + " { /* Only the header is under test. */ } }")
             Assert.Empty(tree.Diagnostics)
         }
     }

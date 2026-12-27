@@ -39,7 +39,7 @@ class Issue4499AnalyzerMarkerParityTests {
         let earlierTranslatedSpelling = symbols.IndexOf("Door.Map(typeof(int32), nil,", StringComparison.Ordinal)
         let markedRenamedCall = symbols.IndexOf("[|Door.Map(typeof(int32), nil,", StringComparison.Ordinal)
         Assert.True(earlierTranslatedSpelling >= 0 && markedRenamedCall > earlierTranslatedSpelling)
-        Assert.Contains("let _ = [|Door.Map(", symbols, StringComparison.Ordinal)
+        Assert.Contains("_ = [|Door.Map(", symbols, StringComparison.Ordinal)
         Assert.Contains(
             "// Door.Map(typeof(int32), nil, default(ImmutableArray[Type]))",
             symbols,

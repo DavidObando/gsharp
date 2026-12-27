@@ -30,7 +30,7 @@ class Issue3352WhileLetParserTests {
     @Fact
     func ParsesMultipleBindingsAndTypeClauses() {
         let tree = SyntaxTree.Parse(`func Run(first string?, second string?) {
-    while let a string = first, let b = second { }
+    while let a string = first, let b = second { /* Only the loop header is under test. */ }
 }`)
         Assert.Empty(tree.Diagnostics)
         let statement = Assert.Single(Descendants(tree.Root).OfType[WhileLetStatementSyntax]())
@@ -55,7 +55,7 @@ class Issue3352WhileLetParserTests {
     @Fact
     func MissingInitializerReportsDiagnosticAndRecoversBody() {
         let tree = SyntaxTree.Parse(`func Run() {
-    while let value = { }
+    while let value = { /* The loop condition is under test. */ }
     let after = 1
 }`)
         Assert.NotEmpty(tree.Diagnostics)

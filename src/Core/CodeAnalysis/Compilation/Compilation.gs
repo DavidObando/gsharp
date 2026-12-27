@@ -790,9 +790,9 @@ open class Compilation : IDisposable {
         using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
         try {
             return GetBoundProgram(cancellationToken)
-        } catch (_ ObjectDisposedException) {
+        } catch (ObjectDisposedException) {
             return nil
-        } catch (_ OperationCanceledException) {
+        } catch (OperationCanceledException) {
             return nil
         }
     }
@@ -1598,7 +1598,7 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     try {
                         declarations = BuildGlobalScope_Locked()
-                    } catch (_ OperationCanceledException) {
+                    } catch (OperationCanceledException) {
                         declarations = nil
                     }
                 }

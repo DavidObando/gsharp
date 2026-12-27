@@ -188,13 +188,22 @@ func Depth(receiver object) int32 {
     }
 
     @Theory
-    @InlineData("if value is string s { }\n    return s.Length", "s")
+    @InlineData(
+        "if value is string s { /* Only the pattern variable scope is under test. */ }\n    return s.Length",
+        "s"
+    )
     @InlineData("if value is string s || s.Length > 0 { return 1 }\n    return 0", "s")
     @InlineData("if value is string s { return 1 } else { return s.Length }", "s")
     @InlineData("let ok = value is string s\n    return s.Length", "s")
-    @InlineData("if true { } else if !(value is string s) { return 0 }\n    return s.Length", "s")
+    @InlineData(
+        "if true { /* Only the pattern variable scope is under test. */ } else if !(value is string s) { return 0 }\n    return s.Length",
+        "s"
+    )
     @InlineData("return value is int32 n ? 0 : n", "n")
-    @InlineData("for value is string s { }\n    return s.Length", "s")
+    @InlineData(
+        "for value is string s { /* Only the pattern variable scope is under test. */ }\n    return s.Length",
+        "s"
+    )
     func PatternVariables_OutsideTheirRegion_ReportGS0532(body string, name string) {
         let diagnostics = Bind(Shapes + (`func Use(value object) int32 {
     ` + "$body" + `
@@ -259,7 +268,7 @@ func Depth(receiver object) int32 {
     @Fact
     func ExitingElseBranch_LeaksWhenTrueVariables() {
         let diagnostics = Bind(Shapes + `func Use(value object) int32 {
-    if value is string s { } else { return 0 }
+    if value is string s { /* The match succeeds without changing the captured value. */ } else { return 0 }
     return s.Length
 }`)
         Assert.Empty(diagnostics)

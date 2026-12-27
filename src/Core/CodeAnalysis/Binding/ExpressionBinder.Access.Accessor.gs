@@ -5625,7 +5625,7 @@ internal partial class ExpressionBinder {
             let fixedParamCount = if isVariadic { method.Parameters.Length - 1 } else { method.Parameters.Length }
             let methodParameterNameAt(int32) -> string = (parameterIndex int32) -> method!!
                 .Parameters[parameterIndex]
-                .Name
+                .CallSiteName
             let methodParameterIsOptional(int32) -> bool = (parameterIndex int32) -> method!!
                 .Parameters[parameterIndex]
                 .HasExplicitDefaultValue

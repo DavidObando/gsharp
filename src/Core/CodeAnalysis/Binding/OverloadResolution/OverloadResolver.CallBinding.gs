@@ -903,7 +903,7 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string]
     ) BoundExpression {
         let parameterCount = method.Parameters.Length
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].CallSiteName
         if boundArguments.Length != parameterCount {
             Diagnostics.ReportWrongArgumentCount(syntax.Location, method.Name, parameterCount, boundArguments.Length)
             return BoundErrorExpression(nil)
@@ -2759,7 +2759,7 @@ internal partial class OverloadResolver {
         }
         let functionParameterNameAt(int32) -> string = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
-            .Name
+            .CallSiteName
         let functionParameterIsOptional(int32) -> bool = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
             .HasExplicitDefaultValue

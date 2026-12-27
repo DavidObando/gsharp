@@ -322,9 +322,9 @@ func Run(jump bool) {
     }
 
     @Theory
-    @InlineData("if x != nil { }")
-    @InlineData("if x == nil { }")
-    @InlineData("if var n = 1; x != nil && n == 1 { }")
+    @InlineData("if x != nil { /* Only the nil check affects the narrowing facts. */ }")
+    @InlineData("if x == nil { /* Only the nil check affects the narrowing facts. */ }")
+    @InlineData("if var n = 1; x != nil && n == 1 { /* Only the nil check affects the narrowing facts. */ }")
     func NilRecheck_PreservesTheStrongerSubtype(recheck string) {
         let result = Evaluate(`package T
 open class Animal { }
@@ -408,7 +408,7 @@ func Run(flag bool, input string?) int32 {
     if s == nil { return 0 }
     if flag {
         defer clear()
-    } else { }
+    } else { /* This path leaves the narrowed value unchanged. */ }
     return s.Length
 }
 `)
@@ -425,7 +425,7 @@ func Run(flag bool, input string?) int32 {
     @InlineData(`if flag {
         s = nil
         return -1
-    } else { }`)
+    } else { /* This path leaves the narrowed value unchanged. */ }`)
     @InlineData(`if var n = 1; flag && n == 1 {
         s = nil
         return -1
@@ -585,7 +585,7 @@ func f(c bool) string {
 package T
 func f(s string?) string {
     var r string? = s
-    if r == nil { }
+    if r == nil { /* This path leaves the narrowed value unchanged. */ }
     return r
 }
 `)

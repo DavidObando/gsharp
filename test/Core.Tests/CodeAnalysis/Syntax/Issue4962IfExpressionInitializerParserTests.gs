@@ -111,7 +111,9 @@ let act = () -> { if var v = g(); v > 3 { Console.WriteLine(v) } else { Console.
 
     @Fact
     func IfWithoutInitializer_HasNoInitializerInEitherForm() {
-        let statementTree = SyntaxTree.Parse("func F(x int32) {\n    if x > 0 { }\n}")
+        let statementTree = SyntaxTree.Parse(
+            "func F(x int32) {\n    if x > 0 { /* Only the condition affects the tested path. */ }\n}"
+        )
         let expressionTree = SyntaxTree.Parse("func F(x int32) int32 -> if x > 0 { 1 } else { 2 }")
         Assert.Empty(statementTree.Diagnostics)
         Assert.Empty(expressionTree.Diagnostics)

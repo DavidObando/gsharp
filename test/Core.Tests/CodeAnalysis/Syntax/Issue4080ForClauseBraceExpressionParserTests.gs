@@ -39,7 +39,7 @@ class C {
 class Box { var Value int32 }
 class C {
     func F() {
-        for var i = 0; Box() { Value = i }.Value < 4; i++ { }
+        for var i = 0; Box() { Value = i }.Value < 4; i++ { /* Only the loop header is under test. */ }
     }
 }`
         let tree = SyntaxTree.Parse(source)

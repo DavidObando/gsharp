@@ -96,7 +96,7 @@ func Main() {
     let _ = R.CountArr(nullableArr)
     let local []string? = nullableArr
     let _ = ro.Count + local.Length
-    for _ in en { }
+    for _ in en { /* The loop header is under test. */ }
 }
 `
         let (remedyErrors, _) = CompileErrors(remediesSource, "repro6479_remedies.gs")

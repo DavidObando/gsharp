@@ -309,11 +309,15 @@ if Environment.GetEnvironmentVariable("GS_ADR0151_DESCENDANT") == "1" {
                     try {
                         using let childProc = Process.GetProcessById(childPid)
                         childProc.Kill(entireProcessTree: true)
-                    } catch { }
+                    } catch {
+                        /* The escaped child may already have exited before cleanup reaches it. */
+                    }
                 }
                 try {
                     File.Delete(pidFile)
-                } catch { }
+                } catch {
+                    /* The PID file is only needed until the child cleanup has run. */
+                }
             }
         }
     }
@@ -392,7 +396,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

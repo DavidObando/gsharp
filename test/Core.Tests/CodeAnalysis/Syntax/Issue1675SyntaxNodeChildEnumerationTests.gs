@@ -363,7 +363,7 @@ type MyInt = int32
 import System
 async func F(stream any) {
   await using let r = stream
-  await for v in stream {
+  await for v in stream { /* The loop header is under test. */
   }
 }
 `, `package p
@@ -375,7 +375,7 @@ func F(g Gate) {
 }
 `, `package p
 func F(xs [](int32, int32)) {
-  for (a, b) in xs {
+  for (a, b) in xs { /* The loop header is under test. */
   }
 }
 `, `package p

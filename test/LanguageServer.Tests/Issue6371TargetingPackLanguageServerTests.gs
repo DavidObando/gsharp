@@ -45,7 +45,9 @@ open class Issue6371TargetingPackLanguageServerTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 
@@ -171,7 +173,9 @@ open class Issue6371TargetingPackLanguageServerTests {
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 

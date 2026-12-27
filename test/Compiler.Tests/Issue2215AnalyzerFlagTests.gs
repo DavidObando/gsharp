@@ -213,7 +213,9 @@ stderr:
         Assert.NotNull(foo.GetProperty("Greeting"))
         try {
             Directory.Delete(tempDir, recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     /// Regression test for the PR #2221 rubber-duck review's blocking finding:
@@ -269,7 +271,9 @@ stderr:
         Assert.NotNull(foo.GetProperty("Greeting"))
         try {
             Directory.Delete(tempDir, recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     /// Lazily compiles a real (cref:Microsoft.CodeAnalysis.IIncrementalGenerator)
@@ -488,7 +492,9 @@ namespace GscAnalyzerFlagTestGenerators
             Environment.SetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR", prevEnvironment)
             try {
                 Directory.Delete(tools, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 

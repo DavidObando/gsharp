@@ -1161,7 +1161,9 @@ internal class SignatureEncoder {
             if allResolved {
                 try {
                     return openRef.MakeGenericType(args)
-                } catch (ex Exception) when ReferenceResolver.IsProjectionFailure(ex) { }
+                } catch (ex Exception) when ReferenceResolver.IsProjectionFailure(ex) {
+                    /* Continue signature encoding without a closed CLR delegate type. */
+                }
             }
         } else if imported.OpenDefinition == nil &&
             imported.TypeArguments.Length == 1 &&

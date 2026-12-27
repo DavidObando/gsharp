@@ -122,7 +122,7 @@ func ElseBranch(value object) string {
 }
 
 func ExitingElse(value object) string {
-    if value is string s { } else { return "no" }
+    if value is string s { /* Only the condition affects the tested path. */ } else { return "no" }
     return "yes " + s
 }
 

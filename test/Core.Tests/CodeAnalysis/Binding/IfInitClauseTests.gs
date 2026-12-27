@@ -30,7 +30,7 @@ open class IfInitClauseTests {
     @Fact
     func IfInit_Initializer_Not_Visible_After_Block() {
         let diagnostics = Bind(`func F() {
- if var x = 1; x > 0 {
+ if var x = 1; x > 0 { /* Only the initializer and condition are under test. */
  }
  var y = x
  }
@@ -58,7 +58,7 @@ open class IfInitClauseTests {
     func IfWithoutInit_Still_Works() {
         Assert.Empty(Bind(`func F() {
  var x = 1
- if x > 0 {
+ if x > 0 { /* Only the initializer and condition are under test. */
  }
  }
 `))
@@ -68,7 +68,7 @@ open class IfInitClauseTests {
     func IfInit_Allows_Assignment_As_Init() {
         Assert.Empty(Bind(`func F() {
  var x = 0
- if x = 1; x > 0 {
+ if x = 1; x > 0 { /* Only the initializer and condition are under test. */
  }
  }
 `))

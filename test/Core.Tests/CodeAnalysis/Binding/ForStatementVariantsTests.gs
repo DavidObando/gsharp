@@ -30,6 +30,7 @@ open class ForStatementVariantsTests {
     func ForClause_Full_Parses_And_Binds() {
         Assert.Empty(Bind(`func F() {
  for var i = 0; i < 3; i++ {
+     // Only the loop header is under test.
  }
  }
 `))
@@ -93,6 +94,7 @@ open class ForStatementVariantsTests {
     func ForEllipsis_Still_Works() {
         Assert.Empty(Bind(`func F() {
  for i in 0 ... 3 {
+     // Only the loop header is under test.
  }
  }
 `))

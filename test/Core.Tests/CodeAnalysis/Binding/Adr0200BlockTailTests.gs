@@ -1093,11 +1093,11 @@ func UseRef(ref a int32) bool {
     return true
 }
 func IsBranches(x int32, out a int32, out b int32) int32 {
-    if (x is (1 and Match(out a, 90))) && UseRef(ref a) {
+    if (x is (1 and Match(out a, 90))) && UseRef(ref a) { /* Only the condition affects the tested path. */
     } else {
         a = 91
     }
-    if !(x is (1 or Match(out b, 94))) && UseRef(ref b) {
+    if !(x is (1 or Match(out b, 94))) && UseRef(ref b) { /* Only the condition affects the tested path. */
     } else {
         b = 96
     }

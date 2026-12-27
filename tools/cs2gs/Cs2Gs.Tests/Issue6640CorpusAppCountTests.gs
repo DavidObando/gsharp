@@ -19,7 +19,11 @@ class Issue6640CorpusAppCountTests : IDisposable {
     func Dispose() {
         try {
             Directory.Delete(this.root, recursive: true)
-        } catch (DirectoryNotFoundException) { } catch (IOException) { }
+        } catch (DirectoryNotFoundException) {
+            /* The directory is already absent. */
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     /// The shape of #6640 itself: a corpus that discovers fewer apps than the gate expects fails, naming

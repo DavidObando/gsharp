@@ -511,7 +511,7 @@ var conditions = 0
 func Next() bool { conditions++ return false }
 func Gate() object { Console.Write("L") return Object() }
 if true @If(false) { Missing() }
-if false {} else @If(false) { Missing() }
+if false { /* Only the condition affects the tested path. */ } else @If(false) { Missing() }
 for Next() @If(false) { Missing() }
 for var i = 0; i < 2; i++ @If(false) { Missing() }
 for item in []int32{1, 2} @If(false) { Missing() }

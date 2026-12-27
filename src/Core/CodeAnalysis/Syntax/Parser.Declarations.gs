@@ -1150,6 +1150,11 @@ open partial class Parser {
             primaryCtorOpenParen = MatchToken(SyntaxKind.OpenParenthesisToken)
             primaryCtorParameters = ParseParameterList()
             primaryCtorCloseParen = MatchToken(SyntaxKind.CloseParenthesisToken)
+            for parameter in primaryCtorParameters {
+                if parameter.Identifier is {Kind: SyntaxKind.UnderscoreKeyword} identifier {
+                    Diagnostics.ReportReservedUnderscore(identifier.Location)
+                }
+            }
         }
         // Phase 3.B.3 sub-step 3: optional base clause `: Base`.
         // Phase 3.B.4 extends this to `: Base, IFoo, IBar` — a comma-separated

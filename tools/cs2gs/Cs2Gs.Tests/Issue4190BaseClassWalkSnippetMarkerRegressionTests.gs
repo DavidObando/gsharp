@@ -73,7 +73,9 @@ class Issue4190BaseClassWalkSnippetMarkerRegressionTests : IDisposable {
     func Dispose() {
         try {
             workDirectory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     @Theory

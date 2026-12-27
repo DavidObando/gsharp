@@ -131,9 +131,15 @@ internal shared class IlVerifyStaticInterfaceRule {
                     }
                 }
             }
-        } catch (BadImageFormatException) { } catch (ArgumentException) { } catch (IndexOutOfRangeException) { } catch (
-            InvalidOperationException
-        ) { }
+        } catch (BadImageFormatException) {
+            /* An unreadable assembly cannot match this ILVerify exception rule. */
+        } catch (ArgumentException) {
+            /* An unreadable assembly cannot match this ILVerify exception rule. */
+        } catch (IndexOutOfRangeException) {
+            /* An unreadable assembly cannot match this ILVerify exception rule. */
+        } catch (InvalidOperationException) {
+            /* An unreadable assembly cannot match this ILVerify exception rule. */
+        }
         return false
     }
 }

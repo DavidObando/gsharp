@@ -963,7 +963,7 @@ partial class SemanticModel {
         )
         let found = extensionMembers.GetOrAdd(
             key,
-            (_(Receiver TypeSymbol, Name string, All bool, Package string, Generation int64)) ->
+            (_ (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64)) ->
             CollectExtensionMembers(receiver, name, function)
         )
         // Declared extensions by file path (ordinal), then start, so the order does not depend on the order
@@ -2037,7 +2037,7 @@ partial class SemanticModel {
             }
             let cachedProperty = metadataMembers.GetOrAdd(
                 (property, definition, typeArguments),
-                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                (_ (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
                     using let createScope = NullabilityOptions.Enter(
                         compilation.Nullability,
                         compilation.PlatformNilChecks
@@ -2100,7 +2100,7 @@ partial class SemanticModel {
             }
             let cachedField = metadataMembers.GetOrAdd(
                 (field, definition, typeArguments),
-                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                (_ (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
                     using let createScope = NullabilityOptions.Enter(
                         compilation.Nullability,
                         compilation.PlatformNilChecks
@@ -2160,7 +2160,7 @@ partial class SemanticModel {
             }
             let cachedMethod = metadataMembers.GetOrAdd(
                 (method, definition, typeArguments),
-                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                (_ (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
                     using let createScope = NullabilityOptions.Enter(
                         compilation.Nullability,
                         compilation.PlatformNilChecks
@@ -2198,7 +2198,7 @@ partial class SemanticModel {
             }
             let cachedEvent = metadataMembers.GetOrAdd(
                 (ev, definition, typeArguments),
-                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                (_ (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
                     using let createScope = NullabilityOptions.Enter(
                         compilation.Nullability,
                         compilation.PlatformNilChecks

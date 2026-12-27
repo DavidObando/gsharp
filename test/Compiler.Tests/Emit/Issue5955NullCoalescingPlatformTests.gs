@@ -121,7 +121,9 @@ Console.WriteLine(nonNull)
                     if !process.HasExited {
                         try {
                             process.Kill(entireProcessTree: true)
-                        } catch (InvalidOperationException) { }
+                        } catch (InvalidOperationException) {
+                            /* The timed-out child may exit before cleanup can terminate it. */
+                        }
                     }
                     process.WaitForExit()
                     try {
@@ -135,7 +137,9 @@ Console.WriteLine(nonNull)
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

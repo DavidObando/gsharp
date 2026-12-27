@@ -4891,7 +4891,7 @@ internal partial class ExpressionBinder {
             TryBindMultiIndexUserAssignment(
                 target,
                 indexSyntaxes,
-                (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
                     valueSyntax,
                     elementType
                 ),
@@ -4989,7 +4989,7 @@ internal partial class ExpressionBinder {
                 TryBindMultiIndexUserAssignment(
                     target,
                     syntax.Target.Indices,
-                    (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                    (elementType TypeSymbol, _ () -> BoundExpression) -> conversions.BindConversion(
                         syntax.Value,
                         elementType
                     ),
