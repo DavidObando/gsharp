@@ -5381,8 +5381,13 @@ internal partial class ExpressionBinder {
                     converted.Add(conversions.BindImplicitInArgument(location, implicitArg, inPointee, parameter: nil))
                     continue
                 }
-                if orderedArguments[i].Type is ByRefTypeSymbol &&
-                    ByRefStorageMatching.TryGetStorageType(orderedArguments[i]) is {} storageType {
+                let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                    orderedArguments[i],
+                    inPointee,
+                    expectedRefKind
+                )
+                if reference.Type is ByRefTypeSymbol &&
+                    ByRefStorageMatching.TryGetStorageType(reference) is {} storageType {
                     let parameter = RefCapabilities.CreateParameterSymbol(
                         indexParameters[i],
                         inPointee,
@@ -5390,14 +5395,8 @@ internal partial class ExpressionBinder {
                     )
                     if storageType == TypeSymbol.Error ||
                         inPointee == TypeSymbol.Error ||
-                        conversions.CheckByRefArgumentStorage(
-                            location,
-                            parameter,
-                            storageType,
-                            inPointee,
-                            orderedArguments[i]
-                        ) {
-                        converted.Add(orderedArguments[i])
+                        conversions.CheckByRefArgumentStorage(location, parameter, storageType, inPointee, reference) {
+                        converted.Add(reference)
                     } else {
                         let accessor MethodBase? = indexer.GetMethod ?? indexer.SetMethod
                         using let _ = Diagnostics.PushCallDiagnosticContext(
@@ -11141,7 +11140,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             if ByRefStorageMatching.TryGetStorageType(indexArg) is {} storageType {
-                return ByRefStorageMatching.IsExactStorageMatch(storageType, paramType) != nil
+                return ByRefStorageMatching.IsApplicableStorage(indexArg, storageType, paramType, param.RefKind)
             }
             return true
         }
@@ -13031,7 +13030,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: constraintType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(

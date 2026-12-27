@@ -824,6 +824,7 @@ internal partial class OverloadResolver {
                     converted.Add(argument)
                     continue
                 }
+                argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
                 if argument is BoundAddressOfExpression address {
                     if address.Operand.Type == TypeSymbol.Error &&
                         argumentSyntax is RefArgumentExpressionSyntax inlineOut &&
@@ -1544,6 +1545,13 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(
+            extension,
+            arguments,
+            ce,
+            argumentNames,
+            extensionReceiver: receiver
+        )
         // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
         if !extension.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
             ReportTypeArgumentsOnNonGenericFunction(
@@ -2050,6 +2058,7 @@ internal partial class OverloadResolver {
         explicitOwnerType TypeSymbol? = nil,
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(method, arguments, ce, argumentNames, receiver.Type)
         // Issue #950 / #2044 / #2058: enforce `protected`/`private` method
         // access — a `protected` method is only callable from the declaring
         // type and its derived types, and a `private` method is only

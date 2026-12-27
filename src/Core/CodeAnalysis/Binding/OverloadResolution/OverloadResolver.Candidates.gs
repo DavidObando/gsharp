@@ -1248,7 +1248,8 @@ internal partial class OverloadResolver {
         out isExpressionTreeTarget bool,
         out inferReturnTypeFromBody bool,
         out hasApplicableCandidate bool,
-        validateRecoveryUnresolvedTypeParameters bool = false
+        validateRecoveryUnresolvedTypeParameters bool = false,
+        allowMixedInStorage bool = false
     ) bool {
         target = nil
         targetParameterRefKinds = default(ImmutableArray[RefKind])
@@ -1414,7 +1415,8 @@ internal partial class OverloadResolver {
                 ce,
                 receiverPrepended,
                 skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
-                deferExpressionTreeLambdas: treePair
+                deferExpressionTreeLambdas: treePair,
+                allowMixedInStorage: allowMixedInStorage
             ) {
                 continue
             }
@@ -1904,6 +1906,51 @@ internal partial class OverloadResolver {
         return true
     }
 
+    internal func RetrySingleUserCallArguments(
+        candidate FunctionSymbol,
+        arguments ImmutableArray[BoundExpression],
+        call CallExpressionSyntax,
+        names ImmutableArray[string],
+        receiverType TypeSymbol? = nil,
+        extensionReceiver BoundExpression? = nil
+    ) ImmutableArray[BoundExpression] {
+        if !candidate.IsGeneric ||
+            call.TypeArgumentList != nil ||
+            !arguments.Any(
+                (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+            ) {
+            return arguments
+        }
+        let builder = if extensionReceiver != nil {
+            ImmutableArray.Create(extensionReceiver).AddRange(arguments).ToBuilder()
+        } else {
+            arguments.ToBuilder()
+        }
+        var retryNames = names
+        if extensionReceiver != nil && !names.IsDefault {
+            let withReceiver = [names.Length + 1]string
+            for var i = 0; i < names.Length; i++ {
+                withReceiver[i + 1] = names[i]
+            }
+            retryNames = ImmutableArray.Create(withReceiver)
+        }
+        let _ = SelectBestUserOverloadCore(
+            ImmutableArray.Create(candidate),
+            builder.Count,
+            retryNames,
+            builder,
+            call,
+            out _,
+            out _,
+            receiverType: receiverType,
+            receiverPrepended: extensionReceiver != nil
+        )
+        if extensionReceiver != nil {
+            builder.RemoveAt(0)
+        }
+        return builder.ToImmutable()
+    }
+
     private func SelectBestUserOverloadCore(
         candidates ImmutableArray[FunctionSymbol],
         argumentCount int32,
@@ -1916,7 +1963,8 @@ internal partial class OverloadResolver {
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         receiverType TypeSymbol? = nil,
         receiverPrepended bool = false,
-        bindLambdasPerCandidate bool = true
+        bindLambdasPerCandidate bool = true,
+        requireApplicable bool = false
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -1986,6 +2034,80 @@ internal partial class OverloadResolver {
             if IsApplicableUserCallable(cand, argumentCount, argumentNames) &&
                 HasMatchingExpressionTreeArity(cand, argumentNames, boundArguments) {
                 applicable.Add(cand)
+            }
+        }
+        let hasDeclaredAlternative = boundArguments.Any(
+            (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+        )
+        if requireApplicable || hasDeclaredAlternative {
+            let IsApplicable = func(candidate FunctionSymbol, allowMixed bool) bool {
+                let substitution = GetCandidateSubstitution(candidate)
+                return (
+                    !candidate.IsGeneric ||
+                        (
+                            substitution != nil &&
+                                candidate.TypeParameters.All(
+                                    (tp TypeParameterSymbol) ->
+                                    substitution.TryGetValue(tp, out var typeArg) &&
+                                        satisfiesConstraint(typeArg, tp, substitution)
+                                )
+                        )
+                ) &&
+                    IsRefKindApplicable(
+                        candidate,
+                        argumentCount,
+                        argumentNames,
+                        boundArguments,
+                        callSyntax,
+                        receiverPrepended
+                    ) &&
+                    IsConvertibilityApplicable(
+                        candidate,
+                        argumentCount,
+                        argumentNames,
+                        boundArguments,
+                        substitution,
+                        callSyntax,
+                        receiverPrepended,
+                        allowMixedInStorage: allowMixed
+                    )
+            }
+            if requireApplicable {
+                applicable = applicable.Where((candidate FunctionSymbol) -> IsApplicable(candidate, false)).ToList()
+            } else if !applicable.Any((candidate FunctionSymbol) -> IsApplicable(candidate, false)) {
+                let declared = ByRefStorageMatching.WithDeclaredInStorage(boundArguments.ToImmutable())
+                let retry = SelectBestUserOverloadCore(
+                    candidates,
+                    argumentCount,
+                    argumentNames,
+                    declared.ToBuilder(),
+                    callSyntax,
+                    out _,
+                    out _,
+                    explicitTypeArgCount,
+                    explicitTypeArguments,
+                    receiverType,
+                    receiverPrepended,
+                    bindLambdasPerCandidate,
+                    requireApplicable: true
+                )
+                if retry != nil {
+                    for var i = 0; i < declared.Length; i++ {
+                        boundArguments[i] = declared[i]
+                    }
+                    return retry
+                }
+                if boundArguments.Count(
+                    (argument BoundExpression) ->
+                    argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
+                ) > 1 {
+                    let mixed = applicable
+                        .Where((candidate FunctionSymbol) -> !candidate.IsGeneric && IsApplicable(candidate, true))
+                        .ToList()
+                    if mixed.Count == 1 {
+                        return mixed[0]
+                    }
+                }
             }
         }
         // Issue #4740: argument ref-kind (`ref`, `out`, `in`, vs by-value) is a
@@ -2717,7 +2839,8 @@ internal partial class OverloadResolver {
         receiverPrepended bool = false,
         skipContextualAsyncLambdaPlaceholderCheck bool = false,
         compareExpressionTreeTargets bool = false,
-        deferExpressionTreeLambdas bool = false
+        deferExpressionTreeLambdas bool = false,
+        allowMixedInStorage bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -2779,7 +2902,16 @@ internal partial class OverloadResolver {
                         parameter.Type
                     }
                     if !TypeSymbol.ContainsTypeParameter(byRefParameterType) &&
-                        ByRefStorageMatching.IsExactStorageMatch(storageType, byRefParameterType) == nil {
+                        ByRefStorageMatching.IsExactStorageMatch(storageType, byRefParameterType) == nil &&
+                        !(
+                            allowMixedInStorage &&
+                                ByRefStorageMatching.IsApplicableStorage(
+                                    boundArguments[i],
+                                    storageType,
+                                    byRefParameterType,
+                                    parameter.RefKind
+                                )
+                        ) {
                         return false
                     }
                     continue
