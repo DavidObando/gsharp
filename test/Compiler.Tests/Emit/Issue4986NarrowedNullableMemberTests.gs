@@ -1268,7 +1268,7 @@ import Fixture4986
 func Read(value On) int32 -> value.Payload
 func Check() {
     var x On? = On(3)
-    let update = () -> { if x != nil { x += On(5) } }
+    let update = () -> { x += On(5) }
     if x != nil {
         update()
         Console.WriteLine(Read(x))

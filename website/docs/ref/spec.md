@@ -77,8 +77,9 @@ assignment boxes a value-type result before storing it. Other references to
 the original box keep its previous value.
 
 A call can invalidate a non-nil proof for a variable captured by an already
-bound closure if the closure's compound assignment can store `nil`. A lifted
-operator does not invalidate that proof if its result is non-nil whenever
+bound closure if the closure's compound assignment can store an explicitly
+nullable value. An oblivious result does not by itself invalidate the proof.
+A lifted operator does not invalidate it if its result is non-nil whenever
 the left operand is non-nil.
 
 ### Integer literals

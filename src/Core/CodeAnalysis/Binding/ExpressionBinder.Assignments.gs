@@ -2585,7 +2585,7 @@ internal partial class ExpressionBinder {
         }
         let assignment = BindBareCompoundStore(syntax, variable, storedValue, result.Type)
         if assignment is BoundAssignmentExpression store && !syntax.IsIncrementDecrement && MayStoreNil(storedValue) {
-            store.MayClearNonNilCapture = !OnlyPropagatesNilFromTarget(storedValue, variable)
+            store.MayClearNonNilCapture = !OnlyPropagatesNilFromTarget(storedValue, variable, boundRhs)
         }
         let expressionResult = if assignment.Type == declaredType && resultType != declaredType {
             if needsLift {
@@ -2601,7 +2601,11 @@ internal partial class ExpressionBinder {
         return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, expressionResult)
     }
 
-    private func OnlyPropagatesNilFromTarget(value BoundExpression, target VariableSymbol) bool {
+    private func OnlyPropagatesNilFromTarget(
+        value BoundExpression,
+        target VariableSymbol,
+        rightOperand BoundExpression
+    ) bool {
         let operation = StripStoreConversions(value)
         if operation is not BoundBinaryOperationExpression binary ||
             StripStoreConversions(binary.Left) is not BoundVariableExpression left ||
@@ -2616,7 +2620,7 @@ internal partial class ExpressionBinder {
         if !binary.Type.IsValueTypeNullable ||
             !binary.Left.Type.IsValueTypeNullable ||
             !binary.Right.Type.IsValueTypeNullable ||
-            MayStoreNil(binary.Right) {
+            MayStoreNil(rightOperand) {
             return false
         }
         if binary is BoundClrBinaryOperatorExpression clr {
@@ -2634,7 +2638,8 @@ internal partial class ExpressionBinder {
 
     private func MayStoreNil(value BoundExpression) bool {
         let value = StripStoreConversions(value)
-        return value.Type.AdmitsNil && value is not BoundLiteralExpression{Value: not nil}
+        return (value.Type.IsStatedNullable || value.Type == TypeSymbol.Null) &&
+            value is not BoundLiteralExpression{Value: not nil}
     }
 
     private func StripStoreConversions(value BoundExpression) BoundExpression {
