@@ -2762,6 +2762,9 @@ ThrowExpr     = "throw" Expression .
 
 `await expr` is a prefix expression and must appear in an async context with an awaitable operand. `await for` iterates asynchronous sequences.
 
+A nullable reference annotation on the awaitable does not change its result
+type: awaiting a `Task[T]?` yields `T`. Awaiting a nil task fails at runtime.
+
 ```ebnf
 AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 ```

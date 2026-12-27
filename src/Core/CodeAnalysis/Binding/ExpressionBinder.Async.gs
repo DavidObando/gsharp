@@ -1611,9 +1611,15 @@ internal partial class ExpressionBinder {
         // function's logical result, which may itself be `T!`, and checking it
         // would both hide the call from the test and assert a legitimate nil.
         operand = binderCtx.InsertPlatformCheck(operand, syntax.Expression.Location, "an awaited operand")
-        if !TryGetTaskElementType(operand.Type, out var element) {
+        // A reference annotation does not change the awaitable's CLR shape.
+        // Keep the constructed type for both result and awaiter binding.
+        let awaitableType = operand.Type.StripTopLevelReferenceNullability()
+        if !TryGetTaskElementType(awaitableType, out var element) {
             Diagnostics.ReportTypeIsNotAwaitable(syntax.Expression.Location, operand.Type)
             return BoundErrorExpression(nil)
+        }
+        if !object.ReferenceEquals(awaitableType, operand.Type) {
+            operand = BoundConversionExpression(nil, awaitableType, operand)
         }
         // ADR-0174 D4, the `await g()` row: awaiting makes the AWAITING
         // function suspending. Inside an `async func` (or an async iterator)
