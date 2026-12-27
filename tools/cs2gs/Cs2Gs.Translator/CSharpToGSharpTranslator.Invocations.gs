@@ -2526,6 +2526,10 @@ partial class CSharpToGSharpTranslator {
             if this.state.HoistedHandlerArguments.TryGetValue(argument, out var hoistedHandlerArgument) {
                 return hoistedHandlerArgument
             }
+            if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.None &&
+                this.TryTranslateExplicitCoordinatedHandlerArgument(argument) is {} coordinated {
+                return coordinated
+            }
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword {
                 if argument.Expression is DeclarationExpressionSyntax declaration {
                     return switch declaration.Designation {
@@ -14723,8 +14727,78 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        // Issue #6750: a handler type argument that is the call's method type parameter
-        // (`Handler2<T>` for `Touch2<T>`) takes the type argument the call emits.
+        private func TryTranslateExplicitCoordinatedHandlerArgument(argument ArgumentSyntax) GExpression? {
+            if StripParentheses(argument.Expression) is not BaseObjectCreationExpressionSyntax creation ||
+                this.context.SemanticModel.GetOperation(argument) is not IArgumentOperation operation ||
+                operation.Parameter is not IParameterSymbol parameter ||
+                parameter.RefKind != RefKind.None ||
+                !operation.InConversion.IsIdentity ||
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            is not INamedTypeSymbol target || target.TypeArguments.Length == 0 {
+                return nil
+            }
+            let call = operation.Parent
+            if call == nil {
+                return nil
+            }
+            let definition = parameter.OriginalDefinition
+            let declared = this.typeMapper.Map(
+                TranslationContext.GetRawCSharpParameterType(definition, RawRoslynTypeReason.OverloadResolution),
+                this.context,
+                argument.GetLocation()
+            )
+            if object.ReferenceEquals(declared, this.ProjectHandlerParameterDeclaration(definition, declared)) {
+                return nil
+            }
+            let (source, mapped) = this.MapConstructionType(creation)
+            if source is not INamedTypeSymbol named ||
+                !SymbolEqualityComparer.Default.Equals(named, target) ||
+                mapped is not NamedTypeReference original ||
+                this.ProjectThroughCallTypeArguments(original, parameter, call) is not NamedTypeReference projected ||
+                EffectiveType.GTypeReferenceEquals(original, projected) {
+                return nil
+            }
+            if original.Name != projected.Name ||
+                original.IsNullable != projected.IsNullable ||
+                !EffectiveType.GTypeReferenceEquals(original.ContainingType, projected.ContainingType) ||
+                original.TypeArguments.Count != projected.TypeArguments.Count ||
+                original.TypeArguments.Count != named.TypeArguments.Length {
+                return nil
+            }
+            for var i = 0; i < original.TypeArguments.Count; i++ {
+                let from = original.TypeArguments[i]
+                let to = projected.TypeArguments[i]
+                if !EffectiveType.GTypeReferenceEquals(from, to) &&
+                    (
+                        !named.TypeArguments[i].IsReferenceType ||
+                            !EffectiveType.GTypeReferenceEquals(MakeNullable(from), to)
+                    ) {
+                    return nil
+                }
+            }
+            if this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is not{} unsafeType {
+                return nil
+            }
+            // Both types erase to the same CLR type. Keep the C# constructor and its arguments unchanged.
+            let name = this.NewHandlerTempName()
+            let temp = LocalDeclarationStatement(
+                BindingKind.Var,
+                name,
+                original,
+                this.TranslateExpression(argument.Expression)
+            )
+            let bridge = InvocationExpression(
+                MemberAccessExpression(this.StaticQualifierReceiver(unsafeType, argument.GetLocation()), "As"),
+                []GExpression{AddressOf(IdentifierExpression(name))},
+                []GTypeReference{original, projected}
+            )
+            return BlockExpression([]GStatement{temp}, bridge)
+        }
+
+        // Use the emitted call type arguments for the handler's type arguments.
         private func ProjectHandlerTypeThroughCall(
             handlerOp IInterpolatedStringHandlerCreationOperation,
             mapped GTypeReference?
