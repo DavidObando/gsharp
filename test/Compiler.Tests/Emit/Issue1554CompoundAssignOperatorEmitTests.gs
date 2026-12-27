@@ -27,6 +27,111 @@ import Xunit
 /// Each test uses a UNIQUE package/type name because the in-process
 /// `FunctionTypeSymbol` cache is name-keyed for user types.
 open class Issue1554CompoundAssignOperatorEmitTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func CompoundAndPlainAssignmentsHaveTheSameFlow(compound bool) {
+        let template = `package i6972parity
+import System
+
+class Box {
+    prop this[index int32] int32 -> index + 8
+}
+func (left Box) operator -(right Box) Box -> Box()
+class Holder {
+    let Field Box?
+    init(input Box?) {
+        Field = input
+        if Field != nil { FIELD_WRITE }
+        if Field != nil { Console.WriteLine(Field[1]) }
+    }
+}
+enum Bits { Left = 1; Right = 2 }
+func Use(text string) int32 -> text.Length
+func Check(input object, count int32?, box Box?) int32 {
+    var text = input as string
+    if text != nil && text.Length > 0 {
+        TEXT_WRITE
+        Console.WriteLine(Use(text))
+    }
+    var item = box
+    if item != nil {
+        BOX_WRITE
+        Console.WriteLine(item[0])
+    }
+    var n = count
+    var i = 0
+    while n != nil && i < 2 {
+        try {
+            INC_WRITE
+            DEC_WRITE
+            let answer int32 = n
+            Console.WriteLine(answer)
+        } catch (InvalidOperationException) { return -1 }
+        i++
+    }
+    var bits Bits? = Bits.Left
+    if bits != nil {
+        ENUM_WRITE
+        let answer Bits = bits
+        Console.WriteLine(int32(answer))
+    }
+    var number object = 5
+    if number is int32 { BOXED_WRITE }
+    if number is int32 { Console.WriteLine(int32(number)) }
+    var fallback string? = nil
+    COALESCE_WRITE
+    var captured string? = input as string
+    let update = () -> {
+        if captured != nil {
+            CAPTURED_WRITE
+            Console.WriteLine(Use(captured))
+        }
+    }
+    update()
+    let _ = Holder(box)
+    return fallback.Length
+}
+Console.WriteLine(Check("a", 3, Box()))`
+        let source = template
+            .Replace("i6972parity", if compound { "i6972compound" } else { "i6972plain" })
+            .Replace("TEXT_WRITE", if compound { `text += "!"` } else { `text = text + "!"` })
+            .Replace("BOX_WRITE", if compound { "item -= Box()" } else { "item = item - Box()" })
+            .Replace("INC_WRITE", if compound { "n++" } else { "n = n + 1" })
+            .Replace("DEC_WRITE", if compound { "--n" } else { "n = n - 1" })
+            .Replace("ENUM_WRITE", if compound { "bits |= Bits.Right" } else { "bits = bits | Bits.Right" })
+            .Replace("BOXED_WRITE", if compound { "number += 2" } else { "number = number + 2" })
+            .Replace("COALESCE_WRITE", if compound { `fallback ??= "ok"` } else { `fallback = fallback ?? "ok"` })
+            .Replace("CAPTURED_WRITE", if compound { `captured += "!"` } else { `captured = captured + "!"` })
+            .Replace("FIELD_WRITE", if compound { "Field -= Box()" } else { "Field = Field - Box()" })
+        let nl = Environment.NewLine
+        Assert.Equal("2${nl}8${nl}3${nl}3${nl}3${nl}7${nl}2${nl}9${nl}2${nl}", CompileAndRun(source))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func NullableOperatorResultDoesNotKeepTheReceiverNarrowed(compound bool) {
+        let source = `package i6972nullableResult
+class Box {
+    var Payload int32
+}
+func (left Box) operator -(right Box) Box? -> nil
+func Check(input Box?) int32 {
+    var item = input
+    if item != nil {
+        WRITE
+        return item.Payload
+    }
+    return 0
+}`
+            .Replace("i6972nullableResult", if compound { "i6972nullableCompound" } else { "i6972nullablePlain" })
+            .Replace("WRITE", if compound { "item -= Box()" } else { "item = item - Box()" })
+        let (exit, output) = CompileOnly(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("(10,21,10,28): error GS0158:", output, StringComparison.Ordinal)
+    }
+
     @Fact
     func NarrowedReferenceCompoundValueKeepsItsResultType() {
         const source = `package i6972string

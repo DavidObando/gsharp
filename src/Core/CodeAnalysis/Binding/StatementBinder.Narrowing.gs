@@ -1761,7 +1761,7 @@ internal partial class StatementBinder {
             return false
         }
         let u = nullableUnderlying ?? assign.Variable.Type
-        if !IsReferenceLikeType(u) && !IsNonNilCompoundValueStore(assign, u) {
+        if !IsReferenceLikeType(u) && !IsNonNilValueStore(assign, u) {
             return false
         }
         if !AssignmentTypePreservesNarrowing(assign.AssignedValueType, u) &&
@@ -2061,11 +2061,14 @@ internal partial class StatementBinder {
             AssignmentTypePreservesNarrowing(assignment.AssignedValueType, narrowedType) ||
                 (narrowedType is TypeParameterSymbol && assignment.AssignedValueType == narrowedType)
         ) &&
-            (IsNonNilCompoundValueStore(assignment, narrowedType) || IsDefinitelyNonNullValue(assignment.Expression))
+            (IsNonNilValueStore(assignment, narrowedType) || IsDefinitelyNonNullValue(assignment.Expression))
     }
 
-    private func IsNonNilCompoundValueStore(assignment BoundAssignmentExpression, underlying TypeSymbol) bool ->
-    assignment.Syntax is EventSubscriptionExpressionSyntax &&
+    private func IsNonNilValueStore(assignment BoundAssignmentExpression, underlying TypeSymbol) bool ->
+    assignment.Syntax is not(
+        NullCoalescingAssignmentExpressionSyntax or
+            ExpressionStatementSyntax{Expression: NullCoalescingAssignmentExpressionSyntax}
+    ) &&
         assignment.AssignedValueType == underlying &&
         assignment.Variable.Type.IsValueTypeNullable &&
         assignment.Expression is BoundConversionExpression lift &&

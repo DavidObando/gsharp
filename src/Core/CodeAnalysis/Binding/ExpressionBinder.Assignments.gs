@@ -2527,13 +2527,7 @@ internal partial class ExpressionBinder {
                     compoundTarget,
                     storeType,
                     valueOperator,
-                    (value BoundExpression) -> BindBareCompoundStore(
-                        syntax,
-                        variable,
-                        value,
-                        compoundTarget.Type,
-                        narrowedValue: compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true}
-                    )
+                    (value BoundExpression) -> BindBareCompoundStore(syntax, variable, value, compoundTarget.Type)
                 )
             }
             if syntax.IsIncrementDecrement &&
@@ -2579,32 +2573,17 @@ internal partial class ExpressionBinder {
             // The target and the value keep their answers in the semantic model (#6187).
             return BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftExpr, boundRhs)
         }
-        let narrowedValue = compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true}
-        // Preserve reference-valued expression results. Delegate.Remove can return nil.
-        let resultType = if leftType != storeType &&
-            ReceiverTypeIsReference(leftType) &&
+        let assignedValueType = binaryResult.Type
+        let convertedResult = conversions.BindConversion(syntax.Value.Location, binaryResult, storeType)
+        let assignment = BindBareCompoundStore(syntax, variable, convertedResult, assignedValueType)
+        // The store widens the value, but does not change the result of a reference-valued operator.
+        let result = if assignment.Type == storeType &&
+            assignedValueType != storeType &&
+            ReceiverTypeIsReference(assignedValueType) &&
             ReceiverTypeIsReference(storeType) &&
+            Conversion.IsRepresentationPreservingImplicit(assignedValueType, storeType) &&
             !(binaryResult is BoundBinaryExpression && binaryResult.Op.IsDelegateCombination == true) {
-            leftType
-        } else {
-            storeType
-        }
-        let resultValue = conversions.BindConversion(syntax.Value.Location, binaryResult, resultType)
-        let convertedResult = if resultType == storeType {
-            resultValue
-        } else {
-            conversions.BindConversion(syntax.Value.Location, resultValue, storeType)
-        }
-        let assignedValueType = if narrowedValue &&
-            convertedResult is BoundConversionExpression lift &&
-            lift.Expression.Type == leftType {
-            leftType
-        } else {
-            resultValue.Type
-        }
-        let assignment = BindBareCompoundStore(syntax, variable, convertedResult, assignedValueType, narrowedValue)
-        let result = if resultType != storeType && assignment.Type == storeType {
-            BoundConversionExpression(nil, resultType, assignment)
+            BoundConversionExpression(nil, assignedValueType, assignment)
         } else {
             FinishNarrowedPrefixValue(syntax, compoundTarget, convertedResult, assignment)
         }
@@ -2689,8 +2668,7 @@ internal partial class ExpressionBinder {
         syntax EventSubscriptionExpressionSyntax,
         variable VariableSymbol,
         convertedResult BoundExpression,
-        assignedValueType TypeSymbol,
-        narrowedValue bool
+        assignedValueType TypeSymbol
     ) BoundExpression {
         let name = variable.Name
         // Route through the correct assignment path depending on variable kind.
@@ -2760,12 +2738,7 @@ internal partial class ExpressionBinder {
         } else if variable.IsReadOnly {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
         }
-        return BoundAssignmentExpression(
-            if narrowedValue { syntax } else { nil },
-            variable,
-            convertedResult,
-            assignedValueType
-        )
+        return BoundAssignmentExpression(syntax, variable, convertedResult, assignedValueType)
     }
 
     /// ADR-0053 / issue #2154: bind `Type.StaticField op= rhs` or

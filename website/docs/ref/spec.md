@@ -72,8 +72,10 @@ Compound assignment recognizes `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `
 
 For a nullable value variable narrowed to `T`, compound assignment and
 increment or decrement read the `T` value and write back to the declared `T?`
-storage. Storing a known non-nil value preserves narrowing for a plain
-variable, but not for a by-reference local or parameter. An address or ref
+storage. Simple and compound assignments use the assigned value's type before
+conversion to the storage type to determine narrowing. A known non-nil value
+can establish narrowing for a plain variable, but not for a by-reference
+local or parameter. An address or ref
 alias of the variable still refers to `T?`, not to its unwrapped value.
 When a reference variable is narrowed to a boxed value type, compound
 assignment boxes a value-type result before storing it. Other references to

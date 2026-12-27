@@ -1229,6 +1229,48 @@ Check()`, fixture.AssemblyPath, boxedReceiverScope: "<Program>\\.Check$$")
     }
 
     @Fact
+    func CompoundWriteUsesTheImportedOperatorResultContract() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Fixture4986 {
+    public sealed class Certain {
+        public static Certain operator -(Certain left, Certain right) => new Certain();
+        public int this[int index] => 8;
+    }
+#nullable disable
+    public sealed class Oblivious {
+        public static Oblivious operator -(Oblivious left, Oblivious right) => null;
+        public int Payload => 9;
+    }
+}`)
+        const template = `import System
+import Fixture4986
+func CertainResult(input Certain?) int32 {
+    var item = input
+    if item == nil { return 0 }
+    CERTAIN_WRITE
+    return item[0]
+}
+func ObliviousResult(input Oblivious?) int32 {
+    var item = input
+    if item == nil { return 0 }
+    OBLIVIOUS_WRITE
+    return item?.Payload ?? 0
+}
+Console.WriteLine(CertainResult(Certain()))
+Console.WriteLine(ObliviousResult(Oblivious()))`
+        let plain = template
+            .Replace("CERTAIN_WRITE", "item = (item - Certain())")
+            .Replace("OBLIVIOUS_WRITE", "item = item - Oblivious()")
+        let compound = template
+            .Replace("CERTAIN_WRITE", "item = (item -= Certain())")
+            .Replace("OBLIVIOUS_WRITE", "item -= Oblivious()")
+        let plainResult = CompileAndRun(plain, fixture.AssemblyPath)
+        let compoundResult = CompileAndRun(compound, fixture.AssemblyPath)
+        Assert.Equal("8${Environment.NewLine}0${Environment.NewLine}", plainResult.Output)
+        Assert.Equal(plainResult.Output, compoundResult.Output)
+    }
+
+    @Fact
     func Tuple_Receiver_Array_Elements_Remain_Invariant() {
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public static class Extensions {
