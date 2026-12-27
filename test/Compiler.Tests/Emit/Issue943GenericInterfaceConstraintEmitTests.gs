@@ -91,6 +91,167 @@ var z = Max[Box](x, y)`
         Assert.Contains("does not satisfy", diagnostics)
     }
 
+    @Fact
+    func InheritedImportedMethodUsesTheSameSlotOnBothReceiverKinds() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `package P
+import System
+
+interface IFirst[T] : IComparable[T], IFormattable {}
+interface ISecond[T] : IFirst[T] {}
+interface IThird[T] : ISecond[T] {
+    func ToString(n int32) string;
+}
+
+struct Value : IThird[Value] {
+    public func CompareTo(other Value) int32 -> 7
+    public func ToString(n int32) string -> "source"
+    public func ToString(format string?, provider IFormatProvider?) string -> format ?? "none"
+}
+
+func FromParameter[T IThird[T]](item T) string -> item.ToString("constraint", nil)
+func FromInterface(item IThird[Value]) string -> item.ToString("interface", nil)
+func Compare[T IThird[T]](item T) int32 -> item.CompareTo(item)
+func FromNullable(item IThird[Value]?) string? -> item?.ToString("nullable", nil)
+func Main() {
+    let item = Value{}
+    Console.WriteLine(FromParameter[Value](item))
+    Console.WriteLine(FromInterface(item))
+    Console.WriteLine(Compare[Value](item))
+    Console.WriteLine(FromNullable(item))
+    Console.WriteLine(FromNullable(nil) ?? "none")
+    let surface IThird[Value] = item
+    Console.WriteLine(surface.ToString(3))
+}`
+        let dll = fixture.Compile(source, "inherited-slots", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("constraint\ninterface\n7\nnullable\nnone\nsource\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ImportedConstraintApplicabilityUsesSubstitutedValueAndStorageTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let control = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+
+func Copy[E, T IList[E]](items T, destination []E) { items.CopyTo(destination, 0) }
+func Read[T IDictionary[string, int32]](items T) int32 {
+    var value int32 = 0
+    items.TryGetValue("key", out value)
+    return value
+}
+func Find[T IList[int32?]](items T) int32 -> items.IndexOf(nil)
+func Main() {
+    let items = List[int32]{4}
+    let destination = []int32{0}
+    Copy[int32, List[int32]](items, destination)
+    Console.WriteLine(destination[0])
+    Console.WriteLine(Read[Dictionary[string, int32]](Dictionary[string, int32]{"key": 5}))
+    Console.WriteLine(Find[List[int32?]](List[int32?]{nil}))
+}`, "substituted-slots", executable: true)
+        IlVerifier.Verify(control)
+        Assert.Equal("4\n5\n0\n", fixture.Run(control))
+
+        let (code, output) = fixture.TryCompile(`package P
+import System.Collections.Generic
+func Copy[E, T IList[E]](items T, destination []object) { items.CopyTo(destination, 0) }
+func Read[E, T IDictionary[string, E]](items T) {
+    var value object = "wrong"
+    items.TryGetValue("key", out value)
+}
+interface IStore[E] : ICollection[List[E]] {}
+func Store[E, T IStore[E]](items T, value List[object]) { items.Add(value) }
+interface IRead[E] : IDictionary[string, E] {}
+func ReadInherited[E, T IRead[E]](items T) {
+    var value object = "wrong"
+    items.TryGetValue("key", out value)
+}`, "wrong-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("wrong-slots.gs(3,65,3,87): error GS0159:", output)
+        Assert.Contains("wrong-slots.gs(6,11,6,40): error GS0159:", output)
+        Assert.Contains("wrong-slots.gs(9,65,9,75): error GS0159:", output)
+        Assert.Contains("wrong-slots.gs(13,11,13,40): error GS0159:", output)
+    }
+
+    @Fact
+    func InheritedEquatableChoosesTheSlotThatAcceptsTheArgument() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+
+enum E { A }
+interface IEquality : IEquatable[[]E] {}
+class Eq : IEquality {
+    private func (IEquatable[[]E]) Equals(values []?E) bool -> false
+    public override func Equals(value object?) bool -> true
+    public override func GetHashCode() int32 -> 0
+}
+
+func Call[T IEquality](item T, value object, expected []E) {
+    Console.WriteLine(item.Equals(value))
+    Console.WriteLine(item.Equals(expected))
+}
+func Main() { Call[Eq](Eq(), "x", []E{E.A}) }`, "equatable-slots", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nFalse\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ImportedGenericMethodsAndDefaultOverloadsUseTheirDeclaringInterface() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contracts = fixture.CompileCSharp(`namespace Slots;
+public interface IContract<T> {
+    U Echo<U>(U value);
+    string Pick(int value) => "number";
+    string Pick(string value) => "text";
+}`, "Slots")
+        let dll = fixture.Compile(`package P
+import System
+import Slots
+
+interface ILocal : IContract[int32] {}
+class Local : ILocal {
+    private func (IContract[int32]) Echo[U](value U) U -> value
+}
+
+func Read[T ILocal](item T) int32 -> item.Echo[int32](3)
+func Pick[T ILocal](item T) string -> item.Pick(3) + item.Pick("x")
+func ReadInterface(item ILocal) int32 -> item.Echo[int32](5)
+func Main() {
+    let item = Local()
+    Console.WriteLine(Read[Local](item))
+    Console.WriteLine(Pick[Local](item))
+    Console.WriteLine(ReadInterface(item))
+}`, "generic-slots", executable: true, "/r:" + contracts)
+        IlVerifier.Verify(dll, []string{contracts})
+        Assert.Equal("3\nnumbertext\n5\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func DiamondUsesOneConstructedEnumeratorSlot() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+
+interface ILeft[E] : IEnumerable[E] {}
+interface IRight[E] : IEnumerable[E] {}
+interface IDiamond[E] : ILeft[E], IRight[E] {}
+class Values : List[int32], IDiamond[int32] {}
+
+func Enumerate[E, T IDiamond[E]](value T) IEnumerator[E] -> value.GetEnumerator()
+func Main() {
+    let values = Values()
+    values.Add(6)
+    let enumerator = Enumerate[int32, Values](values)
+    enumerator.MoveNext()
+    Console.WriteLine(enumerator.Current)
+}`, "diamond-slots", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("6\n", fixture.Run(dll))
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue943_emit_").FullName

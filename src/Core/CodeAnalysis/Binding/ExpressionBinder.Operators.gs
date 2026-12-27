@@ -4921,7 +4921,8 @@ internal partial class ExpressionBinder {
             receiverType TypeSymbol? = nil,
             openGenericDefinition Type? = nil,
             symbolicTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+            requireSubstitutedParameter bool = false
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func(type TypeSymbol) bool {
                 let unwrapped = type.UnwrapAnyNullability()
@@ -4977,14 +4978,30 @@ internal partial class ExpressionBinder {
                     let effectiveStorageType = storageType ??
                         (if hasRefKindOrReadOnlyMismatch { argument.Type } else { default(TypeSymbol?) })
                     if effectiveStorageType != nil && effectiveStorageType != TypeSymbol.Error {
-                        var symbolicPointee = TryResolveSymbolicByRefParameterPointee(
-                            parameter,
-                            receiverType,
-                            openGenericDefinition,
-                            symbolicTypeArguments,
-                            explicitMethodTypeArguments,
-                            inferredMethodTypeArguments
-                        )
+                        var symbolicPointee = if requireSubstitutedParameter &&
+                            receiverType != nil &&
+                            parameter.Member is MethodInfo byRefMethod {
+                            let slot = MemberLookup.GetClrMethodParameterTypeSymbol(
+                                receiverType,
+                                byRefMethod,
+                                parameter.Position,
+                                inferredMethodTypeArguments
+                            )
+                            if slot is ByRefTypeSymbol byRefSlot {
+                                byRefSlot.PointeeType
+                            } else {
+                                slot
+                            }
+                        } else {
+                            TryResolveSymbolicByRefParameterPointee(
+                                parameter,
+                                receiverType,
+                                openGenericDefinition,
+                                symbolicTypeArguments,
+                                explicitMethodTypeArguments,
+                                inferredMethodTypeArguments
+                            )
+                        }
                         if symbolicPointee == nil &&
                             (
                                 ClrNullability.ContainsFunctionPointer(clrParameterType) ||
@@ -4993,7 +5010,9 @@ internal partial class ExpressionBinder {
                             symbolicPointee = ClrNullability.GetParameterTypeSymbol(parameter)
                         }
                         if symbolicPointee == nil || symbolicPointee == TypeSymbol.Error {
-                            return if hasRefKindOrReadOnlyMismatch {
+                            return if requireSubstitutedParameter {
+                                ClrOverloadResolution.ImplicitConversionKind.None
+                            } else if hasRefKindOrReadOnlyMismatch {
                                 ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                             } else {
                                 default(ClrOverloadResolution.ImplicitConversionKind?)
@@ -5053,7 +5072,14 @@ internal partial class ExpressionBinder {
                     } else {
                         inferredMethodTypeArguments
                     }
-                    if MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                    if requireSubstitutedParameter && receiverType != nil {
+                        nativeTarget = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            receiverType,
+                            targetMethod,
+                            parameter.Position,
+                            methodTypeArgs
+                        )
+                    } else if MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
                         receiverType,
                         targetMethod,
                         parameter.Position,
@@ -5097,6 +5123,9 @@ internal partial class ExpressionBinder {
                     nativeTarget = VariadicCarriers.GetElementType(nativeTarget)
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
+                }
+                if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
                 // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
@@ -5208,6 +5237,32 @@ internal partial class ExpressionBinder {
                     nativeTarget
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
+                }
+                // An erased CLR slot cannot make an incompatible symbolic argument applicable.
+                if requireSubstitutedParameter &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(nativeTarget) ||
+                            TypeSymbol.ContainsSameCompilationUserType(nativeTarget)
+                    ) &&
+                    sourceType != TypeSymbol.Error &&
+                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(boundArguments[argIndex]) &&
+                    !IsDeferredBranchyClrArgumentPlaceholder(boundArguments[argIndex]) {
+                    let symbolic = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
+                    if symbolic.IsIdentity &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.Identity
+                    }
+                    if symbolic.IsImplicit &&
+                        (
+                            sourceType == TypeSymbol.Null ||
+                                Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget)
+                        ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.Reference
+                    }
+                    if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 // Issue #4321 / #6311: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
                 // beat an incompatible invariant container or wrong-result operator overload while still resolving a

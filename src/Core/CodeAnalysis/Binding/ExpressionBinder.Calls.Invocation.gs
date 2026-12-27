@@ -5114,11 +5114,7 @@ internal partial class ExpressionBinder {
             if receiver != nil &&
                 receiver.Type is TypeParameterSymbol tpClrRecv &&
                 HasProvenNonNullTypeParameterReceiver(receiver, tpClrRecv) &&
-                (
-                    tpClrRecv.ClrInterfaceConstraint != nil ||
-                        CallBindingHandleQueries.HasConcreteClrBacking(tpClrRecv.ClassConstraint)
-                ) &&
-                TryBindConstrainedClrCall(
+                TryBindImportedInterfaceOrConstraintCall(
                     receiver,
                     tpClrRecv,
                     methodName,
@@ -5341,17 +5337,17 @@ internal partial class ExpressionBinder {
             // emits a verifiable `callvirt IDisposable::Dispose`.
             if !hasUnresolvedTypeArguments &&
                 receiver != nil &&
-                receiver.Type is InterfaceSymbol importedBaseIfaceRecv &&
-                TryBindInterfaceImportedBaseInstanceCall(
+                receiver.Type is InterfaceSymbol &&
+                TryBindImportedInterfaceOrConstraintCall(
                     receiver,
-                    importedBaseIfaceRecv,
+                    nil,
                     methodName,
                     arguments,
                     ce,
+                    argumentNames,
                     out var importedBaseIfaceCall,
                     explicitTypeArgs,
-                    typeArgSymbols,
-                    argumentNames
+                    typeArgSymbols
                 ) {
                 return importedBaseIfaceCall
             }
@@ -6069,7 +6065,8 @@ internal partial class ExpressionBinder {
                         arguments,
                         nativeConversions: conversions,
                         receiverType: effectiveReceiverType,
-                        explicitMethodTypeArguments: typeArgSymbols
+                        explicitMethodTypeArguments: typeArgSymbols,
+                        requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                     ),
                     anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                 )
@@ -6136,7 +6133,8 @@ internal partial class ExpressionBinder {
                                 arguments,
                                 nativeConversions: conversions,
                                 receiverType: effectiveReceiverType,
-                                explicitMethodTypeArguments: typeArgSymbols
+                                explicitMethodTypeArguments: typeArgSymbols,
+                                requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                             ),
                             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                         )
@@ -7580,21 +7578,17 @@ internal partial class ExpressionBinder {
                     }
                     Diagnostics.TruncateTo(diagnosticMark)
                 }
-                if (
-                    tpRecv.ClrInterfaceConstraint != nil ||
-                        CallBindingHandleQueries.HasConcreteClrBacking(tpRecv.ClassConstraint)
-                ) &&
-                    TryBindConstrainedClrCall(
-                        narrowedReceiver,
-                        tpRecv,
-                        methodName,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        out var constrainedCall,
-                        explicitTypeArgs: explicitTypeArgs,
-                        typeArgSymbols: typeArgSymbols
-                    ) {
+                if TryBindImportedInterfaceOrConstraintCall(
+                    narrowedReceiver,
+                    tpRecv,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    out var constrainedCall,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols
+                ) {
                     if Succeeded(constrainedCall) {
                         return true
                     }
@@ -7720,17 +7714,17 @@ internal partial class ExpressionBinder {
             ) {
                 return Succeeded(importedExtensionCall)
             }
-            if underlyingType is InterfaceSymbol importedBaseIface &&
-                TryBindInterfaceImportedBaseInstanceCall(
+            if underlyingType is InterfaceSymbol &&
+                TryBindImportedInterfaceOrConstraintCall(
                     narrowedReceiver,
-                    importedBaseIface,
+                    nil,
                     methodName,
                     arguments,
                     ce,
+                    argumentNames,
                     out var importedBaseCall,
                     explicitTypeArgs,
-                    typeArgSymbols,
-                    argumentNames
+                    typeArgSymbols
                 ) {
                 return Succeeded(importedBaseCall)
             }
@@ -7820,7 +7814,13 @@ internal partial class ExpressionBinder {
         if instanceOverloads.IsDefaultOrEmpty {
             return false
         }
-        if !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
+        let interfaceConstraint = (receiver.Type as TypeParameterSymbol)?.InterfaceConstraint ??
+            receiver.Type as InterfaceSymbol
+        let mayHaveImportedBase = interfaceConstraint != nil &&
+            interfaceConstraint
+                .SelfAndAllBaseInterfaces()
+                .Any((iface InterfaceSymbol) -> !iface.BaseClrInterfaces.IsDefaultOrEmpty)
+        if !mayHaveImportedBase && !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
             let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
                 instanceOverloads,
                 arguments,
