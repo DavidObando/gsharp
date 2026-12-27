@@ -4038,19 +4038,12 @@ partial class CSharpToGSharpTranslator {
                 if typeSymbol?.SpecialType == SpecialType.System_Object && initializer.Expressions.Count == 0 {
                     return BuildConstruction(type, arguments)
                 }
-                // An object initializer `new T { Field = value, ... }` with NO
-                // constructor argument list maps to the canonical G# struct
-                // literal `T{Field: value, ...}` (spec §Struct literals; ADR-0115
-                // §B.11).
+                // Use a literal only when it preserves the selected construction.
                 if !hasCtorArgs &&
                     !this.InitializerAssignsImportedBaseField(initializer, typeSymbol as INamedTypeSymbol) &&
                     (
                         typeSymbol is ITypeParameterSymbol ||
-                            (
-                                typeSymbol is INamedTypeSymbol &&
-                                    typeSymbol.SpecialType != SpecialType.System_Object &&
-                                    this.InvokesParameterlessConstructor(creationNode)
-                            )
+                            this.CanUseParameterlessObjectInitializerLiteral(creationNode)
                     ) {
                     return this.BuildObjectInitializerLiteral(initializer, typeSymbol as INamedTypeSymbol, type)
                 }
@@ -4092,8 +4085,22 @@ partial class CSharpToGSharpTranslator {
             return BuildConstruction(type, arguments)
         }
 
-        private func InvokesParameterlessConstructor(creationNode BaseObjectCreationExpressionSyntax) bool {
-            return (this.context.GetSymbolInfo(creationNode).Symbol is IMethodSymbol and {Parameters: {Length: 0}})
+        private func CanUseParameterlessObjectInitializerLiteral(creationNode BaseObjectCreationExpressionSyntax) bool {
+            if this.context.GetSymbolInfo(creationNode).Symbol is not IMethodSymbol{Parameters: {Length: 0}} ctor ||
+                ctor.ContainingType.SpecialType == SpecialType.System_Object {
+                return false
+            }
+            // Imported literals already call the CLR constructor. Source literals can bypass an explicit init.
+            if ctor.DeclaringSyntaxReferences.IsEmpty ||
+                ctor.DeclaringSyntaxReferences[0].GetSyntax() is not Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConstructorDeclarationSyntax {
+                return true
+            }
+            return ctor.ContainingType.TypeKind != TypeKind.Struct &&
+                GetPrimaryConstructorParameterList(ctor.ContainingType) == nil
         }
 
         private func InitializerAssignsImportedBaseField(

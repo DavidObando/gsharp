@@ -105,6 +105,10 @@ retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
 
+Object initializers keep the literal form when it runs the same construction.
+If a literal would skip the selected parameterless constructor, cs2gs emits
+`T() { Member = value }` so the constructor runs before the member writes.
+
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded
 class-constrained `T?[]` retains `?` but an unconstrained handler constructor
