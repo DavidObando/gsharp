@@ -1554,9 +1554,6 @@ open partial class Parser {
             // hole's true source offset) rather than the whole string token.
             let holeSpan = TextSpan(fragment.Position, Math.Max(1, fragment.Text.Length))
             let holeLocation = TextLocation(syntaxTree.Text, holeSpan)
-            if string.IsNullOrWhiteSpace(exprText) {
-                Diagnostics.ReportEmptyInterpolationHole(holeLocation)
-            }
             if formatText != nil && formatText.Length == 0 {
                 Diagnostics.ReportEmptyInterpolationFormat(holeLocation)
             }
@@ -1595,11 +1592,15 @@ open partial class Parser {
             innerParser.FlushPeeks()
             Diagnostics.AddRange(innerParser.Diagnostics)
             if innerExpression == nil {
-                // Fall back to a synthetic missing-name node anchored on the
-                // hole (at its true offset) so binders still see a valid
-                // (error-producing) expression syntax.
-                let synthetic = SyntaxToken(syntaxTree, SyntaxKind.IdentifierToken, fragment.Position, exprText, nil)
-                innerExpression = NameExpressionSyntax(syntaxTree, synthetic)
+                // The hole has no expression: it is empty, holds only blanks and
+                // comments, or only characters that the lexer has reported. A missing
+                // name on the hole (at its true offset) gives the binders a valid
+                // expression syntax without a second report.
+                if innerParser.Diagnostics.Count == 0 {
+                    Diagnostics.ReportEmptyInterpolationHole(holeLocation)
+                }
+                let missingName = SyntaxToken.Missing(syntaxTree, SyntaxKind.IdentifierToken, fragment.Position)
+                innerExpression = NameExpressionSyntax(syntaxTree, missingName)
             }
             segments.Add(InterpolatedStringSegment.FromExpression(innerExpression, alignment, formatText))
         }

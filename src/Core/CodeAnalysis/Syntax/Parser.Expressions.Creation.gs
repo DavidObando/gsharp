@@ -123,7 +123,8 @@ open partial class Parser {
             }
         }
         let additionalBaseTypeClauses = SeparatedSyntaxList[TypeClauseSyntax](
-            additionalBaseNodesAndSeparators.ToImmutable()
+            additionalBaseNodesAndSeparators.ToImmutable(),
+            hasLeadingSeparator: true
         )
         let openBrace = MatchToken(SyntaxKind.OpenBraceToken)
         let members = ParseAnonymousClassMembers()

@@ -353,7 +353,7 @@ stderr:
 
         private func NormalizeGenericTypeNames(output string) string {
             return Regex.Replace(
-                output,
+                output.ReplaceLineEndings("\n"),
                 ", [^,\\[\\]]+, Version=[^,\\[\\]]+, Culture=[^,\\[\\]]+, PublicKeyToken=[^,\\[\\]]+",
                 string.Empty,
                 RegexOptions.CultureInvariant

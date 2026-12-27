@@ -1898,7 +1898,7 @@ internal class LambdaBinder {
                     placeholderReturnType
                 }
             }
-        } else if !isExpressionTreeTarget &&
+        } else if (!isExpressionTreeTarget || returnType == TypeSymbol.Null) &&
             placeholderReturnType != TypeSymbol.Error &&
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {
@@ -2031,7 +2031,8 @@ internal class LambdaBinder {
             targetFunctionType == nil ||
             inferReturnTypeFromBody
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
-            DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation
+            DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
+            BodyBindingFunction = placeholder
         }
         if !needsExplicitParameterAdapter {
             return literal
@@ -2048,6 +2049,7 @@ internal class LambdaBinder {
             ImmutableArray.Create(exactTargetParameterSlots)
         )
         adapted.DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation
+        adapted.BodyBindingFunction = placeholder
         return adapted
     }
 
@@ -3574,23 +3576,7 @@ internal class LambdaBinder {
             return
         }
         if returnType == TypeSymbol.Void || returnType == TypeSymbol.Error {
-            var discardedTrailing = trailing
-            if discardedTrailing.Type == TypeSymbol.Null ||
-                discardedTrailing.Type is TupleTypeSymbol{HasNilElement: true} {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    TupleTypeSymbol.ResolveNilElements(discardedTrailing.Type)
-                )
-            }
-            let materializedTrailingType = TypeSymbol.MaterializeNeverFunctionReturns(discardedTrailing.Type)
-            if !object.ReferenceEquals(materializedTrailingType, discardedTrailing.Type) {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    materializedTrailingType
-                )
-            }
+            var discardedTrailing = conversions.MaterializeUntargetedValue(syntax.Body.Location, trailing)
             if discardedTrailing.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(discardedTrailing.Type) {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Body.Location)
                 discardedTrailing = BoundErrorExpression(syntax.Body)
@@ -4995,6 +4981,14 @@ internal class LambdaBinder {
             // evaluate the expression for its side effects, then `return;`. A
             // bare `return <value>;` against a void method is invalid IL.
             if this.adapterReturnType == TypeSymbol.Void {
+                if expression is BoundSwitchExpression && expression.Type == TypeSymbol.Null {
+                    // A switch result needs a local with a concrete type.
+                    this.diagnostics.ReportInvalidReturnExpression(
+                        expression.Syntax?.Location ?? this.defaultLocation,
+                        "lambda"
+                    )
+                    return rewritten
+                }
                 var discardedExpression = expression
                 let materializedType = TypeSymbol.MaterializeNeverFunctionReturns(discardedExpression.Type)
                 if !object.ReferenceEquals(materializedType, discardedExpression.Type) {

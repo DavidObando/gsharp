@@ -56,7 +56,10 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateLiteral(literal)
                 }
                 case identifier is IdentifierNameSyntax {
-                    return this.TranslateIdentifierName(identifier)
+                    return this.PreservePinnedObliviousPropertyRead(
+                        identifier,
+                        this.TranslateIdentifierName(identifier)
+                    )
                 }
                 case qualified is QualifiedNameSyntax when this.context.GetSymbolInfo(qualified).Symbol is
                 IFieldSymbol{IsConst: true} constantField {
@@ -122,7 +125,7 @@ partial class CSharpToGSharpTranslator {
                     return IdentifierExpression("base")
                 }
                 case member is MemberAccessExpressionSyntax {
-                    return this.TranslateMemberAccess(member)
+                    return this.PreservePinnedObliviousPropertyRead(member, this.TranslateMemberAccess(member))
                 }
                 case invocation is InvocationExpressionSyntax {
                     return this.TranslateInvocation(invocation)
@@ -195,21 +198,7 @@ partial class CSharpToGSharpTranslator {
                 case prefix is PrefixUnaryExpressionSyntax {
                     if prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
                         prefix.IsKind(SyntaxKind.PreDecrementExpression) {
-                        if this.TryTranslateCoordinatedElementIncDecExpression(
-                            prefix.Operand,
-                            prefix.OperatorToken.Text,
-                            isPrefix: true,
-                            out var coordinatedPre
-                        ) {
-                            return coordinatedPre
-                        }
-                        // ADR-0126 defines compound assignments as value-producing,
-                        // so this preserves both the mutation and prefix result.
-                        return AssignmentExpression(
-                            this.TranslateExpression(prefix.Operand),
-                            LiteralExpression.Int("1"),
-                            if prefix.IsKind(SyntaxKind.PreIncrementExpression) { "+=" } else { "-=" }
-                        )
+                        return this.TranslateIncDecExpression(prefix.Operand, prefix.OperatorToken.Text, isPrefix: true)
                     }
                     // ADR-0187: a C# from-end index `^n` is a first-class G#
                     // `System.Index` expression in every position, so it
@@ -686,27 +675,8 @@ partial class CSharpToGSharpTranslator {
                     SyntaxKind.PostIncrementExpression
                 ) ||
                     postfixValue.IsKind(SyntaxKind.PostDecrementExpression) {
-                    // A post-increment/decrement used in value position. When the
-                    // enclosing statement seam already hoisted the mutation into a
-                    // trailing statement, the node is suppressed here and reads as
-                    // its pre-increment value (ADR-0115 §B).
-                    if this.state.SuppressedPostfix.Contains(postfixValue) {
-                        return this.TranslateExpression(postfixValue.Operand)
-                    }
-                    if this.TryTranslateCoordinatedElementIncDecExpression(
+                    return this.TranslateIncDecExpression(
                         postfixValue.Operand,
-                        postfixValue.OperatorToken.Text,
-                        isPrefix: false,
-                        out var coordinatedPost
-                    ) {
-                        return coordinatedPost
-                    }
-                    // gsc issue #1027: G# now models inc/dec as value-producing
-                    // expressions, so a postfix in a position with no statement seam
-                    // (e.g. inside a short-circuit `&&` condition) emits the faithful
-                    // inline `x++` / `x--` form.
-                    return IncrementDecrementExpression(
-                        this.TranslateExpression(postfixValue.Operand),
                         postfixValue.OperatorToken.Text,
                         isPrefix: false
                     )
@@ -731,6 +701,22 @@ partial class CSharpToGSharpTranslator {
                     return IdentifierExpression("nil")
                 }
             }
+        }
+
+        private func TranslateIncDecExpression(
+            operand ExpressionSyntax,
+            operatorText string,
+            isPrefix bool
+        ) GExpression? {
+            if this.TryTranslateCoordinatedElementIncDecExpression(
+                operand,
+                operatorText,
+                isPrefix,
+                out var coordinated
+            ) {
+                return coordinated
+            }
+            return IncrementDecrementExpression(this.TranslateExpression(operand), operatorText, isPrefix: isPrefix)
         }
 
         private func ConditionalIndexReceiverIsFlowNarrowed(

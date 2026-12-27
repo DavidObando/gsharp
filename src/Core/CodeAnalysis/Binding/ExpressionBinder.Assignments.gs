@@ -775,6 +775,20 @@ internal partial class ExpressionBinder {
         anchor SyntaxNode
     ) BoundExpression? {
         let propertyName = memberIdentifier.ValueText
+        if receiverType is TypeParameterSymbol {
+            let tree = anchor.SyntaxTree
+            let position = memberIdentifier.Span.Start
+            return BindFieldAssignmentExpression(
+                FieldAssignmentExpressionSyntax(
+                    tree,
+                    SyntaxToken(tree, SyntaxKind.IdentifierToken, position, receiverLocal.Name, nil),
+                    SyntaxToken(tree, SyntaxKind.DotToken, position, ".", nil),
+                    memberIdentifier,
+                    separator,
+                    valueSyntax
+                )
+            )
+        }
         if receiverType is InterfaceSymbol interfaceSymbol {
             if !TypeMemberModel.TryGetPropertyWithOwner(
                 interfaceSymbol,
@@ -1059,7 +1073,7 @@ internal partial class ExpressionBinder {
     }
 
     private func BindFieldAssignmentExpression(syntax FieldAssignmentExpressionSyntax) BoundExpression {
-        let receiverName = syntax.Receiver.Text
+        let receiverName = syntax.Receiver.ValueText
         // Issue #1104: `base.Prop = value` — a non-virtual write to the nearest
         // base class implementation of property `Prop`, mirroring C#
         // `base.Prop = value`. `base` is a contextual keyword: only intercepted
@@ -4370,7 +4384,7 @@ internal partial class ExpressionBinder {
             if incrementOperatorText != nil && AssignmentTargetSyntaxFacts.IsCallResult(target) {
                 Diagnostics.ReportInvalidIncrementDecrementTarget(target.Location, incrementOperatorText)
             } else {
-                Diagnostics.ReportCannotTakeAddressOfNonLvalue(target.Location, target.ToString())
+                Diagnostics.ReportCannotTakeAddressOfNonLvalue(target.Location, target.SpanText)
             }
             return BoundErrorExpression(target)
         }
@@ -4380,7 +4394,7 @@ internal partial class ExpressionBinder {
                 AssignmentTargetSyntaxFacts.IsCallResult(target) {
                 Diagnostics.ReportManagedReference(target.Location, "readonly storage cannot be written through")
             } else {
-                Diagnostics.ReportCannotAssign(target.Location, target.ToString())
+                Diagnostics.ReportCannotAssign(target.Location, target.SpanText)
             }
             return BoundErrorExpression(target)
         }
@@ -4450,7 +4464,7 @@ internal partial class ExpressionBinder {
             }
             let identifierForName SyntaxToken? = syntax.DeclarationIdentifier
             if syntax.DiscardToken == nil && identifierForName != nil {
-                localName = identifierForName.Text
+                localName = identifierForName.ValueText
             }
             if localName == nil {
                 return BoundErrorExpression(nil)
@@ -4530,7 +4544,7 @@ internal partial class ExpressionBinder {
         if !IsLvalue(operand) {
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(
                 syntax.RefKindModifier.Location,
-                syntax.Expression!!.ToString()
+                syntax.Expression!!.SpanText
             )
             return BoundErrorExpression(nil)
         }
@@ -4541,10 +4555,7 @@ internal partial class ExpressionBinder {
                     RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, this.function?.ThisParameter)
             ) &&
             !(operand is BoundFieldAccessExpression && IsWritableStructFieldReceiver(operand)) {
-            Diagnostics.ReportCannotTakeAddressOfConstant(
-                syntax.RefKindModifier.Location,
-                syntax.Expression!!.ToString()
-            )
+            Diagnostics.ReportCannotTakeAddressOfConstant(syntax.RefKindModifier.Location, syntax.Expression!!.SpanText)
             return BoundErrorExpression(nil)
         }
         if syntax.RefKindModifier.Text == "in" && !RefCapabilities.IsDirectlyAddressableForImplicitIn(operand) {

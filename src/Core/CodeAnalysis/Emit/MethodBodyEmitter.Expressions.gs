@@ -710,6 +710,18 @@ internal partial class MethodBodyEmitter {
                 // MethodBase.GetMethodFromHandle(...) ; castclass MethodInfo`.
                 this.EmitMethodInfoLiteral(method)
             }
+            case global is GlobalVariableSymbol {
+                this.il.OpCode(ILOpCode.Ldtoken)
+                this.il.Token(this.outer.cache.GlobalFieldDefs[global])
+                this.il.Call(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetMethodReference(
+                            BclMember.Method(typeof(FieldInfo), "GetFieldFromHandle", typeof(RuntimeFieldHandle))
+                        )
+                )
+            }
             case conversion is BoundClrConversionCallExpression {
                 let method = Invariant.Required(
                     conversion.Method,
@@ -1341,10 +1353,8 @@ internal partial class MethodBodyEmitter {
                 if callsPrimary {
                     this.EmitStructLiteralPrimaryArguments(literal, primaryValues)
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForPrimary(literal.StructType)
-                } else if isGeneric {
+                } else if !MetadataTypeSymbolQueries.IsImportedAggregate(literal.StructType) || isGeneric {
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForDefault(literal.StructType)
-                } else if this.outer.cache.ClassCtorHandles.TryGetValue(literal.StructType, out var ctorDef) {
-                    ctorHandle = ctorDef
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(
                     literal.StructType,
                     out var importedDataClassClr

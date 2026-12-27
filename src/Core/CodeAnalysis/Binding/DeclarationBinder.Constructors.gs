@@ -68,15 +68,12 @@ internal partial class DeclarationBinder {
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
         importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
-        let hasPrimaryOnlyDataBase = baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor
-        let hasImplicitBaseConstructorToResolve = importedBaseType != nil ||
-            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-            hasPrimaryOnlyDataBase
         if !syntax.HasBaseConstructorArguments &&
             (
-                (!hasImplicitBaseConstructorToResolve) ||
+                !MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType) ||
                     (
                         !$scope.ConditionalCompilation.Filter(syntax.Constructors).IsDefaultOrEmpty &&
                             !structSymbol.HasPrimaryConstructor
@@ -105,10 +102,17 @@ internal partial class DeclarationBinder {
                             structSymbol,
                             baseClassSymbol,
                             importedBaseType,
+                            baseClassClause,
                             primaryCtorParameters
                         )
                     } else {
-                        BindImplicitBaseConstructorInitializer(syntax, structSymbol, baseClassSymbol, importedBaseType)
+                        BindImplicitBaseConstructorInitializer(
+                            syntax,
+                            structSymbol,
+                            baseClassSymbol,
+                            importedBaseType,
+                            baseClassClause
+                        )
                     }
                 } finally {
                     $scope.SetCurrentDeclaringPackage(savedPackage)
@@ -119,11 +123,36 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func MayNeedImplicitBaseConstructorResolution(baseClass StructSymbol?, importedBase TypeSymbol?) bool ->
+    importedBase != nil ||
+        (
+            baseClass != nil &&
+                (
+                    NeedsImplicitSourceBaseConstructorResolution(baseClass) ||
+                        (baseClass.Definition ?? baseClass).HasPrimaryConstructor
+                )
+        )
+
+    // Check after base initializers bind. Forwarding optional arguments can remove the synthesized default constructor.
+    private func NeedsImplicitSourceBaseConstructorResolution(baseClass StructSymbol) bool {
+        let definition = baseClass.Definition ?? baseClass
+        return !definition.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
+            (definition.IsData && definition.HasDeclaredPrimaryConstructor) ||
+            (
+                definition.HasPrimaryConstructor &&
+                    (
+                        definition.Declaration?.HasBaseConstructorArguments == true ||
+                            definition.BaseConstructorInitializer != nil
+                    )
+            )
+    }
+
     private func BindImplicitBaseConstructorInitializer(
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
-        importedBaseType TypeSymbol?
+        importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?
     ) {
         let location = syntax.Identifier?.Location ?? syntax.Location
         let arguments = ImmutableArray.CreateBuilder[BoundExpression]()
@@ -142,11 +171,7 @@ internal partial class DeclarationBinder {
                 location,
                 substituteCallerInfo: false
             )
-        } else if baseClassSymbol != nil &&
-            (
-                baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                    (baseClassSymbol.IsData && baseClassSymbol.HasDeclaredPrimaryConstructor)
-            ) {
+        } else if baseClassSymbol != nil && NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol) {
             initializer = ResolveGSharpBaseConstructor(
                 (_ int32) -> location,
                 structSymbol.Name,
@@ -164,7 +189,9 @@ internal partial class DeclarationBinder {
             } else {
                 structSymbol.SetBaseConstructorInitializer(initializer)
             }
-            binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(initializer)
+            binderCtx
+                .UseSiteSelections(baseClassClause?.ToNameToken()?.Location ?? location)
+                .BaseConstructor(initializer)
         }
     }
 
@@ -173,6 +200,7 @@ internal partial class DeclarationBinder {
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
         importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
         let location = Invariant
@@ -182,7 +210,10 @@ internal partial class DeclarationBinder {
                 expression: "syntax.BaseConstructorOpenParenthesisToken"
             )
             .Location
-        if baseClassSymbol == nil && importedBaseType == nil {
+        // The arguments of a partial class belong to the base class that their own part names.
+        if (baseClassSymbol == nil && importedBaseType == nil) ||
+            baseClassClause == nil ||
+            !OwnsBaseArguments(syntax, baseClassClause) {
             Diagnostics.ReportBaseConstructorArgumentsWithoutBase(location)
             return
         }
@@ -269,7 +300,7 @@ internal partial class DeclarationBinder {
             setCurrentFunction(savedFunction)
         }
         binderCtx
-            .UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location)
+            .UseSiteSelections(baseClassClause?.ToNameToken()?.Location ?? location)
             .BaseConstructor(clrInit ?? gsharpInit)
         if clrInit != nil {
             structSymbol.SetBaseConstructorInitializer(clrInit)
@@ -1595,18 +1626,16 @@ internal partial class DeclarationBinder {
         // later). Defer the argument binding and base-constructor resolution to
         // a post-pass that runs after every declared type's constructors exist.
         if ctorSyntax.HasBaseInitializer ||
-            (
-                !ctorSyntax.IsConvenience &&
-                    (
-                        importedBaseType != nil ||
-                            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                            (baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor)
-                    )
-            ) {
+            (!ctorSyntax.IsConvenience && MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType)) {
             let capturedScope = $scope
             let capturedUnsafeContext = binderCtx.InUnsafeContext
             pendingBaseInitializerBindings.Add(
                 () -> {
+                    if !ctorSyntax.HasBaseInitializer &&
+                        importedBaseType == nil &&
+                        (baseClassSymbol == nil || !NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol)) {
+                        return
+                    }
                     using let unsafeContext = binderCtx.PushUnsafeContext(capturedUnsafeContext)
                     let outerScope = $scope
                     $scope = capturedScope

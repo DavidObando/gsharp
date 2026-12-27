@@ -1028,6 +1028,7 @@ partial class CSharpToGSharpTranslator {
             // signature carries no nullability in oblivious metadata, so the
             // evidence is the null argument flowing to it at the call site.
             if !variadic {
+                type = this.ProjectHandlerParameterDeclaration(symbol, type)
                 type = this.PromoteDelegateParameterInvokedWithNull(type, symbol)
             }
             let defaultValue GExpression? = if includeDefault {
@@ -3615,7 +3616,7 @@ partial class CSharpToGSharpTranslator {
             }
             if isVoid {
                 // A void expression body is an executed statement (often an
-                // assignment, which is statement-only in G#), so route it through
+                // assignment), so route it through
                 // the statement seam rather than wrapping the value. It behaves
                 // like `TranslateStatement` for spill-hoisting purposes (issue
                 // #1731): it has no OUTER statement of its own, so it opens its
@@ -3649,18 +3650,15 @@ partial class CSharpToGSharpTranslator {
                     .WithSpillSeam(
                         func() IReadOnlyList[GStatement] {
                             return this
-                                .WithHoistedPostfix(
+                                .WithHoistedAssignments(
                                     expression,
-                                    () -> this.WithHoistedAssignments(
-                                        expression,
-                                        includeSelf: true,
-                                        () -> List[GStatement]{
-                                            ReturnStatement(
-                                                this.TranslateValueWithNullForgiveness(expression),
-                                                isRef: isRefReturn
-                                            )
-                                        }
-                                    )
+                                    includeSelf: true,
+                                    () -> List[GStatement]{
+                                        ReturnStatement(
+                                            this.TranslateValueWithNullForgiveness(expression),
+                                            isRef: isRefReturn
+                                        )
+                                    }
                                 )
                                 .ToList()
                         }

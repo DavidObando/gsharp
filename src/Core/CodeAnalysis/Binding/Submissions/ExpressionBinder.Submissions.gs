@@ -237,7 +237,7 @@ internal partial class ExpressionBinder {
         out result BoundExpression?
     ) bool {
         result = nil
-        let name = syntax.Receiver.Text
+        let name = syntax.Receiver.ValueText
         if !SubmissionBinding.TryFindWritableGlobal(
             $scope,
             name,

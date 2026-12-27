@@ -24,7 +24,7 @@ class Issue2976FunctionLiteralIteratorEmittedSessionTests {
         } finally {
             Console.SetOut(previousOut)
         }
-        Assert.Equal(expectedOutput, writer.ToString().ReplaceLineEndings(Environment.NewLine))
+        Assert.Equal(expectedOutput, writer.ToString().ReplaceLineEndings("\n"))
     }
 
     shared {

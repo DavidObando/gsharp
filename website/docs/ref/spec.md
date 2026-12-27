@@ -312,13 +312,13 @@ G# has `const`, `let`, and `var` declarations. A constant or `let` binding requi
 VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
              | "async" "let" identifier TypeClause? "=" Expression   (* starts a child of the enclosing scope; read with `await name` *)
              | "var" identifier TypeClause
-             | "let" "(" identifier { "," identifier } ")" "=" Expression
+             | ( "let" | "var" ) "(" identifier { "," identifier } ")" "=" Expression
              | "let" "{" identifier "=" identifier { "," identifier "=" identifier } "}" "=" Expression .
 ```
 
 An initializer-less `var` binds the named type's **zero value**: `0`/`false` for numeric and boolean types, `nil` for reference types, `""` for a local `string` (a `string` field, a top-level global and `default(string)` keep `nil`; issue #1714), the all-zero value for structs and enums, and — for the magic collection types — a **sound empty instance** rather than a null reference. `var m map[K,V]` is an empty map, `var s []T` an empty slice, `var a [N]T` a zeroed length-`N` array, and `var q sequence[T]` an empty sequence, so the bare (non-`?`) spelling's non-null promise holds and the slot is immediately usable. This applies to locals, top-level (REPL-hoisted) globals, and struct/class fields alike (fields receive a synthesized field initializer), and recurses into a struct-typed slot's own fields at any nesting depth — a bare `var s S` local/global/field binds a sound empty instance for every magic-collection field reachable through `S`'s own field composition, whether `S` is the slot's direct type or nested inside another struct or class. `chan[T]` is carved out — an auto-created channel has no sensible default, so a global or field channel declaration without an initializer is rejected (`GS0520`); locals require definite assignment before use (`GS0522`). Initialize with `chan[T]()`, `chan[T](capacity)`, or `Chan.Unbounded[T]()`. Array/slice *elements* of collection type keep the CLR default (null) — only declaration slots get empty instances — and the explicit `= default` spelling keeps its literal CLR meaning (null), including for a struct's magic-collection fields; only an *omitted* initializer gets the sound empty instance. A struct's non-magic field explicit initializer (e.g. `var Count int32 = 5`) still does not run for a bare declaration, at any nesting depth — only the sound zero value for a magic-collection field is synthesized.
 
-`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction and named deconstruction use `let` forms. Multi-target assignment is statement syntax over existing writable storage and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
+`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
 ## Types
 
@@ -745,6 +745,8 @@ Data structs also accept the existing `func init(...)` spelling and convenience 
 Inline structs retain their primary-constructor-only form.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
 
+Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
+
 Classes are reference-like and can have primary constructors, explicit `init` constructors, base classes, interfaces, fields, methods, properties, events, and `shared` static members. Plain classes are sealed for inheritance unless marked `open`; overriding requires `override` and a compatible open base method. `sealed class` declares a Kotlin-style closed hierarchy (subclasses allowed in-package, exhaustiveness-bound in `switch`). Inside an instance member of a derived class, an `override` (or any other instance member) may invoke the **base class** implementation of an inherited virtual member non-virtually via the **base-class call** syntax `base.Member(args)` — the faithful mapping of C# `base.M(...)` — or the explicit bracketed form `base[BaseClass].Member(args)`. Postfix access applies normally to the result, as in `base.Member(args).Next()`. The call emits as `ldarg.0` followed by a non-virtual `call instance R BaseClass::Member(...)`, so the nearest base implementation runs without re-dispatching through the v-table; this lets an override delegate to the member it shadows without infinite recursion. The member is resolved by walking the base chain, so a grandparent's implementation is reached when the immediate base class does not declare its own override; parameters, generics, and return values are supported. `base.Member(...)` is valid only inside an instance member of a class, or inside a function literal nested in one (the literal keeps its enclosing member's `base`, as a C# lambda or local function does; the compiler routes such a base call, including a generic one or one with `ref`/`out`/`in` arguments or a `ref` return, through a private forwarder method on the class so it stays non-virtual and verifiable); otherwise the call is rejected with GS0383. A base-qualified field or property is also a valid target of compound assignment, `??=` and increment/decrement (`base.count += 1`, `base.Name ??= v`, `base.Position++`), which reads and writes it through the base accessors non-virtually. `base.E += handler` and `base.E -= handler` subscribe through a non-virtual event the base declares (source or imported); a virtual (`open`/`override`) base event is not supported through `base` yet. The base class may be an **imported / BCL** type — a class deriving from a CLR base (e.g. `System.IO.Stream`, `System.IO.MemoryStream`, or simply `System.Object`) can delegate to an inherited virtual member via `base.Dispose(disposing)`, `base.ToString()`, `base.Position`, etc. The inherited member is resolved against the class's CLR base type (honoring `protected`/`public` accessibility and walking a user → user → BCL chain) and emits the same non-virtual `call`; a base call into an **abstract** BCL member with no implementation (e.g. `base.Read(...)` on `System.IO.Stream`) is rejected with GS0413 (matching C# CS0205). A missing member on any base reports GS0384, and a `base[Type]` selector that is not the actual base class reports GS0385 — see the diagnostics reference. A class method MAY be declared **abstract** by giving an `open func` a `;` no-body marker instead of a `{ … }` block — `open func Area() float64;` — the canonical G# spelling of a C# `abstract` method. An abstract method declares a virtual slot with no implementation (emitted as `MethodAttributes.Abstract | Virtual | NewSlot`, no IL body); it is only valid as an `open` member of an `open class` (otherwise GS0388). A class that declares — or inherits without overriding — an abstract method is itself **abstract**: it is emitted with `TypeAttributes.Abstract` and cannot be instantiated (constructing it is the compile error GS0386, never a runtime failure). A concrete (non-`open`) subclass must `override` every inherited abstract member (otherwise GS0387); an `open` subclass may leave them abstract and remain abstract itself. Abstract methods support parameters, generic type parameters, and reference- or value-typed (including `ref`) return types, and dispatch virtually through the base/abstract slot. A class can also be declared **`abstract class`** explicitly: it is inheritable (the modifier implies `open`), is emitted with `TypeAttributes.Abstract` and cannot be instantiated even when it declares no abstract member; `Foo()` and `Foo{}` are both GS0386. A **`shared class`** is the spelling of a C# `static class`: it is emitted CLR `abstract sealed` and cannot be instantiated, and its body is the shared member list — every field, `const`, property, event and `func` declared directly in it is a shared (static) member, `init { }` is its static initializer, and it has no `shared { }` block of its own (a non-shared class keeps its trailing `shared { }` block). It cannot declare an `init(…)` constructor, a primary constructor, a `deinit`, a `shared { }` block, or an `open` or `override` method, property or event (GS0617), or have a base class or interface (GS0619), and it cannot be combined with `open`, `sealed`, `abstract` or `data` (GS0618). Every part of a `partial` shared class carries `shared` (GS0479). `abstract` and `shared` are contextual modifiers valid only on a `class` head.
 
 **Construction versus same-named callables.** A call-shaped construction `T(args)` / `T[A](args)` competes with any callable of the same name in scope. A free (non-receiver) function, a function-valued local, or a member of the enclosing type named `T` shadows the type, so the call binds to that callable. A receiver-clause **extension** function never shadows a constructible source type of the same name: C# never considers an extension method for `new T(...)`, so `Slice[T](owner, 0, n, n)` constructs `Slice[T]` even when an extension `func (s Slice[T]) Slice[T](lo int32, hi int32, max int32)` has the same arity in bare form. Such an extension stays callable in receiver form (`s.Slice(1, 2, 4)`).
@@ -1034,6 +1036,8 @@ collide with arrow lambdas (`(x int32) -> x + 1`).
 The binder picks a callee in three steps: (1) collect every name- and arity-compatible candidate (instance methods, extension methods with a matching receiver type, and free functions); (2) filter to the **applicable** subset whose parameter types accept the supplied arguments after standard conversions; (3) rank the applicable set and pick the unique most-specific candidate, otherwise report `GS0160` (ambiguous overload).
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
+
+A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
 
 When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` binds through the ordinary call path: a member of a non-generic interface such as `System.Collections.IList.Add(object)` is reachable there only where the argument or the receiver has no CLR identity of its own and the widening is repairing that erasure, so `List[int32]{"x"}` is a compile-time error exactly as `List[int32]().Add("x")` is. A member of a *generic* interface is closed over the receiver's own type arguments and cannot widen, so it is unaffected.
 
@@ -1468,6 +1472,9 @@ narrow on `is` / `!is`) — see *Smart casts (flow narrowing)* below.
 
 Postfix `!!`, member access `.`, null-conditional access `?.`, null-conditional indexing `?[`, indexing, calls, and generic instantiation are parsed greedily on primary expressions. This applies to **any** primary, including a parenthesized expression — for example `(a + b).GetType()`, `(nums)[0]`, and `("s").Length` are all valid. The sole exception is a bare numeric literal: `42.Member` is not accepted because it is ambiguous with float-literal lexing; wrap it as `(42).Member` instead.
 
+In a null-conditional call, the receiver is evaluated once, before any arguments. If it is `nil`, the call and its arguments are skipped, including any `await` in the arguments.
+If the call needs a borrowed value-type receiver's original storage, the arguments cannot suspend (`GS0604`). A reference receiver or a nullable value type's payload is copied before the arguments.
+
 ### Primary expressions and calls
 
 Primary expressions include literals, identifiers, calls, generic calls, struct literals, array or slice literals, map literals, function literals, general block expressions, switch expressions, if expressions, tuple literals, anonymous-object literals, channel construction `chan[T](...)`, `typeof(...)`, `nameof(...)`, and `default(...)`. Calls accept positional, named, and ref-kind-prefixed arguments:
@@ -1497,6 +1504,15 @@ TrailingLambda  = FunctionLiteral .
 LambdaExpression = "(" Parameters? ")" "->" ( Expression | Block )
                 | Identifier "->" ( Expression | Block ) .
 ```
+
+Nested lambdas in a tree can capture variables from the enclosing G# method,
+but cannot capture a parameter of the tree itself (`GS0473`). In particular, a
+nested delegate is created when the tree is built, before the tree is invoked
+with its parameter values.
+
+A lambda with only `nil` results does not supply a result type for generic
+inference. If another argument fixes that type, each `nil` result must convert
+to the selected delegate's return type.
 
 ### Accessor chains
 
@@ -1595,6 +1611,8 @@ All four open forms (`lo..hi`, `lo..`, `..hi`, `..`) are supported, and either b
 
 Struct literals use `TypeName{Field: value}`. Data structs also support copy/update with `expr with { Field = value }`. Array and slice literals use `[N]T{...}` or `[]T{...}`, and a runtime/zero-initialised array allocation is written `[n]T`. Map literals use `map[K,V]{key: value}`.
 
+A nested member initializer such as `Owner(){ Member = { Value = 5 } }` updates an existing member, not a replacement value. The member is evaluated once before its entries run in source order. A struct member must be writable field or `ref` storage (`GS0499`); a by-value property and a readonly struct field do not qualify. This requirement also applies when the entries call `Add` or assign an indexer. Use the explicit member designator to initialize a deeper member, for example `Owner(){ Member = { .Child: { Value = 5 } } }`. Indexed entries still assign their right-hand value to the indexer, and copy/update (`with`) does not support nested member initializers.
+
 Imported generic data-class literals preserve explicit type arguments, including nullable positions. Simple and namespace-qualified names use the same construction path. Positional members supply the imported primary constructor's inputs; other members initialize the constructed instance. Primary inputs evaluate once in their written order, then construction runs once, then other initializers run in their written order. A primary input cannot follow a braced member or content element. For example, `C[string?]{Value: nil}` preserves `string?` both at the constructor input and when reading `Value`.
 
 Omitted collection inputs use the declaration's collection-shape metadata when available. An omitted nonnullable array, map, or sequence input without sufficient shape is diagnosed, including libraries without class collection-shape metadata. Declaration shapes `[]T`, `[N]T`, `map[K,T]`, and `sequence[T]` require this metadata even when an element is a consumer-defined type or an in-scope type parameter. A whole primary type parameter keeps the known collection shape of its explicit argument. Explicit collection inputs and nullable omissions remain legal. Foreign records without a matching primary signature retain the available parameterless-constructor/member-initializer path.
@@ -1692,7 +1710,13 @@ The concise member-first form `Container{ Width: 320.0, child, ...rows }`
 is also supported. Existing `Type(args){ Member = value }` object initializers
 are unchanged. A leading `Type{ ...source }` without parentheses remains
 structural projection; `Type(){ ...source }` enumerates content. Normal
-constructor and generic constraints still apply.
+constructor and generic constraints still apply. For a source class without a
+primary constructor, brace construction selects its accessible parameterless
+`init()`, regardless of declaration order. If none is declared, normal
+zero-argument overload resolution applies, including optional and variadic
+arguments. An inaccessible declared `init()` is an error. The constructor
+runs once before the member entries. An empty class primary list `()` adds no
+overload if the class has an authored `init`.
 
 ### Structural projections and object spread
 
@@ -2126,7 +2150,7 @@ Statement = Block | Annotation* VariableDecl | IfStmt | IfLetStmt | GuardLetStmt
 
 ### Assignment and variable statements
 
-Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
+Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts inline `let` or `var` targets, existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
 
 A `let` or `var` may carry a `ref` prefix to declare a **ref-aliasing local** ( follow-up): `let ref m = arr[i]` produces a local whose IL slot is a managed pointer (`T&`) that aliases the right-hand-side storage. The RHS must be an lvalue (`GS0256`); ref locals are illegal at top level, inside `async` / iterator bodies, and as `const` (`GS0258`). Reads and writes through the alias forward to the underlying storage.
 
@@ -2569,6 +2593,8 @@ CheckedExpression ::= ('checked' | 'unchecked') '(' Expression ')'
 
 The function value or receiver and the arguments evaluate eagerly, in that order. The call runs at block exit, in reverse registration order. A value-type storage receiver keeps its location: a field chain captures its reference-type owner, and an array element captures its array and indices, before the arguments. The location is checked eagerly. Locals, parameters, `ref` aliases, globals, and static fields retain their storage. Reference-type receivers and value-type rvalues are captured by value. For a generic receiver, this distinction follows its runtime type. Only the eager operands affect narrowing before block exit.
 
+A deferred suspending call starts at block exit, whether the block exits normally or throws. The cleanup awaits the call in a suspending or async function. Otherwise, the cleanup blocks until the call completes. The compiler reports `GS0558` for a blocking cleanup outside the entry point. The cleanup uses a shielded context during cancellation.
+
 A reference slot narrowed to a boxed value captures the selected box, not the mutable reference slot. Ref-returning receivers retain readonly capability. A user block expression remains a value, including when its last expression returns by reference.
 A pointer dereference captures the pointer eagerly and preserves the selected location. Managed pointer captures obey scoped alias suspension restrictions. Static readonly value fields are captured by value.
 
@@ -2604,6 +2630,8 @@ Guard      = "when" Expression .   (* evaluated once on entry; a false guard kee
 ### Throw, try, catch, and finally
 
 G# uses CLR-style exceptions. A `try` statement must have at least one catch or finally semantically.
+The statement does not yield a value, including when it is the last statement of a lambda body.
+Use `return` inside the `try` or `catch` blocks to return a value from the enclosing function.
 
 ```ebnf
 TryStmt       = "try" Block CatchClause* FinallyClause? .
@@ -3054,10 +3082,11 @@ VariableDecl      ::= 'async' 'let' identifier TypeClause? '=' Expression
                          else to carry one. *)
                     | 'var' 'scoped'? identifier TypeClause                                  (* no initializer; binds the type's zero value — a sound empty
                                                                                                 instance for map/slice/array/sequence, GS0520 for chan *)
-                    | 'let' '(' identifier (',' identifier)* ')' '=' Expression               (* tuple deconstruction *)
+                    | ('let' | 'var') '(' identifier (',' identifier)* ')' '=' Expression     (* tuple deconstruction *)
                     | 'let' '{' identifier '=' identifier (',' identifier '=' identifier)* '}' '=' Expression   (* named deconstruction *)
 MultiAssignmentStmt ::= AssignmentTarget (',' AssignmentTarget)+ '=' Expression (',' Expression)*
 AssignmentTarget    ::= identifier
+                      | ('let' | 'var') identifier         (* declares a variable; its type is inferred *)
                       | Expression '.' identifier
                       | Expression '[' ExpressionList ']'
                       | '*' Expression
@@ -3085,6 +3114,7 @@ GotoStmt          ::= 'goto' identifier                    (* : unconditional ju
 CheckedStmt       ::= ('checked' | 'unchecked') Block       (* : names the overflow-checking context for the block's statements; 'checked'/'unchecked' are contextual, recognised only immediately before '{' *)
 SimpleStmt        ::= ('var' | 'let') 'scoped'? 'ref'? identifier TypeClause? '=' Expression
                     | 'var' 'scoped'? identifier TypeClause
+                    | ('var' | 'let') '(' identifier (',' identifier)* ')' '=' Expression
                     | IncDecStmt
                     | ExpressionStmt                       (* includes Assignment, compound assignment, and '??=' *)
 BreakStmt         ::= 'break' identifier?                  (* an optional label must be on the same source line *)

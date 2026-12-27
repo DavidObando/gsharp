@@ -6,7 +6,7 @@ open class Node {
 
 struct Counter {
     var Value int32
-    func Touch() int32 -> (Value += 1)
+    func Touch() int32 -> ++Value
 
     prop Next int32 {
         get {

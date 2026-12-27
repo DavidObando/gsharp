@@ -653,6 +653,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.Owner = owner
             this.Seeds = seeds
             this.WriteSeeds = HashSet[string](StringComparer.Ordinal)
+            this.LiteralPropertyWrites = HashSet[string](StringComparer.Ordinal)
             this.NullableHierarchySeeds = HashSet[string](StringComparer.Ordinal)
             this.Incoming = Dictionary[string, List[string]](StringComparer.Ordinal)
             this.Symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
@@ -695,6 +696,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             get;
         }
 
+        prop LiteralPropertyWrites HashSet[string] {
+            get;
+        }
+
         prop NullableHierarchySeeds HashSet[string] {
             get;
         }
@@ -719,6 +724,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.Pinned = HashSet[string](StringComparer.Ordinal)
             this.PinnedHierarchy = HashSet[string](StringComparer.Ordinal)
             this.ContractPinnedHierarchy = HashSet[string](StringComparer.Ordinal)
+            this.LiteralPropertyWrites = HashSet[string](StringComparer.Ordinal)
             this.Canonical = Dictionary[string, string](StringComparer.Ordinal)
             this.Forwarding = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
             this.Slots = Dictionary[string, ISymbol](StringComparer.Ordinal)
@@ -745,6 +751,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         // failed only this run's null-argument proof and stays open to
         // independent evidence (taint, the EF entity model).
         prop ContractPinnedHierarchy HashSet[string] {
+            get;
+        }
+
+        prop LiteralPropertyWrites HashSet[string] {
             get;
         }
 
@@ -1965,6 +1975,21 @@ internal shared class ObliviousNullabilityAnalyzer {
             (if contractOnly { run.ContractPinnedHierarchy } else { run.PinnedHierarchy }).Contains(
                 CanonicalNullArgumentKey(keys[0], run)
             )
+    }
+
+    // Use the declaring project's catalog. A consumer-only write cannot change the producer's metadata.
+    internal func HasPinnedLiteralPropertyWrite(
+        owner CSharpCompilation,
+        property IPropertySymbol,
+        repository IReadOnlyList[CSharpCompilation]?
+    ) bool {
+        let run = NullArgumentRunForSymbol(owner, property, repository)
+        let keys = NullArgumentKeys(OriginalNullArgumentDeclaration(property))
+        if run == nil || keys.Count == 0 {
+            return false
+        }
+        let key = CanonicalNullArgumentKey(keys[0], run)
+        return run.ContractPinnedHierarchy.Contains(key) && run.LiteralPropertyWrites.Contains(key)
     }
 
     private func NullArgumentRunForSymbol(
@@ -5368,6 +5393,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             for seed in graph.WriteSeeds {
                 writeSeeds.Add(CanonicalNullArgumentKey(seed, run))
             }
+            for key in graph.LiteralPropertyWrites {
+                run.LiteralPropertyWrites.Add(CanonicalNullArgumentKey(key, run))
+            }
             for entry in graph.Incoming {
                 let target = CanonicalNullArgumentKey(entry.Key, run)
                 for source in entry.Value {
@@ -5500,9 +5528,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Discover handoffs through the same candidate-filtered reads that decide safety.
         // Classify each declaration once, without binding unrelated call arguments.
+        let readNames = Dictionary[(Compilation, SyntaxNode), ILookup[string, SimpleNameSyntax]]()
         var pending = HashSet[string](widened, StringComparer.Ordinal)
         while pending.Count != 0 {
-            for entry in CollectNullArgumentReads(run, pending, declarations, complete) {
+            for entry in CollectNullArgumentReads(run, pending, declarations, complete, readNames) {
                 reads[entry.Key] = entry.Value
             }
             let next = HashSet[string](StringComparer.Ordinal)
@@ -5583,7 +5612,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun,
         candidates HashSet[string],
         declarations Dictionary[string, List[ISymbol]],
-        complete HashSet[string]
+        complete HashSet[string],
+        readNames Dictionary[(Compilation, SyntaxNode), ILookup[string, SimpleNameSyntax]]
     ) Dictionary[string, List[(Kind NullArgumentReadKind, Slot string?)]] {
         let reads = Dictionary[string, List[(Kind NullArgumentReadKind, Slot string?)]](StringComparer.Ordinal)
         let names = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
@@ -5652,8 +5682,23 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if names.Count == 0 && !readsPositional && !readsIndexers {
                     continue
                 }
+                var nodes = TranslationContext.GetEffectiveNodes(root, graph.Owner)
+                if !readsPositional && !readsIndexers {
+                    // Index the effective tree once per run. Unbound names must still
+                    // block widening across the same trees as the full scan (#6692).
+                    let treeKey = (graph.Owner, root)
+                    if !readNames.TryGetValue(treeKey, out var indexed) {
+                        indexed = IndexNullArgumentReadNames(nodes)
+                        readNames[treeKey] = indexed
+                    }
+                    nodes = names
+                        .Keys
+                        .SelectMany((name string) -> indexed[name])
+                        .OrderBy((name SimpleNameSyntax) -> name.SpanStart)
+                }
                 var model SemanticModel? = nil
-                for node in TranslationContext.GetEffectiveNodes(root, graph.Owner) {
+                for node in nodes {
+                    CompilationMeasurements.Count("translation.null_argument_read_scan_nodes")
                     if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
                         model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, node.SyntaxTree)
                         CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
@@ -5731,6 +5776,17 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return reads
+    }
+
+    private func IndexNullArgumentReadNames(nodes IEnumerable[SyntaxNode]) ILookup[string, SimpleNameSyntax] {
+        let names = List[SimpleNameSyntax]()
+        for node in nodes {
+            CompilationMeasurements.Count("translation.null_argument_read_scan_nodes")
+            if node is SimpleNameSyntax name {
+                names.Add(name)
+            }
+        }
+        return names.ToLookup((name SimpleNameSyntax) -> name.Identifier.ValueText, StringComparer.Ordinal)
     }
 
     private func CollectNullArgumentPositionalPatternReads(
@@ -8521,6 +8577,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let seeds = HashSet[string](StringComparer.Ordinal)
         let nullableHierarchySeeds = HashSet[string](StringComparer.Ordinal)
         let writeSeeds = HashSet[string](StringComparer.Ordinal)
+        let literalPropertyWrites = HashSet[string](StringComparer.Ordinal)
         let symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
         for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
             let tree = root.SyntaxTree
@@ -8592,6 +8649,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 seeds.Add(key)
                                 if node is AssignmentExpressionSyntax {
                                     writeSeeds.Add(key)
+                                    if target is IPropertySymbol &&
+                                        IsNullOrSuppressedNull(value) &&
+                                        !HasAutoGeneratedHeader(tree) &&
+                                        (
+                                            !TranslationContext.IsFlowNonNull(model, value) ||
+                                                Unwrap(value, unwrapSuppressions: false) is PostfixUnaryExpressionSyntax
+                                        ) {
+                                        literalPropertyWrites.Add(key)
+                                    }
                                 }
                             } else {
                                 nullableHierarchySeeds.Add(key)
@@ -8643,6 +8709,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let graph = NullArgumentGraph(compilation, seeds)
         graph.NullableHierarchySeeds.UnionWith(nullableHierarchySeeds)
         graph.WriteSeeds.UnionWith(writeSeeds)
+        graph.LiteralPropertyWrites.UnionWith(literalPropertyWrites)
         for entry in symbols {
             graph.Symbols[entry.Key] = entry.Value
         }

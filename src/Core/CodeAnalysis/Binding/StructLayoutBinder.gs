@@ -491,13 +491,13 @@ internal shared class StructLayoutBinder {
         let decl StructDeclarationSyntax? = structSymbol.Declaration
         if decl != nil {
             for fieldSyntax in decl.Fields {
-                if fieldSyntax.Identifier?.Text == field.Name {
+                if fieldSyntax.Identifier?.ValueText == field.Name {
                     return fieldSyntax.Identifier.Location
                 }
             }
             if decl.PrimaryConstructorParameters is {} primaryParams {
                 for paramSyntax in primaryParams {
-                    if paramSyntax.Identifier?.Text == field.Name {
+                    if paramSyntax.Identifier?.ValueText == field.Name {
                         return paramSyntax.Identifier!!.Location
                     }
                 }
@@ -532,7 +532,7 @@ internal shared class StructLayoutBinder {
         }
         if structSymbol.Declaration?.PrimaryConstructorParameters is {} primaryParams {
             for paramSyntax in primaryParams {
-                if paramSyntax.Identifier?.Text == prop.Name {
+                if paramSyntax.Identifier?.ValueText == prop.Name {
                     return paramSyntax.Identifier!!.Location
                 }
             }

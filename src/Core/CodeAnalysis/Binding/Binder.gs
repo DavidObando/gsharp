@@ -196,7 +196,6 @@ partial class Binder {
             } else {
                 returnType
             },
-            isLvalue: ExpressionBinder.IsLvalue,
             getRefKindFromModifier: GetRefKindFromModifier,
             refKindToString: RefKindToString,
             bindNativeProtocolConversion: (location TextLocation, source BoundExpression, target TypeSymbol) ->
@@ -742,11 +741,6 @@ partial class Binder {
             () -> expressions.EnterTupleConversion(),
             () -> expressions.LeaveTupleConversion(),
             (original BoundExpression, syntax ExpressionSyntax) -> expressions.RebindInSavedScope(original, syntax),
-            (
-                conditionSyntax ExpressionSyntax,
-                whenTrueSyntax ExpressionSyntax,
-                whenFalseSyntax ExpressionSyntax
-            ) -> expressions.BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax),
             (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path),
             (declaringType Type?, receiver BoundExpression?) ->
             expressions.IsFamilyAccessibleClrMember(declaringType, receiver)
@@ -4873,9 +4867,7 @@ partial class Binder {
                         BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
                     }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
-                } else if !identifierToken.IsMissing {
-                    // The parser synthesized a missing type name token and
-                    // already reported GS0005 for it. GS0113 "Type ''" would repeat it.
+                } else {
                     Diagnostics.ReportUndefinedType(identifierToken.Location, identifierToken.ValueText)
                 }
                 return nil
@@ -7089,7 +7081,8 @@ partial class Binder {
         Context FunctionSymbol?,
         Owner TypeSymbol?,
         Premise PrefixPremise?,
-        Call BoundCallOperationExpression?
+        Call BoundCallOperationExpression?,
+        DirectCall bool
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
@@ -7204,7 +7197,16 @@ partial class Binder {
             )
     }
 
-    private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {
+    private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) ->
+    ReportObsoleteUseIfApplicable(location, candidate, displayName, directCall: false)
+
+    private func ReportObsoleteUseIfApplicable(
+        location TextLocation,
+        candidate object?,
+        displayName string,
+        directCall bool,
+        call BoundCallOperationExpression? = nil
+    ) {
         if candidate == nil {
             return
         }
@@ -7282,7 +7284,9 @@ partial class Binder {
             UseSiteAttributeKind.RequiresUnreferencedCode,
             "IL2026",
             options.EnableTrimAnalyzer,
-            "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming."
+            "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming.",
+            directCall: directCall,
+            call: call
         )
         ReportRequiresUseIfApplicable(
             location,
@@ -7345,13 +7349,21 @@ partial class Binder {
         kind UseSiteAttributeKind,
         diagnosticId string,
         enabled bool,
-        messageFormat string
+        messageFormat string,
+        directCall bool = false,
+        call BoundCallOperationExpression? = nil
     ) {
         if !enabled ||
             !TryGetUseSiteAttribute(target, kind, out var info) ||
             CallerHasUseSiteAttribute(kind, nil) ||
             CallerSuppresses(diagnosticId) ||
             AttributeUseSiteIsSuppressed(location, diagnosticId) {
+            return
+        }
+        if directCall &&
+            kind == UseSiteAttributeKind.RequiresUnreferencedCode &&
+            target is MethodInfo method &&
+            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method, call) {
             return
         }
         ReportAttributeUse(
@@ -7547,7 +7559,7 @@ partial class Binder {
         return symbols
     }
 
-    private func QueueUseSite(location TextLocation, target object, displayName string) {
+    private func QueueUseSite(location TextLocation, target object, displayName string, directCall bool = false) {
         let pendingTarget = switch target {
             case imported is ImportedFunctionSymbol: imported.Method
             case imported is ImportedConstructorSymbol: imported.Constructor
@@ -7580,7 +7592,8 @@ partial class Binder {
             function,
             binderCtx.CurrentContainingType,
             captured,
-            recordingUseSiteCall
+            recordingUseSiteCall,
+            directCall
         )
         if recordingExpressionSelection {
             recordingExpressionSites ??= ImmutableArray.CreateBuilder[PendingUseSite]()
@@ -7641,7 +7654,13 @@ partial class Binder {
                     }
                 }
                 useSitePremise = pending.Premise
-                ReportObsoleteUseIfApplicable(pending.Location, pending.Target, pending.DisplayName)
+                ReportObsoleteUseIfApplicable(
+                    pending.Location,
+                    pending.Target,
+                    pending.DisplayName,
+                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true,
+                    call: pending.Call
+                )
             }
             pendingUseSites.Clear()
         } finally {
@@ -7710,7 +7729,12 @@ partial class Binder {
         }
     }
 
-    private func RecordUseSiteSelection(location TextLocation, target object?, displayName string?) {
+    private func RecordUseSiteSelection(
+        location TextLocation,
+        target object?,
+        displayName string?,
+        directCall bool = false
+    ) {
         if target == nil {
             return
         }
@@ -7719,7 +7743,7 @@ partial class Binder {
             case member is MemberInfo: member.Name
             default: string.Empty
         }
-        QueueUseSite(location, target, displayName ?? name)
+        QueueUseSite(location, target, displayName ?? name, directCall: directCall)
         if target is FunctionSymbol selected {
             let properties = switch (selected.ReceiverType ?? selected.StaticOwnerType) {
                 case owner is StructSymbol: owner.Properties.AddRange(owner.StaticProperties)
@@ -7758,7 +7782,9 @@ partial class Binder {
         let location = UseLocation(syntax)
         let services = binderCtx.Services
         // Before discovery completes, retain selections for interceptors declared later.
-        if services.InterceptorsInitialized && services.AttributeUseSiteInterceptors.IsDefaultOrEmpty {
+        if services.InterceptorsInitialized &&
+            services.AttributeUseSiteInterceptors.IsDefaultOrEmpty &&
+            !services.AttributeUseSiteOptions.EnableTrimAnalyzer {
             expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
         } else {
             let previousCall = recordingUseSiteCall
@@ -14661,51 +14687,13 @@ partial class Binder {
             let syntaxBaseTypeClause TypeClauseSyntax? = syntax.BaseTypeClause
             if syntax.HasBaseType && syntaxBaseTypeClause != nil {
                 baseColon = syntax.BaseColonToken
-                baseTypeIdentifier = if syntaxBaseTypeClause.DottedName == nil {
-                    default(SyntaxToken?)
-                } else {
-                    SyntaxToken(
-                        tree,
-                        SyntaxKind.IdentifierToken,
-                        Invariant
-                            .Required(
-                                syntaxBaseTypeClause.Identifier,
-                                "a base-type clause with a non-empty DottedName has an Identifier",
-                                expression: "syntaxBaseTypeClause.Identifier"
-                            )
-                            .Position,
-                        syntaxBaseTypeClause.DottedName,
-                        nil
-                    )
-                }
+                baseTypeIdentifier = syntaxBaseTypeClause.ToNameToken()
                 let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
                 nodesAndSeparators.Add(syntaxBaseTypeClause)
+                nodesAndSeparators.AddRange(syntax.AdditionalBaseTypeClauses.GetWithSeparators())
                 let addlBuilder = ImmutableArray.CreateBuilder[SyntaxToken?]()
                 for addl in syntax.AdditionalBaseTypeClauses {
-                    nodesAndSeparators.Add(SyntaxToken(tree, SyntaxKind.CommaToken, position, ",", nil))
-                    nodesAndSeparators.Add(addl)
-                    // Entries of AnonymousClassExpressionSyntax.AdditionalBaseTypeClauses are
-                    // always parsed as named (simple or dotted) base-type references, never an
-                    // array/pointer/function clause, so the parser always sets Identifier here.
-                    addlBuilder.Add(
-                        if addl.DottedName == nil {
-                            default(SyntaxToken?)
-                        } else {
-                            SyntaxToken(
-                                tree,
-                                SyntaxKind.IdentifierToken,
-                                Invariant
-                                    .Required(
-                                        addl.Identifier,
-                                        "an additional base-type clause is always a named type reference with an identifier",
-                                        expression: "addl.Identifier"
-                                    )
-                                    .Position,
-                                addl.DottedName,
-                                nil
-                            )
-                        }
-                    )
+                    addlBuilder.Add(addl.ToNameToken())
                 }
                 additionalBaseIdentifiers = addlBuilder.ToImmutable()
                 baseTypeClauses = GSharp

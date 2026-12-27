@@ -50,6 +50,8 @@ internal shared class ClrOverloadResolution {
         ContainerNullabilityMismatch,
         UserDefinedConversionNullabilityMismatch,
         SymbolicConversionMismatch,
+        // Use this callback result only when an inferred slot has no ordinary conversion.
+        ContextualLambdaApplicability,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -6914,12 +6916,14 @@ internal shared class ClrOverloadResolution {
                     isExpanded: false,
                     resolvedTypeArgSymbols: resolvedTypeArgSymbols
                 )
-                if symbolicArgumentConversionClassifier?(
+                let symbolicOpinion = symbolicArgumentConversionClassifier?(
                     i,
                     paramTypes[i],
                     parameters[paramIndex],
                     resolvedTypeArgSymbols
-                ) is {} symbolicConversion {
+                )
+                if symbolicOpinion is {} symbolicConversion &&
+                    symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
                     if symbolicConversion == ImplicitConversionKind.None {
                         ok = false
                         break
@@ -7064,6 +7068,9 @@ internal shared class ClrOverloadResolution {
                     } else if functionLiteralArgumentCheck?(i) == true &&
                         argTypes[i] != nil &&
                         IsLambdaBodyConvertibleToDelegate(paramTypes[i], argTypes[i]!!, supplementaryInterfaceCheck) {
+                        conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                        IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else {
                         if missingArgHierarchy != nil &&
@@ -7560,12 +7567,14 @@ internal shared class ClrOverloadResolution {
                 isExpanded: true,
                 resolvedTypeArgSymbols: resolvedTypeArgSymbols
             )
-            if symbolicArgumentConversionClassifier?(
+            let symbolicOpinion = symbolicArgumentConversionClassifier?(
                 i,
                 target,
                 parameters[slot],
                 resolvedTypeArgSymbols
-            ) is {} symbolicConversion {
+            )
+            if symbolicOpinion is {} symbolicConversion &&
+                symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
                 if symbolicConversion == ImplicitConversionKind.None {
                     return
                 }
@@ -7612,6 +7621,9 @@ internal shared class ClrOverloadResolution {
                 } else if openLiteralArgumentCheck?(i, target) == true &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.StructuralProjection
+                } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                    IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
+                    conv = ImplicitConversionKind.DelegateReturnCovariance
                 } else {
                     if missingArgHierarchy != nil &&
                         argTypes[i] is {} failedExpandedArgType &&
@@ -10488,12 +10500,8 @@ internal shared class ClrOverloadResolution {
                 return false
             }
             let special = attrs & GenericParameterAttributes.SpecialConstraintMask
-            let unwrappedArgSymbol = if argSymbol != nil &&
-                argSymbol.TryGetReferenceNullableUnderlying(out var refNullableArg) {
-                refNullableArg
-            } else {
-                argSymbol
-            }
+            // Keep nullability for annotation checks. Use the underlying symbol for CLR type bounds (#6894).
+            let unwrappedArgSymbol = argSymbol?.StripTopLevelReferenceNullability()
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
             let argIsOpenValueTuple = argSymbol != nil &&
                 CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(argSymbol) &&
@@ -10527,7 +10535,13 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
+                if argIsValueType ||
+                    argIsUserValueType ||
+                    argIsOpenValueTuple ||
+                    (
+                        unwrappedArgSymbol is TypeParameterSymbol parameter &&
+                            !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(parameter)
+                    ) {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -10691,7 +10705,7 @@ internal shared class ClrOverloadResolution {
                 if (
                     (rawConstraint.IsGenericType && !deferGenericAnnotatedCheck) ||
                         annotatedCandidate.IsStatedNullable ||
-                        annotatedCandidate is TypeParameterSymbol
+                        unwrappedArgSymbol is TypeParameterSymbol
                 ) &&
                     !SatisfiesAnnotatedClrTypeConstraint(
                         param,
@@ -12038,11 +12052,7 @@ internal shared class ClrOverloadResolution {
     /// preferring its symbol when the CLR type is an erasure or the symbol is handle-backed.
     /// @remarks A metadata-load failure cannot disprove the constraint, so the candidate stays alive.
     private func SatisfiesClrDefaultConstructorConstraint(arg Type, argSymbol TypeSymbol?) bool {
-        let unwrapped = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            argSymbol
-        }
+        let unwrapped = argSymbol?.StripTopLevelReferenceNullability()
         if unwrapped is StructSymbol{IsClass: true} userClass &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) ||
             unwrapped is TypeParameterSymbol ||

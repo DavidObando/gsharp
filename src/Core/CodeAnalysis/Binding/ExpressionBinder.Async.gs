@@ -1280,7 +1280,7 @@ internal partial class ExpressionBinder {
         }
     }
 
-    internal func BindConditionalRefParts(
+    private func BindConditionalRefParts(
         conditionSyntax ExpressionSyntax,
         whenTrueSyntax ExpressionSyntax,
         whenFalseSyntax ExpressionSyntax
@@ -1350,17 +1350,12 @@ internal partial class ExpressionBinder {
 
     /// ADR-0062: binds a general conditional expression as a conditional
     /// address-of when used as the payload of a ref-kind modifier or as the
-    /// operand of `&`. Reuses the same validation rules as
-    /// (cref:ConversionClassifier.BindConditionalRefArgument) minus the inner-modifier
-    /// checks (which the generalized syntax does not carry).
+    /// operand of `&`. (cref:BindConditionalAddressCore) validates the branches, as
+    /// for a conditional ref argument; the general syntax carries no inner modifiers
+    /// to check.
     /// @param syntax The general conditional expression syntax.
     /// @param outerModifier The outer ref-kind modifier token (`null` for the bare `&` operand form).
     /// @returns The bound conditional address expression, or a (cref:BoundErrorExpression) on failure.
-    internal func BindConditionalRefArgumentWithNarrowing(
-        syntax ConditionalRefArgumentExpressionSyntax,
-        outerModifier SyntaxToken?
-    ) BoundExpression -> conversions.BindConditionalRefArgument(syntax, outerModifier)
-
     private func BindConditionalAddressFromGeneral(
         syntax ConditionalExpressionSyntax,
         outerModifier SyntaxToken?
@@ -1384,11 +1379,11 @@ internal partial class ExpressionBinder {
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenTrue) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenTrueSyntax.Location, whenTrueSyntax.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenTrueSyntax.Location, whenTrueSyntax.SpanText)
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenFalse) {
-            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenFalseSyntax.Location, whenFalseSyntax.ToString())
+            Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenFalseSyntax.Location, whenFalseSyntax.SpanText)
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         // Branch storage types must match — no implicit widening, since the
@@ -1429,12 +1424,12 @@ internal partial class ExpressionBinder {
             let ownReceiver = function?.ThisParameter
             if RefCapabilities.IsReadOnlyStorage(whenTrue) ||
                 RefCapabilities.IsCapturedValueTypeReceiverStorage(whenTrue, ownReceiver) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.SpanText)
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
             if RefCapabilities.IsReadOnlyStorage(whenFalse) ||
                 RefCapabilities.IsCapturedValueTypeReceiverStorage(whenFalse, ownReceiver) {
-                Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.ToString())
+                Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.SpanText)
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
         }
@@ -1442,11 +1437,39 @@ internal partial class ExpressionBinder {
         return BoundConditionalAddressExpression(
             nil,
             condition,
-            whenTrue,
-            whenFalse,
+            if requiresWritable { whenTrue } else { GetReadOnlyBranchStorage(whenTrue) },
+            if requiresWritable { whenFalse } else { GetReadOnlyBranchStorage(whenFalse) },
             Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType"),
             isReadOnly: !requiresWritable
         )
+    }
+
+    /// Returns the storage whose address a branch of a conditional `in`
+    /// argument passes. A constant has none, so it is copied to a temporary, as
+    /// for a plain `in` argument; the copy stays inside the branch, so only the
+    /// chosen branch makes it. The copy has the type by which the branches were
+    /// compared (cref:AddressedLeafStorageType). Every other branch passes its own
+    /// storage, also when it is narrowed, so the callee sees later writes to it.
+    /// O(n) time in the number of nested branches and blocks.
+    /// @param branch The bound branch, an lvalue.
+    /// @returns The branch, with a temporary in place of each constant.
+    private func GetReadOnlyBranchStorage(branch BoundExpression) BoundExpression -> switch branch {
+        case nested is BoundConditionalExpression: BoundConditionalExpression(
+            nested.Syntax,
+            nested.Condition,
+            GetReadOnlyBranchStorage(nested.WhenTrue),
+            GetReadOnlyBranchStorage(nested.WhenFalse),
+            nested.Type
+        )
+        case block is BoundBlockExpression: BoundBlockExpression(
+            block.Syntax,
+            block.Statements,
+            GetReadOnlyBranchStorage(block.Expression)
+        ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
+        case _ when RefCapabilities.IsConstantRead(branch): conversions
+            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
+            .Operand
+        default: branch
     }
 
     private func IsLvalueIgnoringConditionalTypeMatch(expression BoundExpression) bool {

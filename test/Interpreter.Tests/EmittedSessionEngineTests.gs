@@ -235,7 +235,7 @@ arr[9]`)
         )
         Assert.False(cell.HasError)
         Assert.Null(cell.Value)
-        Assert.Equal("hi${Environment.NewLine}", cell.Output)
+        Assert.Equal("hi\n", cell.Output)
     }
 
     @Fact
@@ -268,7 +268,7 @@ sb.ToString()`)
         this.engine.CaptureConsole = true
         let cell = engine.Evaluate("Console.WriteLine(\"line-1\")\nConsole.WriteLine(\"line-2\")")
         Assert.False(cell.HasError)
-        Assert.Equal("line-1${Environment.NewLine}line-2${Environment.NewLine}", cell.Output)
+        Assert.Equal("line-1\nline-2\n", cell.Output)
     }
 
     @Fact

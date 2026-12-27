@@ -1238,8 +1238,8 @@ Details per row:
   (`@StructLayout(LayoutKind.Explicit)`) can share storage: after `if b.Text != nil` with
   `@FieldOffset(0) let Text string?` and `@FieldOffset(0) var Other string?`, `b.Other = nil` replaces
   `b.Text`. So a write keeps the facts only when the written member is declared in a source type of this
-  compilation whose layout is known not to be explicit (`IsSeparateStorageOwner`: a declaration, and resolved
-  layout metadata that is not explicit or no `StructLayout` annotation), and its receiver is an object, a
+  compilation whose layout is known not to be explicit (`IsSeparateStorageOwner`: a declaration, and no
+  explicit layout in the metadata that is resolved before any body is bound), and its receiver is an object, a
   value-type variable, or a value-type field of such a receiver in such a type. An imported type, G# or CLR,
   does not qualify: an imported G# data type is built without its layout metadata (`BuildSemanticAggregate`). A
   by-reference value receiver (a struct `this`, a `ref` parameter or local) stores a field of its own storage, so

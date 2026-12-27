@@ -13416,20 +13416,6 @@ internal partial class StatementBinder {
         }
     }
 
-    private func HasExplicitStructLayout(def StructSymbol) bool {
-        if def.LayoutMetadata is {} layout {
-            return layout.Layout == System.Runtime.InteropServices.LayoutKind.Explicit
-        }
-        if def.Declaration is {} decl {
-            for annotation in decl.Annotations {
-                if annotation.ToString().Contains("StructLayout", StringComparison.Ordinal) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
     private func CanFieldBeAliasedByRef(owner StructSymbol, field FieldSymbol) bool {
         if field.ExplicitOffset != nil {
             return true

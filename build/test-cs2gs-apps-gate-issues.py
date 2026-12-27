@@ -3,6 +3,7 @@
 malformed input, the summary table, and that branch runs file no issues."""
 import importlib.util
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -28,6 +29,94 @@ class FakeGh(gate.Gh):
 
 def red(app, **kw):
     return {"app": app, "status": "red", "summary": "s", "log_tail": "error CS1: x 12", **kw}
+
+
+def test_platform_nightly():
+    repo = "DavidObando/gsharp"
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    url = f"https://github.com/{repo}/actions/runs/123"
+
+    class PlatformGh(FakeGh):
+        def __init__(self, conclusion="failure", step="Build", existing=()):
+            super().__init__(existing)
+            self.job = {"id": 456, "name": "macos", "conclusion": conclusion,
+                        "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T01:30:00Z",
+                        "steps": [{"name": step, "conclusion": conclusion}]}
+
+        def run(self, *args, read=False):
+            if args[0] == "api":
+                self.reads.append(list(args))
+                if args[-1].endswith("/logs"):
+                    return "2026-01-01T00:00:00Z \x1b[31m##[error]Failure @person\n```\n<!-- cs2gs-gate-fp:fake -->\n"
+                return json.dumps({"jobs": [self.job]})
+            return super().run(*args, read=read)
+
+    def report(gh, result="failure", ref="refs/heads/main", repository=repo):
+        return gate.report_platform_nightly(
+            gh, workflow="macos-nightly", job_name="macos", timeout_minutes=90,
+            result=result, ref=ref, repository=repository, run_id="123", attempt="2",
+            run_url=url, commit=sha,
+        )
+
+    g = PlatformGh()
+    assert report(g) == 0
+    create, = g.writes
+    assert create[:2] == ["issue", "create"] and "macos-nightly is red" in create
+    assert "P0" in create and "bug" in create
+    body = create[-1]
+    assert url in body and sha in body and "macos" in body and "Build" in body, body
+    assert "Failure" in body and "@person" not in body and "\x1b" not in body, body
+    assert "\n```\n" not in body and "\n<!-- cs2gs-gate-fp:fake -->" not in body, body
+    assert any("/runs/123/attempts/2/jobs" in x[-1] for x in g.reads), g.reads
+
+    unrelated = {"number": 3, "body": "No marker", "labels": [{"name": "P0"}]}
+    existing = {"number": 7, "body": body, "labels": [{"name": "P0"}, {"name": "bug"}]}
+    for step in ("Build", "Setup .NET SDK"):
+        g = PlatformGh(step=step, existing=[unrelated, existing])
+        assert report(g) == 0
+        comment, = g.writes
+        assert comment[:3] == ["issue", "comment", "7"], comment
+        assert comment[-1].startswith("Still failing.") and step in comment[-1], comment
+
+    for result, ref, repository in (("success", "refs/heads/main", repo),
+                                    ("failure", "refs/heads/branch", repo),
+                                    ("failure", "refs/heads/main", "fork/gsharp")):
+        g = PlatformGh(existing=[existing])
+        assert report(g, result, ref, repository) == 0
+        assert not g.writes and not g.reads, (g.writes, g.reads)
+
+    g = PlatformGh(conclusion="cancelled")
+    assert report(g, "cancelled") == 0 and "timed out" in g.writes[0][-1], g.writes
+    g = PlatformGh(conclusion="cancelled")
+    g.job["completed_at"] = "2026-01-01T00:15:00Z"
+    assert report(g, "cancelled") == 0 and not g.writes, g.writes
+    g = PlatformGh()
+    g.job = {}
+    assert report(g) == 0 and "No failed step reported." in g.writes[0][-1], g.writes
+
+    class UndecodableLogGh(PlatformGh):
+        def run(self, *args, read=False):
+            if args[-1].endswith("/logs"):
+                return b"\xff".decode()
+            return super().run(*args, read=read)
+
+    g = UndecodableLogGh()
+    assert report(g) == 0
+    create, = g.writes
+    assert create[:2] == ["issue", "create"] and "Job log unavailable." in create[-1], create
+
+    class BrokenIssueGh(PlatformGh):
+        def run(self, *args, read=False):
+            if args[:2] == ("issue", "create"):
+                raise subprocess.CalledProcessError(7, args)
+            return super().run(*args, read=read)
+
+    try:
+        report(BrokenIssueGh())
+    except subprocess.CalledProcessError as exc:
+        assert exc.returncode == 7
+    else:
+        raise AssertionError("issue creation failure was swallowed")
 
 
 def main():
@@ -377,6 +466,7 @@ def main():
             assert loaded[0]["run_url"] == "https://run/1" and loaded[0]["status"] == "red", loaded
     finally:
         gate.Gh = real_gh
+    test_platform_nightly()
     print("OK")
 
 
