@@ -1438,10 +1438,8 @@ internal partial class MethodBodyEmitter {
                 if callsPrimary {
                     this.EmitStructLiteralPrimaryArguments(literal, primaryValues)
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForPrimary(literal.StructType)
-                } else if isGeneric {
+                } else if !MetadataTypeSymbolQueries.IsImportedAggregate(literal.StructType) || isGeneric {
                     ctorHandle = this.outer.userTokens.ResolveUserCtorTokenForDefault(literal.StructType)
-                } else if this.outer.cache.ClassCtorHandles.TryGetValue(literal.StructType, out var ctorDef) {
-                    ctorHandle = ctorDef
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(
                     literal.StructType,
                     out var importedDataClassClr

@@ -118,7 +118,7 @@ public static class Summaries
     }
 
     @Fact
-    func PrefixIncrementArgument_UsesAssignmentExpression() {
+    func PrefixIncrementArgument_StaysInline() {
         let printed = TranslateUnit(`namespace Demo;
 
 public static class Events
@@ -133,8 +133,7 @@ public static class Events
         Publish(++sequence);
     }
 }`)
-        Assert.True(printed.Contains(" += 1))", StringComparison.Ordinal), printed)
-        Assert.DoesNotContain("Publish(++sequence)", printed)
+        Assert.Contains("Publish(++sequence_)", printed)
     }
 
     @Fact

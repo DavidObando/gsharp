@@ -777,16 +777,13 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   value-nullable operand and emits `Nullable<T>.Value`, so an empty value throws
   `InvalidOperationException` just as it does in C#.
 - **Post/pre-increment/decrement as an expression.** G# now models `++`/`--`
-  both as statements *and* as value-producing expressions (issue #1027). A
-  `PostIncrementExpression`/`PostDecrementExpression` used as a **value** in a
-  position that has a canonical statement seam (`a[i++] = v`, `M(i--)`,
-  `x = y++`) is still hoisted: the sub-expression reads the pre-increment value
-  and the mutation is appended as a trailing `i++` / `i--` statement after the
-  enclosing expression statement (in document order; nested-lambda bodies are
-  not hoisted into the outer seam). In a position with **no** statement seam —
-  e.g. inside the short-circuit `&&` condition of an `unsafe` do-while
-  (`while data[i] == 0 && i-- > 0`) — the faithful inline `i--` / `i++` / `--i`
-  / `++i` expression is emitted directly (formerly reported unsupported).
+  both as statements and as value-producing expressions (issue #1027).
+  Emit native `x++`, `x--`, `++x`, and `--x` at the original evaluation point
+  (issue #6965). For example, emit `return c++ % 2`, `M(i--, i)`, and
+  `a[i++] = v` without a trailing mutation. Keep postfix spelling for an
+  increment or decrement whose value is discarded in statement position.
+  Parenthesize a block's trailing value if it starts with `x++` or `x--`.
+  Otherwise G# parses that mutation as a statement and can lose the value.
 - **User-defined conversion operator → `func operator implicit/explicit`** (issue
   #1017). A C# `public static implicit operator T(U x)` maps to the in-body
   member `func operator implicit(x U) T` (and `explicit` → `func operator

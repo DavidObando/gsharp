@@ -1022,7 +1022,21 @@ shared class GSharpPrinter {
             return (`throw ` + "${RenderExpression(throwExpression.Operand, indent)}" + `
 ` + "${Indent(indent + 1)}" + "$throwTail")
         }
-        return RenderExpression(expression, indent)
+        let text = RenderExpression(expression, indent)
+        // A block parses a leading `name++` or `name--` as a statement.
+        return if StartsWithBarePostfixMutation(text) { "($text)" } else { text }
+    }
+
+    private func StartsWithBarePostfixMutation(text string) bool {
+        var end = if text.StartsWith('$') { 1 } else { 0 }
+        if end == text.Length || !(char.IsLetter(text[end]) || text[end] == '_') {
+            return false
+        }
+        end++
+        while end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_') {
+            end++
+        }
+        return end + 1 < text.Length && (text[end] == '+' || text[end] == '-') && text[end] == text[end + 1]
     }
 
     private func RenderBranch(statements IReadOnlyList[GStatement], value GExpression?, indent int32) string {

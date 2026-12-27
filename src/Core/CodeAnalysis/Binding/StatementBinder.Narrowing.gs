@@ -13213,23 +13213,17 @@ internal partial class StatementBinder {
         }
 
         // A source type of this compilation whose layout is known not to be explicit. An imported type has no
-        // declaration, and its layout metadata is not read. A source declaration with a `StructLayout` annotation
-        // whose layout is not resolved yet does not qualify.
+        // declaration, and its layout metadata is not read.
         private func IsSeparateStorageOwner(type StructSymbol) bool {
             let definition = type.Definition ?? type
-            if definition.Declaration is not{} declaration {
-                return false
-            }
-            if definition.LayoutMetadata is {} layout {
-                return layout.Layout != System.Runtime.InteropServices.LayoutKind.Explicit
-            }
-            for annotation in declaration.Annotations {
-                if annotation.ToString().Contains("StructLayout", StringComparison.Ordinal) {
-                    return false
-                }
-            }
-            return true
+            return definition.Declaration != nil && !HasExplicitStructLayout(definition)
         }
+
+        // Whether a source type definition has explicit layout, so that its fields can share storage. One without
+        // layout metadata has no `StructLayout` annotation, or one with an error: the layout is resolved before
+        // bodies are bound.
+        private func HasExplicitStructLayout(definition StructSymbol) bool ->
+        definition.LayoutMetadata?.Layout == System.Runtime.InteropServices.LayoutKind.Explicit
 
         private func VariableStorage(variable VariableSymbol)(Separate bool, ByReferenceRoot VariableSymbol?) {
             let variableType = StripNullability(variable.Type)

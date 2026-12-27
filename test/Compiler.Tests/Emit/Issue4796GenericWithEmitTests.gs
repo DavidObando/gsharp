@@ -109,15 +109,21 @@ public class Runner {
         diagnosticSource string
     ) {
         using let native = CSharpFixture("public class NativeControl { }")
+        // The literal rows check the compiler-owned constructor path.
+        let constructor = if expression.StartsWith("Holder[", StringComparison.Ordinal) {
+            ""
+        } else {
+            `    public init(value managed[T]) {
+        this.Location = value
+        this.Extra = 7
+    }
+`
+        }
         let source = (`package WithRecords
 public data class Holder[T any] {
     public var Location managed[T]
     public var Extra int32
-    public init(value managed[T]) {
-        this.Location = value
-        this.Extra = 7
-    }
-}
+` + constructor + `}
 public func Read(value managed[int32]) managed[int32] -> value
 public func Bad(original Holder[int32], scoped scopedValue managed[int32]) Holder[int32] -> ` + "$expression")
         using let references = native.RuntimeReferences()
