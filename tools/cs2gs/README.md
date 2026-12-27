@@ -90,6 +90,12 @@ retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
 
+Coordinated interpolated-string handlers use the translated call or constructor
+type arguments for captured parameters and the handler. Where a forwarded
+class-constrained `T?[]` retains `?` but an unconstrained handler constructor
+slot erases it, the handler uses a nullable argument at that slot. Boxing an
+absent nullable value for an `object?` constructor parameter passes nil.
+
 ## Build
 
 ```sh
@@ -449,10 +455,16 @@ body-hoist fallback.
 
 ### ILVerify exception policy
 
+Static interface dispatch through a type parameter emits `constrained. T` before
+`call` for both methods and property getters. ILVerify 11.0.0 and 11.0.1 report
+`CallAbstract` and `Constrained` for this valid IL in both C# and G# assemblies.
+The corpus globally ignores these diagnostic codes until a released ILVerify
+includes [the upstream correction](https://github.com/dotnet/runtime/pull/132944).
+
 Stage 3 does not treat green CI or an application that happens to run as proof
-that invalid non-unsafe IL is acceptable. An exception is method- and
-diagnostic-scoped and requires a matching C#-built baseline. Issue #2671 adds
-one such upstream exception for Avalonia 11.2.7 XamlIl-generated
+that invalid non-unsafe IL is acceptable. The Avalonia exception in #2671
+is method- and diagnostic-scoped and requires a matching C#-built baseline.
+It applies to Avalonia 11.2.7 XamlIl-generated
 `XamlClosure_N::Build_N(IServiceProvider)` methods. The filter requires all of:
 
 - `StackUnexpected`;
@@ -681,6 +693,18 @@ and a parameterless constructor that initializes a **property** keeps its explic
 `init()` body (G# has no property member initializer).
 
 ## Conventions
+
+The printer checks adjacent statements and member bodies against the G# parser.
+It adds parentheses only if the parser would consume part of the next item as
+an initializer, conversion, or trailing function literal. The same rule applies
+to source blocks and generated spill blocks.
+
+A constrained call or setter uses writable receiver storage when its type
+parameter can be a value type. A mutating call uses a separate copy when C#
+reads a value but the translated receiver could alias storage. The translator
+does not insert copy blocks into expression trees, query clauses, or bare
+conditional-access continuations. Definite reference receivers keep their
+argument evaluation order and deferred null check.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):
