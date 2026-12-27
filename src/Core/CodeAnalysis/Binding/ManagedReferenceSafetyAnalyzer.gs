@@ -322,7 +322,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 this.CheckArguments(baseCall.Arguments, baseCall.Method, baseCall.Receiver)
             }
             case index is BoundClrIndexExpression {
-                this.CheckArguments(index.Arguments, receiver: index.Target)
+                let defensiveCopy = RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                    index.Target,
+                    index.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
+                )
+                this.CheckArguments(index.Arguments, receiver: if defensiveCopy { nil } else { index.Target })
             }
             case binary is BoundClrBinaryOperatorExpression when !IsManagedReferenceEquality(binary) {
                 this.CheckArguments(ImmutableArray.Create(binary.Left, binary.Right), binary.Function)
