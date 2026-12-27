@@ -42,6 +42,21 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+When a call can infer a delegate from an assignment or increment/decrement
+lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
+overload. Void delegates still discard the result.
+
+C# numeric operators retain Roslyn's promoted operand and result types.
+For example, `byte + byte` emits an `int32` operand so G# computes an
+`int32` result. Unchecked arithmetic that stores only the same low bits can
+keep a narrow operation. A literal shift widens a narrow count explicitly
+to keep the left operand's width. Updates that need the promoted value
+preserve the target and convert the result back to the storage type. If
+the right side awaits, the update keeps the receiver and indices, not a
+managed reference, across suspension.
+Narrow C# enum arithmetic also converts back through the C# underlying type;
+G# enum declarations themselves are still `int32`-backed.
+
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
 their entire cycles on the existing lift fallback. G# now supports consecutive
