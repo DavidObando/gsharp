@@ -21,10 +21,10 @@ func InterfaceReturn[E](value IEnumerable[object]) IEnumerable[E] -> value
 func SetIndex[E](target IList[IEnumerable[E]], value []object) { target[0] = value }
 func Add[E](target List[IEnumerable[object]], value IEnumerable[E]) { target.Add(value) }`, "symbolic-type-arguments", executable: false)
         Assert.NotEqual(0, code)
-        Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0155:", output)
-        Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0155:", output)
-        Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0156:", output)
+        Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(7,78,7,83): error GS0155:", output)
         Assert.Contains("symbolic-type-arguments.gs(8,82,8,87): error GS0154:", output)
     }

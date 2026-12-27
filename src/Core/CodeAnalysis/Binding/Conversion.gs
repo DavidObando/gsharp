@@ -3327,6 +3327,9 @@ class Conversion {
         internal func HasErasedCheckedReferenceOverlap(from TypeSymbol, to TypeSymbol) bool {
             let source = from.StripReferenceNullability(deep: false)
             let target = to.StripReferenceNullability(deep: false)
+            if HasCheckedArrayInterfaceOverlap(source, target) || HasCheckedArrayInterfaceOverlap(target, source) {
+                return true
+            }
             return source is not TypeParameterSymbol &&
                 target is not TypeParameterSymbol &&
                 (RequiresSymbolicTypeArgumentIdentity(source) || RequiresSymbolicTypeArgumentIdentity(target)) &&
@@ -3343,6 +3346,43 @@ class Conversion {
                 (
                     ClrTypeUtilities.IsAssignableByName(sourceClr, targetClr) ||
                         ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
+                )
+        }
+
+        private func HasCheckedArrayInterfaceOverlap(array TypeSymbol, iface TypeSymbol) bool {
+            if OneDimensionalArrayElement(array) is not{} arrayElement {
+                return false
+            }
+            var interfaceElement TypeSymbol
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(iface, out var metaDef, out var args) {
+                if !ConversionMetadataHelpers.IsSzArrayGenericInterfaceDefinition(metaDef) || args.Length != 1 {
+                    return false
+                }
+                interfaceElement = args[0]
+            } else {
+                if !TryGetConstructedGenericShape(iface, out var generic, out var legacyArgs) ||
+                    legacyArgs.Length != 1 ||
+                    !ClrTypeUtilities
+                        .SafeGetInterfaces(typeof(int32[]))
+                        .Any(
+                            (view Type) -> view.IsGenericType &&
+                                ClrTypeUtilities.AreSame(view.GetGenericTypeDefinition(), generic)
+                        ) {
+                    return false
+                }
+                interfaceElement = legacyArgs[0]
+            }
+            return (
+                RequiresSymbolicTypeArgumentIdentity(iface) ||
+                    TypeSymbol.ContainsSameCompilationUserType(iface) ||
+                    TypeSymbol.ContainsTypeParameter(array) ||
+                    TypeSymbol.ContainsSameCompilationUserType(array)
+            ) &&
+                (
+                    arrayElement.StripToBareShape() is TypeParameterSymbol ||
+                        interfaceElement.StripToBareShape() is TypeParameterSymbol ||
+                        ProvesNominalReference(arrayElement, interfaceElement) ||
+                        ProvesNominalReference(interfaceElement, arrayElement)
                 )
         }
 
