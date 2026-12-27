@@ -1601,8 +1601,16 @@ internal partial class ExpressionBinder {
             IsLvalue(receiver) &&
             !RefCapabilities.IsReadOnlyStorage(receiver) &&
             !rightPart.DescendantNodesAndSelf().Any((node SyntaxNode) -> node is AwaitExpressionSyntax) {
+            // Ref-returning access can spill a temporary receiver. Call it before splitting control flow.
+            let storage = if SideEffectSpiller.IsOpaqueStorageReceiver(receiver) {
+                let reference = BoundAddressOfExpression(receiver.Syntax, receiver)
+                let location = DeclareRangeTemp("conditionalStorage", reference.Type, reference, receiverSetup)
+                cast[BoundExpression](BoundDereferenceExpression(nil, BoundVariableExpression(nil, location)))
+            } else {
+                receiver
+            }
             // Only value instantiations take the original address. A covariant array does not allow it.
-            let saved = CaptureSavedStorageReceiver(receiver, receiverSetup)
+            let saved = CaptureSavedStorageReceiver(storage, receiverSetup)
             let address = if saved is BoundDereferenceExpression dereference {
                 dereference.Operand
             } else {

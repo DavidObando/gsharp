@@ -5112,8 +5112,7 @@ internal partial class ExpressionBinder {
                 HasProvenNonNullTypeParameterReceiver(receiver, tpClrRecv) &&
                 (
                     tpClrRecv.ClrInterfaceConstraint != nil ||
-                        CallBindingHandleQueries.HasConcreteClrBacking(tpClrRecv.ClassConstraint) ||
-                        tpClrRecv.InterfaceConstraint != nil
+                        CallBindingHandleQueries.HasConcreteClrBacking(tpClrRecv.ClassConstraint)
                 ) &&
                 TryBindConstrainedClrCall(
                     receiver,
@@ -7579,8 +7578,7 @@ internal partial class ExpressionBinder {
                 }
                 if (
                     tpRecv.ClrInterfaceConstraint != nil ||
-                        CallBindingHandleQueries.HasConcreteClrBacking(tpRecv.ClassConstraint) ||
-                        tpRecv.InterfaceConstraint != nil
+                        CallBindingHandleQueries.HasConcreteClrBacking(tpRecv.ClassConstraint)
                 ) &&
                     TryBindConstrainedClrCall(
                         narrowedReceiver,

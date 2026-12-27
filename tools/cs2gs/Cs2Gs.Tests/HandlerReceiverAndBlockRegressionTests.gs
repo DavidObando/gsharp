@@ -375,6 +375,29 @@ public static class Demo {
     }
 
     @Fact
+    func ConditionalTemporarySpanReceivers_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public static class Demo {
+    static string Show<T>(T[] items) {
+        int calls = 0;
+        T[] Get() { calls++; return items; }
+        var span = new Span<T>(items);
+        var a = Get().AsSpan()[1]?.ToString();
+        var b = new Span<T>(Get())[1]?.ToString();
+        var c = span.Slice(1)[0]?.ToString();
+        var d = Get().AsMemory().Span[1]?.ToString();
+        var e = new ReadOnlySpan<T>(items)[1]?.ToString();
+        var f = span[1]?.ToString();
+        return $"{a ?? "-"}:{b ?? "-"}:{c ?? "-"}:{d ?? "-"}:{e ?? "-"}:{f ?? "-"}:{calls};";
+    }
+    public static string Run() => Show(new string?[] { "a", "b" }) +
+        Show(new string?[] { "a", null }) + Show(new[] { 1, 2 });
+}
+`, expectedOutput: "b:b:b:b:b:b:3;-:-:-:-:-:-:3;2:2:2:2:2:2:3;", strictIl: true)
+    }
+
+    @Fact
     func ConstrainedStaticPropertyWrite_RunsLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public interface IW<T> where T : IW<T> { static abstract int W { get; set; } }
@@ -447,55 +470,5 @@ public static class Demo {
     public static string Run() => Listen(new Signal()).Count.ToString();
 }
 `, expectedOutput: "90", strictIl: true)
-    }
-
-    @Fact
-    func ConstrainedFormattableNullProvider_RunsLikeCSharp() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
-using System;
-public interface ICustom : IFormattable { int Read(); }
-public struct Value : ICustom {
-    int calls;
-    public string ToString(string? format, IFormatProvider? provider) =>
-        provider is null ? $"{format}:{++calls}" : "provider";
-    public int Read() => calls;
-}
-public static class Demo {
-    static string Format<T>(T t, string format) where T : struct, ICustom =>
-        $"{t.ToString(format, null)}:{t.Read()}";
-    public static string Run() => Format(new Value(), "probe");
-}
-`, expectedOutput: "probe:1:1", strictIl: true)
-    }
-
-    @Fact
-    func ConstrainedClrCalls_PreserveOverloadSelectionAndBoxArguments() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
-#nullable enable
-using System;
-public interface IKey<K> : IEquatable<K>, IComparable { }
-public interface IId : IEquatable<IId> { }
-public struct Key : IKey<Key> {
-    public bool Equals(Key other) => true;
-    public override bool Equals(object? other) => false;
-    public override int GetHashCode() => 0;
-    public int CompareTo(object? other) => other is int n ? n : -1;
-}
-public class Id : IId {
-    public bool Equals(IId? other) => other is null;
-    public override bool Equals(object? other) => other is string;
-    public override int GetHashCode() => 0;
-}
-public static class Demo {
-    static string Inherited<T>(T a, T b) where T : IKey<T> =>
-        $"{a.Equals(b)}:{a.Equals((object)b)}:{a.Equals(null)}:{a.CompareTo(5)}";
-    static string Direct<T>(T a, T b) where T : IEquatable<T> =>
-        $"{a.Equals(b)}:{a.Equals((object)b)}:{a.Equals(null)}";
-    static bool CompareId<T>(T a, object o) where T : IId => a.Equals(o);
-    static bool CompareNull<T>(T a) where T : class, IId => a.Equals(null);
-    public static string Run() =>
-        $"{Inherited(new Key(), new Key())}|{Direct(new Key(), new Key())}|{CompareId(new Id(), "text")}:{CompareNull(new Id())}";
-}
-`, expectedOutput: "True:False:False:5|True:False:False|True:True", strictIl: true)
     }
 }

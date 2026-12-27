@@ -92,6 +92,33 @@ Show(widened)
     }
 
     @Fact
+    func ConditionalReceiver_ReadsTemporarySpanOnce() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Show[T](items []T) {
+    var calls = 0
+    let get = () -> {
+        calls++
+        return items
+    }
+    let span = Span[T](items)
+    let a = get().AsSpan()[1]?.ToString()
+    let b = Span[T](get())[1]?.ToString()
+    let c = span.Slice(1)[0]?.ToString()
+    let d = get().AsMemory().Span[1]?.ToString()
+    let e = ReadOnlySpan[T](items)[1]?.ToString()
+    let f = span[1]?.ToString()
+    Console.Write("${a ?? "-"}:${b ?? "-"}:${c ?? "-"}:${d ?? "-"}:${e ?? "-"}:${f ?? "-"}:$calls;")
+}
+Show([]string?{"a", "b"})
+Show([]string?{"a", nil})
+Show([]int32{1, 2})
+`, "ConditionalTemporarySpan6925", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("b:b:b:b:b:b:3;-:-:-:-:-:-:3;2:2:2:2:2:2:3;"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func Repro_NonNullableNativeSliceVoidExtension_VerifiesAndRuns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System
