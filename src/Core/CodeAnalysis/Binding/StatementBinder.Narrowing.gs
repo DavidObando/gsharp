@@ -10198,9 +10198,9 @@ internal partial class StatementBinder {
         let id = Interlocked.Increment(&binderCtx.SyntheticLocalCounter)
         let cell = LocalVariableSymbol("<asynclet$$cell$$$id>", isReadOnly: true, runtime.AsyncLetCellType)
         $scope.TryDeclareVariable(cell)
-        let binding = AsyncLetVariableSymbol(syntax.Identifier.Text, resultType, cell, syntax.Identifier)
+        let binding = AsyncLetVariableSymbol(syntax.Identifier.ValueText, resultType, cell, syntax.Identifier)
         if !$scope.TryDeclareVariable(binding) {
-            Diagnostics.ReportSymbolAlreadyDeclared(syntax.Identifier.Location, syntax.Identifier.Text)
+            Diagnostics.ReportSymbolAlreadyDeclared(syntax.Identifier.Location, syntax.Identifier.ValueText)
         }
         binderCtx.AsyncLetCells.Peek().Add(binding)
         return BoundBlockStatement(

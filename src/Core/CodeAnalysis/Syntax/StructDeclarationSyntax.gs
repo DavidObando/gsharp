@@ -566,6 +566,10 @@ partial class StructDeclarationSyntax : MemberSyntax {
         }
     }
 
+    /// Tells whether the clause is the first base of this declaration, the only one that can name a base class.
+    internal func IsFirstBase(clause TypeClauseSyntax) bool -> BaseTypeClauses.Count > 0 &&
+        object.ReferenceEquals(BaseTypeClauses[0], clause)
+
     /// Gets a value indicating whether this declaration carries a Kotlin-style primary constructor
     /// parameter list.
     prop HasPrimaryConstructor bool -> PrimaryConstructorOpenParenthesisToken != nil

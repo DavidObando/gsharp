@@ -162,7 +162,7 @@ namespace Corpus.Issue1980
     }
 }
 `)
-        Assert.Equal(2, rendered.Split("using let _ = Resource(", StringSplitOptions.None).Length - 1)
+        Assert.Equal(2, rendered.Split("using let _ =", StringSplitOptions.None).Length - 1)
         Assert.DoesNotContain("__using", rendered, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(rendered + Environment.NewLine + "Holder.Run()")
         Assert.Empty(result.Diagnostics)

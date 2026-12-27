@@ -68,6 +68,7 @@ internal partial class DeclarationBinder {
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
         importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
         if !syntax.HasBaseConstructorArguments &&
@@ -101,10 +102,17 @@ internal partial class DeclarationBinder {
                             structSymbol,
                             baseClassSymbol,
                             importedBaseType,
+                            baseClassClause,
                             primaryCtorParameters
                         )
                     } else {
-                        BindImplicitBaseConstructorInitializer(syntax, structSymbol, baseClassSymbol, importedBaseType)
+                        BindImplicitBaseConstructorInitializer(
+                            syntax,
+                            structSymbol,
+                            baseClassSymbol,
+                            importedBaseType,
+                            baseClassClause
+                        )
                     }
                 } finally {
                     $scope.SetCurrentDeclaringPackage(savedPackage)
@@ -143,7 +151,8 @@ internal partial class DeclarationBinder {
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
-        importedBaseType TypeSymbol?
+        importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?
     ) {
         let location = syntax.Identifier?.Location ?? syntax.Location
         let arguments = ImmutableArray.CreateBuilder[BoundExpression]()
@@ -180,7 +189,9 @@ internal partial class DeclarationBinder {
             } else {
                 structSymbol.SetBaseConstructorInitializer(initializer)
             }
-            binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(initializer)
+            binderCtx
+                .UseSiteSelections(baseClassClause?.ToNameToken()?.Location ?? location)
+                .BaseConstructor(initializer)
         }
     }
 
@@ -189,6 +200,7 @@ internal partial class DeclarationBinder {
         structSymbol StructSymbol,
         baseClassSymbol StructSymbol?,
         importedBaseType TypeSymbol?,
+        baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
         let location = Invariant
@@ -198,7 +210,10 @@ internal partial class DeclarationBinder {
                 expression: "syntax.BaseConstructorOpenParenthesisToken"
             )
             .Location
-        if baseClassSymbol == nil && importedBaseType == nil {
+        // The arguments of a partial class belong to the base class that their own part names.
+        if (baseClassSymbol == nil && importedBaseType == nil) ||
+            baseClassClause == nil ||
+            !OwnsBaseArguments(syntax, baseClassClause) {
             Diagnostics.ReportBaseConstructorArgumentsWithoutBase(location)
             return
         }
@@ -285,7 +300,7 @@ internal partial class DeclarationBinder {
             setCurrentFunction(savedFunction)
         }
         binderCtx
-            .UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location)
+            .UseSiteSelections(baseClassClause?.ToNameToken()?.Location ?? location)
             .BaseConstructor(clrInit ?? gsharpInit)
         if clrInit != nil {
             structSymbol.SetBaseConstructorInitializer(clrInit)

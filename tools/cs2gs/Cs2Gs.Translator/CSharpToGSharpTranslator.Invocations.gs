@@ -3888,20 +3888,7 @@ partial class CSharpToGSharpTranslator {
         private func TranslateObjectCreationUnwrapped(
             creation Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax
         ) GExpression? {
-            var typeSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
-                creation,
-                RawRoslynTypeReason.OverloadResolution
-            )
-            if this.effectiveTypes.GetProjectedCallable(creation).ProjectedMethod is {} projectedConstructor {
-                typeSymbol = projectedConstructor.ContainingType
-            }
-            typeSymbol = this.TryProjectErasedGenericType(this.ResolveValueSink(creation), typeSymbol) ?? typeSymbol
-            var type GTypeReference? = if typeSymbol != nil {
-                this.typeMapper.Map(typeSymbol, this.context, creation.GetLocation())
-            } else {
-                cast[GTypeReference](NamedTypeReference(creation.Type.ToString()))
-            }
-            type = this.PromoteObliviousContainerCreation(type, typeSymbol, creation)
+            let (typeSymbol, type) = this.MapConstructionType(creation)
             let arguments = this.TranslateCallArguments(
                 creation,
                 creation.ArgumentList?.Arguments ?? default(Microsoft.CodeAnalysis.SeparatedSyntaxList[ArgumentSyntax])
@@ -3920,6 +3907,31 @@ partial class CSharpToGSharpTranslator {
                 return UnwrapNamedArgument(arguments[0])
             }
             return this.BuildObjectCreationCore(creation, typeSymbol, type, arguments, creation.Initializer)
+        }
+
+        private func MapConstructionType(creation BaseObjectCreationExpressionSyntax)(ITypeSymbol?, GTypeReference?) {
+            var symbol ITypeSymbol? = this
+                .effectiveTypes
+                .GetProjectedCallable(creation)
+                .ProjectedMethod
+                ?.ContainingType ??
+                this.context.GetRawCSharpExpressionType(creation, RawRoslynTypeReason.OverloadResolution)
+            symbol = this.TryProjectErasedGenericType(this.ResolveValueSink(creation), symbol) ?? symbol
+            var type = if symbol != nil {
+                this.typeMapper.Map(symbol, this.context, creation.GetLocation())
+            } else {
+                cast[GTypeReference](
+                    NamedTypeReference(
+                        (creation as Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax)
+                            ?.Type
+                            .ToString() ?? CSharpTypeMapper.UnsupportedPlaceholderType
+                    )
+                )
+            }
+            if creation is ImplicitObjectCreationExpressionSyntax {
+                type = this.PromoteCreationTupleArguments(type, symbol, creation)
+            }
+            return (symbol, this.PromoteObliviousContainerCreation(type, symbol, creation))
         }
 
         /// Shared core for (cref:TranslateObjectCreation) and
@@ -13619,7 +13631,10 @@ partial class CSharpToGSharpTranslator {
             var mapped GTypeReference? = this
                 .MapParameter(parameter, site, spellingLocation: site.GetLocation(), includeDefault: false)
                 .Type
-            if site.FirstAncestorOrSelf[InvocationExpressionSyntax]() is {} invocation &&
+            if site is ArgumentSyntax argument &&
+                this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parent: {} call} {
+                mapped = this.ProjectThroughCallTypeArguments(mapped, parameter, call)
+            } else if site.FirstAncestorOrSelf[InvocationExpressionSyntax]() is {} invocation &&
                 this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation call {
                 mapped = this.ProjectThroughCallTypeArguments(mapped, parameter, call)
             }
@@ -14704,12 +14719,133 @@ partial class CSharpToGSharpTranslator {
             while owner is IConversionOperation or IParenthesizedOperation {
                 owner = owner?.Parent
             }
-            return if owner is IArgumentOperation{Parameter: {} parameter} argument &&
-                argument.Parent is IInvocationOperation call {
+            return if owner is IArgumentOperation{Parameter: {} parameter} argument && argument.Parent is {} call {
                 this.ProjectThroughCallTypeArguments(mapped, parameter, call)
             } else {
                 mapped
             }
+        }
+
+        // Match the forwarded arguments to the constructor's translated slots.
+        // A class-bound T? keeps its annotation where an unconstrained handler slot loses it.
+        private func ProjectHandlerParameterDeclaration(
+            parameter IParameterSymbol,
+            mapped GTypeReference?
+        ) GTypeReference? {
+            if mapped is not NamedTypeReference named ||
+                named.TypeArguments.Count == 0 ||
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            is not INamedTypeSymbol handler ||
+                handler.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                parameter.ContainingSymbol is not IMethodSymbol owner {
+                return mapped
+            }
+            let attribute = parameter
+                .GetAttributes()
+                .FirstOrDefault(
+                    (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
+                    "System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute"
+                )
+            if attribute == nil || attribute.ConstructorArguments.Length != 1 {
+                return mapped
+            }
+            let constant = attribute.ConstructorArguments[0]
+            let names = if constant.Kind == TypedConstantKind.Array {
+                constant.Values
+            } else {
+                ImmutableArray.Create(constant)
+            }
+            if names.IsDefaultOrEmpty {
+                return mapped
+            }
+            let forwarded = List[ITypeSymbol]()
+            for name in names {
+                if name.Value is not string text {
+                    return mapped
+                }
+                if text.Length == 0 {
+                    forwarded.Add(owner.ContainingType)
+                } else {
+                    let source = owner.Parameters.FirstOrDefault((candidate IParameterSymbol) -> candidate.Name == text)
+                    if source == nil {
+                        return mapped
+                    }
+                    forwarded.Add(
+                        TranslationContext.GetRawCSharpParameterType(source, RawRoslynTypeReason.OverloadResolution)
+                    )
+                }
+            }
+            var projected HashSet[int]? = nil
+            for ctor in handler.InstanceConstructors {
+                if !this.context.Compilation.IsSymbolAccessibleWithin(ctor, owner.ContainingType) {
+                    continue
+                }
+                let args = ctor.Parameters
+                let count = forwarded.Count + 2
+                if args.Length != count &&
+                    !(
+                        args.Length == count +
+                            1 &&
+                            args[count].RefKind == RefKind.Out &&
+                            TranslationContext
+                                .GetRawCSharpParameterType(args[count], RawRoslynTypeReason.OverloadResolution)
+                                .SpecialType == SpecialType.System_Boolean
+                    ) {
+                    continue
+                }
+                if TranslationContext
+                    .GetRawCSharpParameterType(args[0], RawRoslynTypeReason.OverloadResolution)
+                    .SpecialType != SpecialType.System_Int32 ||
+                    TranslationContext
+                        .GetRawCSharpParameterType(args[1], RawRoslynTypeReason.OverloadResolution)
+                        .SpecialType != SpecialType.System_Int32 {
+                    continue
+                }
+                let slots = HashSet[int]()
+                var matches = true
+                for var i = 0; i < forwarded.Count; i++ {
+                    let slot = args[i + 2]
+                    if !SymbolEqualityComparer.Default.Equals(
+                        TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.OverloadResolution),
+                        forwarded[i]
+                    ) {
+                        matches = false
+                        break
+                    }
+                    this.CollectAnnotatedTypeParameterBindings(
+                        TranslationContext.GetRawCSharpParameterType(
+                            slot.OriginalDefinition,
+                            RawRoslynTypeReason.OverloadResolution
+                        ),
+                        forwarded[i],
+                        slots,
+                        handler.OriginalDefinition
+                    )
+                }
+                if matches {
+                    if projected != nil && !projected.SetEquals(slots) {
+                        return mapped
+                    }
+                    projected = slots
+                }
+            }
+            if projected == nil || projected.Count == 0 {
+                return mapped
+            }
+            let arguments = List[GTypeReference]()
+            for var i = 0; i < named.TypeArguments.Count; i++ {
+                arguments.Add(
+                    if projected.Contains(i) &&
+                        !NullableTypeArgumentViolatesTranslatedConstraints(
+                            handler.OriginalDefinition.TypeParameters[i]
+                        ) {
+                        MakeNullable(named.TypeArguments[i])
+                    } else {
+                        named.TypeArguments[i]
+                    }
+                )
+            }
+            return NamedTypeReference(named.Name, arguments, named.ContainingType){IsNullable = named.IsNullable}
         }
 
         // Issue #6750: the one projection of a call parameter's type through the call, shared by
@@ -14720,12 +14856,18 @@ partial class CSharpToGSharpTranslator {
         private func ProjectThroughCallTypeArguments(
             mapped GTypeReference?,
             parameter IParameterSymbol,
-            call IInvocationOperation
+            call IOperation
         ) GTypeReference? {
+            let target IMethodSymbol? = switch call {
+                case invocation is IInvocationOperation: this.EffectiveCallTarget(invocation)
+                case creation is IObjectCreationOperation: creation.Constructor
+                default: default(IMethodSymbol?)
+            }
             if mapped == nil ||
+                target == nil ||
                 !SymbolEqualityComparer.Default.Equals(
                     parameter.ContainingSymbol?.OriginalDefinition,
-                    call.TargetMethod.OriginalDefinition
+                    target.OriginalDefinition
                 ) {
                 return mapped
             }
@@ -14734,12 +14876,15 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.OverloadResolution
             )
             let site = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
-            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) {
-                return mapped
+            if SymbolEqualityComparer.IncludeNullability.Equals(declared, site) &&
+                call is not IObjectCreationOperation {
+                return this.ProjectHandlerParameterDeclaration(parameter.OriginalDefinition, mapped)
             }
             let location = call.Syntax.GetLocation()
-            let declaredMapped = this.typeMapper.Map(declared, this.context, location)
-            let target = this.EffectiveCallTarget(call)
+            let declaredMapped = this.ProjectHandlerParameterDeclaration(
+                parameter.OriginalDefinition,
+                this.typeMapper.Map(declared, this.context, location)
+            )
             let siteMapped = this.typeMapper.Map(
                 this.ProjectCallSiteType(
                     declared,
@@ -14753,10 +14898,16 @@ partial class CSharpToGSharpTranslator {
             if declaredMapped == nil || siteMapped == nil {
                 return mapped
             }
-            let emitted = if call.TargetMethod.IsGenericMethod && call.Syntax is InvocationExpressionSyntax invocation {
+            let emitted = if target.IsGenericMethod && call.Syntax is InvocationExpressionSyntax invocation {
                 this.EmittedCallTypeArguments(invocation)
             } else {
                 nil
+            }
+            let emittedOwner = if call is IObjectCreationOperation &&
+                call.Syntax is BaseObjectCreationExpressionSyntax creationSyntax {
+                this.MapConstructionType(creationSyntax).Item2 as NamedTypeReference
+            } else {
+                default(NamedTypeReference?)
             }
             let projected = this.ProjectDeclarationAnnotations(
                 declared,
@@ -14764,7 +14915,8 @@ partial class CSharpToGSharpTranslator {
                 declaredMapped,
                 siteMapped,
                 target,
-                if emitted?.Count == call.TargetMethod.TypeParameters.Length { emitted } else { nil }
+                if emitted?.Count == target.TypeParameters.Length { emitted } else { nil },
+                emittedOwner
             )
             return if declared is not ITypeParameterSymbol && mapped.IsNullable && !projected.IsNullable {
                 CSharpTypeMapper.WithNullable(projected, true)
@@ -14784,7 +14936,8 @@ partial class CSharpToGSharpTranslator {
             declaredMapped GTypeReference,
             siteMapped GTypeReference,
             target IMethodSymbol,
-            emitted IReadOnlyList[GTypeReference]?
+            emitted IReadOnlyList[GTypeReference]?,
+            emittedOwner NamedTypeReference?
         ) GTypeReference {
             switch declared {
                 case typeParameter is ITypeParameterSymbol {
@@ -14793,10 +14946,10 @@ partial class CSharpToGSharpTranslator {
                         emitted != nil &&
                         typeParameter.Ordinal < emitted.Count {
                         emitted[typeParameter.Ordinal]
-                    } else if typeArgument != nil {
-                        this.typeMapper.Map(typeArgument, this.context, nil) ?? siteMapped
                     } else {
-                        siteMapped
+                        GetEmittedOwnerTypeArgument(typeParameter, target.ContainingType, emittedOwner) ??
+                            this.typeMapper.Map(typeArgument, this.context, nil) ??
+                            siteMapped
                     }
                     return if !argument.IsNullable &&
                         this.SubstitutedSlotKeepsAnnotation(declaredMapped.IsNullable, typeArgument) {
@@ -14816,7 +14969,8 @@ partial class CSharpToGSharpTranslator {
                                 declaredArray.ElementType,
                                 siteMappedArray.ElementType,
                                 target,
-                                emitted
+                                emitted,
+                                emittedOwner
                             ),
                             siteMappedArray.Rank
                         ){IsNullable = declaredArray.IsNullable}
@@ -14848,7 +15002,8 @@ partial class CSharpToGSharpTranslator {
                                     declaredTuple.ElementTypes[i],
                                     siteTuple.ElementTypes[i],
                                     target,
-                                    emitted
+                                    emitted,
+                                    emittedOwner
                                 )
                             )
                         }
@@ -14870,7 +15025,8 @@ partial class CSharpToGSharpTranslator {
                                     declaredNamed.TypeArguments[i],
                                     siteMappedNamed.TypeArguments[i],
                                     target,
-                                    emitted
+                                    emitted,
+                                    emittedOwner
                                 )
                             )
                         }
@@ -14882,7 +15038,8 @@ partial class CSharpToGSharpTranslator {
                                 declaredContaining,
                                 siteContaining,
                                 target,
-                                emitted
+                                emitted,
+                                emittedOwner
                             )
                         } else {
                             siteMappedNamed.ContainingType
@@ -14967,14 +15124,26 @@ partial class CSharpToGSharpTranslator {
         private func CollectAnnotatedTypeParameterBindings(
             declared ITypeSymbol?,
             actual ITypeSymbol?,
-            annotated HashSet[int]
+            annotated HashSet[int],
+            handlerDefinition INamedTypeSymbol? = nil
         ) {
             if declared == nil || actual == nil {
                 return
             }
             switch declared {
                 case typeParameter is ITypeParameterSymbol {
-                    if typeParameter.TypeParameterKind == TypeParameterKind.Method &&
+                    if (
+                        if handlerDefinition == nil {
+                            typeParameter.TypeParameterKind == TypeParameterKind.Method
+                        } else {
+                            typeParameter.TypeParameterKind == TypeParameterKind.Type &&
+                                SymbolEqualityComparer.Default.Equals(
+                                    typeParameter.ContainingType,
+                                    handlerDefinition
+                                ) &&
+                                CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(actual)
+                        }
+                    ) &&
                         NullabilityImportAdapter.IsDeclaredNullable(typeParameter) &&
                         !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(typeParameter) &&
                         !actual.IsValueType &&
@@ -14987,7 +15156,8 @@ partial class CSharpToGSharpTranslator {
                         this.CollectAnnotatedTypeParameterBindings(
                             array.ElementType,
                             actualArray.ElementType,
-                            annotated
+                            annotated,
+                            handlerDefinition
                         )
                     }
                 }
@@ -15004,7 +15174,8 @@ partial class CSharpToGSharpTranslator {
                                         RawRoslynTypeReason.OverloadResolution
                                     ),
                                     NullabilityImportAdapter.GetEffectiveTupleElementType(actualNamed, i),
-                                    annotated
+                                    annotated,
+                                    handlerDefinition
                                 )
                             }
                         }
@@ -15017,7 +15188,8 @@ partial class CSharpToGSharpTranslator {
                             this.CollectAnnotatedTypeParameterBindings(
                                 NullabilityImportAdapter.GetEffectiveTypeArgument(named, i),
                                 NullabilityImportAdapter.GetEffectiveTypeArgument(actualNamed, i),
-                                annotated
+                                annotated,
+                                handlerDefinition
                             )
                         }
                     }
@@ -15043,6 +15215,24 @@ partial class CSharpToGSharpTranslator {
                     return owner.TypeArguments[typeParameter.Ordinal]
                 }
                 owner = owner.ContainingType
+            }
+            return nil
+        }
+
+        private func GetEmittedOwnerTypeArgument(
+            typeParameter ITypeParameterSymbol,
+            owner INamedTypeSymbol?,
+            spelling NamedTypeReference?
+        ) GTypeReference? {
+            var owner = owner
+            var spelling = spelling
+            while owner != nil && spelling != nil {
+                if SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, typeParameter.ContainingSymbol) &&
+                    typeParameter.Ordinal < spelling.TypeArguments.Count {
+                    return spelling.TypeArguments[typeParameter.Ordinal]
+                }
+                owner = owner.ContainingType
+                spelling = spelling.ContainingType as NamedTypeReference
             }
             return nil
         }

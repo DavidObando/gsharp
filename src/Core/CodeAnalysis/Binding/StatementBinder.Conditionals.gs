@@ -1513,7 +1513,7 @@ internal partial class StatementBinder {
         }
         if targets.Length != values.Length {
             Diagnostics.ReportMultiAssignmentMismatch(syntax.Location, targets.Length, values.Length)
-            return BoundExpressionStatement(syntax, BoundErrorExpression(nil))
+            return RejectMultiAssignment(syntax, targets, BoundErrorExpression(nil))
         }
         let captures = ImmutableArray.CreateBuilder[BoundStatement]()
         let plans = ImmutableArray.CreateBuilder[MultiAssignmentTargetPlan](targets.Length)
@@ -1540,11 +1540,11 @@ internal partial class StatementBinder {
             var plan MultiAssignmentTargetPlan
             try {
                 plan = if IsDiscardTarget(targets[i]) {
-                    MultiAssignmentTargetPlan(bindExpression(values[i], false), createWrite: nil)
+                    MultiAssignmentTargetPlan(BindUntargetedValue(values[i]), createWrite: nil)
                 } else {
                     (
                         if targets[i] is MultiAssignmentDeclarationExpressionSyntax declaration {
-                            MultiAssignmentTargetPlan(bindExpression(values[i], false), createWrite: nil, declaration)
+                            MultiAssignmentTargetPlan(BindUntargetedValue(values[i]), createWrite: nil, declaration)
                         } else {
                             BindMultiAssignmentTarget(targets[i], values[i], syntax.OperatorToken, captures)
                         }
@@ -1563,6 +1563,21 @@ internal partial class StatementBinder {
             plans.Add(plan)
         }
         return BuildMultiAssignmentBlock(syntax, captures, plans)
+    }
+
+    // BindUntargetedValue gives a value that no target types the type that it is stored as. A bare `default`
+    // and a value that never completes have none, so they are errors, as in `let _ = default` and `let _ = throw e`.
+    private func BindUntargetedValue(syntax ExpressionSyntax) BoundExpression {
+        let value = bindExpression(syntax, false)
+        if ExpressionBinder.ReportUnresolvedTargetlessValues(Diagnostics, value, syntax.Location) {
+            return BoundErrorExpression(nil)
+        }
+        let materialized = conversions.MaterializeUntargetedValue(syntax.Location, value)
+        if TypeSymbol.ContainsNeverType(materialized.Type) {
+            Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
+            return BoundErrorExpression(nil)
+        }
+        return materialized
     }
 
     private func ApplyMultiAssignmentTargetCaptureEffects(
@@ -1712,11 +1727,11 @@ internal partial class StatementBinder {
                     "two targets",
                     targets.Length
                 )
-                return BoundExpressionStatement(syntax, BoundErrorExpression(nil))
+                return RejectMultiAssignment(syntax, targets, BoundErrorExpression(nil))
             }
             let received BoundExpression? = BindTwoValueReceive(receive, out _)
             if received == nil {
-                return BoundExpressionStatement(syntax, BoundErrorExpression(nil))
+                return RejectMultiAssignment(syntax, targets, BoundErrorExpression(nil))
             }
             tupleValue = received
         } else {
@@ -1724,43 +1739,34 @@ internal partial class StatementBinder {
         }
         ApplySubExpressionNarrowingEffects(valueSyntax, tupleValue)
         let afterTupleValueSnapshot = CaptureNarrowingBindSnapshot()
-        if tupleValue.Type == TypeSymbol.Error {
-            return BoundExpressionStatement(syntax, tupleValue)
+        if ExpressionBinder.ReportUnresolvedTargetlessValues(Diagnostics, tupleValue, valueSyntax.Location) ||
+            tupleValue.Type == TypeSymbol.Error {
+            return RejectMultiAssignment(syntax, targets, tupleValue)
         }
         if tupleValue.Type is not TupleTypeSymbol rawTupleType {
             Diagnostics.ReportMultiAssignmentMismatch(syntax.Location, targets.Length, 1)
-            return BoundExpressionStatement(syntax, tupleValue)
+            return RejectMultiAssignment(syntax, targets, tupleValue)
         }
         if targets.Length != rawTupleType.Arity {
             Diagnostics.ReportMultiAssignmentMismatch(syntax.Location, targets.Length, rawTupleType.Arity)
-            return BoundExpressionStatement(syntax, tupleValue)
+            return RejectMultiAssignment(syntax, targets, tupleValue)
         }
         let captures = ImmutableArray.CreateBuilder[BoundStatement]()
         let sources = [targets.Length]LocalVariableSymbol?
         let rawPlans = [targets.Length]MultiAssignmentTargetPlan
         let resolvedElements = ImmutableArray.CreateBuilder[TypeSymbol](targets.Length)
         for var i = 0; i < targets.Length; i++ {
-            let rawElement = rawTupleType.ElementTypes[i]
+            // The tuple is stored before its elements are converted, so a function that never returns is
+            // already a `() -> void` for its target.
+            let rawElement = TypeSymbol.MaterializeNeverFunctionReturns(rawTupleType.ElementTypes[i])
             if IsDiscardTarget(targets[i]) {
                 rawPlans[i] = MultiAssignmentTargetPlan(assignedValue: nil, createWrite: nil)
-                resolvedElements.Add(
-                    if rawElement == TypeSymbol.Null {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Object))
-                    } else {
-                        TupleTypeSymbol.ResolveNilElements(rawElement)
-                    }
-                )
+                resolvedElements.Add(ConversionClassifier.UntargetedType(rawElement))
                 continue
             }
             if targets[i] is MultiAssignmentDeclarationExpressionSyntax declaration {
                 rawPlans[i] = MultiAssignmentTargetPlan(assignedValue: nil, createWrite: nil, declaration)
-                resolvedElements.Add(
-                    if rawElement == TypeSymbol.Null {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Object))
-                    } else {
-                        TupleTypeSymbol.ResolveNilElements(rawElement)
-                    }
-                )
+                resolvedElements.Add(ConversionClassifier.UntargetedType(rawElement))
                 continue
             }
             let source = DeclareMultiAssignmentTemp("element$i", rawElement)
@@ -1793,6 +1799,11 @@ internal partial class StatementBinder {
         } else {
             TupleTypeSymbol.Get(resolvedElements.MoveToImmutable())
         }
+        // An element that never completes leaves no tuple to take apart, as in `let (a, _) = (2, throw e)`.
+        if TypeSymbol.ContainsNeverType(tupleType) {
+            Diagnostics.ReportExpressionMustHaveValue(valueSyntax.Location)
+            return RejectMultiAssignment(syntax, targets, BoundErrorExpression(nil))
+        }
         tupleValue = conversions.BindConversion(valueSyntax.Location, tupleValue, tupleType)
         let (tupleTemp, tupleElements) = CreateTupleDeconstructionPlan(valueSyntax, tupleType)
         let plans = ImmutableArray.CreateBuilder[MultiAssignmentTargetPlan](targets.Length)
@@ -1821,6 +1832,30 @@ internal partial class StatementBinder {
         return BoundBlockStatement(syntax, statements.ToImmutable())
     }
 
+    // RejectMultiAssignment keeps the rejected value, and declares the new variables, so that their uses report
+    // nothing more. O(n) time in the number of targets.
+    private func RejectMultiAssignment(
+        syntax MultiAssignmentStatementSyntax,
+        targets ImmutableArray[ExpressionSyntax],
+        value BoundExpression
+    ) BoundStatement {
+        for target in targets {
+            if target is MultiAssignmentDeclarationExpressionSyntax declaration && !IsDiscard(declaration.Identifier) {
+                let _ = DeclareMultiAssignmentVariable(declaration, TypeSymbol.Error)
+            }
+        }
+        return BoundExpressionStatement(syntax, value)
+    }
+
+    private func DeclareMultiAssignmentVariable(
+        declaration MultiAssignmentDeclarationExpressionSyntax,
+        type TypeSymbol
+    ) VariableSymbol -> bindLocalVariable(
+        declaration.Identifier,
+        declaration.Keyword.Kind == SyntaxKind.LetKeyword,
+        type
+    )
+
     private func BuildMultiAssignmentBlock(
         syntax MultiAssignmentStatementSyntax,
         captures ImmutableArray[BoundStatement].Builder,
@@ -1839,43 +1874,30 @@ internal partial class StatementBinder {
     ) {
         let valueTemps = [plans.Count]LocalVariableSymbol?
         for var i = 0; i < plans.Count; i++ {
-            if plans[i].AssignedValue is not{} initialValue {
+            if plans[i].AssignedValue is not{} assignedValue {
                 continue
             }
-            if initialValue.Type == TypeSymbol.Error {
-                statements.Add(BoundExpressionStatement(syntax, initialValue))
+            // `throw` fits every target, as in `y = throw e`: it leaves the statement, so nothing is stored.
+            if assignedValue.Type == TypeSymbol.Error || assignedValue.Type == TypeSymbol.Never {
+                statements.Add(BoundExpressionStatement(syntax, assignedValue))
                 continue
-            }
-            let assignedValue = if initialValue.Type is TupleTypeSymbol{HasNilElement: true} unresolvedTuple {
-                let resolvedTuple = TupleTypeSymbol.ResolveNilElements(unresolvedTuple)
-                conversions.BindConversion(
-                    initialValue.Syntax?.Location ?? syntax.Location,
-                    initialValue,
-                    resolvedTuple
-                )
-            } else {
-                initialValue
             }
             let valueTemp = DeclareMultiAssignmentTemp("value$i", assignedValue.Type)
             valueTemps[i] = valueTemp
             statements.Add(BoundVariableDeclaration(syntax, valueTemp, assignedValue))
         }
         for var i = 0; i < plans.Count; i++ {
-            if valueTemps[i] is not{} valueTemp {
-                continue
-            }
-            let value = BoundVariableExpression(nil, valueTemp)
+            let valueTemp = valueTemps[i]
             if plans[i].Declaration is {} declaration {
-                let variable = bindLocalVariable(
-                    declaration.Identifier,
-                    declaration.Keyword.Kind == SyntaxKind.LetKeyword,
-                    valueTemp.Type
-                )
-                statements.Add(BoundVariableDeclaration(declaration, variable, value))
-                continue
-            }
-            if plans[i].CreateWrite is {} createWrite {
-                statements.Add(BoundExpressionStatement(syntax, createWrite(value)))
+                // A rejected value has no temporary, and still declares its variable.
+                let variable = DeclareMultiAssignmentVariable(declaration, valueTemp?.Type ?? TypeSymbol.Error)
+                if valueTemp != nil {
+                    statements.Add(
+                        BoundVariableDeclaration(declaration, variable, BoundVariableExpression(nil, valueTemp))
+                    )
+                }
+            } else if valueTemp != nil && plans[i].CreateWrite is {} createWrite {
+                statements.Add(BoundExpressionStatement(syntax, createWrite(BoundVariableExpression(nil, valueTemp))))
             }
         }
     }

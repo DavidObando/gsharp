@@ -4873,9 +4873,7 @@ partial class Binder {
                         BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
                     }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
-                } else if !identifierToken.IsMissing {
-                    // The parser synthesized a missing type name token and
-                    // already reported GS0005 for it. GS0113 "Type ''" would repeat it.
+                } else {
                     Diagnostics.ReportUndefinedType(identifierToken.Location, identifierToken.ValueText)
                 }
                 return nil
@@ -14689,13 +14687,13 @@ partial class Binder {
             let syntaxBaseTypeClause TypeClauseSyntax? = syntax.BaseTypeClause
             if syntax.HasBaseType && syntaxBaseTypeClause != nil {
                 baseColon = syntax.BaseColonToken
-                baseTypeIdentifier = syntaxBaseTypeClause.CreateBaseTypeIdentifier()
+                baseTypeIdentifier = syntaxBaseTypeClause.ToNameToken()
                 let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
                 nodesAndSeparators.Add(syntaxBaseTypeClause)
                 nodesAndSeparators.AddRange(syntax.AdditionalBaseTypeClauses.GetWithSeparators())
                 let addlBuilder = ImmutableArray.CreateBuilder[SyntaxToken?]()
                 for addl in syntax.AdditionalBaseTypeClauses {
-                    addlBuilder.Add(addl.CreateBaseTypeIdentifier())
+                    addlBuilder.Add(addl.ToNameToken())
                 }
                 additionalBaseIdentifiers = addlBuilder.ToImmutable()
                 baseTypeClauses = GSharp

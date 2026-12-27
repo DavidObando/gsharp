@@ -1170,7 +1170,7 @@ open partial class Parser {
             baseColon = MatchToken(SyntaxKind.ColonToken)
             let firstBaseType = ParseTypeClause()
             baseTypeClauseNodesAndSeparators.Add(firstBaseType)
-            baseTypeIdentifier = firstBaseType.CreateBaseTypeIdentifier()
+            baseTypeIdentifier = firstBaseType.ToNameToken()
             // Issue #306: optional base-constructor argument list immediately
             // after the base-class name, e.g. `: Exception(message)`. Only the
             // base class (the first identifier) may carry constructor arguments;
@@ -1186,7 +1186,7 @@ open partial class Parser {
                 baseTypeClauseNodesAndSeparators.Add(comma)
                 let nextType = ParseTypeClause()
                 baseTypeClauseNodesAndSeparators.Add(nextType)
-                additionalBaseIdentifiers.Add(nextType.CreateBaseTypeIdentifier())
+                additionalBaseIdentifiers.Add(nextType.ToNameToken())
             }
             baseTypeClauses = SeparatedSyntaxList[TypeClauseSyntax](baseTypeClauseNodesAndSeparators.ToImmutable())
         }
