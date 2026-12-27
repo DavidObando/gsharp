@@ -433,6 +433,8 @@ A `ReadOnlySpan[T]` element is `ref readonly T`, so writing through it is a hard
 
 An imported `ref` field on a CLR `ref struct` also auto-dereferences. If C# declares `public readonly ref int Value`, `box.Value = 42` changes the referenced integer, not the field's reference. A `ref readonly` field permits reads and readonly borrows, but not writes through the reference. G# cannot declare a `ref` field or replace the reference in an imported field. Property patterns on imported `ref` fields are not supported.
 
+Evaluate a suspending value before selecting a borrowed assignment target or argument. A borrowed reference cannot stay live across an `await`, a suspending channel receive, or another suspension point.
+
 ### Slice-to-span conversion
 
 A `[]T` slice converts implicitly to `Span[T]` / `ReadOnlySpan[T]` (via the BCL's `op_Implicit`) at local initialization **and** in argument position, so a slice flows straight into a span-typed BCL or user API without an explicit cast.

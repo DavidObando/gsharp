@@ -549,6 +549,7 @@ internal partial class ExpressionBinder {
                     return (nil, nil)
                 }
                 let temp = DeclareRangeTemp("ref", reference.Type, reference, preStatements)
+                temp.ManagedReferenceOrigin = reference
                 let read = BoundDereferenceExpression(readAnchor, BoundVariableExpression(readAnchor, temp))
                 let write = BoundIndirectAssignmentExpression(
                     writeAnchor,

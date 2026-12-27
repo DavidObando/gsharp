@@ -1295,8 +1295,6 @@ internal class ImportedMemberRefFactory {
         return handle
     }
 
-    /// Phase 4 emit parity: get a MemberRef for a CLR field on a possibly
-    /// generic declaring type (e.g. `KeyValuePair<K, V>.Key`).
     private func EncodeImportedFieldSignature(blob BlobBuilder, field FieldInfo) {
         let encoder = BlobEncoder(blob).FieldSignature()
         let type = ClrNullability.GetSignatureType(field)
@@ -1308,6 +1306,8 @@ internal class ImportedMemberRefFactory {
         }
     }
 
+    /// Phase 4 emit parity: get a MemberRef for a CLR field on a possibly
+    /// generic declaring type (e.g. `KeyValuePair<K, V>.Key`).
     internal func GetFieldReference(field FieldInfo) MemberReferenceHandle {
         var field = field
         field = ResolveTypeBuilderConstructedGenericField(field)!!

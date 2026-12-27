@@ -1605,6 +1605,13 @@ internal partial class ExpressionBinder {
         if memberClrType == nil {
             return false
         }
+        if memberClrType.IsByRef {
+            memberClrType = Invariant.Required(
+                memberClrType.GetElementType(),
+                "a byref callable member has a pointee",
+                expression: "memberClrType.GetElementType()"
+            )
+        }
         let memberTypeSymbol = if fromDerivedType {
             GetInheritedClrMemberType(receiver.Type, member)
         } else {
@@ -1615,8 +1622,8 @@ internal partial class ExpressionBinder {
             }
         }
         let prevSelectedCallablePropertyLoad = lastSelectedCallablePropertyLoad
-        var delegateLoad = ApplyCallableMemberNarrowing(
-            BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol)
+        var delegateLoad = ConversionClassifier.AutoDereferenceRefReturn(
+            ApplyCallableMemberNarrowing(BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol))
         )
         let calleeLoad = delegateLoad
         calleeLoad.CalleeIdentifier = ce.Identifier

@@ -265,6 +265,118 @@ func Read(box Box[int32]) int32 { return box.Q }`))
     }
 
     @Theory
+    @InlineData("Box[int32](&h.Number).F = <-numbers")
+    @InlineData("Box[int32](&h.Number).F += <-numbers")
+    @InlineData("Box[string?](&h.Text).F ??= <-texts")
+    @InlineData("let text = Box[string?](&h.Text).F ??= <-texts")
+    @InlineData("Box(&h.Value).F.Value = <-numbers")
+    @InlineData("Box(&h.Value).F.Value += <-numbers")
+    @InlineData("Box(&h.Value).F[1] = <-numbers")
+    @InlineData("Calls.Add(ref Box[int32](&h.Number).F, <-numbers)")
+    @InlineData("Calls.IdCell(&h.Value).Value = <-numbers")
+    @InlineData("Calls.Add(ref Calls.Id(&h.Number), <-numbers)")
+    @InlineData("Box[int32](&h.Number).F, q = 4, await Next()")
+    @InlineData("Box[int32](&h.Number).F, q = 4, <-numbers")
+    @InlineData("Box[string?](&h.Text).F ??= {\n        select { case <-numbers { } }\n        \"fill\"\n    }")
+    @InlineData(
+        "Box[int32](&h.Number).F += {\n        var total = 0\n        for n in numbers { total += n }\n        total\n    }"
+    )
+    func BorrowedAssignmentAndArgumentTargetsRejectSuspension(operation string) {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let result = Issue4220ReadOnlyRefInteropTests.CompileResult(`package Consumer
+import Imported
+import System.Threading.Tasks
+func Next() Task[int32] -> Task.FromResult(5)
+async func Run(h Holder, numbers chan[int32], texts chan[string?]) {
+    var q = 0
+    ` + operation + `
+}`, directory, "Consumer", imported)
+        Assert.NotEqual(0, result.ExitCode)
+        Assert.Matches("\\(7,\\d+,\\d+,\\d+\\): error GS0604:", result.Diagnostics)
+        Assert.DoesNotContain("error GS9998", result.Diagnostics, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedRefFieldCoalescingPreservesTheTargetAndCallsDelegates() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let source = `package Consumer
+import Imported
+func Read[T](box Box[T]) T { return box.F }
+public class Driver {
+    shared {
+        public func Run() string {
+            let h = Holder()
+            let box = Box[string?](&h.Text)
+            let first = box.F ??= "abc"
+            box.F ??= "unused"
+            let callbacks = Box[System.Func[int32, int32]](&h.Callback)
+            return "$first:${Read(box)}:${callbacks.F(4)}:${h.Action(5)}"
+        }
+    }
+}`
+        let library = Compile(source, directory, "Consumer", imported)
+        IlVerifier.Verify(library, []string{imported})
+        Assert.Equal(
+            "abc:abc:5:6",
+            EmittedFixture
+                .LoadTogether(imported, library)[1]
+                .GetType("Consumer.Driver")!!
+                .GetMethod("Run")!!
+                .Invoke(nil, nil)
+        )
+
+        let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))
+        using let resolver = ReferenceResolver.WithReferences([]string{imported})
+        using let compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+        let names = tree
+            .Root
+            .DescendantNodes()
+            .OfType[GSharp.Core.CodeAnalysis.Syntax.NameExpressionSyntax]()
+            .Where((n GSharp.Core.CodeAnalysis.Syntax.NameExpressionSyntax) -> n.IdentifierToken.ValueText == "F")
+            .Skip(1)
+            .ToArray()
+        Assert.Equal(2, names.Length)
+        for name in names {
+            Assert.Equal("F", Assert.IsType[FieldSymbol](model.GetSymbolInfo(name.IdentifierToken).Symbol).Name)
+        }
+    }
+
+    @Fact
+    func ReadingANullRefFieldThrowsAndPatternsReportOnlyOneDiagnostic() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let library = Compile(`package Consumer
+import Imported
+public class Driver {
+    shared {
+        public func Run() int32 {
+            let box Box[int32] = default
+            return box.F
+        }
+    }
+}`, directory, "Consumer", imported)
+        let run = EmittedFixture.LoadTogether(imported, library)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!
+        let failure = Assert.Throws[TargetInvocationException](
+            () -> {
+                let _ = run.Invoke(nil, nil)
+            }
+        )
+        Assert.IsType[NullReferenceException](failure.InnerException)
+
+        let rejected = Issue4220ReadOnlyRefInteropTests.CompileResult(`package Consumer
+import Imported
+func Probe(box Box[int32]) bool {
+    return box is {F: 5}
+}`, directory, "Consumer", imported)
+        Assert.NotEqual(0, rejected.ExitCode)
+        Assert.Matches("\\(4,20,4,21\\): error GS0604:.*ref field 'F'", rejected.Diagnostics)
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(rejected.Diagnostics, "error GS").Count)
+    }
+
+    @Theory
     @InlineData("ref readonly", true)
     @InlineData("ref", false)
     @InlineData("", false)
@@ -608,7 +720,7 @@ public class Box[T] {
     }
 
     shared {
-        private const RefFields string = `
+        private const RefFields string = `#nullable enable
 namespace Imported {
     public struct Cell {
         public int Value;
@@ -632,6 +744,15 @@ namespace Imported {
     public static class Calls {
         public static void Add(ref int i, int v) => i += v;
         public static Box<int> Create(ref int i, ref int calls) { calls++; return new(ref i); }
+        public static ref int Id(ref int value) => ref value;
+        public static ref Cell IdCell(ref Cell value) => ref value;
+    }
+    public class Holder {
+        public int Number;
+        public string? Text;
+        public Cell Value;
+        public System.Func<int, int> Callback = n => n + 1;
+        public ref System.Func<int, int> Action => ref Callback;
     }
 }`
 

@@ -623,6 +623,11 @@ partial class SemanticModel {
                     clrAccess is BoundClrPropertyAccessExpression ||
                         clrAccess is BoundDereferenceExpression{
                             Operand: BoundClrPropertyAccessExpression{Member: FieldInfo}
+                        } ||
+                        clrAccess is BoundDereferenceExpression{
+                            Operand: BoundVariableExpression{
+                                Variable: LocalVariableSymbol{ManagedReferenceOrigin: BoundClrPropertyAccessExpression}
+                            }
                         }
                 ) &&
                 ReferencedImportedSymbol(clrAccess) is {} importedMemberSymbol {
