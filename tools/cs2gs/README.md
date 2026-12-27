@@ -726,14 +726,14 @@ parameter can be a value type. A mutating call uses a separate copy when C#
 reads a value but the translated receiver could alias storage. The translator
 applies the same rule to a `?.` receiver, including fields of a readonly
 struct receiver. It captures each enclosing conditional receiver before it
-copies a field inside the continuation. A by-value property result in a
-continuation already holds a copy. During field initialization, it uses
+copies readonly storage inside the continuation, including get-only auto-properties.
+Other by-value property results already hold a copy. During field initialization, it uses
 `Unsafe.AsRef` for a conditional call or property write that C# permits to
 mutate the readonly field. Expression trees and quoted query clauses keep
 their original form.
 Definite reference receivers keep their argument evaluation order and deferred
 null check. Property writes and promoted numeric updates use the same storage
-decision. A readonly async struct method mutates its own copy of `this`.
+decision. Readonly async and iterator struct methods mutate their own copy of `this`.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

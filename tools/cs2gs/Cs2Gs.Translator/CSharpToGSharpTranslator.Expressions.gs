@@ -3620,11 +3620,12 @@ partial class CSharpToGSharpTranslator {
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
-            // The conditional continuation reads a by-value property into a temporary.
+            // By-value properties are temporaries unless the translation can address a get-only auto-property.
             let conditionalPropertyValue = operation is IPropertyReferenceOperation{
                 Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
-            } &&
-                DependsOnEnclosingConditionalReceiver(storage)
+            } property &&
+                DependsOnEnclosingConditionalReceiver(storage) &&
+                !IsGetOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,
                 suppressed,
@@ -3647,6 +3648,18 @@ partial class CSharpToGSharpTranslator {
         } else {
             this.TranslateExpression(recv)
         }
+
+        private func IsGetOnlyAutoPropertyStorage(property IPropertySymbol) bool -> property.SetMethod == nil &&
+            !property.IsAbstract &&
+            property.ContainingType?.TypeKind != TypeKind.Interface &&
+            property.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PropertyDeclarationSyntax source &&
+                    IsGetOnlyAutoProperty(source)
+            )
 
         // These expressions can use a storage address in G#, even when C# reads a value.
         private func MayTranslateAsConstrainedStorage(operation IOperation?) bool -> switch operation {
@@ -3679,18 +3692,27 @@ partial class CSharpToGSharpTranslator {
                         IPointerTypeSymbol ||
                         this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
-            // An async struct method uses its own copy of this.
             case instance is IInstanceReferenceOperation:
-            this
-                .context
-                .SemanticModel
-                .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false}
+            this.IsWritableConstrainedThis(position)
             case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
             case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
             case conditional is IConditionalOperation: conditional.IsRef &&
                 this.IsWritableConstrainedReceiver(conditional.WhenTrue, position) &&
                 this.IsWritableConstrainedReceiver(conditional.WhenFalse, position)
             default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
+        }
+
+        private func IsWritableConstrainedThis(position int32) bool {
+            if this.context.SemanticModel.GetEnclosingSymbol(position) is not IMethodSymbol method ||
+                !method.IsReadOnly ||
+                method.IsAsync {
+                return true
+            }
+            // A state machine gets its own struct receiver.
+            return method.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax source &&
+                    IsIteratorBody(source, this.context.Compilation)
+            )
         }
 
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->

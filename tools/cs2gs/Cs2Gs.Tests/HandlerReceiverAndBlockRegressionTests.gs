@@ -276,6 +276,14 @@ public static class Demo {
         )
         calls.Add("values.Add(asyncReceiver.Stamp);")
         calls.Add("values.Add(new ReadOnlyNumericInit<T>(make()).Read());")
+        calls.Add("values.AddRange(new ReadOnlyMembers<T>(make()).ReadOnlyIterator());")
+        calls.Add(
+            "values.Add(FirstAsync(new ReadOnlyMembers<T>(make()).ReadOnlyAsyncIterator()).GetAwaiter().GetResult());"
+        )
+        calls.Add("values.Add(new ReadOnlyMembers<T>(make()).NonIteratorWithLocalIterator());")
+        calls.Add("values.Add(new GetOnlyBox<T>().Single());")
+        calls.Add("values.Add(new GetOnlyBox<T>().Nested());")
+        calls.Add("values.Add(new GetOnlyBox<T>().OtherProperties());")
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
@@ -403,13 +411,60 @@ public struct ReadOnlyMembers<T> where T : IBump {
         F?.Bump(1);
         return Stamp + F.Get();
     }
+    public readonly IEnumerable<int> ReadOnlyIterator() {
+        F.By += 2;
+        yield return F.By;
+        F.P = 5;
+        yield return F.P;
+        F.P++;
+        yield return F.P;
+        F.Bump(1);
+        yield return F.Get();
+    }
+    public readonly async IAsyncEnumerable<int> ReadOnlyAsyncIterator() {
+        F.P = 5;
+        await Task.Yield();
+        F.Bump(1);
+        yield return F.Get();
+    }
+    public readonly int NonIteratorWithLocalIterator() {
+        static IEnumerable<int> Amount() { yield return 1; }
+        F.Bump(Amount().First());
+        return F.Get();
+    }
+}
+public class GetOnlyBox<T> where T : IBump, new() {
+    public T Go { get; } = new T();
+    public T Mutable { get; set; } = new T();
+    public T Computed => Mutable;
+    public GetOnlyBox<T>? Nx;
+    public int Single() {
+        GetOnlyBox<T>? h = new GetOnlyBox<T>();
+        h?.Go.Bump(1);
+        return h.Go.Get();
+    }
+    public int Nested() {
+        GetOnlyBox<T>? h = new GetOnlyBox<T> { Nx = new GetOnlyBox<T>() };
+        h?.Nx?.Go.Bump(1);
+        return h.Nx.Go.Get();
+    }
+    public int OtherProperties() {
+        GetOnlyBox<T>? h = new GetOnlyBox<T> { Nx = new GetOnlyBox<T>() };
+        h?.Nx?.Mutable.Bump(1);
+        h?.Nx?.Computed.Bump(1);
+        return h.Nx.Mutable.Get();
+    }
 }
 public record struct ReadOnlyRecord<T> where T : IBump {
     public T F;
     public override readonly string ToString() { F?.Bump(1); return F.Get().ToString(); }
 }
 public static class Demo {
-static string Matrix<T>(Func<T> make) where T : IBump {
+static async Task<int> FirstAsync(IAsyncEnumerable<int> values) {
+    await foreach (int value in values) { return value; }
+    return -1;
+}
+static string Matrix<T>(Func<T> make) where T : IBump, new() {
     List<int> values = new List<int>();
     T x = make();
     CALLS
@@ -425,9 +480,9 @@ public static string Run() => Matrix<S>(MakeS) + "|" + Matrix<R>(MakeR);
                 "CALLS",
                 string.Join("\n", calls)
             ), strictIl: true, expectedOutput: "4,5,4,5,4,5,4,5,4,5,8,5,5,5,4,5,4,5,4,5,4,5,1,1,1,1,1,1,8,5,8,5,5,5,5,5,5,5,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1,1,1,1,1,1,1,2,9,4|" +
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,1,6,44,3,3,3,1,1,1,1,1,2,1,3,1,1,1,1,1,1,1,1,1,2,9,4,3,5,6,7,6,1,0,0,0|" +
             "4,5,8,5,8,5,8,5,8,5,8,5,8,11,4,5,4,5,4,5,4,5,4,4,4,4,4,4,8,5,8,5,8,11,14,17,20,23,1,1,1,1" +
-            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3,1,2,2,2,11,4,2,9,4", referenceQueryable: true)
+            ",8,8,3,8,8,3,8,8,3,8,8,3,4,7,6,44,3,3,3,2,2,2,2,2,4,4,5,-1,2,3,1,2,2,2,11,4,2,9,4,3,5,6,7,6,2,1,1,2", referenceQueryable: true)
     }
 
     @Fact
