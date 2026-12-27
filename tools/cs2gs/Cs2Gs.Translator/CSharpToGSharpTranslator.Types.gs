@@ -473,6 +473,7 @@ partial class CSharpToGSharpTranslator {
                         expressionBody = EnsureNonNullAssertion(expressionBody)
                     } else if !this.LambdaResultFlowsToNullableSink(lambda) &&
                         !this.LambdaSinkReturnPositions(lambda).Contains("") &&
+                        !this.LambdaResultFeedsNullableObservedInvocation(bodyExpression) &&
                         !this.LambdaResultFeedsUnobservedTaskRun(bodyExpression) &&
                         this.SlotTypeIsDeclared(invoke, bodyExpression) {
                         expressionBody = this.ForgiveNullableReferenceValue(
