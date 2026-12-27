@@ -5148,6 +5148,22 @@ internal partial class ExpressionBinder {
                         out var nilLambda,
                         out var nilTarget
                     ) {
+                    if boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        HasTargetIndependentNilReturns: true
+                    } nilLiteral &&
+                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
+                        nativeConversions.TryClassifyNilLambdaResult(
+                            nilLambda,
+                            nilLiteral,
+                            nilTarget,
+                            nativeTarget
+                        ) is {} applicable {
+                        return if applicable {
+                            ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.None
+                        }
+                    }
                     return if nativeConversions.IsLambdaApplicableToTarget(
                         nilLambda,
                         nilTarget,
