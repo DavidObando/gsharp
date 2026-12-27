@@ -775,7 +775,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: delegateType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
     }
@@ -2457,7 +2458,8 @@ internal partial class ExpressionBinder {
                 receiverType: symbolicReceiverType,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3221,7 +3223,9 @@ internal partial class ExpressionBinder {
                     argumentOffset: 1,
                     explicitMethodTypeArguments: typeArgSymbols
                 ),
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver),
+                boundArguments: arguments,
+                boundArgumentOffset: 1
             )
         }
         let resolution = ResolveExtensionCandidates()
@@ -5671,7 +5675,8 @@ internal partial class ExpressionBinder {
                 receiverType: constraintType,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(

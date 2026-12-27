@@ -345,6 +345,20 @@ Console.WriteLine(Contracts.MiddleOverrideAdds("a", 1))
     }
 
     @Fact
+    func ExpandedAddCarriersWorkWithBothNarrowedInArgumentForms() {
+        AssertRuntime(`import System
+import Probe
+func Run(first object, second object) {
+    if first is string && second is string {
+        Console.WriteLine(Contracts.InStorage(in first, in second, "a", 1))
+        Console.WriteLine(Contracts.InCopy(in first, in second, "b", Object()))
+    }
+}
+Run("left", "right")
+`, "left:right:derived;derived;\nleft:right:string,object\n")
+    }
+
+    @Fact
     func AddAndConstructorCanExpandArrayParameters() {
         AssertRuntime(`import System
 import Probe
@@ -1668,6 +1682,8 @@ namespace Probe {
   public static string NonNullablePair(params BuiltPair<string?,string> xs) => xs.Text;
   public static string ViewItems(params BuiltView xs) => xs.Text;
   public static string DerivedAdds(params DerivedAdds xs) => xs.Text;
+  public static string InStorage(in object first, in object second, params DerivedAdds xs) => $"{first}:{second}:{xs.Text}";
+  public static string InCopy(in string first, in string second, params OriginalAdd xs) => $"{first}:{second}:{string.Join(",", xs.Items)}";
   public static string OverrideAdds(params OverrideAdds xs) => xs.Text;
   public static string OverrideBothAdds(params OverrideBothAdds xs) => xs.Text;
   public static string MiddleOverrideAdds(params MiddleOverrideAdds xs) => xs.Text;

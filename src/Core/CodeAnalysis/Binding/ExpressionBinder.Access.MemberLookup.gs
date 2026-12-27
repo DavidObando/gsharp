@@ -3531,7 +3531,7 @@ internal partial class ExpressionBinder {
         // Capture a value-type lvalue address once when a `ref`/`in` extension indexer or mutable
         // value-type struct / ref-struct indexer may bind (#6335, #6388).
         if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) && IsLvalue(boundReceiver) {
-            let receiverStorageReadOnly = RefCapabilities.IsReadOnlyStorage(boundReceiver)
+            let receiverStorageReadOnly = IsReadOnlyIndexerReceiverStorage(boundReceiver)
             var shouldCaptureRef = false
             var isReadOnlyCapture = false
             if !receiverStorageReadOnly {
@@ -5381,8 +5381,13 @@ internal partial class ExpressionBinder {
                     converted.Add(conversions.BindImplicitInArgument(location, implicitArg, inPointee, parameter: nil))
                     continue
                 }
-                if orderedArguments[i].Type is ByRefTypeSymbol &&
-                    ByRefStorageMatching.TryGetStorageType(orderedArguments[i]) is {} storageType {
+                let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                    orderedArguments[i],
+                    inPointee,
+                    expectedRefKind
+                )
+                if reference.Type is ByRefTypeSymbol &&
+                    ByRefStorageMatching.TryGetStorageType(reference) is {} storageType {
                     let parameter = RefCapabilities.CreateParameterSymbol(
                         indexParameters[i],
                         inPointee,
@@ -5390,14 +5395,8 @@ internal partial class ExpressionBinder {
                     )
                     if storageType == TypeSymbol.Error ||
                         inPointee == TypeSymbol.Error ||
-                        conversions.CheckByRefArgumentStorage(
-                            location,
-                            parameter,
-                            storageType,
-                            inPointee,
-                            orderedArguments[i]
-                        ) {
-                        converted.Add(orderedArguments[i])
+                        conversions.CheckByRefArgumentStorage(location, parameter, storageType, inPointee, reference) {
+                        converted.Add(reference)
                     } else {
                         let accessor MethodBase? = indexer.GetMethod ?? indexer.SetMethod
                         using let _ = Diagnostics.PushCallDiagnosticContext(
@@ -7580,8 +7579,7 @@ internal partial class ExpressionBinder {
         // Readonly references (`in T`, `ref readonly` locals, readonly fields/ref-returns): make a
         // defensive copy so constrained reads/slices on mutable structs cannot mutate caller storage,
         // while ordinary `let`/`var` struct locals keep live storage matching G# receiver semantics (#6388).
-        if RefCapabilities.IsReadOnlyReference(receiver) ||
-            receiver is BoundVariableExpression{Variable: ParameterSymbol{RefKind: RefKind.In or RefKind.RefReadOnly}} {
+        if IsReadOnlyIndexerReceiverStorage(receiver, forReceiverCall: true) {
             let copyLocal = DeclareRangeTemp("idxRoCopy", receiver.Type, receiver, statements)
             return BoundVariableExpression(nil, copyLocal)
         }
@@ -7613,8 +7611,7 @@ internal partial class ExpressionBinder {
         if IsLvalue(receiver) &&
             !(receiver is BoundVariableExpression) &&
             !(receiver is BoundDereferenceExpression{Operand: BoundVariableExpression}) {
-            let isReadOnly = RefCapabilities.IsReadOnlyStorage(receiver)
-            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: isReadOnly)
+            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: false)
             let refLocalName = "<idxRecvAddr${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
             let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
             $scope.TryDeclareVariable(refLocal)
@@ -7622,6 +7619,26 @@ internal partial class ExpressionBinder {
             return BoundDereferenceExpression(nil, BoundVariableExpression(nil, refLocal))
         }
         return receiver
+    }
+
+    private func IsReadOnlyIndexerReceiverStorage(receiver BoundExpression, forReceiverCall bool = false) bool {
+        if receiver is BoundFieldAccessExpression field {
+            if !IsReadOnlyFieldAssignmentAllowed(
+                field.Field,
+                field.StructType,
+                ReceiverExpressionIsThis(field.Receiver)
+            ) {
+                return true
+            }
+            return field.Receiver is {} owner &&
+                !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+                IsReadOnlyIndexerReceiverStorage(owner, forReceiverCall)
+        }
+        return if forReceiverCall {
+            RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
+        } else {
+            RefCapabilities.IsReadOnlyStorage(receiver)
+        }
     }
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
@@ -11141,7 +11158,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             if ByRefStorageMatching.TryGetStorageType(indexArg) is {} storageType {
-                return ByRefStorageMatching.IsExactStorageMatch(storageType, paramType) != nil
+                return ByRefStorageMatching.IsApplicableStorage(indexArg, storageType, paramType, param.RefKind)
             }
             return true
         }
@@ -13031,7 +13048,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: constraintType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
