@@ -774,8 +774,9 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   cast. The extra conversion would change the expression tree seen by callers.
   The same rule keeps the `Queryable` overload for non-null group keys.
   A getter pinned by a fixed contract also forwards a nullable result when no
-  direct property write is visible. This does not change its metadata or the
-  rules for translating property writes.
+  direct property write is visible. This includes `return null`, a
+  property-level `=> null`, and the result of a C# `as` cast. This does not
+  change the property's metadata or the rules for translating property writes.
 
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define

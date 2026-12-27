@@ -4556,6 +4556,14 @@ partial class CSharpToGSharpTranslator {
             if this.GetUserDefinedConversionInputOperator(value, targetType, out _) != nil {
                 return this.ForgiveNullableReferenceValue(value, translated, targetType, targetSymbol)
             }
+            let resultSource = StripParentheses(value)
+            if (
+                IsNullOrSuppressedNull(resultSource) ||
+                    resultSource?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) == true
+            ) &&
+                this.PreservePinnedObliviousGetterResult(value, translated, targetSymbol) is {} directGetterResult {
+                return directGetterResult
+            }
             if this.TryBridgeTupleValue(value, translated, targetType, targetSymbol, out var bridgedTuple) {
                 return bridgedTuple
             }
