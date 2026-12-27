@@ -10,6 +10,39 @@ import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
     @Fact
+    func BareRefProperty_IndexAssignmentKeepsTheReturnedStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+struct Slot {
+    var n int32
+    prop this[i int32] int32 { get -> n; set -> n = value }
+    prop this[i int32, j int32] int32 { get -> n; set -> n = value }
+}
+class Box {
+    var field Slot
+    var reads int32
+    prop RP ref Slot {
+        get {
+            reads++
+            return ref field
+        }
+    }
+    func Run() {
+        RP[0] = 7
+        Console.Write("${field[0]}:$reads:")
+        let assigned = (RP[0,0] = 8)
+        Console.Write("$assigned:${field[0]}:$reads:")
+        this.RP[0] = 9
+        Console.Write("${field[0]}:$reads")
+    }
+}
+Box().Run()
+`, "RefPropertyIndexer7017", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("7:1:8:8:2:9:3"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func StructFieldIndexers_WriteTheSameStorageAsQualifiedAccess() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

@@ -55,6 +55,7 @@ preserve the target and convert the result back to the storage type. If
 the right side awaits, the update keeps the receiver and indices, not a
 managed reference, across suspension. A value-type receiver keeps its
 storage; a reference-type receiver keeps the object selected before the update.
+Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 

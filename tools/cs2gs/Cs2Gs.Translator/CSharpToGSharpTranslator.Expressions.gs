@@ -3562,10 +3562,14 @@ partial class CSharpToGSharpTranslator {
             Copy bool,
             Borrow bool
         ) {
+            let receiverType = this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
+            let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
-                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
-            is not ITypeParameterSymbol{IsReferenceType: false} ||
+                (
+                    !genericReceiver &&
+                        !(receiverType?.IsValueType == true && DependsOnEnclosingConditionalReceiver(recv))
+                ) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
                 return (nil, false, false, false)
@@ -3628,12 +3632,13 @@ partial class CSharpToGSharpTranslator {
                 !IsGetOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,
-                suppressed,
+                genericReceiver && suppressed,
                 !method.IsReadOnly &&
                     MayTranslateAsConstrainedStorage(operation) &&
                     !writable &&
                     !conditionalPropertyValue,
-                !method.IsReadOnly &&
+                genericReceiver &&
+                    !method.IsReadOnly &&
                     writable &&
                     (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
                     operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}

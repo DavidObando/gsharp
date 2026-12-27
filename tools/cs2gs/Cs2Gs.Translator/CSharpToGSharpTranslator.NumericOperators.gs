@@ -309,23 +309,47 @@ partial class CSharpToGSharpTranslator {
             if this
                 .context
                 .SemanticModel
-                .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation ||
-                (NarrowEnumUnderlying(target) == nil && (!operation.IsChecked || !IsNarrowInteger(kind))) {
+                .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation {
                 return nil
             }
-            if kind == SpecialType.System_Char && !operation.IsLifted && !this.HasImplicitCheckedContext(source) {
+            let unstableGenericReceiver = this.UnstableMixedNumericReceiver(operation.Target) != nil
+            let narrow = IsNarrowInteger(kind) || NarrowEnumUnderlying(target) != nil
+            if NarrowEnumUnderlying(target) == nil &&
+                (!(narrow && operation.IsChecked) && !(unstableGenericReceiver && TryGetNumericKind(target, out _))) {
                 return nil
             }
+            if kind == SpecialType.System_Char &&
+                !operation.IsLifted &&
+                !this.HasImplicitCheckedContext(source) &&
+                !unstableGenericReceiver {
+                return nil
+            }
+            let computation = if narrow { this.Int32OperatorType(operation.IsLifted) } else { target }
             return this.LowerNumericUpdate(
                 source,
                 operand,
                 operation.Target,
                 target,
-                this.Int32OperatorType(operation.IsLifted),
+                computation,
                 if operatorText == "++" { "+" } else { "-" },
-                () -> LiteralExpression.Int("1"),
+                () -> if narrow || kind == SpecialType.System_Int32 {
+                    LiteralExpression.Int("1")
+                } else {
+                    this.CoerceOperandTo(LiteralExpression.Int("1"), UnwrapNullable(computation), source.GetLocation())
+                },
                 isPostfix
             )
+        }
+
+        private func UnstableMixedNumericReceiver(storage IOperation) IOperation? {
+            if storage is IPropertyReferenceOperation property &&
+                property.Instance is {} instance &&
+                !this.IsStableNumericReceiver(instance) &&
+                this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch) is
+            ITypeParameterSymbol{IsReferenceType: false, IsValueType: false} {
+                return instance
+            }
+            return nil
         }
 
         private func LowerNumericUpdate(
@@ -343,11 +367,10 @@ partial class CSharpToGSharpTranslator {
             let translated = this.TranslateAssignmentTarget(operand)!!
             if storage is IPropertyReferenceOperation property &&
                 !property.Property.ReturnsByRef &&
-                property.Instance is {} instance &&
+                this.UnstableMixedNumericReceiver(storage) is {} instance &&
                 this.NumericReceiverHasWritableStorage(instance) &&
-                !this.IsStableNumericReceiver(instance) &&
                 this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch) is
-            ITypeParameterSymbol{IsReferenceType: false, IsValueType: false} parameter {
+            ITypeParameterSymbol parameter {
                 return this.LowerMixedGenericNumericUpdate(
                     source,
                     translated,

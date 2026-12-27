@@ -317,6 +317,69 @@ receiver
 201:201`, rejectRedundantAssertions: true)
     }
 
+    @Theory
+    @InlineData("byte")
+    @InlineData("int")
+    func GenericMutationAndConditionalStructReceiver_PreserveEvaluationAndStorage(kind string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+
+public interface I { KIND By { get; set; } }
+public struct S : I {
+    public KIND By { get; set; }
+    public void Mv() { By++; }
+}
+public class C : I { public KIND By { get; set; } }
+public class Home { public readonly S RLoc; public S Loc; }
+public class Outer { public Home Home { get; } = new Home(); }
+public class RefBox<T> where T : class, I {
+    T storage;
+    int reads;
+    public RefBox(T value) { storage = value; }
+    ref T RP { get { reads++; return ref storage; } }
+    public void Run() {
+        RP.By = 7;
+        Console.WriteLine($"{storage.By}:{reads}");
+    }
+}
+public static class Probe {
+    static T Ob<T>(T value) { Console.Write("O"); return value; }
+    static int Index() { Console.Write("I"); return 0; }
+    class Holder<T> {
+        public T Pr;
+        public Holder(T value) { Pr = value; }
+        public T Go { get { Console.Write("G"); return Pr; } }
+    }
+    static Holder<T> Me<T>(Holder<T> holder) { Console.Write("M"); return holder; }
+    static void Row<T>(T value) where T : I {
+        var d = new Dictionary<int, T> { { 0, value } };
+        var a = new T[] { value };
+        var h = new Holder<T>(value);
+        Console.Write(Ob(value).By++);
+        Console.Write(d[Index()].By++);
+        Console.Write(Me(h).Pr.By++);
+        Console.Write(++a[Index()].By);
+        Console.Write(Me(h).Go.By++);
+        Console.WriteLine($":{h.Pr.By}:{a[0].By}");
+    }
+    public static void Run() {
+        Row(new S { By = 1 });
+        Row(new C { By = 1 });
+        new RefBox<C>(new C()).Run();
+        Outer u = new Outer();
+        u?.Home?.RLoc.Mv();
+        u?.Home?.Loc.Mv();
+        Console.WriteLine($"{u.Home.RLoc.By}:{u.Home.Loc.By}");
+    }
+}
+`.Replace("KIND", kind))
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `O1I1M1I2MG2:2:2
+O1I2M3I5MG5:6:6
+7:1
+0:1`, rejectRedundantAssertions: true)
+    }
+
     @Fact
     func AwaitedNarrowIndexer_WritesUnqualifiedStructFields() {
         let printed = Render(`
