@@ -7,7 +7,6 @@ package GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
-import System.Text
 
 /// Represents a type clause in the language.
 @SyntaxChildSourceOrder
@@ -698,24 +697,36 @@ partial class TypeClauseSyntax : SyntaxNode {
     /// Gets a value indicating whether this clause uses a dotted-qualifier name `Outer.Inner` (issue #526).
     prop HasQualifier bool -> !QualifierIdentifierTokens.IsDefaultOrEmpty
 
-    /// Gets the dotted source representation of the named portion of this type clause
+    /// Gets the dotted name of the named portion of this type clause
     /// (without any array/slice prefix, pointer star, type arguments, or trailing `?`).
-    /// For a simple identifier this is just the identifier's text; for a dotted-qualifier
+    /// For a simple identifier this is just its name, without a `$` (ADR-0170); for a dotted-qualifier
     /// name (issue #526) the qualifier segments are joined with `.`.
-    prop DottedName string {
-        get {
-            if Identifier == nil {
-                return string.Empty
-            }
-            let identifier = Identifier
-            if QualifierIdentifierTokens.IsDefaultOrEmpty {
-                return identifier.Text
-            }
-            let builder = StringBuilder(identifier.Text)
-            for segment in QualifierIdentifierTokens {
-                builder.Append('.').Append(segment.Text)
-            }
-            return builder.ToString()
+    prop DottedName string -> JoinSegments((segment SyntaxToken) -> segment.ValueText)
+
+    /// Returns one token for the whole named portion, or `nil` for a clause without a name, such as a tuple.
+    /// Its text is the written one, so that its span ends where the name ends, and its value is (cref:DottedName).
+    internal func ToNameToken() SyntaxToken? -> if Identifier is {} first {
+        SyntaxToken(
+            SyntaxTree,
+            SyntaxKind.IdentifierToken,
+            first.Position,
+            JoinSegments((segment SyntaxToken) -> segment.Text),
+            DottedName
+        )
+    } else {
+        default(SyntaxToken?)
+    }
+
+    // O(n) time and space in the length of the name.
+    private func JoinSegments(spelling(SyntaxToken) -> string) string {
+        if Identifier == nil {
+            return string.Empty
+        }
+        let first = spelling(Identifier)
+        return if HasQualifier {
+            first + "." + string.Join(".", QualifierIdentifierTokens.Select(spelling))
+        } else {
+            first
         }
     }
 

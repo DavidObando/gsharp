@@ -9031,6 +9031,10 @@ internal partial class DeclarationBinder {
             if typeClause == nil {
                 return string.Empty
             }
+            // A clause without a name, such as a tuple, is shown as it is written.
+            if typeClause.Identifier == nil {
+                return typeClause.SpanText
+            }
             let dotted = typeClause.DottedName
             if !typeClause.HasTypeArguments {
                 return dotted

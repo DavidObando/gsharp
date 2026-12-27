@@ -50,6 +50,8 @@ internal shared class ClrOverloadResolution {
         ContainerNullabilityMismatch,
         UserDefinedConversionNullabilityMismatch,
         SymbolicConversionMismatch,
+        // Use this callback result only when an inferred slot has no ordinary conversion.
+        ContextualLambdaApplicability,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -6916,12 +6918,14 @@ internal shared class ClrOverloadResolution {
                     isExpanded: false,
                     resolvedTypeArgSymbols: resolvedTypeArgSymbols
                 )
-                if symbolicArgumentConversionClassifier?(
+                let symbolicOpinion = symbolicArgumentConversionClassifier?(
                     i,
                     paramTypes[i],
                     parameters[paramIndex],
                     resolvedTypeArgSymbols
-                ) is {} symbolicConversion {
+                )
+                if symbolicOpinion is {} symbolicConversion &&
+                    symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
                     if symbolicConversion == ImplicitConversionKind.None {
                         ok = false
                         break
@@ -7066,6 +7070,9 @@ internal shared class ClrOverloadResolution {
                     } else if functionLiteralArgumentCheck?(i) == true &&
                         argTypes[i] != nil &&
                         IsLambdaBodyConvertibleToDelegate(paramTypes[i], argTypes[i]!!, supplementaryInterfaceCheck) {
+                        conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                        IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else {
                         if missingArgHierarchy != nil &&
@@ -7562,12 +7569,14 @@ internal shared class ClrOverloadResolution {
                 isExpanded: true,
                 resolvedTypeArgSymbols: resolvedTypeArgSymbols
             )
-            if symbolicArgumentConversionClassifier?(
+            let symbolicOpinion = symbolicArgumentConversionClassifier?(
                 i,
                 target,
                 parameters[slot],
                 resolvedTypeArgSymbols
-            ) is {} symbolicConversion {
+            )
+            if symbolicOpinion is {} symbolicConversion &&
+                symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
                 if symbolicConversion == ImplicitConversionKind.None {
                     return
                 }
@@ -7614,6 +7623,9 @@ internal shared class ClrOverloadResolution {
                 } else if openLiteralArgumentCheck?(i, target) == true &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.StructuralProjection
+                } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                    IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
+                    conv = ImplicitConversionKind.DelegateReturnCovariance
                 } else {
                     if missingArgHierarchy != nil &&
                         argTypes[i] is {} failedExpandedArgType &&

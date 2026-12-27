@@ -10,14 +10,27 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
 
 /// Issue #2130: validates that a lambda being converted to
 /// `System.Linq.Expressions.Expression<TDelegate>` only uses the
 /// subset of language constructs G# lowers to expression-tree factory calls.
-internal shared class ExpressionTreeRestrictionValidator {
-    func Validate(literal BoundFunctionLiteralExpression?, targetType TypeSymbol, diagnostics DiagnosticBag?) {
+internal class ExpressionTreeRestrictionValidator {
+    private let treeParameters HashSet[VariableSymbol] = HashSet[VariableSymbol](ReferenceEqualityComparer.Instance)
+
+    shared {
+        func Validate(literal BoundFunctionLiteralExpression?, targetType TypeSymbol, diagnostics DiagnosticBag?) {
+            ExpressionTreeRestrictionValidator().ValidateLambda(literal, targetType, diagnostics)
+        }
+    }
+
+    private func ValidateLambda(
+        literal BoundFunctionLiteralExpression?,
+        targetType TypeSymbol,
+        diagnostics DiagnosticBag?
+    ) {
         if literal == nil || diagnostics == nil {
             return
         }
@@ -70,7 +83,29 @@ internal shared class ExpressionTreeRestrictionValidator {
                 )
             }
         }
+        if RejectTreeParameterCapture(literal, diagnostics) {
+            return
+        }
+        for parameter in literal.Function.Parameters {
+            treeParameters.Add(parameter)
+        }
         ValidateStatement(literal.Body, diagnostics)
+        for parameter in literal.Function.Parameters {
+            treeParameters.Remove(parameter)
+        }
+    }
+
+    private func RejectTreeParameterCapture(literal BoundFunctionLiteralExpression, diagnostics DiagnosticBag) bool {
+        for variable in literal.CapturedVariables {
+            if treeParameters.Contains(variable) {
+                diagnostics.ReportExpressionTreeUnsupported(
+                    LocationOf(literal.Syntax),
+                    "a nested lambda that captures the expression-tree parameter '${variable.Name}'"
+                )
+                return true
+            }
+        }
+        return false
     }
 
     private func ValidateStatement(statement BoundStatement?, diagnostics DiagnosticBag) {
@@ -194,14 +229,14 @@ internal shared class ExpressionTreeRestrictionValidator {
                     diagnostics.ReportExpressionTreeUnsupported(LocationOf(literal.Syntax), "a method group")
                     return
                 }
-                // Nested delegate-valued lambdas are allowed; they become
-                // Expression.Constant(delegateValue, typeof(DelegateType)).
+                // The delegate is created before the tree receives its arguments.
+                RejectTreeParameterCapture(literal, diagnostics)
                 return
             }
             case conversion is BoundConversionExpression {
                 if conversion.Expression is BoundFunctionLiteralExpression nestedLiteral &&
                     MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _) {
-                    Validate(nestedLiteral, conversion.Type, diagnostics)
+                    ValidateLambda(nestedLiteral, conversion.Type, diagnostics)
                     return
                 }
                 if conversion.Expression.Type is TupleTypeSymbol || conversion.Type is TupleTypeSymbol {
