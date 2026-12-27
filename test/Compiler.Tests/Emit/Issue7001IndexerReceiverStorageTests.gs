@@ -10,6 +10,75 @@ import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
     @Fact
+    func ControlFlowValuesPreserveBorrowedReceiverAndOperandOrder() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+struct Cell {
+    var V int32
+    func Add(n int32) { V += n }
+}
+class Counter { var F int32 }
+func Index() int32 {
+    Console.Write("index:")
+    return 0
+}
+func Add(ref result int32, n int32) { result += n }
+func Run(flag int32) {
+    let a = []Cell{Cell{V: 5}}
+    let s = Span[Cell](a)
+    let gate = []int32{0}
+    s[Index()].V = {
+        var n = 0
+        if flag > 0 { n = 6 }
+        Console.Write("value:")
+        n
+    }
+    Console.Write("${a[0].V}:")
+    s[0].Add({
+        var n = 0
+        try { n = 3 } finally { Console.Write("finally:") }
+        n
+    })
+    Add(ref s[0].V, {
+        var n = 0
+        lock gate { n = 7 }
+        n
+    })
+    let counter = Counter()
+    counter.F += {
+        var n = 0
+        lock counter { n = 4 }
+        n
+    }
+    Console.Write("${a[0].V}:${counter.F}")
+}
+Run(1)
+`, "BorrowedBlockValues7054", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("index:value:6:finally:16:4"), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func BorrowedReceiverCannotCrossChannelIterationInLiftedValue() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package P
+import System
+struct Cell { var V int32 }
+async func Run(ch chan[int32]) {
+    let a = []Cell{Cell{V: 5}}
+    let s = Span[Cell](a)
+    s[0].V = {
+        var n = 0
+        for v in ch { n = v }
+        n
+    }
+}
+`, "BorrowedBlockSuspension7054", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Matches("\\([789],\\d+,\\d+,\\d+\\): error GS0604:", output)
+    }
+
+    @Fact
     func StructFieldIndexers_WriteTheSameStorageAsQualifiedAccess() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
