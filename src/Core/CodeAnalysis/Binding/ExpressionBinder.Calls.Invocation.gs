@@ -5661,6 +5661,17 @@ internal partial class ExpressionBinder {
                 clrType = nullableConstructed
             }
         }
+        if IsSynthesizedCollectionAddCall(ce) &&
+            arguments.Length == 1 &&
+            TryGetCollectionSpreadElementType(receiver.Type, out var elementType) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(elementType, out _) &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(arguments[0].Type, out _) {
+            let element = conversions.BindConversion(ce.Arguments[0].Location, arguments[0], elementType)
+            if element is BoundErrorExpression {
+                return element
+            }
+            arguments = arguments.SetItem(0, element)
+        }
         // Issue #529: use interface-aware method enumeration so that
         // methods declared on a base interface (e.g.
         // IEnumerable<T>.GetEnumerator() surfaced through

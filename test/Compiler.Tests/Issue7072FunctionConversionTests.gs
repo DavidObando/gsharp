@@ -9,6 +9,61 @@ import Xunit
 
 class Issue7072FunctionConversionTests {
     @Fact
+    func CollectionsAdaptLiteralsButNotStoredValueReturns() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+let values = List[Func[int32, int64]]{func(x int32) int32 { return x - 4 }}
+Console.WriteLine(values[0](3))
+`, "LiteralCollection7072", true)
+        Assert.Equal("-1\n", fixture.Run(program))
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+let value Func[int32, int32] = (x int32) -> x
+let values = List[Func[int32, int64]]{value}
+`, "ValueCollection7072", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,39,4,44): error GS0155:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedGenericCallsDoNotChangeStoredDelegateSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+namespace ImportedValues7072;
+public class Api<T> { public R M<R>(Func<T, R> f) => f(default); }
+`, "ImportedValues7072")
+        let (code, output) = fixture.TryCompile(`import System
+import ImportedValues7072
+struct V { var X int32 }
+enum E { A = 0, B = 1 }
+func Make(x int32) V -> V{X: 1}
+let box = Make
+let enumValue = (x int32) -> E.B
+let a = Api[int32]().M[object](box)
+let b = Api[int32]().M[int32](enumValue)
+`, "ValueCalls7072", true, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(8,32,8,35): error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains("(9,31,9,40): error GS0155:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func VoidFunctionLiteralDiagnosticsKeepTheirNominalTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+func Consume(f Func[int32, int64]) int64 -> f(1)
+let f Func[int32, int64] = func(x int32) { Console.Write("") }
+Consume(func(x int32) { Console.Write("") })
+`, "VoidDiagnostic7072", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,28,3,63): error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains("(4,9,4,44): error GS0154:", output, StringComparison.Ordinal)
+        Assert.Contains("System.Func[int32, int64]", output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func CallableConversionsDoNotChangeIncompatibleSlots() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System

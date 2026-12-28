@@ -1643,7 +1643,8 @@ internal class ConversionClassifier {
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(type!!, out var targetFunctionType) &&
             targetFunctionType.ReturnType != TypeSymbol.Error &&
             !HaveExactDelegateSignatures(sourceFunction, targetFunctionType) {
-            if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
+            if (sourceFunction.ReturnType == TypeSymbol.Void && targetFunctionType.ReturnType != TypeSymbol.Void) ||
+                LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
                 callParameter != nil &&
                 !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
                 if callParameter == nil {
@@ -2976,7 +2977,18 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    if method?.IsGenericMethod == true &&
+                        !LambdaBinder.TryGetFunctionLiteral(argument, out _) &&
+                        argument is not(BoundMethodGroupExpression or BoundClrMethodGroupExpression) &&
+                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(argument.Type, out var suppliedDelegate) &&
+                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                            rejectionTargetType,
+                            out var requiredDelegate
+                        ) &&
+                        !Conversion.KeepsFunctionSlotReferences(suppliedDelegate, requiredDelegate) {
+                        Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
+                        rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&
