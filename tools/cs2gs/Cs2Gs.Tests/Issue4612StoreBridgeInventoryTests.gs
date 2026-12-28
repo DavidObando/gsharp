@@ -151,6 +151,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("BuildBridgedTupleLeaf")
             expected.Remove("BuildBridgedTupleLiteral")
             expected.Remove("BuildCachedSwitchTypeConversion")
+            expected.Remove("ConditionalGuardedReceiver")
             expected.Remove("ForgiveInitializerElementValueCore")
             expected.Remove("RewriteRecordDeconstruction")
             expected.Remove("TranslateConversionCapturingAndPatternTest")
@@ -159,9 +160,11 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
             expected["BuildPatternNarrowingReplacement"] = 4
+            expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
+            expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TryBuildNestedNegatedGuardHoist"] = 1
         }
         if !expected.SequenceEqual(actual) {
@@ -203,6 +206,7 @@ open class Issue4612StoreBridgeInventoryTests {
             ["BuildNullConditionalStaticExtensionHelper"] = (1, "receiver of a ?. helper, guarded by its nil test"),
             ["BuildPatternNarrowingReplacement"] = (6, "pattern binding narrowed by the enclosing test"),
             ["BuildPositiveValueGuardHoist"] = (1, "value narrowed by the hoisted guard"),
+            ["ConditionalGuardedReceiver"] = (1, "conditional-access receiver after the nil guard, not a store"),
             ["EmitGuardedFieldLocalCaptures"] = (1, "field capture narrowed by its guard"),
             ["ForgiveInitializerElementValueCore"] = (
                 1,
@@ -219,7 +223,6 @@ open class Issue4612StoreBridgeInventoryTests {
             ["TranslateAssignmentTarget"] = (2, "assignment-target receiver"),
             ["TranslateCast"] = (2, "cast operand"),
             ["TranslateCoalescingAssignmentAsExpression"] = (1, "result of ??=, not a store"),
-            ["TranslateConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateConversionCapturingAndPatternTest"] = (
                 2,
                 "two narrowed member receivers after successful conversion tests"
@@ -248,7 +251,6 @@ open class Issue4612StoreBridgeInventoryTests {
                 "pattern bindings and member receivers narrowed by type or nil guards, including cached record receivers"
             ),
             ["TranslateStaticExtensionReceiver"] = (1, "deferred coordinated-handler extension receiver dereference"),
-            ["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateYieldStatement"] = (1, "C# flow analysis proved the yielded value non-null"),
             ["TryBridgeTupleValue"] = (1, "nullable value-tuple unwrap before rebuilding elements"),
             ["TryBuildPositiveGuardHoist"] = (1, "value narrowed by the hoisted guard"),

@@ -3814,6 +3814,24 @@ internal partial class ExpressionBinder {
             } else if paramIndex < parameters.Length &&
                 LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
                 hasTargetFunctionType &&
+                !(
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterTargetSymbol, out _) &&
+                        targetFunctionType is {} treeTarget &&
+                        (
+                            treeTarget.ReturnType == TypeSymbol.Void ||
+                                literal.FunctionType is FunctionTypeSymbol natural &&
+                                natural.Arity == treeTarget.Arity &&
+                                !NeedsImportedTreeReferenceReturnAdapter(natural.ReturnType, treeTarget.ReturnType) &&
+                                Enumerable
+                                    .Range(0, natural.Arity)
+                                    .All(
+                                        (p int32) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            natural.ParameterTypes[p],
+                                            treeTarget.ParameterTypes[p]
+                                        )
+                                    )
+                        )
+                ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
                 conversions.TryClassifyNestedNilLambda(argument, parameterTargetSymbol, out _) != true &&
                 literal.FunctionType != targetFunctionType {
@@ -3893,6 +3911,12 @@ internal partial class ExpressionBinder {
         }
         return builder.ToImmutable()
     }
+
+    // Keep the CLR reference upcast on imported delegate returns even when the annotations differ.
+    private func NeedsImportedTreeReferenceReturnAdapter(source TypeSymbol, target TypeSymbol) bool ->
+    source.TryGetStatedNullableUnderlying(out var underlying) &&
+        !Conversion.IsRepresentationPreservingImplicit(source, target) &&
+        Conversion.IsRepresentationPreservingImplicit(underlying, target)
 
     // Issue #1150: reshape only those func/arrow literal arguments whose natural
     // numeric return type implicitly, losslessly widens to the corresponding
