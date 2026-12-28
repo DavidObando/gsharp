@@ -1955,7 +1955,8 @@ partial class CSharpToGSharpTranslator {
                 switch member.Name.Identifier.Text {
                     case "Value" {
                         let nullableValue GExpression? = this.TranslateExpression(member.Expression)
-                        return if this.IsWithinExpressionTreeLambda(member.Expression) {
+                        return if this.IsWithinExpressionTreeLambda(member.Expression) ||
+                            this.IsWithinQuotedQueryClause(member) {
                             cast[GExpression](MemberAccessExpression(nullableValue, "Value"))
                         } else {
                             EnsureNonNullAssertion(nullableValue)
@@ -4663,6 +4664,14 @@ partial class CSharpToGSharpTranslator {
             let (targetType, targetSymbol) = this.FindContextualValueTarget(value)
             if this.GetUserDefinedConversionInputOperator(value, targetType, out _) != nil {
                 return this.ForgiveNullableReferenceValue(value, translated, targetType, targetSymbol)
+            }
+            let resultSource = StripParentheses(value)
+            if (
+                IsNullOrSuppressedNull(resultSource) ||
+                    resultSource?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) == true
+            ) &&
+                this.PreservePinnedObliviousGetterResult(value, translated, targetSymbol) is {} directGetterResult {
+                return directGetterResult
             }
             if this.TryBridgeTupleValue(value, translated, targetType, targetSymbol, out var bridgedTuple) {
                 return bridgedTuple

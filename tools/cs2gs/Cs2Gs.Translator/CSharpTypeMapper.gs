@@ -1591,7 +1591,16 @@ class CSharpTypeMapper {
             syntheticName,
             primaryConstructorParameters: parameters,
             members: []GMember{toStringMethod},
-            visibility: Visibility.Internal
+            visibility: Visibility.Internal,
+            attributes: []AttributeUse{
+                AttributeUse(
+                    "System.CodeDom.Compiler.GeneratedCode",
+                    []AttributeArgument{
+                        AttributeArgument(LiteralExpression.String("cs2gs:anonymous-type")),
+                        AttributeArgument(LiteralExpression.String("1"))
+                    }
+                )
+            }
         )
         let reference = NamedTypeReference(syntheticName)
         this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath)
