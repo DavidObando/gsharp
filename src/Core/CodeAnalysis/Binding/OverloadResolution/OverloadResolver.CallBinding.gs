@@ -3703,12 +3703,16 @@ internal partial class OverloadResolver {
                     continue
                 }
                 if argument.Type != TypeSymbol.Error {
-                    conversions.ReportCallArgumentConversionFailure(
-                        voidDelegateLoc,
-                        parameter,
-                        targetType,
-                        argument.Type
-                    )
+                    if MemberLookup.HasExpressionTreeRepresentationMismatch(argument.Type, targetType) {
+                        Diagnostics.ReportCannotConvert(voidDelegateLoc, argument.Type, targetType)
+                    } else {
+                        conversions.ReportCallArgumentConversionFailure(
+                            voidDelegateLoc,
+                            parameter,
+                            targetType,
+                            argument.Type
+                        )
+                    }
                 }
                 hasErrors = true
             } else if argument.Type != expectedType && expectedType != nil && expectedType.IsValueTypeNullable {
