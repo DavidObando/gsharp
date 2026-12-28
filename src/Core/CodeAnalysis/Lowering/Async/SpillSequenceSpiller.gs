@@ -3161,7 +3161,7 @@ shared class SpillSequenceSpiller {
                 !Binder.IsReferenceTypeForConstraint(parameter) &&
                 !RefCapabilities.IsReadOnlyCallReceiverStorage(receiver) &&
                 SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
-                !HasOpaqueStorageRoot(receiver)
+                !RefCapabilities.LocationNeedsBorrow(receiver)
             if receiverHasAwait {
                 let spilledReceiver = SpillExpression(
                     if preserveStorage { PreserveStorageReceiver(receiver) } else { receiver }
@@ -4072,8 +4072,7 @@ shared class SpillSequenceSpiller {
             sideEffects ImmutableArray[BoundStatement].Builder
         ) BoundExpression {
             if preserveStorage && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) {
-                if HasOpaqueStorageRoot(receiver) ||
-                    (includeControlFlowInBlockExpressions && RefCapabilities.ReceiverNeedsBorrow(receiver)) {
+                if RefCapabilities.LocationNeedsBorrow(receiver) {
                     let local = MakeSpillTemp(receiver.Type)
                     local.IsSpilledBorrowedReceiver = true
                     locals.Add(local)
@@ -4089,40 +4088,6 @@ shared class SpillSequenceSpiller {
                 return captured
             }
             return if CanDeferAcrossLift(receiver) { receiver } else { StoreOperand(receiver, locals, sideEffects) }
-        }
-
-        // A ref-returning storage root needs a ref local, which cannot live across a suspension.
-        private func HasOpaqueStorageRoot(receiver BoundExpression?) bool {
-            var current = receiver
-            while current != nil && !Binder.IsReferenceTypeForConstraint(current.Type) {
-                if SideEffectSpiller.IsOpaqueStorageReceiver(current) {
-                    return true
-                }
-                switch current {
-                    case block is BoundBlockExpression {
-                        current = block.Expression
-                    }
-                    case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
-                        current = address.Operand
-                    }
-                    case tuple is BoundTupleElementAccessExpression {
-                        current = tuple.Receiver
-                    }
-                    case field is BoundFieldAccessExpression {
-                        current = field.Receiver
-                    }
-                    case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
-                        current = field.Receiver
-                    }
-                    case conditional is BoundConditionalExpression {
-                        return HasOpaqueStorageRoot(conditional.WhenTrue) || HasOpaqueStorageRoot(conditional.WhenFalse)
-                    }
-                    default {
-                        return false
-                    }
-                }
-            }
-            return false
         }
 
         private func PreserveStorageReceiver(receiver BoundExpression) BoundExpression -> switch receiver {
@@ -4301,6 +4266,17 @@ shared class SpillSequenceSpiller {
             if value.Type == TypeSymbol.Never {
                 sideEffects.Add(BoundExpressionStatement(nil, value))
                 return BoundThrowExpression(nil, BoundLiteralExpression(nil, value: nil))
+            }
+            if value is BoundAddressOfExpression{IsUnmanaged: false} address &&
+                SideEffectSpiller.IsInPlaceStorageWriteReceiver(address.Operand) &&
+                !RefCapabilities.LocationNeedsBorrow(address.Operand) {
+                let location = CaptureReceiverAcrossSuspension(address.Operand, true, locals, sideEffects)
+                return address.Update(location)
+            }
+            if SideEffectSpiller.IsNativeSliceElementOperand(value) {
+                let location = BoundDereferenceExpression(value.Syntax, value)
+                let captured = CaptureReceiverAcrossSuspension(location, true, locals, sideEffects)
+                return BoundAddressOfExpression(value.Syntax, captured)
             }
             if value is BoundConversionExpression{Type: {} convType, Expression: {} inner} conv &&
                 (convType == TypeSymbol.NInt || convType == TypeSymbol.NUInt) &&

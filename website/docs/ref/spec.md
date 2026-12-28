@@ -684,10 +684,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -998,6 +998,15 @@ unsafe {
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
 An imported CLR `ref` field names its referent, not the slot that stores the reference. A value read copies the referent; an assignment writes through the reference. `ref readonly` prohibits that write. A field declared `readonly ref` still permits writing through the reference. Borrowing the referent follows the usual ref-safety rules. G# does not provide syntax to declare a `ref` field or replace the reference it stores.
+
+An async or iterator state machine cannot store a by-ref-like parameter, a
+by-ref-like instance receiver, or a by-ref parameter. This restriction applies
+even if the body only uses the parameter before its first suspension. Async
+functions and async iterators permit a by-ref-like local that is not live
+across suspension. Synchronous iterators do not permit by-ref-like locals.
+The signature restriction does not apply when lowering does not create a state
+machine, such as for a function that returns an already constructed sequence
+or a method emitted directly with Runtime Async.
 
 ## Declarations and scope
 

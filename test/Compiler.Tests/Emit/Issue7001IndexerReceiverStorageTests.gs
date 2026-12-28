@@ -10,6 +10,70 @@ import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
     @Fact
+    func ArrayAndSliceLocationsRebuildAfterSuspendingCallsAndArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let app = fixture.Compile(`import System
+import System.Threading.Tasks
+struct Cell {
+    var V int32
+    func Add(n int32) { V += n }
+}
+class Owner { var Cells []Cell = []Cell{Cell{V: 1}} }
+class Holder {
+    var Owner Owner = Owner()
+    func Borrow() ref Owner { return ref Owner }
+}
+func Add(ref n int32, by int32) { n += by }
+async func Next() int32 {
+    await Task.Yield()
+    return 6
+}
+async func Run() {
+    let h = Holder()
+    let s = slice[Cell]{Cell{V: 1}}
+    h.Borrow().Cells[0].Add(await Next())
+    s[0].Add(await Next())
+    Add(ref s[0].V, {
+        var n = 0
+        if s[0].V > 0 { n = await Next() }
+        n
+    })
+    Console.Write("${h.Owner.Cells[0].V}:${s[0].V}")
+}
+Run().Wait()
+`, "RebuildAcrossSuspension7054", executable: true)
+        IlVerifier.Verify(app)
+        Assert.Equal("7:13", fixture.Run(app))
+    }
+
+    @Fact
+    func IteratorRebuildsEarlierRefArgumentsAfterYield() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let app = fixture.Compile(`import System
+struct Cell { var Value int32 }
+func Add(ref n int32, by int32) { n += by }
+func Run(a []Cell, s slice[Cell]) sequence[int32] {
+    Add(ref a[0].Value, {
+        yield 1
+        6
+    })
+    s[0].Value += {
+        yield 2
+        6
+    }
+}
+let a = []Cell{Cell{Value: 1}}
+let s = slice[Cell]{Cell{Value: 2}}
+for n in Run(a, s) {
+    Console.Write("$n:${a[0].Value}:${s[0].Value};")
+}
+Console.Write("${a[0].Value}:${s[0].Value}")
+`, "IteratorRebuild7054", executable: true)
+        IlVerifier.Verify(app)
+        Assert.Equal("1:1:2;2:7:2;7:8", fixture.Run(app))
+    }
+
+    @Fact
     func HeapOwnerReachedThroughABorrowSurvivesAwaitWithoutRetainingTheBorrow() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let imported = fixture.CompileCSharp(`namespace HeapOwner7054;
