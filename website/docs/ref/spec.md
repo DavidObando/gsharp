@@ -1543,6 +1543,12 @@ Generic instantiation uses brackets and bounded lookahead to distinguish type ar
 
 Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. As in C#, when the lambda's return value needs a conversion that changes its representation to reach the delegate's return type (numeric, nullable, boxing or user-defined), the tree body contains that conversion: `(x uint32) -> x` against `Expression[Func[uint32, int64]]` has the body `Convert(x, Int64)`. A reference conversion (for example `string` to `object`) keeps the lambda's own body. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
 
+When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
+An explicitly typed lambda parameter must match the corresponding expression-tree delegate parameter type.
+A lambda with a value-returning body prefers an applicable value-returning delegate over a `void` delegate with the same inputs.
+The lambda's return can also infer a type argument when the expression-tree target belongs to a single generic method.
+If a selected `void` delegate receives a call expression that returns a value, the tree keeps that call and discards its result.
+
 An inferred function value retains its declared optional defaults: `let f = (x int32 = 7) -> x; f()` returns `7`.
 Named arguments can omit optional slots.
 A written function type, such as `(int32) -> int32`, has no defaults and requires its full argument list.
@@ -1569,7 +1575,10 @@ with its parameter values.
 
 A lambda with only `nil` results does not supply a result type for generic
 inference. If another argument fixes that type, each `nil` result must convert
-to the selected delegate's return type.
+to the selected delegate's return type. Without a function or delegate
+signature, a lambda that returns only `nil` cannot infer its return type
+(`GS0362`). For example, write `let f () -> string? = () -> nil`
+instead of `let f = () -> nil`.
 
 ### Accessor chains
 

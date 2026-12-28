@@ -1707,7 +1707,7 @@ shared class SpillSequenceSpiller {
             receiver BoundExpression,
             arguments ImmutableArray[BoundExpression],
             preserveReceiver bool = false,
-            needsDefensiveCopy bool = false
+            isReadOnlyMember bool = false
         )(
             Locals ImmutableArray[LocalVariableSymbol],
             SideEffects ImmutableArray[BoundStatement],
@@ -1737,7 +1737,7 @@ shared class SpillSequenceSpiller {
             if argsHaveAwait && !preserveReceiver {
                 receiver = CaptureReceiverAcrossSuspension(
                     receiver,
-                    preserveStorage: !needsDefensiveCopy,
+                    preserveStorage: !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember),
                     locals,
                     sideEffects
                 )
@@ -1753,9 +1753,7 @@ shared class SpillSequenceSpiller {
                 call.Receiver,
                 call.Arguments,
                 preserveReceiver: call.IsNonVirtualBaseCall,
-                needsDefensiveCopy: includeControlFlowInBlockExpressions &&
-                    RefCapabilities.IsReadOnlyReference(call.Receiver) &&
-                    !RefCapabilities.IsReadOnlyMethod(call.Method)
+                isReadOnlyMember: RefCapabilities.IsReadOnlyMethod(call.Method)
             )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
@@ -1777,12 +1775,7 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillUserInstanceCall(call BoundUserInstanceCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
-                call.Receiver,
-                call.Arguments,
-                needsDefensiveCopy: includeControlFlowInBlockExpressions &&
-                    RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(call.Receiver)
-            )
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
@@ -3550,9 +3543,7 @@ shared class SpillSequenceSpiller {
             let (locals, sideEffects, target, args) = SpillReceiverAndArguments(
                 index.Target,
                 index.Arguments,
-                needsDefensiveCopy: includeControlFlowInBlockExpressions &&
-                    RefCapabilities.IsReadOnlyReference(index.Target) &&
-                    !(index.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter))
+                isReadOnlyMember: index.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
             )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(index)
@@ -4082,7 +4073,7 @@ shared class SpillSequenceSpiller {
         ) BoundExpression {
             if preserveStorage && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) {
                 if HasOpaqueStorageRoot(receiver) ||
-                    (includeControlFlowInBlockExpressions && RefCapabilities.IsBorrowedLocation(receiver)) {
+                    (includeControlFlowInBlockExpressions && RefCapabilities.ReceiverNeedsBorrow(receiver)) {
                     let local = MakeSpillTemp(receiver.Type)
                     local.IsSpilledBorrowedReceiver = true
                     locals.Add(local)
@@ -4103,7 +4094,7 @@ shared class SpillSequenceSpiller {
         // A ref-returning storage root needs a ref local, which cannot live across a suspension.
         private func HasOpaqueStorageRoot(receiver BoundExpression?) bool {
             var current = receiver
-            while current != nil {
+            while current != nil && !Binder.IsReferenceTypeForConstraint(current.Type) {
                 if SideEffectSpiller.IsOpaqueStorageReceiver(current) {
                     return true
                 }

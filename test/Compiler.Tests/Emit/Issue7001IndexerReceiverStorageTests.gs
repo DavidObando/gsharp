@@ -10,6 +10,41 @@ import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
     @Fact
+    func HeapOwnerReachedThroughABorrowSurvivesAwaitWithoutRetainingTheBorrow() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let imported = fixture.CompileCSharp(`namespace HeapOwner7054;
+public struct Cell { public int Value; public Owner Owner; }
+public class Owner { public Cell Cell; }
+public class Holder {
+    public Owner Owner = new();
+    public Cell Cell = new() { Owner = new() };
+    public ref Owner BorrowOwner() => ref Owner;
+    public ref Cell BorrowCell() => ref Cell;
+}`, "HeapOwner7054")
+        let app = fixture.Compile(`import System
+import System.Threading.Tasks
+import HeapOwner7054
+async func Replace(h Holder) int32 {
+    await Task.Yield()
+    h.Owner = Owner()
+    h.Cell.Owner = Owner()
+    return 6
+}
+async func Run() {
+    let h = Holder()
+    let first = h.Owner
+    h.BorrowOwner().Cell.Value = await Replace(h)
+    let second = h.Cell.Owner
+    h.BorrowCell().Owner.Cell.Value += await Replace(h)
+    Console.Write("${first.Cell.Value}:${second.Cell.Value}:${h.Owner.Cell.Value}:${h.Cell.Owner.Cell.Value}")
+}
+Run().Wait()
+`, "HeapOwnerConsumer7054", executable: true, "/r:" + imported)
+        IlVerifier.Verify(app, []string{imported})
+        Assert.Equal("6:6:0:0", fixture.Run(app))
+    }
+
+    @Fact
     func ControlFlowValuesPreserveBorrowedReceiverAndOperandOrder() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

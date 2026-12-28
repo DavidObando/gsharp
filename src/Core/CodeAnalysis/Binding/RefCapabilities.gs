@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -60,6 +61,64 @@ internal shared class RefCapabilities {
             case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol}: true
             default: false
         }
+
+    // Receiver spilling can snapshot a heap owner or reconstruct a native slice element.
+    internal func ReceiverNeedsBorrow(
+        receiver BoundExpression,
+        knownLocations HashSet[VariableSymbol]? = nil,
+        reconstructNativeSlice bool = true
+    ) bool {
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            return false
+        }
+        return switch receiver {
+            case field is BoundFieldAccessExpression when field.Receiver != nil:
+            ReceiverNeedsBorrow(field.Receiver, knownLocations, reconstructNativeSlice)
+            case BoundClrPropertyAccessExpression{Member: FieldInfo field, Receiver: {} owner}
+            when !field.FieldType.IsByRef: ReceiverNeedsBorrow(owner, knownLocations, reconstructNativeSlice)
+            case tuple is BoundTupleElementAccessExpression: ReceiverNeedsBorrow(
+                tuple.Receiver,
+                knownLocations,
+                reconstructNativeSlice
+            )
+            case block is BoundBlockExpression: ReceiverNeedsBorrow(
+                block.Expression,
+                knownLocations,
+                reconstructNativeSlice
+            )
+            case conditional is BoundConditionalExpression: ReceiverNeedsBorrow(
+                conditional.WhenTrue,
+                knownLocations,
+                reconstructNativeSlice
+            ) ||
+                ReceiverNeedsBorrow(conditional.WhenFalse, knownLocations, reconstructNativeSlice)
+            case address is BoundConditionalAddressExpression:
+            ReceiverNeedsBorrow(address.WhenTrueOperand, knownLocations, reconstructNativeSlice) ||
+                ReceiverNeedsBorrow(address.WhenFalseOperand, knownLocations, reconstructNativeSlice)
+            case address is BoundAddressOfExpression:
+            ReceiverNeedsBorrow(address.Operand, knownLocations, reconstructNativeSlice)
+            case dereference is BoundDereferenceExpression when reconstructNativeSlice &&
+                SideEffectSpiller.IsNativeSliceElementOperand(dereference.Operand): false
+            case dereference is BoundDereferenceExpression: ReceiverNeedsBorrow(
+                dereference.Operand,
+                knownLocations,
+                reconstructNativeSlice
+            )
+            case index is BoundClrIndexExpression when reconstructNativeSlice &&
+                SideEffectSpiller.IsNativeSliceElementOperand(index): false
+            case index is BoundIndexExpression when !reconstructNativeSlice && index.IsArrayBackedElementAccess:
+            IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners: false)
+            case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
+                (
+                    variable.Variable is LocalVariableSymbol{
+                        RefKind: not RefKind.None,
+                        ManagedReferenceOrigin: {} origin
+                    } &&
+                        ReceiverNeedsBorrow(origin, knownLocations, reconstructNativeSlice)
+                )
+            default: IsBorrowedLocation(receiver, knownLocations)
+        }
+    }
 
     internal func IsBorrowedLocation(
         expression BoundExpression,
