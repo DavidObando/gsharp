@@ -5313,29 +5313,33 @@ internal partial class ExpressionBinder {
                     return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
                 }
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
+                let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
+                let hasOpenSlot = TypeSymbol.ContainsTypeParameter(sourceType) ||
+                    TypeSymbol.ContainsTypeParameter(nativeTarget)
+                let ownerHasTypeArguments = receiverType != nil &&
+                    Conversion.IsConstructedImportedReferenceTarget(receiverType)
                 if (
                     requireSubstitutedParameter ||
                         (
-                            (
-                                Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget) ||
-                                    ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
-                            ) &&
+                            (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(boundArguments[argIndex] is BoundFunctionLiteralExpression) &&
-                                parameter.Member is not ConstructorInfo &&
+                                (
+                                    parameter.Member is not ConstructorInfo ||
+                                        Conversion.NeedsSymbolicNominalProof(sourceType)
+                                ) &&
                                 sourceType.StripToBareShape() is not StructSymbol &&
                                 !Conversion.IsRejectedFixedArrayShapeMismatch(sourceType, nativeTarget) &&
                                 !ChannelTypeSymbol.TryGetChannelShape(sourceType, out _, out _, out _) &&
                                 sourceType.StripToBareShape() is not MapTypeSymbol &&
                                 (
-                                    TypeSymbol.ContainsTypeParameter(sourceType) ||
-                                        TypeSymbol.ContainsTypeParameter(nativeTarget) ||
+                                    hasOpenSlot ||
+                                        ownerHasTypeArguments ||
                                         (
-                                            receiverType != nil &&
-                                                Conversion.IsConstructedImportedReferenceTarget(receiverType) &&
-                                                (
-                                                    Conversion.NeedsSymbolicNominalProof(sourceType) ||
-                                                        Conversion.NeedsSymbolicNominalProof(nativeTarget)
-                                                )
+                                            targetIsArray &&
+                                                !ClrNullability
+                                                    .GetOpenParameterDefinition(parameter)
+                                                    .ParameterType
+                                                    .ContainsGenericParameters
                                         )
                                 )
                         )

@@ -3546,6 +3546,15 @@ class Conversion {
                 return false
             }
             let interfaceElement = positions[0]
+            let arrayParameter = arrayElement.StripToBareShape() is TypeParameterSymbol
+            let interfaceParameter = interfaceElement.StripToBareShape() is TypeParameterSymbol
+            if interfaceParameter &&
+                !arrayParameter &&
+                !ConversionMetadataHelpers.IsObjectType(arrayElement) &&
+                !ProvesNominalReference(arrayElement, interfaceElement) &&
+                !ProvesNominalReference(interfaceElement, arrayElement) {
+                return false
+            }
             let hasCovariantElement = GetPositionVariance(bare, 0) == TypeParameterVariance.Out
             if !hasCovariantElement &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(arrayElement, interfaceElement) &&
@@ -3564,8 +3573,6 @@ class Conversion {
             if nestedOverlap is {} overlap {
                 return overlap
             }
-            let arrayParameter = arrayElement.StripToBareShape() is TypeParameterSymbol
-            let interfaceParameter = interfaceElement.StripToBareShape() is TypeParameterSymbol
             return if arrayParameter || interfaceParameter { arrayParameter != interfaceParameter } else { nil }
         }
 
