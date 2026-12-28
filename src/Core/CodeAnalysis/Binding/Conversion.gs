@@ -3043,7 +3043,12 @@ class Conversion {
                 ConversionMetadataHelpers.IsHandleBackedType(targetShape) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceShape, targetShape)
             }
-            return if !needsSymbolicProof &&
+            // A nongeneric target cannot depend on erased source arguments.
+            let targetIsNonGeneric = !NeedsSymbolicNominalProof(targetShape) &&
+                OneDimensionalArrayElement(targetShape) == nil &&
+                targetShape is not RectangularArrayTypeSymbol &&
+                ConversionMetadataHelpers.GetElementPositions(targetShape).IsDefaultOrEmpty
+            return if (!needsSymbolicProof || targetIsNonGeneric) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(targetShape, out var targetClr) {
                 ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
