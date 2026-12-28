@@ -1538,6 +1538,8 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 
 The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand must be of a nullable type (a nullable reference type `T?` or a `Nullable<T>` value type); for a value-type `T?`, "is nil" is `HasValue == false`. The result type is the best common type of the operands: when both sides share an underlying type `T`, the result is `T` (when `b` is non-nullable) or `T?` (when `b` is itself nullable).
 
+The selected operand is implicitly converted to the result type after the nil test. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection.
+
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 
 The right operand may be a [throw-expression](#throw-expressions) — `a ?? throw e` — in which case the result type is `a`'s underlying type and the `throw` runs only when `a` reads as nil.

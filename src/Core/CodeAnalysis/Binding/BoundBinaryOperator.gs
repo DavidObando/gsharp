@@ -402,14 +402,10 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     leftType != TypeSymbol.Error &&
                     rightType != TypeSymbol.Error {
                     var common TypeSymbol? = nil
-                    let rightToLeft = Conversion.Classify(rightUnderlying, leftUnderlying)
-                    if rightToLeft.Exists && rightToLeft.IsImplicit {
+                    if HasImplicitCoalesceConversion(rightUnderlying, leftUnderlying) {
                         common = leftUnderlying
-                    } else {
-                        let leftToRight = Conversion.Classify(leftUnderlying, rightUnderlying)
-                        if leftToRight.Exists && leftToRight.IsImplicit {
-                            common = rightUnderlying
-                        }
+                    } else if HasImplicitCoalesceConversion(leftUnderlying, rightUnderlying) {
+                        common = rightUnderlying
                     }
                     if common != nil {
                         return BoundBinaryOperator(
@@ -453,6 +449,22 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             }
             return nil
         }
+
+        internal func HasImplicitCoalesceConversion(source TypeSymbol, target TypeSymbol) bool {
+            let conversion = Conversion.Classify(source, target)
+            if conversion.IsImplicit && !conversion.IsStructuralProjection {
+                return true
+            }
+            if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target) {
+                return true
+            }
+            // Collection members do not expose the elements that a projection would have to copy.
+            return conversion.IsImplicit && !(IsCoalesceCollection(source) && IsCoalesceCollection(target))
+        }
+
+        private func IsCoalesceCollection(type TypeSymbol) bool ->
+        CallBindingHandleQueries.TryGetMetadataCollectionElementType(type, out _) ||
+            StatementBinderHandleQueries.TryGetLegacyEnumerableElementType(type, out _)
 
         /// Issue #1480: builds a target-typed null-coalescing operator whose result
         /// is the supplied [`resultType`](paramref) (the contextual target type)

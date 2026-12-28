@@ -115,6 +115,81 @@ Console.WriteLine(y ?? "n/a")`
         Assert.Equal("defaulted${Environment.NewLine}kept${Environment.NewLine}", output)
     }
 
+    @Theory
+    @InlineData("HashSet[int32]", "List[int32]")
+    @InlineData("List[int32]", "HashSet[int32]")
+    func UnrelatedCollections_DoNotJoin(left string, right string) {
+        let source = `package P
+import System.Collections.Generic
+
+func Join(x ` + left + `?, y ` + right + `) ` + right + ` -> x ?? y
+
+let _ = Join(nil, ` + right + `())`
+        let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exitCode)
+        Assert.True(diagnostics.Contains("error GS0129"), diagnostics)
+    }
+
+    @Fact
+    func PresentOperand_InvokesImplicitConversionOnce() {
+        const source = `package P
+import System
+
+struct Token {
+    var value int32
+}
+
+func operator implicit (x Token) int32 {
+    Console.WriteLine("convert")
+    return x.value
+}
+
+func Read(present bool) Token? {
+    Console.WriteLine("read")
+    if present {
+        return Token{value: 7}
+    }
+    return nil
+}
+
+func Fallback() int32 {
+    Console.WriteLine("fallback")
+    return 42
+}
+
+Console.WriteLine(Read(true) ?? Fallback())
+Console.WriteLine(Read(false) ?? Fallback())`
+        let output = CompileAndRun(source)
+        Assert.Equal("read\nconvert\n7\nread\nfallback\n42\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    @Fact
+    func PresentOperand_ConvertsTheWholeTuple() {
+        const source = `package P
+import System
+
+func Join(left (int32, int32)?, right (int64, int32)) (int64, int32) -> left ?? right
+
+Console.WriteLine(Join((3, 4), (5000000000, 6)))
+Console.WriteLine(Join(nil, (5000000000, 6)))`
+        let output = CompileAndRun(source)
+        Assert.Equal("(3, 4)\n(5000000000, 6)\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    @Fact
+    func PresentOperand_PopulatesTheProjectedObject() {
+        const source = `package P
+import System
+
+class Src { prop Name string { get -> "retained" } }
+class Dst { var Name string = "default" }
+func Read(a Src?, b Dst) Dst -> a ?? b
+Console.WriteLine(Read(Src(), Dst()).Name)
+Console.WriteLine(Read(nil, Dst()).Name)`
+        let output = CompileAndRun(source)
+        Assert.Equal("retained\ndefault\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
     @Fact
     func RemovedElvisSpelling_IsParseError() {
         // Issue #941: the former `?:` null-coalescing spelling was removed.
