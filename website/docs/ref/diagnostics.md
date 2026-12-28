@@ -418,7 +418,7 @@ Such a type is emitted with `System.Runtime.CompilerServices.IsByRefLikeAttribut
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing / converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (instance, primary-constructor, or static — **including an auto-property's compiler-synthesized backing field**), capturing it in a closure, declaring it as a local in an `async` function or an iterator (where it would be hoisted into the heap-allocated state machine), using it as a generic type argument, or returning it from a function when its value scope is explicit or implicitly `scoped`. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span` (box); a `class`/`struct` field typed `Span[int32]`; `struct X { prop Values Span[int32] }` (auto-property backing field); `ref struct X { shared { prop Values Span[int32] } }` (static backing field); capturing a `ReadOnlySpan[char]` local inside `func() { ... }`; declaring a `Span[int32]` local in an `async` function; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }` — add `@UnscopedRef` to opt out. |
+| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing or converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (including an auto-property's backing field) or a static field, capturing it in a closure, storing it as a parameter or receiver in an async or iterator state machine, declaring a local in a synchronous iterator, keeping a local live across suspension in an async function or async iterator, using it as a generic type argument, or returning it when its value is explicitly or implicitly `scoped`. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span`; a `Span[int32]` field or auto-property in an ordinary struct; `ref struct X { shared { prop Values Span[int32] } }`; capturing a `ReadOnlySpan[char]` local in a lambda; an async state-machine method with a `Span[int32]` parameter; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }`. |
 
 A **computed** property of a by-ref-like type is fine — it has no backing field, so nothing reaches the heap — and so is an *instance* auto-property inside a `ref struct`. Indexers cannot reach this rule at all: G# has no auto-indexer form (a bodiless indexer is GS0371), so an indexer never synthesizes a backing field.
 
@@ -474,7 +474,7 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS9001 | Error | Cannot take the address of a non-lvalue. | `&(1 + 2)` — the operand is a temporary expression. |
 | GS9002 | Error | Argument must be passed by `ref`. | A `ref` parameter called without the `ref` modifier. |
 | GS9003 | Error | Variable not definitely assigned before `ref` use. | `ref x` where `x` has not been assigned. |
-| GS9004 | Error | By-ref value cannot escape its declaration scope. | Returning a `*T` (managed-pointer) value from a function, capturing a `*T` local in a closure, hoisting a `*T` local into an `async`/iterator state machine, referencing an entry-point-local top-level `*T` or `ref struct` variable from a function or lambda, or using a `*T` return type in a function literal. Also raised when returning a `ref struct` parameter annotated as `scoped`. |
+| GS9004 | Error | By-ref value cannot escape its declaration scope. | Returning a `*T` (managed-pointer) value from a function, capturing a `*T` local in a closure, storing a by-ref parameter or a `*T` local in an async or iterator state machine, referencing an entry-point-local top-level `*T` or `ref struct` variable from a function or lambda, or using a `*T` return type in a function literal. |
 | GS9005 | Error | Cannot take the address of a constant. | `&myConst` where `myConst` is declared `const`. |
 | GS9006 | Error | Pointer type cannot be a field type. | A struct or class field (including static `shared` fields and top-level globals) declared with a `*T` (managed-pointer) type **outside an `unsafe` context**. Inside an `unsafe` context `*T` is an unmanaged pointer and IS legal as a field type. |
 | GS9009 | Error | Readonly storage cannot be passed to a writable `ref` or `out` parameter. | An imported `ref`/`out` parameter receives the readonly address `in view`. |
@@ -2092,25 +2092,27 @@ Cause/fix:
   constructor at the CLR level. The emitter sets both flag bits
   whenever it sees `struct`, so the explicit `init()` adds nothing.
 
-## Target-typed bare `default` literal diagnostic (GS0362)
+## Value requires a target type (GS0362)
 
 The bare `default` literal (without an
 accompanying `(T)` type clause) takes its type from the surrounding
 target-typed position: the initializer of `let`/`var` with an explicit
 type clause, the value of `return` when the enclosing function has a
 known return type, an argument to a parameter of known type, and a
-conditional branch typed by its sibling. When no target type is
-available, GS0362 fires.
+conditional branch typed by its sibling. A lambda that returns only
+`nil` likewise needs a function or delegate signature that fixes its
+return type. When no suitable type is available, GS0362 fires.
 
 | Code | Severity | Message |
 |----|----------|-------------|
-| GS0362 | Error | The bare `default` literal can only be used where its type is known from context. Use `default(T)` to spell the default value of an explicit type. |
+| GS0362 | Error | A value needs a type from context. For a bare `default` literal, write `default(T)` or supply a target type. For a lambda that returns only `nil`, supply a function or delegate type, or give a result an explicit type. |
 
 Cause/fix:
 
 - **`var x = default` with no type clause and no initializer-typed sibling.** Either add a type clause (`var x int32 = default`) or use the typed form (`var x = default(int32)`).
 - **`Console.WriteLine(default)` against an overloaded method.** Pick the overload by writing `default(T)`, where `T` matches the parameter type you want, or assign the value to a typed local first.
 - **`return default` from a function whose return type cannot be inferred.** Annotate the function's return type, or use `return default(T)` directly.
+- **`let f = () -> nil`.** Supply a signature (`let f () -> string? = () -> nil`) or type the result (`let f = () -> default(string?)`). `object` and `Delegate` alone do not specify a return type.
 
 ## Variadic-parameter diagnostics (GS0363, GS0364, GS0365)
 

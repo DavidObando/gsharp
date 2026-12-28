@@ -4432,6 +4432,30 @@ internal class LambdaBinder {
         }
     }
 
+    private sealed class NilLambdaReporter(diagnostics DiagnosticBag) : BoundTreeWalker {
+        private let reported HashSet[LambdaExpressionSyntax] = HashSet[LambdaExpressionSyntax](
+            ReferenceEqualityComparer.Instance
+        )
+
+        internal prop HasErrors bool -> reported.Count > 0
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.Function.Type == TypeSymbol.Null &&
+                    !literal
+                        .Function
+                        .Parameters
+                        .Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) &&
+                    literal.Syntax is LambdaExpressionSyntax syntax &&
+                    reported.Add(syntax) {
+                    diagnostics.ReportNilLambdaNoTargetType(syntax)
+                }
+                VisitStatement(literal.Body)
+            }
+            base.VisitExpression(node)
+        }
+    }
+
     // ADR-0076 / issue #716: walks a bound block-expression body collecting
     // the types of each `return` statement's expression. Stops at nested
     // function literals (the body is a separate lexical scope) — the
@@ -5541,6 +5565,38 @@ internal class LambdaBinder {
     shared {
         /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
         internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
+
+        internal func TryGetNilOnlyLambda(
+            expression BoundExpression,
+            @NotNullWhen(true) out syntax LambdaExpressionSyntax?
+        ) bool {
+            syntax = nil
+            if !TryGetFunctionLiteral(expression, out var literal) ||
+                literal.Function.Type != TypeSymbol.Null ||
+                literal.Function.Parameters.Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) ||
+                literal.Syntax is not LambdaExpressionSyntax lambda {
+                return false
+            }
+            syntax = lambda
+            return true
+        }
+
+        internal func ReportUntargetedNilLambdas(expression BoundExpression, diagnostics DiagnosticBag) bool {
+            if TryGetNilOnlyLambda(expression, out var literal) {
+                diagnostics.ReportNilLambdaNoTargetType(literal)
+                return true
+            }
+            if expression.Type == TypeSymbol.Null || !TypeSymbol.ContainsNullLiteralType(expression.Type) {
+                return false
+            }
+            return ReportUnmaterializedNilLambdas(expression, diagnostics)
+        }
+
+        internal func ReportUnmaterializedNilLambdas(root BoundNode, diagnostics DiagnosticBag) bool {
+            let reporter = NilLambdaReporter(diagnostics)
+            reporter.Visit(root)
+            return reporter.HasErrors
+        }
 
         /// Unwraps a bound expression to the underlying
         /// (cref:BoundFunctionLiteralExpression) if any. Handles
