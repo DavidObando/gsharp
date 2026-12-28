@@ -42,6 +42,19 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+Reassigned setter `value` parameters use a mutable local, like reassigned
+method parameters. A null literal stored by deconstruction into an oblivious
+reference property uses `default(T)` when its emitted setter requires `T`.
+This does not change the property's signature or metadata.
+Plain assignments to imported indexers in nullable-disabled code also use
+`default(T)` for null literals when the emitted setter requires `T`.
+Nullable setter values and dictionary initializers keep `nil`.
+
+LINQ query syntax uses anonymous scope objects when the selected operator
+quotes its selectors. A `let` reference member can infer its nullable type
+from the emitted expression. Operators that take delegates keep the tuple
+lowering even if the query is inside an expression tree.
+
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
 overload. Void delegates still discard the result.
@@ -122,12 +135,13 @@ literal would run member initializers that C# skips, the translation starts
 from `default(T)` and applies the member writes. This also skips boxing,
 nullable wrapping, and user-defined conversions of primary parameters.
 
-Calls and initializers pin a wide integer constant to the C# parameter type
+Calls and initializers pin an integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
 argument makes the narrower overload competitive. If the other call arguments
 can match their parameter types with literal suffixes, those suffixes keep the
 wide constant unchanged. A reference conversion preserves the original integer
-type when the value is boxed.
+type when the value is boxed, including when an expanded `params object[]`
+overload competes with an `object?` parameter.
 
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded
@@ -589,6 +603,16 @@ by a never-raise ratchet). The human-readable rollup is generated into
 must stay equal to the inventory's unsupported rows
 (`TranslatorExhaustivenessTests`), so an accidental fallthrough is minted
 `CS2GS-GAP` instead of hiding behind `CS2GS-UNSUPPORTED`.
+
+G# cannot declare CLR `ref` fields, even in `ref struct` types. cs2gs
+reports `CS2GS-GAP` at these declarations instead of emitting value fields.
+It also rejects reference reassignment (`alias = ref value`). For `ref` and
+`ref readonly` iteration it borrows each element from the original span or
+from a directly callable ref enumerator, and reports a gap for other enumerator
+patterns. An entry point with a ref loop keeps an explicit `Main`, so the
+reference remains local. An iterator can read array-backed spans by value
+when the loop body cannot observe a difference; other ref loops in iterators
+report a gap. A `scoped ref` local keeps its alias and scope.
 
 The `corpus/grid/G01…G14` apps are the per-construct differential fixtures:
 one construct per `Constructs/<SyntaxKind>.cs`, executable, stdout
