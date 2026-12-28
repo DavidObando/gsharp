@@ -4989,6 +4989,15 @@ internal partial class ExpressionBinder {
                 if argIndex < 0 || argIndex >= boundArguments.Count || clrParameterType == nil {
                     return nil
                 }
+                // A collection literal argument needs the real Invoke signature, not the erased CLR type.
+                let requireSubstitutedParameter = requireSubstitutedParameter ||
+                    (
+                        !clrParameterType.IsByRef &&
+                            parameter.Member.Name == "Add" &&
+                            receiverType != nil &&
+                            Conversion.NeedsSymbolicNominalProof(receiverType) &&
+                            LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _)
+                    )
                 if clrParameterType.IsByRef {
                     let argument = boundArguments[argIndex]
                     let paramRefKind = RefCapabilities.GetParameterRefKind(parameter)
@@ -5356,13 +5365,8 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
                     Conversion.IsConstructedImportedReferenceTarget(receiverType)
-                // A literal may need the real delegate signature even when its natural CLR type was erased.
-                let needsCollectionLiteralTarget = parameter.Member.Name == "Add" &&
-                    ownerHasTypeArguments &&
-                    LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _)
                 if (
                     requireSubstitutedParameter ||
-                        needsCollectionLiteralTarget ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(
