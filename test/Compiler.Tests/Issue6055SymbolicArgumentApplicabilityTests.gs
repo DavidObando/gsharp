@@ -142,6 +142,66 @@ try { let _ = CastClosed(delegates) } catch (ex InvalidCastException) { Console.
     }
 
     @Fact
+    func SymbolicReferenceArraysKeepApplicableOverloadsOrdered() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace ArrayContracts;
+public static class Picks {
+    public static string Span<T>(ReadOnlySpan<T> items) => "span";
+    public static string Span(object[] items) => "array";
+    public static string Params<T>(ReadOnlySpan<T> items) => "span";
+    public static string Params(params object[] items) => "params";
+    public static string Fixed<T>(T[] items) => "typed";
+    public static string Fixed(object[] items) => "object";
+}`, "SymbolicArrayContracts")
+        let dll = fixture.Compile(`import ArrayContracts
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Text
+class B { override func ToString() string -> "B" }
+func FromVariadic(items ...B) string -> String.Join(",", items)
+func FromOpen[T class](items []T) string -> String.Join(",", items)
+let items = []B{B(), B()}
+let nested = [][]B{items}
+let lists = []List[B]{List[B]{B()}}
+let fixedItems = [2]B{B(), B()}
+Console.WriteLine(String.Join(",", items))
+Console.WriteLine(String.Join(',', items))
+Console.WriteLine(String.Concat(items))
+Console.WriteLine(StringBuilder().AppendJoin(",", items).ToString())
+Console.WriteLine(FromVariadic(items))
+Console.WriteLine(FromOpen[B](items))
+Console.WriteLine(String.Join(",", items.Select((item B) -> item).ToArray()))
+Console.WriteLine(Picks.Span(nested))
+Console.WriteLine(Picks.Span(lists))
+Console.WriteLine(Picks.Params(nested))
+Console.WriteLine(Picks.Params(lists))
+Console.WriteLine(Picks.Fixed(fixedItems))
+`, "symbolic-array-overloads", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\ntyped\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func InvariantNativeCarriersDoNotGainAnErasedCheckedReferenceConversion() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+class A {}
+class B {}
+func MapCast(v map[string, B]) map[string, A] -> cast[map[string, A]](v)
+func DictionaryCast(v map[string, B]) Dictionary[string, A] -> cast[Dictionary[string, A]](v)
+func ChanCast(v chan[A]) chan[B] -> cast[chan[B]](v)
+func MapAs(v map[string, B]) map[string, A]? -> v as map[string, A]
+`, "invariant-native-cast", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("invariant-native-cast.gs(4,71,4,72): error GS0155:", output)
+        Assert.Contains("invariant-native-cast.gs(5,92,5,93): error GS0155:", output)
+        Assert.Contains("invariant-native-cast.gs(6,51,6,52): error GS0155:", output)
+        Assert.Contains("invariant-native-cast.gs(7,49,7,68): error GS0637:", output)
+    }
+
+    @Fact
     func CheckedDelegateCastsAndAnnotatedGenericInputsRetainMainBehavior() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System
