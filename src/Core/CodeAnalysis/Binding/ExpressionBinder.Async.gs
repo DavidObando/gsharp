@@ -1611,9 +1611,15 @@ internal partial class ExpressionBinder {
         // function's logical result, which may itself be `T!`, and checking it
         // would both hide the call from the test and assert a legitimate nil.
         operand = binderCtx.InsertPlatformCheck(operand, syntax.Expression.Location, "an awaited operand")
-        if !TryGetTaskElementType(operand.Type, out var element) {
+        // A reference annotation does not change the awaitable's CLR shape.
+        // Keep the constructed type for both result and awaiter binding.
+        let awaitableType = operand.Type.StripTopLevelReferenceNullability()
+        if !TryGetTaskElementType(awaitableType, out var element) {
             Diagnostics.ReportTypeIsNotAwaitable(syntax.Expression.Location, operand.Type)
             return BoundErrorExpression(nil)
+        }
+        if !object.ReferenceEquals(awaitableType, operand.Type) {
+            operand = BoundConversionExpression(nil, awaitableType, operand)
         }
         // ADR-0174 D4, the `await g()` row: awaiting makes the AWAITING
         // function suspending. Inside an `async func` (or an async iterator)
@@ -1759,13 +1765,21 @@ internal partial class ExpressionBinder {
             }
         }
 
-        // The implicit await produced by CompleteSuspendingCall yields the logical
-        // type R; a genuine nested await (`await (await f())` on a `Task[Task[T]]`)
-        // yields a Task and is left to the ordinary path.
-        private func IsCompletedSuspendingCall(operand BoundExpression) bool -> (
-            operand is BoundAwaitExpression && !TryGetTaskElementType(operand.Type, out _)
-        ) ||
-            (operand is BoundImportedCallExpression bridge && LockRegions.IsBlockingBridge(bridge))
+        private func IsCompletedSuspendingCall(operand BoundExpression) bool {
+            if operand is BoundAwaitExpression awaitExpr {
+                if awaitExpr.ImplicitCompletionOperand != nil {
+                    // Do not swallow an explicit await of a genuine task returned by the call.
+                    return !TryGetTaskElementType(operand.Type, out _)
+                }
+                // A nullable awaitable still requires a second await, which rejects the nullable operand.
+                if operand.Type.StripTopLevelPlatform().TryGetValueNullableUnderlying(out var underlying) &&
+                    TryGetTaskElementType(underlying, out _) {
+                    return false
+                }
+                return !TryGetTaskElementType(operand.Type, out _)
+            }
+            return operand is BoundImportedCallExpression bridge && LockRegions.IsBlockingBridge(bridge)
+        }
 
         // Issue #1785: `Task[T?]` for a same-compilation user value type
         // (struct/enum) wraps T in a NullableTypeSymbol, whose ClrType is null

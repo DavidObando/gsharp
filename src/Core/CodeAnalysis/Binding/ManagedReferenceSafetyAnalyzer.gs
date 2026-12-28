@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding.Suspension
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -17,7 +18,7 @@ import System.Reflection
 internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
     private let diagnostics DiagnosticBag
     private let required Dictionary[TypeSymbol, TypeSymbol?] = Dictionary[TypeSymbol, TypeSymbol?]()
-    private let managedLocations HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+    private let borrowedReceivers HashSet[VariableSymbol] = HashSet[VariableSymbol]()
     private let analyzedFunctions HashSet[
         (Function FunctionSymbol, InitializerOwner StructSymbol?, InitializerAnchor SyntaxNode?)
     ] = HashSet[(Function FunctionSymbol, InitializerOwner StructSymbol?, InitializerAnchor SyntaxNode?)]()
@@ -48,6 +49,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
     private var expressionAnchor SyntaxNode?
     private var overwrittenInitializerResult BoundExpression?
     private var analyzingStateMachine bool
+    private var channelsSuspend bool
     private var analyzingNativeSupport bool
 
     private init(diagnostics DiagnosticBag) {
@@ -69,6 +71,108 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             this.expressionAnchor = previousAnchor
         }
     }
+
+    override func VisitStatement(node BoundStatement?) {
+        let previous = this.channelsSuspend
+        if node is BoundFixedStatement || (node is BoundTryStatement try_ && LockRegions.IsLockRegion(try_)) {
+            this.channelsSuspend = false
+        }
+        try {
+            base.VisitStatement(node)
+        } finally {
+            this.channelsSuspend = previous
+        }
+    }
+
+    protected override func VisitBlockStatement(node BoundBlockStatement) {
+        if this.analyzingStateMachine {
+            this.VisitBorrowSequence(node.Statements)
+        } else {
+            base.VisitBlockStatement(node)
+        }
+    }
+
+    protected override func VisitBlockExpression(node BoundBlockExpression) {
+        if this.analyzingStateMachine {
+            this.VisitBorrowSequence(
+                node.Statements,
+                node.Expression,
+                node.Syntax is NullCoalescingAssignmentExpressionSyntax
+            )
+        } else {
+            base.VisitBlockExpression(node)
+        }
+    }
+
+    private func VisitBorrowSequence(
+        statements ImmutableArray[BoundStatement],
+        result BoundExpression? = nil,
+        resultMayWriteAfterSuspension bool = false
+    ) {
+        // Lowering can put the capture, suspension and write in separate statements.
+        var captures HashSet[VariableSymbol]? = nil
+        var suspendedCaptures HashSet[VariableSymbol]? = nil
+        var suspension BoundStatement? = nil
+        var reported = false
+        for statement in statements {
+            if !reported && suspendedCaptures != nil {
+                if CapturedBorrowUse(suspendedCaptures).ContainsUse(statement) {
+                    this.Report(statement, "a borrowed assignment target cannot survive suspension", suspension)
+                    reported = true
+                }
+            }
+            if !reported && captures != nil && this.HasSuspension(statement) {
+                suspendedCaptures ??= HashSet[VariableSymbol]()
+                suspendedCaptures.UnionWith(captures)
+                suspension = statement
+            }
+            this.VisitStatement(statement)
+            if !reported &&
+                statement is BoundVariableDeclaration{
+                    Variable: LocalVariableSymbol{Type: ByRefTypeSymbol, DeclaringSyntax: nil} capture
+                } &&
+                this.borrowedReceivers.Contains(capture) {
+                captures ??= HashSet[VariableSymbol]()
+                captures.Add(capture)
+            }
+        }
+        if result != nil {
+            let crossing = if resultMayWriteAfterSuspension && captures != nil && this.HasSuspension(result) {
+                captures
+            } else {
+                suspendedCaptures
+            }
+            if !reported && crossing != nil && CapturedBorrowUse(crossing).ContainsUse(result) {
+                this.Report(result, "a borrowed assignment target cannot survive suspension", suspension)
+            }
+            this.VisitExpression(result)
+        }
+    }
+
+    private class CapturedBorrowUse(captures HashSet[VariableSymbol]) : BoundTreeWalker {
+        private prop Found bool {
+            get;
+            private set;
+        }
+
+        internal func ContainsUse(node BoundNode) bool {
+            this.Visit(node)
+            return Found
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if Found {
+                return
+            }
+            if node is BoundVariableExpression read && captures.Contains(read.Variable) {
+                Found = true
+                return
+            }
+            base.VisitExpression(node)
+        }
+    }
+
+    private func HasSuspension(node BoundNode) bool -> AsyncBoundTreeQueries.HasSuspension(node, this.channelsSuspend)
 
     private func AnalyzeExpression(node BoundExpression?) {
         if node != nil && !this.analyzingNativeSupport {
@@ -162,17 +266,19 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             }
             case property is BoundPropertyAssignmentExpression {
                 this.CheckScopedStore(property.Value, property)
-                this.CheckSuspendingLocation(property.Receiver, property.Value, captureReferenceOwners: true)
+                this.CheckSuspendingLocation(property.Receiver, property.Value)
             }
             case property is BoundClrPropertyAssignmentExpression {
                 this.CheckScopedStore(property.Value, property)
-                this.CheckSuspendingLocation(property.Receiver, property.Value, captureReferenceOwners: true)
+                this.CheckSuspendingLocation(property.Receiver, property.Value)
             }
             case index is BoundIndexAssignmentExpression {
                 this.CheckScopedStore(index.Value, index)
                 for argument in index.Indices {
                     this.CheckScopedStore(argument)
+                    this.CheckSuspendingLocation(index.TargetExpression ?? VariableReceiver(index.Target), argument)
                 }
+                this.CheckSuspendingLocation(index.TargetExpression ?? VariableReceiver(index.Target), index.Value)
             }
             case index is BoundClrIndexAssignmentExpression {
                 this.CheckScopedStore(index.Value, index)
@@ -189,6 +295,13 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 LocalVariableSymbol and {RefKind: RefKind.None}
             ) {
                 this.CheckScopedStore(globalAssignment.Expression, globalAssignment)
+            }
+            case BoundAssignmentExpression{
+                Variable: LocalVariableSymbol{RefKind: RefKind.None, Type: ByRefTypeSymbol} local
+            } assignment {
+                if RefCapabilities.LocationNeedsBorrow(assignment.Expression, this.borrowedReceivers) {
+                    this.borrowedReceivers.Add(local)
+                }
             }
             case indirect is BoundIndirectAssignmentExpression {
                 this.CheckScopedStore(indirect.Value, indirect)
@@ -216,7 +329,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 this.CheckArguments(baseCall.Arguments, baseCall.Method, baseCall.Receiver)
             }
             case index is BoundClrIndexExpression {
-                this.CheckArguments(index.Arguments, receiver: index.Target)
+                let defensiveCopy = RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                    index.Target,
+                    index.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
+                )
+                this.CheckArguments(index.Arguments, receiver: if defensiveCopy { nil } else { index.Target })
             }
             case binary is BoundClrBinaryOperatorExpression when !IsManagedReferenceEquality(binary) {
                 this.CheckArguments(ImmutableArray.Create(binary.Left, binary.Right), binary.Function)
@@ -245,8 +362,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             this.CheckArguments(operation.Arguments, operation.CalledFunction as FunctionSymbol, receiver)
         }
         if node is BoundIndirectAssignmentExpression assignment &&
-            this.IsManagedLocation(assignment.Pointer) &&
-            AsyncBoundTreeQueries.HasAwait(assignment.Value) {
+            RefCapabilities.LocationNeedsBorrow(assignment.Pointer, this.borrowedReceivers) &&
+            this.HasSuspension(assignment.Value) {
             this.Report(
                 assignment,
                 "a borrowed write cannot survive suspension; evaluate the value before selecting the borrow"
@@ -265,13 +382,13 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         if node.Initializer != nil && node.Variable is GlobalVariableSymbol {
             this.CheckScopedStore(node.Initializer, node)
         }
-        if node.Initializer != nil &&
-            this.IsManagedLocation(node.Initializer) &&
+        if node.Initializer is {} initializer &&
+            RefCapabilities.LocationNeedsBorrow(initializer, this.borrowedReceivers) &&
             (
                 node.Variable.Type is ByRefTypeSymbol ||
                     (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
             ) {
-            this.managedLocations.Add(node.Variable)
+            this.borrowedReceivers.Add(node.Variable)
         }
         if node.Initializer is BoundDefaultExpression &&
             node.Variable is LocalVariableSymbol &&
@@ -304,12 +421,14 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             return
         }
         let previous = this.analyzingStateMachine
+        let previousChannels = this.channelsSuspend
         let previousNativeSupport = this.analyzingNativeSupport
         this.analyzingNativeSupport = function.StaticOwnerType is StructSymbol{IsNativeProtocolSupport: true}
         if !this.analyzingNativeSupport {
             NativeProtocolSafety.ValidateSignature(function, this.diagnostics)
         }
         this.analyzingStateMachine = function.IsAsyncOrSuspending || IteratorDetection.ContainsYield(body)
+        this.channelsSuspend = function.IsAsyncOrSuspending
         if this.analyzingStateMachine {
             for parameter in function.Parameters {
                 if ManagedReferenceOrigins.IsScopedHandle(parameter) {
@@ -328,6 +447,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         this.Visit(body)
         this.analyzingStateMachine = previous
+        this.channelsSuspend = previousChannels
         this.analyzingNativeSupport = previousNativeSupport
     }
 
@@ -348,13 +468,14 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 this.Report(argument, "a scoped managed-reference value requires a scoped parameter")
             }
             this.CheckSuspendingLocation(receiver, argument)
-            if borrowed && AsyncBoundTreeQueries.HasAwait(argument) {
+            if borrowed && this.HasSuspension(argument) {
                 this.Report(
                     argument,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
                 )
             }
-            borrowed |= argument.Type is ByRefTypeSymbol && this.IsManagedLocation(argument)
+            borrowed |= argument.Type is ByRefTypeSymbol &&
+                RefCapabilities.LocationNeedsBorrow(argument, this.borrowedReceivers)
         }
     }
 
@@ -514,7 +635,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             "zero initialization would synthesize a null non-null managed-reference field '${storage.Key.Name}'; explicitly construct the aggregate"
                         )
                     }
-                } else if storage.Key.Accessibility != Accessibility.Public &&
+                } else if !zeroValue.StructType.RequiresImportedZeroConstructor &&
+                    storage.Key.Accessibility != Accessibility.Public &&
                     MagicCollectionZeroValue.TrySynthesizeEmptyInstance(zeroValue.Syntax, storage.Value) != nil &&
                     zeroValue.Syntax is {} syntax {
                     // No in-type store exists, and an external private-field
@@ -552,16 +674,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
     }
 
-    private func CheckSuspendingLocation(
-        receiver BoundExpression?,
-        value BoundExpression,
-        captureReferenceOwners bool = false
-    ) {
-        // Method receivers cannot yet use the property/borrow address reconstruction path.
+    private func CheckSuspendingLocation(receiver BoundExpression?, value BoundExpression) {
         if receiver != nil &&
             !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
-            RefCapabilities.IsBorrowedLocation(receiver, this.managedLocations, captureReferenceOwners) &&
-            AsyncBoundTreeQueries.HasAwait(value) {
+            RefCapabilities.LocationNeedsBorrow(receiver, this.borrowedReceivers) &&
+            this.HasSuspension(value) {
             if (
                 this.initializerAnchor ??
                     value.Syntax ??
@@ -575,11 +692,6 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             }
         }
     }
-
-    private func IsManagedLocation(expression BoundExpression) bool -> RefCapabilities.IsBorrowedLocation(
-        expression,
-        this.managedLocations
-    )
 
     private func CheckConstruction(
         type StructSymbol,

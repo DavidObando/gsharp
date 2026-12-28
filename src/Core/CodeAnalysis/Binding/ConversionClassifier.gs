@@ -1674,6 +1674,14 @@ internal class ConversionClassifier {
                 voidTargetFnType.ReturnType == TypeSymbol.Void &&
                 voidTargetFnType.Arity == voidCandidateFnType.Arity &&
                 !object.ReferenceEquals(type, voidCandidateFnType) {
+                if LambdaBinder.IsUnadaptedAsyncVoidLiteral(voidCandidateLiteral, voidTargetFnType) {
+                    if callParameter == nil {
+                        Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                    } else {
+                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                    }
+                    return BoundErrorExpression.WithFailedOperands(expression)
+                }
                 let voidized = createErasedFunctionLiteralAdapter(voidCandidateLiteral, voidTargetFnType, false)
                 if !object.ReferenceEquals(voidized, voidCandidateLiteral) {
                     return BindConversion(diagnosticLocation, voidized, type, allowExplicit, callParameter)
@@ -2406,7 +2414,8 @@ internal class ConversionClassifier {
         symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
         expandedParamsIndex int32 = -1,
-        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?])
+        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?]),
+        checkConstrainedNullableArguments bool = false
     ) ImmutableArray[BoundExpression] {
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < arguments.Length; i++ {
@@ -3036,7 +3045,17 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    if checkConstrainedNullableArguments &&
+                        (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
+                        !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
+                        rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
+                    } else if parameterTypeOverrides != nil &&
+                        Conversion.IsCovariantArrayUpcast(
+                            argument.Type,
+                            rejectionTargetType.StripReferenceNullability(deep: false)
+                        ) {
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: true)
+                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&
@@ -5419,6 +5438,10 @@ internal class ConversionClassifier {
             "DisposeAsync",
             Type.EmptyTypes
         )
+        if disposeAsyncMethod != nil && NullableLifting.IsValueTypeNullableClr(disposeAsyncMethod.ReturnType) {
+            Diagnostics.ReportTypeIsNotAwaitable(location, ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod))
+            return nil
+        }
         if disposeAsyncMethod == nil ||
             disposeAsyncMethod.IsGenericMethod ||
             disposeAsyncMethod.ReturnType.FullName != "System.Threading.Tasks.ValueTask" {
@@ -9046,6 +9069,30 @@ internal class ConversionClassifier {
                 return invokeVoid && methodVoid
             }
             return ClrTypeUtilities.IsAssignableByName(invokeReturn, methodReturn)
+        }
+
+        internal func HaveExactDelegateSignatures(source TypeSymbol, target TypeSymbol) bool {
+            if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(source, out var left) ||
+                !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var right) ||
+                left.Arity != right.Arity ||
+                !left.IsVariadic.SequenceEqual(right.IsVariadic) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left.ReturnType, right.ReturnType) {
+                return false
+            }
+            let leftKinds = GetMethodGroupTargetRefKinds(source, left.Arity, out var leftReturn)
+            let rightKinds = GetMethodGroupTargetRefKinds(target, right.Arity, out var rightReturn)
+            if leftReturn != rightReturn || !leftKinds.SequenceEqual(rightKinds) {
+                return false
+            }
+            for var i = 0; i < left.Arity; i++ {
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    left.ParameterTypes[i],
+                    right.ParameterTypes[i]
+                ) {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every

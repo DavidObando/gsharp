@@ -317,6 +317,324 @@ receiver
 201:201`, rejectRedundantAssertions: true)
     }
 
+    @Theory
+    @InlineData("byte")
+    @InlineData("int")
+    @InlineData("E")
+    func GenericMutationAndConditionalStructReceiver_PreserveEvaluationAndStorage(kind string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+
+public enum E { Zero, One }
+public interface I { KIND By { get; set; } }
+public struct S : I {
+    public KIND By { get; set; }
+    public void Mv() { By++; }
+}
+public class C : I { public KIND By { get; set; } }
+public class Home { public readonly S RLoc; public S Loc; }
+public class Outer { public Home Home { get; } = new Home(); }
+public class RefBox<T> where T : class, I {
+    T storage;
+    int reads;
+    public RefBox(T value) { storage = value; }
+    ref T RP { get { reads++; return ref storage; } }
+    public void Run() {
+        RP.By = (KIND)7;
+        Console.WriteLine($"{(int)storage.By}:{reads}");
+    }
+}
+public static class Probe {
+    static T Ob<T>(T value) { Console.Write("O"); return value; }
+    static int Index() { Console.Write("I"); return 0; }
+    class Holder<T> {
+        public T Pr;
+        public Holder(T value) { Pr = value; }
+        public T Go { get { Console.Write("G"); return Pr; } }
+    }
+    static Holder<T> Me<T>(Holder<T> holder) { Console.Write("M"); return holder; }
+    static void Row<T>(T value) where T : I {
+        var d = new Dictionary<int, T> { { 0, value } };
+        var a = new T[] { value };
+        var h = new Holder<T>(value);
+        Console.Write((int)Ob(value).By++);
+        Console.Write((int)d[Index()].By++);
+        Console.Write((int)Me(h).Pr.By++);
+        Console.Write((int)++a[Index()].By);
+        Console.Write((int)Me(h).Go.By++);
+        Console.WriteLine($":{(int)h.Pr.By}:{(int)a[0].By}");
+    }
+    public static void Run() {
+        Row(new S { By = (KIND)1 });
+        Row(new C { By = (KIND)1 });
+        new RefBox<C>(new C()).Run();
+        Outer u = new Outer();
+        u?.Home?.RLoc.Mv();
+        u?.Home?.Loc.Mv();
+        u.Home.RLoc.Mv();
+        Console.WriteLine($"{(int)u.Home.RLoc.By}:{(int)u.Home.Loc.By}");
+    }
+}
+`.Replace("KIND", kind))
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `O1I1M1I2MG2:2:2
+O1I2M3I5MG5:6:6
+7:1
+0:1`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
+    func ReadonlyStructGetters_DoNotMutateOriginalStorage() {
+        let printed = Render(`
+using System;
+public struct S {
+    public int Seen;
+    public int Changing { get { return ++Seen; } }
+    public int this[int i] { get { return ++Seen + i; } }
+    public readonly int Pure => Seen;
+    public int Auto { get; set; }
+}
+public readonly struct ReadonlyS {
+    public int Pure => 1;
+}
+public struct Element { public S Inner; }
+public class Home { public readonly S R; public S W; public readonly ReadonlyS Q; }
+public class Outer { public Home Home = new Home(); }
+public static class Probe {
+    public static void Run() {
+        Outer h = new Outer();
+        Console.WriteLine($"{h?.Home?.R.Changing}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h.Home.R.Changing}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h?.Home?.R[2]}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h.Home.R[2]}:{h.Home.R.Seen}");
+        Console.WriteLine($"{h?.Home?.W.Changing}:{h.Home.W.Seen}");
+        Console.WriteLine($"{h.Home.R.Pure}:{h.Home.R.Auto}:{h.Home.Q.Pure}");
+        var items = new Element[1];
+        foreach (var e in items) {
+            Console.WriteLine($"{e.Inner.Changing}:{e.Inner.Seen}");
+        }
+    }
+}
+`)
+        Assert.Contains(".Home.R.Pure", printed)
+        Assert.Contains(".Home.R.Auto", printed)
+        Assert.Contains(".Home.Q.Pure", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `1:0
+1:0
+3:0
+3:0
+1:1
+0:0:1
+1:0`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
+    func StructOwnFields_GettersRespectReadonlyStorage() {
+        let printed = Render(`
+using System;
+public interface ISlot { int G { get; } int this[int i] { get; } }
+public struct Slot : ISlot {
+    public int Seen;
+    public int G { get { return ++Seen; } }
+    public int this[int i] { get { return ++Seen; } }
+}
+public class ClassHolder {
+    readonly Slot Ro;
+    Slot W;
+    public void Run() {
+        Console.WriteLine($"{Ro.G + this.Ro.G}:{Ro[1]}:{Ro.Seen}:{W.G + W.G}:{W.Seen}");
+    }
+}
+public struct StructHolder {
+    readonly Slot Ro;
+    Slot W;
+    public readonly void Read() {
+        Console.WriteLine($"{Ro.G + this.Ro.G}:{Ro[1]}:{Ro.Seen}:{W.G + W.G}:{W[1]}:{W.Seen}");
+    }
+    public void Write() { Console.WriteLine($"{W.G + W.G}:{W[1]}:{W.Seen}"); }
+}
+public readonly struct ReadonlyHolder {
+    readonly Slot F;
+    public void Read() { Console.WriteLine($"{F.G + F.G}:{F[1]}:{F.Seen}"); }
+}
+public struct GenericHolder<T> where T : struct, ISlot {
+    T W;
+    public readonly int RI() => W[1] + W[1];
+    public readonly int RP() => W.G + W.G;
+    public int WI() => W[1] + W[1];
+}
+public static class Probe {
+    public static void Run() {
+        new ClassHolder().Run();
+        var h = new StructHolder(); h.Read(); h.Write();
+        new ReadonlyHolder().Read();
+        var g = new GenericHolder<Slot>();
+        Console.WriteLine($"{g.RI()}:{g.RP()}:{g.WI()}");
+    }
+}
+`)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", `2:1:0:3:2
+2:1:0:2:1:0
+3:3:3
+2:1:0
+2:2:3`, rejectRedundantAssertions: true)
+    }
+
+    @Fact
+    func ReadonlyStaticReceivers_KeepStorageOnlyInDeclaringStaticInitializers() {
+        let printed = Render(`
+using System;
+public interface IM { int Mv(); }
+public struct M : IM { int n; public int Mv() => ++n; }
+public class Box {
+    static readonly M Next = new M();
+    static readonly int First = Next.Mv();
+    static int Second = Next.Mv();
+    static int Third { get; } = Next.Mv();
+    static Func<int> Del = () => Next.Mv();
+    int Instance = Next.Mv();
+    public void Run() {
+        Console.WriteLine($"{First}:{Second}:{Third}:{Del()}:{Del()}:{Instance}:{Next.Mv()}");
+    }
+}
+public class Generic<T> where T : struct, IM {
+    static readonly T Next = default(T);
+    static readonly int First = Next.Mv();
+    static int Second = Next.Mv();
+    static int Third { get; } = Next.Mv();
+    public static void Run() { Console.WriteLine($"{First}:{Second}:{Third}:{Next.Mv()}"); }
+}
+public static class Probe {
+    public static void Run() { new Box().Run(); Generic<M>.Run(); }
+}
+`)
+        Assert.Contains("First int32 = Next.Mv()", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "1:2:3:4:4:4:4\n1:2:3:4",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
+    func ReadonlyIntrinsicReceivers_KeepOrdinaryCallSpelling() {
+        let printed = Render(`
+public enum Level { None, High }
+public struct S {
+    int n;
+    public int Change() => ++n;
+    public readonly int Pure() => n;
+}
+public readonly struct Passive { public int See() => 7; }
+public class Probe {
+    readonly S value;
+    readonly Passive passive;
+    readonly Level level = Level.High;
+    readonly int? number = 5;
+    readonly (int, int) pair = (1, 2);
+    public string Run() =>
+        $"{value.Change()}:{value.Pure()}:{value.GetType().Name}:{passive.See()}:{level}:{number}:{pair}";
+    public string Display() => level.ToString() + number.ToString() + pair.ToString();
+}
+`)
+        for expression in[]string{
+            "value.Pure()",
+            "value.GetType()",
+            "passive.See()",
+            "level.ToString()",
+            "number.ToString()",
+            "pair.ToString()"
+        } {
+            Assert.Contains(expression, printed)
+        }
+        Assert.DoesNotContain("value.Change()", printed)
+    }
+
+    @Theory
+    @InlineData("")
+    @InlineData("where T : struct")
+    func ReadonlyGenericReceivers_CopyForVirtualObjectOverrides(constraint string) {
+        let printed = Render(`
+using System;
+public struct Slot {
+    public int Seen;
+    public override string ToString() => (++Seen).ToString();
+    public override int GetHashCode() => ++Seen;
+    public override bool Equals(object other) => ++Seen == 1;
+}
+public class Box<T> CONSTRAINT {
+    public readonly T RO;
+    public Box(T value) { RO = value; }
+    public void Run(Box<T> next) {
+        Console.WriteLine(RO.ToString());
+        Console.WriteLine(RO.GetHashCode());
+        Console.WriteLine(RO.Equals(null));
+        Console.WriteLine(next?.RO.ToString());
+    }
+}
+public struct Wrapper<T> CONSTRAINT {
+    public T Field;
+    public readonly void Run() {
+        Console.WriteLine($"{Field.ToString()}:{Field.GetHashCode()}:{Field.Equals(null)}");
+    }
+}
+public static class Probe {
+    public static void Run() {
+        var box = new Box<Slot>(new Slot());
+        box.Run(box);
+        Console.WriteLine(box.RO.Seen);
+        var wrapper = new Wrapper<Slot>();
+        wrapper.Run();
+        Console.WriteLine(wrapper.Field.Seen);
+    }
+}
+`.Replace("CONSTRAINT", constraint))
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "1\n1\nTrue\n1\n0\n1:1:True\n0",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
+    func SimpleGenericReceivers_KeepNativeMutationSpelling() {
+        let printed = Render(`
+using System;
+public interface IQ { int N { get; set; } }
+public class Box<T> where T : IQ {
+    T f;
+    public Box(T value) { f = value; }
+    public void Mutate(T a, T[] arr, int i, byte small) {
+        a.N++;
+        T local = a;
+        local.N++;
+        f.N++;
+        this.f.N++;
+        arr[i].N++;
+        arr[small].N++;
+        foreach (T item in arr) { item.N++; }
+        Action bump = () => a.N++;
+        bump();
+    }
+}
+`)
+        for expression in[]string{
+            "a.N++",
+            "local.N++",
+            "f.N++",
+            "this.f.N++",
+            "arr[i].N++",
+            "arr[small].N++",
+            "item.N++"
+        } {
+            Assert.Contains(expression, printed)
+        }
+        Assert.Contains("() -> a.N++", printed)
+        Assert.DoesNotContain("IsValueType", printed)
+    }
+
     @Fact
     func AwaitedNarrowIndexer_WritesUnqualifiedStructFields() {
         let printed = Render(`

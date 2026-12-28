@@ -320,6 +320,11 @@ The arm-leader use of `default` inside `switch`/`select` is unchanged — the pa
 
 G# has `const`, `let`, and `var` declarations. A constant or `let` binding requires an initializer. A `var` binding may either have an initializer or name a type for a zero/default value.
 
+When a `var` of an imported struct type omits its initializer, collection
+fields get empty values. If the compiler cannot initialize a collection
+field or use a compiler-generated zero constructor, the declaration is
+rejected. A user-written constructor does not run.
+
 ```ebnf
 VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
              | "async" "let" identifier TypeClause? "=" Expression   (* starts a child of the enclosing scope; read with `await name` *)
@@ -684,10 +689,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -837,6 +842,13 @@ Console.WriteLine(q == r)
 ### Interfaces
 
 Interfaces are declared with `interface Name { ... }`. Interface members are method, property, and event signatures. A method signature MAY carry a body — a **default-interface method** — that classes implementing the interface inherit when they do not provide their own override. A body-less (abstract) interface method is terminated by `;` — the universal no-body marker for `func` declarations, the same marker P/Invoke uses; a method carrying a `{ … }` body takes no `;`. Both abstract and default methods may appear in the same interface. An interface method MAY itself be **generic**, declaring its own type-parameter list `[T]` (or `[T, U]`) between the method name and the parameter list — the same `func Name[T](...)` form class methods and free functions use. The bodyless slot binds to a generic method (arity > 0) and is emitted as a CLR generic abstract method (signature generic-parameter count plus per-method `GenericParam` rows); an implementing class supplies a same-arity generic method, and callers invoke it through an interface-typed reference with an explicit type argument (`a.Echo[int32](x)`). A same-name class method of a different generic arity does not satisfy the slot and is rejected with **GS0187**. An interface MAY also declare **static-virtual interface members** inside a `shared { … }` block on the interface — the same `shared { … }` block that hosts static members on classes and structs. Inside an interface `shared` block, a body-less `func` (terminated by `;`) declares an abstract static-virtual slot that every implementer must supply; a `func` carrying a body declares a default static-virtual member that implementers MAY override but are not required to. An interface `shared` block MAY also declare a **static-virtual interface property** — `prop Name T { get; }` (or `{ get; set }`, or the bare `prop Name T;` get/set form) — emitted as static-virtual `get_Name`/`set_Name` accessor slots (`Static | Virtual | Abstract`) plus a `Property` row; the implementer satisfies it with a matching static property in its own `shared { … }` block (paired to the slot by a `MethodImpl` row), and a generic method constrained by the interface reads it through `T.Name` (lowered to `constrained. !!T  call <iface>::get_Name()`). A static interface property accessor MAY also carry a **body** — `prop Name T { get { … } }` — declaring a *default* static-virtual property: the accessor slots are emitted as non-abstract `Static | Virtual` methods with IL bodies, and implementers may override but are not required to (GS0396 is retired). An interface `shared` block MAY additionally declare interface static **state** — `var` / `let` / `const` fields on **non-generic or generic** interfaces — emitted as real CLR `Static` FieldDef rows on the interface TypeDef (`const` as a `Static | Literal` field with a `Constant` row, reads inlined; non-`const` initializers run in a synthesized interface `.cctor`); the storage is shared interface state read/written by bare name inside the interface's own static members or by qualified `IName.Field` (`IBox[int32].Field` for a generic interface), and compound assignment (`+=` / `-=`) is supported. On a generic interface each closed construction owns independent static storage (access sites reference the field through a `TypeSpec` for the construction, so `IBox[int32]` and `IBox[string]` are distinct), matching CLR per-construction static-field semantics. Unsupported members (such as `init` blocks or `event` declarations) inside the interface `shared` block remain unsupported and are rejected with GS0330. Implementers supply the static via their own `shared { … }` block; generic methods constrained by the interface can dispatch through `T.M(...)`, which the compiler lowers to the CLR's `constrained. !!T  call <iface>::<method>` pattern. an interface may also declare **private helper methods** — instance helpers as `private func` directly inside the interface body, or static private helpers as `private func` inside the interface's `shared { … }` block — that participate in the interface's own implementation but are NOT part of the public contract. A sibling default method on the same interface can call the helper; implementers cannot see it and cannot override it. The helper MUST carry a body and is emitted as `MethodAttributes.Private | HideBySig` (plus `Static` when declared inside the `shared { … }` block). Classes can implement interfaces and values can upcast to implemented interfaces. An interface MAY itself **extend one or more base interfaces** via a `: A, B` clause directly after the interface name, mirroring C# `interface B : A`. Each entry in the clause MUST resolve to an interface — a G# interface or an imported CLR interface; naming a class or struct base is rejected with **GS0391**. A derived interface inherits the members of every base interface (an `interface B : A` surfaces `A`'s members on `B`, so a `B`-typed reference may call inherited members and dispatch reaches the implementer), records each base interface in metadata as an `InterfaceImpl` row on its TypeDef, and a class or struct implementing the derived interface must satisfy both the inherited and the directly declared members (the implementer's interface set is expanded to the transitive closure, matching C#). `sealed interface` declares a Kotlin-style closed hierarchy. When two unrelated interfaces both supply a default body for the same signature, the implementing class must declare its own override (GS0318); inside that override (or any other instance member) the class may delegate to one of the inherited defaults via **explicit-base interface call** syntax `base[IFoo].M(args)`. The base-call emits as a non-virtual `call instance R IFoo::M(...)` so the inherited body runs without re-dispatching through the v-table; private interface helpers remain unreachable by design. The diagnostics for static-virtual members are GS0330–GS0333 (with GS0396 for a default-bodied static interface property and GS0397 for an implementer that omits a required static-virtual interface property); the diagnostics for private interface helpers are GS0334–GS0337; the diagnostics for explicit-base calls are GS0338–GS0341 (see the diagnostics reference). The `open`, `override`, and `sealed override` modifiers on interface methods remain deferred follow-ups (GS0321).
+
+An instance call on a source interface or a type parameter constrained to it
+can reach methods declared by an imported base interface. The compiler checks
+argument conversions and `ref`/`out` storage against the parameter types after
+substitution of the interface's type arguments, not against their CLR erasures.
+This check applies if either the argument or the parameter has a type that
+the compiler cannot represent exactly through reflection.
 
 A constrained generic function can also write a source static-virtual interface
 property with `T.Name = value` if the property declares a setter. This calls
@@ -997,6 +1009,15 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An async or iterator state machine cannot store a by-ref-like parameter, a
+by-ref-like instance receiver, or a by-ref parameter. This restriction applies
+even if the body only uses the parameter before its first suspension. Async
+functions and async iterators permit a by-ref-like local that is not live
+across suspension. Synchronous iterators do not permit by-ref-like locals.
+The signature restriction does not apply when lowering does not create a state
+machine, such as for a function that returns an already constructed sequence
+or a method emitted directly with Runtime Async.
+
 ## Declarations and scope
 
 ### Packages and imports
@@ -1063,6 +1084,9 @@ A function declared `func f(name ...T)` is **variadic**: the source-level elemen
 Imported CLR params collections support expanded calls for spans, `List[T]`, the five generic collection interfaces, imported collection builders, and Add-based enumerable classes and structs. A single argument convertible to the carrier uses normal form. Expanded calls create array-backed spans, arrays for read-only interfaces, and lists for mutable interfaces. For Add-based carriers, G# checks each element against the iteration type, selects `Add` using the original argument, and evaluates the constructor followed by each argument and `Add` call in source order. When two imported params overloads tie on their other parameters, two array carriers with reference element types rank by CLR array covariance, as in C#: `[]List[T]` beats `[]IEnumerable[T]`, and `[][]string` beats `[][]object`. Elements count as related only through identity, inheritance or interface implementation; value-type and type-parameter elements are excluded. This rule only ranks imported overloads. G# arrays remain invariant (#2516), and no conversion changes.
 
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
+
+In expanded form, a bare `default` takes the element type, not the carrier type.
+For `func F(xs ...int32?)`, `F(default)` passes one element whose value is `nil`.
 
 A `;` in place of the `Block` body marks the declaration as "no managed body". The body-less form is reserved for functions annotated with `@DllImport("libname", ...)` or `@LibraryImport("libname", ...)` (top-level or in a `shared` block) — see [Native interop (P/Invoke)](#native-interop-pinvoke). An unannotated `;` body is rejected with `GS0325`.
 
@@ -2073,6 +2097,8 @@ let inc = func (x int32) int32 { return x + 1 }
 
 Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. When a generic method's type parameter appears only in a delegate parameter's return type, it is inferred from the lambda's body once the delegate's parameter types are known, as in C# output-type inference: `Map(xs, x -> x.ToString())` against `func Map[T, R](xs List[T], f Func[T, R]) R` infers `R = string`. An untyped lambda has no type of its own, so it can't infer an ordinary `T` parameter; `Add(sp -> Gate())` selects `Add[T](f Func[IServiceProvider, T])` over `Add[T](x T)`. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
 
+A value returned by a lambda must convert implicitly to the target delegate's result type, even when the lambda spells out its parameter types and the delegate's result type is determined by generic substitution. For an async lambda, this conversion applies to the awaited result type.
+
 ### If expressions
 
 `if` can also appear in value position. The expression form is selected by the parser whenever an `if` appears where a primary expression is expected (let-init, call argument, return operand, switch-expression arm, the trailing position of a block, etc.); when an `if` is the head of a statement the existing statement form is preserved. The same `if` keyword is used for both shapes — there is no separate `if-expression` keyword.
@@ -2411,6 +2437,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.
@@ -2766,9 +2795,15 @@ ThrowExpr     = "throw" Expression .
 
 `await expr` is a prefix expression and must appear in an async context with an awaitable operand. `await for` iterates asynchronous sequences.
 
+A nullable reference annotation on the awaitable does not change its result
+type: awaiting a `Task[T]?` yields `T`. Awaiting a nil task fails at runtime.
+
 ```ebnf
 AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 ```
+
+A nullable value type cannot be awaited. Unwrap it or narrow it to its
+underlying type before awaiting it.
 
 ## Concurrency
 

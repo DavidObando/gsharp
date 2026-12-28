@@ -461,6 +461,20 @@ namespace Demo
         )
     }
 
+    @Fact
+    func InheritedImportedInterfaceConstraint_RoundTrips() {
+        let (printed, context) = Translate(`
+using System;
+public interface IFormatValue<T> : IComparable<T>, IFormattable { }
+public static class ConstraintHost
+{
+    public static string Format<T>(T value, string format)
+        where T : IFormatValue<T> => value.ToString(format, null);
+}`)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.IsUnsupported)
+        Assert.Contains(".ToString(format, nil)", printed)
+    }
+
     /// Issue #1336: C# `where T : unmanaged` maps to the G# `unmanaged`
     /// flag constraint (which gsc supports for `sizeof(T)` / `*T`). It
     /// subsumes `struct`, so the translator emits `unmanaged` only — gsc
