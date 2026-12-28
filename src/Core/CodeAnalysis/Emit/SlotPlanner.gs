@@ -145,93 +145,8 @@ internal class SlotPlanner {
         Lambdas List[BoundFunctionLiteralExpression],
         GoStatements List[BoundGoStatement]
     ) {
-        let sink = List[BoundFunctionLiteralExpression]()
-        let goSink List[BoundGoStatement] = List[BoundGoStatement]()
         this.LambdaTargetDelegateTypes.Clear()
-        let collector = LambdaCollector(
-            sink,
-            this.LambdaTargetDelegateTypes,
-            if collectGoStatements { goSink } else { nil }
-        )
-        // Issue #598: iterate Program.Functions in deterministic order
-        // (source-position, then name) so lambda literals are collected in a
-        // stable sequence regardless of ImmutableDictionary iteration order.
-        // Issues #598/#4663: deterministic order, never identity-hash order.
-        for kvp in BoundProgramOrder.Functions(this.emitCtx.Program) {
-            collector.Visit(kvp.Value)
-        }
-        // Issue #4663: deterministic order, never identity-hash order.
-        for entry in BoundProgramOrder.Initializers(this.emitCtx.Program) {
-            let plan = entry.Value
-            collector.Visit(plan.Prologue)
-            for argument in plan.Arguments {
-                collector.Visit(argument)
-            }
-            collector.Visit(plan.Body)
-        }
-        collector.CollectGo = false
-        for type in this
-            .emitCtx
-            .Program
-            .Structs
-            .OrderBy((s StructSymbol) -> s.Declaration?.Span.Start ?? int32.MaxValue)
-            .ThenBy((s StructSymbol) -> s.Name, StringComparer.Ordinal) {
-            // Issue #2716: instance initializers are injected into constructors
-            // after MethodDef planning, so discover their lambdas here.
-            let allInstanceInitializerPathsArePlanned = this.AllInstanceInitializerPathsArePlanned(type)
-            for field in type.Fields {
-                if !allInstanceInitializerPathsArePlanned &&
-                    type.InstanceFieldInitializers.TryGetValue(field, out var initializer) {
-                    collector.Visit(initializer)
-                }
-            }
-            for field in type.StaticFields {
-                if !this.emitCtx.Program.Initializers.ContainsKey((type, true)) &&
-                    type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
-                    collector.Visit(initializer)
-                }
-            }
-            for statement in if this.emitCtx.Program.Initializers.ContainsKey((type, true)) {
-                ImmutableArray[BoundStatement].Empty
-            } else {
-                type.StaticInitializerStatements
-            } {
-                collector.Visit(statement)
-            }
-            // Issue #3355: base-constructor arguments can now contain native
-            // block expressions whose tail is a lambda. These arguments live
-            // on constructor symbols rather than in Program.Functions, so they
-            // must participate in MethodDef planning explicitly.
-            if !this.emitCtx.Program.Initializers.ContainsKey((type, false)) &&
-                type.BaseConstructorInitializer is {} primaryBaseInitializer {
-                for argument in primaryBaseInitializer.Arguments {
-                    collector.Visit(argument)
-                }
-            }
-            for constructor in type.ExplicitConstructors {
-                if this.emitCtx.Program.Initializers.ContainsKey((constructor.Function, false)) ||
-                    constructor.BaseInitializer is not{} baseInitializer {
-                    continue
-                }
-                for argument in baseInitializer.Arguments {
-                    collector.Visit(argument)
-                }
-            }
-        }
-        for type in this
-            .emitCtx
-            .Program
-            .Interfaces
-            .OrderBy((i InterfaceSymbol) -> i.Declaration?.Span.Start ?? int32.MaxValue)
-            .ThenBy((i InterfaceSymbol) -> i.Name, StringComparer.Ordinal) {
-            for field in type.StaticFields {
-                if !this.emitCtx.Program.Initializers.ContainsKey((type, true)) &&
-                    type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
-                    collector.Visit(initializer)
-                }
-            }
-        }
-        return (sink, goSink)
+        return CollectLiterals(this.emitCtx.Program, this.LambdaTargetDelegateTypes, collectGoStatements)
     }
 
     func CollectGoStatements() List[BoundGoStatement] {
@@ -349,30 +264,6 @@ internal class SlotPlanner {
             channelOpSlots
         )
         allocator.Visit(node)
-    }
-
-    private func AllInstanceInitializerPathsArePlanned(type StructSymbol) bool {
-        var hasPath = false
-        for constructor in type.ExplicitConstructors {
-            if constructor.IsConvenience {
-                continue
-            }
-            hasPath = true
-            let owner = if constructor.IsSynthesizedFromPrimaryConstructor {
-                cast[Symbol](type)
-            } else {
-                cast[Symbol](constructor.Function)
-            }
-            if !this.emitCtx.Program.Initializers.ContainsKey((owner, false)) {
-                return false
-            }
-        }
-        if !hasPath || type.NeedsSynthesizedValueStructDefaultCtor {
-            if !this.emitCtx.Program.Initializers.ContainsKey((type, false)) {
-                return false
-            }
-        }
-        return true
     }
 
     // ─────────────────────────── collectors ───────────────────────────
@@ -1853,6 +1744,122 @@ internal class SlotPlanner {
     }
 
     shared {
+        internal func CollectFunctionLiterals(program BoundProgram) List[BoundFunctionLiteralExpression] ->
+        CollectLiterals(
+            program,
+            Dictionary[BoundFunctionLiteralExpression, TypeSymbol](),
+            collectGoStatements: false
+        ).Lambdas
+
+        private func CollectLiterals(
+            program BoundProgram,
+            targetDelegateTypes Dictionary[BoundFunctionLiteralExpression, TypeSymbol],
+            collectGoStatements bool
+        )(Lambdas List[BoundFunctionLiteralExpression], GoStatements List[BoundGoStatement]) {
+            let sink = List[BoundFunctionLiteralExpression]()
+            let goSink List[BoundGoStatement] = List[BoundGoStatement]()
+            let collector = LambdaCollector(sink, targetDelegateTypes, if collectGoStatements { goSink } else { nil })
+            // Issue #598: iterate Program.Functions in deterministic order
+            // (source-position, then name) so lambda literals are collected in a
+            // stable sequence regardless of ImmutableDictionary iteration order.
+            // Issues #598/#4663: deterministic order, never identity-hash order.
+            for kvp in BoundProgramOrder.Functions(program) {
+                collector.Visit(kvp.Value)
+            }
+            // Issue #4663: deterministic order, never identity-hash order.
+            for entry in BoundProgramOrder.Initializers(program) {
+                let plan = entry.Value
+                collector.Visit(plan.Prologue)
+                for argument in plan.Arguments {
+                    collector.Visit(argument)
+                }
+                collector.Visit(plan.Body)
+            }
+            collector.CollectGo = false
+            for type in program
+                .Structs
+                .OrderBy((s StructSymbol) -> s.Declaration?.Span.Start ?? int32.MaxValue)
+                .ThenBy((s StructSymbol) -> s.Name, StringComparer.Ordinal) {
+                // Issue #2716: instance initializers are injected into constructors
+                // after MethodDef planning, so discover their lambdas here.
+                let allInstanceInitializerPathsArePlanned = AllInstanceInitializerPathsArePlanned(program, type)
+                for field in type.Fields {
+                    if !allInstanceInitializerPathsArePlanned &&
+                        type.InstanceFieldInitializers.TryGetValue(field, out var initializer) {
+                        collector.Visit(initializer)
+                    }
+                }
+                for field in type.StaticFields {
+                    if !program.Initializers.ContainsKey((type, true)) &&
+                        type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
+                        collector.Visit(initializer)
+                    }
+                }
+                for statement in if program.Initializers.ContainsKey((type, true)) {
+                    ImmutableArray[BoundStatement].Empty
+                } else {
+                    type.StaticInitializerStatements
+                } {
+                    collector.Visit(statement)
+                }
+                // Issue #3355: base-constructor arguments can now contain native
+                // block expressions whose tail is a lambda. These arguments live
+                // on constructor symbols rather than in Program.Functions, so they
+                // must participate in MethodDef planning explicitly.
+                if !program.Initializers.ContainsKey((type, false)) &&
+                    type.BaseConstructorInitializer is {} primaryBaseInitializer {
+                    for argument in primaryBaseInitializer.Arguments {
+                        collector.Visit(argument)
+                    }
+                }
+                for constructor in type.ExplicitConstructors {
+                    if program.Initializers.ContainsKey((constructor.Function, false)) ||
+                        constructor.BaseInitializer is not{} baseInitializer {
+                        continue
+                    }
+                    for argument in baseInitializer.Arguments {
+                        collector.Visit(argument)
+                    }
+                }
+            }
+            for type in program
+                .Interfaces
+                .OrderBy((i InterfaceSymbol) -> i.Declaration?.Span.Start ?? int32.MaxValue)
+                .ThenBy((i InterfaceSymbol) -> i.Name, StringComparer.Ordinal) {
+                for field in type.StaticFields {
+                    if !program.Initializers.ContainsKey((type, true)) &&
+                        type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
+                        collector.Visit(initializer)
+                    }
+                }
+            }
+            return (sink, goSink)
+        }
+
+        private func AllInstanceInitializerPathsArePlanned(program BoundProgram, type StructSymbol) bool {
+            var hasPath = false
+            for constructor in type.ExplicitConstructors {
+                if constructor.IsConvenience {
+                    continue
+                }
+                hasPath = true
+                let owner = if constructor.IsSynthesizedFromPrimaryConstructor {
+                    cast[Symbol](type)
+                } else {
+                    cast[Symbol](constructor.Function)
+                }
+                if !program.Initializers.ContainsKey((owner, false)) {
+                    return false
+                }
+            }
+            if !hasPath || type.NeedsSynthesizedValueStructDefaultCtor {
+                if !program.Initializers.ContainsKey((type, false)) {
+                    return false
+                }
+            }
+            return true
+        }
+
         // Issue #4966 (ADR-0202): whether a switch expression carries a value
         // in a result slot. A void switch (discarded position) and a switch
         // whose every arm exits (`never`) have none. The planner and the
