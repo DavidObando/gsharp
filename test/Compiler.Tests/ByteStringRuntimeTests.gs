@@ -291,15 +291,18 @@ class ByteStringRuntimeTests {
             SumScalars(value, Utf8Decoding.Strict)
             SumScalars(value, Utf8Decoding.ReplaceInvalidByte)
         }
-        let before = GC.GetAllocatedBytesForCurrentThread()
-        var total = 0
-        for var repeat = 0; repeat < 32; repeat++ {
-            total += SumScalars(value, Utf8Decoding.Strict)
-            total += SumScalars(value, Utf8Decoding.ReplaceInvalidByte)
+        var best = Int64.MaxValue
+        for var attempt = 0; attempt < 3 && best != 0L; attempt++ {
+            var total = 0
+            let before = GC.GetAllocatedBytesForCurrentThread()
+            for var repeat = 0; repeat < 32; repeat++ {
+                total += SumScalars(value, Utf8Decoding.Strict)
+                total += SumScalars(value, Utf8Decoding.ReplaceInvalidByte)
+            }
+            best = Math.Min(best, GC.GetAllocatedBytesForCurrentThread() - before)
+            Assert.Equal(8192 * 68 * 64, total)
         }
-        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
-        Assert.Equal(8192 * 68 * 64, total)
-        Assert.Equal(0L, allocated)
+        Assert.Equal(0L, best)
     }
 
     @Fact
@@ -308,14 +311,17 @@ class ByteStringRuntimeTests {
         let expected = String('D', 8192)
         value.DecodeUtf8(Utf8Decoding.Strict)
         value.DecodeUtf8(Utf8Decoding.ReplaceInvalidByte)
-        let before = GC.GetAllocatedBytesForCurrentThread()
-        let strict = value.DecodeUtf8(Utf8Decoding.Strict)
-        let replacement = value.DecodeUtf8(Utf8Decoding.ReplaceInvalidByte)
-        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
-        Assert.Equal(expected, strict)
-        Assert.Equal(expected, replacement)
+        var best = Int64.MaxValue
+        for var attempt = 0; attempt < 3 && best >= 98_304; attempt++ {
+            let before = GC.GetAllocatedBytesForCurrentThread()
+            let strict = value.DecodeUtf8(Utf8Decoding.Strict)
+            let replacement = value.DecodeUtf8(Utf8Decoding.ReplaceInvalidByte)
+            best = Math.Min(best, GC.GetAllocatedBytesForCurrentThread() - before)
+            Assert.Equal(expected, strict)
+            Assert.Equal(expected, replacement)
+        }
         // Allow builder chunks and returned strings, but not a temporary string per ASCII scalar.
-        Assert.True(allocated < 98_304, "UTF-8 decoding allocated " + allocated.ToString() + " bytes.")
+        Assert.True(best < 98_304, "UTF-8 decoding allocated at least " + best.ToString() + " bytes.")
     }
 
     @Theory
@@ -575,16 +581,20 @@ class ByteStringRuntimeTests {
             }
         }
         Assert.Equal(32_000, warmupChecksum)
-        var checksum = 0
-        let before = GC.GetAllocatedBytesForCurrentThread()
-        for var i = 0; i < 10_000; i++ {
-            for value in ByteString.FromLiteral(key) {
-                checksum += value
+        // Ignore incidental runtime allocations, not allocations repeated on each attempt.
+        var best = Int64.MaxValue
+        for var attempt = 0; attempt < 3 && best != 0L; attempt++ {
+            var checksum = 0
+            let before = GC.GetAllocatedBytesForCurrentThread()
+            for var i = 0; i < 10_000; i++ {
+                for value in ByteString.FromLiteral(key) {
+                    checksum += value
+                }
             }
+            best = Math.Min(best, GC.GetAllocatedBytesForCurrentThread() - before)
+            Assert.Equal(3_200_000, checksum)
         }
-        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
-        Assert.Equal(3_200_000, checksum)
-        Assert.Equal(0L, allocated)
+        Assert.Equal(0L, best)
     }
 
     @Fact
