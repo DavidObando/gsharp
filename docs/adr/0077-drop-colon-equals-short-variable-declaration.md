@@ -1,9 +1,11 @@
 # ADR-0077: Drop `:=` short variable declaration
 
-- **Status**: Accepted
+- **Status**: Partially superseded by [ADR-0246](0246-short-declaration-operators.md) (declaration statements and the bindings in headers only; the removal of `:=` from loops over collections and ranges remains as decided here).
 - **Date**: 2026-06-12
 - **Phase**: Phase 9 — language depth / surface cleanup
 - **Related**: parent [#706](https://github.com/DavidObando/gsharp/issues/706) (control-flow polish), this ADR [#717](https://github.com/DavidObando/gsharp/issues/717), pairs with the type-decl grammar cleanup [#718](https://github.com/DavidObando/gsharp/issues/718). Supersedes ADR-0008 (Variable bindings — keep Go's `var`/`const`/`:=`, add `let`). Builds on ADR-0031 (canonical `for in`), ADR-0067 (fields require `var`/`let`), and ADR-0076 (lambda-binding type inference).
+
+> **Note (ADR-0246, issue #6502):** ADR-0246 accepts `:=` for `var` and `::` for `let` in declarations with an initializer and no type. It is not implemented yet. Until then, the parser rejects every `:=` with `GS0305`, as described below.
 
 ## Context
 

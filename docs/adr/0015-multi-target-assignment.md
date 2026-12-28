@@ -20,6 +20,8 @@ Storage targets add a third ordering question: when are receiver, index, and
 address components evaluated?
 
 The legacy `:=` multi-declaration form was removed by ADR-0077.
+[ADR-0246](0246-short-declaration-operators.md) accepts `a, b := Pair()` and
+`a, b :: Pair()` as declarations of new names. It is not implemented yet.
 
 ## Decision
 
