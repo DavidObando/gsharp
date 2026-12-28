@@ -12914,7 +12914,7 @@ internal partial class ExpressionBinder {
     /// Issue #3525: resolves `T.Method(args)` against the static
     /// members declared by [`tp`](paramref)'s imported CLR interface
     /// constraint (e.g. `T.TryParse(...)` with `T : IParsable[T]`).
-    /// Mirrors (cref:TryBindConstrainedClrCall)'s instance-call
+    /// Mirrors (cref:TryBindImportedInterfaceOrConstraintCall)'s instance-call
     /// overload resolution, but against static candidates and without a
     /// receiver expression.
     /// @param tp The receiver type parameter, carrying the CLR interface constraint.
@@ -13117,7 +13117,7 @@ internal partial class ExpressionBinder {
         )
         // Return type: a return that names the constraint type-variable is
         // recovered by projecting through the constructed constraint,
-        // mirroring TryBindConstrainedClrCall's instance-call handling.
+        // mirroring TryBindImportedInterfaceOrConstraintCall's instance-call handling.
         let returnType = MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
             method,
             symbolicMethodTypeArgs,
@@ -13143,7 +13143,7 @@ internal partial class ExpressionBinder {
         )
         // Reviewer finding on #4142: the same gap as constrained instance
         // dispatch (ExpressionBinder.Calls.Arguments.cs,
-        // TryBindConstrainedClrCall) — expanded resolution can select a
+        // TryBindImportedInterfaceOrConstraintCall) — expanded resolution can select a
         // `params Handler[]` candidate for a custom
         // [InterpolatedStringHandler] element, but only FormattableString
         // rebinding ran here, so a handler-typed params element was packed

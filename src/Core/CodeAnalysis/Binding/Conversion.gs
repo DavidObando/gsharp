@@ -1010,6 +1010,11 @@ class Conversion {
             if from == TypeSymbol.Never {
                 return Conversion.Implicit
             }
+            if from is TypeParameterSymbol sourceParameter &&
+                to is TypeParameterSymbol targetParameter &&
+                TypeParameterCanForwardTo(sourceParameter, targetParameter) {
+                return Conversion.Implicit
+            }
             // Issue #1196: a generic type parameter `T` is implicitly convertible
             // to any interface (or base class) in its (transitive) constraint set.
             // Mirrors C# §10.2.12 (implicit reference conversions involving type
@@ -2823,13 +2828,19 @@ class Conversion {
         internal func ProvesNominalReference(source TypeSymbol, target TypeSymbol) bool {
             let sourceShape = source.StripToBareShape()
             let targetShape = target.StripToBareShape()
+            let needsSymbolicProof = NeedsSymbolicNominalProof(sourceShape) || NeedsSymbolicNominalProof(targetShape)
             if !IsReferenceLikeTarget(sourceShape) || !IsReferenceLikeTarget(targetShape) {
                 return false
             }
+            if OneDimensionalArrayElement(sourceShape) is {} element &&
+                IsInterfaceLikeType(targetShape) &&
+                IsConstructedImportedReferenceTarget(targetShape) {
+                return ArrayElementConvertsToInterfaceSymbolically(element, targetShape, nominalOnly: true)
+            }
             // The caller classified the contracts, so one runtime type is the same reference (#5544).
             // Reference annotations have no runtime type, also inside a tuple argument. A `Nullable<V>` stays distinct.
-            if AreTypeArgumentsEquivalent(sourceShape, targetShape) ||
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceShape, targetShape) {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceShape, targetShape) ||
+                (!needsSymbolicProof && AreTypeArgumentsEquivalent(sourceShape, targetShape)) {
                 return true
             }
             if ConversionMetadataHelpers.IsObjectType(targetShape) {
@@ -2984,12 +2995,67 @@ class Conversion {
                 ConversionMetadataHelpers.IsHandleBackedType(targetShape) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceShape, targetShape)
             }
-            return if MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
+            // A nongeneric target cannot depend on erased source arguments.
+            let targetIsNonGeneric = !NeedsSymbolicNominalProof(targetShape) &&
+                OneDimensionalArrayElement(targetShape) == nil &&
+                targetShape is not RectangularArrayTypeSymbol &&
+                ConversionMetadataHelpers.GetElementPositions(targetShape).IsDefaultOrEmpty
+            return if (!needsSymbolicProof || targetIsNonGeneric) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(targetShape, out var targetClr) {
                 ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
             } else {
                 false
             }
+        }
+
+        private func NeedsSymbolicNominalProof(type TypeSymbol) bool ->
+        TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type)
+
+        internal func ShareImportedGenericDefinition(source TypeSymbol, target TypeSymbol) bool {
+            let source = source.StripToBareShape()
+            let target = target.StripToBareShape()
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(source, out var sourceMetadata, out _) {
+                if ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out var targetMetadata, out _) {
+                    return MetadataTypeSymbolQueries.AreSameDefinition(sourceMetadata, targetMetadata)
+                }
+                return TryGetConstructedGenericShape(target, out var targetOpen, out _) &&
+                    MetadataTypeSymbolQueries.AreSameDefinition(sourceMetadata, targetOpen)
+            }
+            if !TryGetConstructedGenericShape(source, out var sourceOpen, out _) {
+                return false
+            }
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out var metadata, out _) {
+                return MetadataTypeSymbolQueries.AreSameDefinition(metadata, sourceOpen)
+            }
+            return TryGetConstructedGenericShape(target, out var legacyOpen, out _) &&
+                ClrTypeUtilities.AreSame(sourceOpen, legacyOpen)
+        }
+
+        internal func ProvesSymbolicTupleElementConversions(source TypeSymbol, target TypeSymbol) bool {
+            if !TupleTypeSymbol.TryGetTupleShape(source, out var sourceElements) ||
+                !TupleTypeSymbol.TryGetTupleShape(target, out var targetElements) {
+                return true
+            }
+            if sourceElements.Length != targetElements.Length {
+                return false
+            }
+            for var i = 0; i < sourceElements.Length; i++ {
+                let from = sourceElements[i]
+                let to = targetElements[i]
+                if !(NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) {
+                    continue
+                }
+                if IsReferenceLikeTarget(from.StripToBareShape()) &&
+                    IsReferenceLikeTarget(to.StripToBareShape()) &&
+                    !ProvesNominalReference(from, to) {
+                    return false
+                }
+                if !ProvesSymbolicTupleElementConversions(from, to) {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Relates one variant position. Classification checks the argument once; the nominal proof alone then
@@ -4199,6 +4265,18 @@ class Conversion {
         /// `T -> object` rule here cannot be distinguished from the identity
         /// argument conversion `T -> !0` and would cause the emitter to box
         /// the argument, yielding invalid IL.
+        internal func TypeParameterCanForwardTo(source TypeParameterSymbol, target TypeParameterSymbol) bool {
+            let visited = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            var bound = source.TypeParameterBound
+            while bound != nil && visited.Add(bound) {
+                if object.ReferenceEquals(bound, target) {
+                    return true
+                }
+                bound = bound.TypeParameterBound
+            }
+            return false
+        }
+
         private func TypeParameterConvertsTo(typeParam TypeParameterSymbol, target TypeSymbol) bool {
             // `object` (and any target whose CLR type erases to `object`) is
             // excluded: an erased open generic parameter slot is represented as the
@@ -4680,7 +4758,11 @@ class Conversion {
         @ThreadStatic
         private var activeConstructedReferenceConversions List[ActiveConversionPair]?
 
-        private func TryClassifyConstructedImportedReferenceConversion(
+        internal func IsConstructedImportedReferenceTarget(target TypeSymbol) bool ->
+        TryGetConstructedGenericShape(target, out _, out _) ||
+            ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out _, out _)
+
+        internal func TryClassifyConstructedImportedReferenceConversion(
             from TypeSymbol?,
             to TypeSymbol?,
             clrArgumentBoundary bool = false,
