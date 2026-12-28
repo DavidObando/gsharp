@@ -59,6 +59,37 @@ func ElementSequence[E](x IEnumerable[E]) { let values = List[IEnumerable[D]?]{x
     }
 
     @Fact
+    func ConstructedDelegateArgumentsUseDeclaredReferenceVariance() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+struct V {}
+class D {}
+enum K { A }
+func StructResult(g Func[int32, string]) Func[int32, V] -> g
+func ClassResult(g Func[int32, string]) Func[int32, D] -> g
+func EnumResult(g Func[int32, string]) Func[int32, K] -> g
+func NullableResult(g Func[int32, string]) Func[int32, V?] -> g
+func StructArgument(g Func[object, string]) Func[V, string] -> g
+func ClassArgument(g Func[object, string]) Func[D, string] -> g
+func EnumArgument(g Func[object, string]) Func[K, string] -> g
+func NullableArgument(g Func[object, string]) Func[V?, string] -> g
+func Take[T](g Func[int32, T]) {}
+func ExplicitCall(g Func[int32, string]) { Take[V](g) }
+func OpenResult[T](g Func[int32, string]) Func[int32, T] -> g`, "constructed-delegate-variance", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("constructed-delegate-variance.gs(5,60,5,61): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(6,59,6,60): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(7,58,7,59): error GS0155:", output)
+        Assert.Contains("constructed-delegate-variance.gs(8,63,8,64): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(9,64,9,65): error GS0156:", output)
+        Assert.DoesNotContain("constructed-delegate-variance.gs(10,", output)
+        Assert.Contains("constructed-delegate-variance.gs(11,62,11,63): error GS0155:", output)
+        Assert.Contains("constructed-delegate-variance.gs(12,67,12,68): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(14,52,14,53): error GS0154:", output)
+        Assert.Contains("constructed-delegate-variance.gs(15,61,15,62): error GS0156:", output)
+    }
+
+    @Fact
     func ConstructorSpellingKeepsTheCheckedSymbolicCast() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System
