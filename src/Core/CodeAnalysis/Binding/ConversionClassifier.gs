@@ -1642,7 +1642,7 @@ internal class ConversionClassifier {
             sourceFunction.ReturnType != TypeSymbol.Error &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(type!!, out var targetFunctionType) &&
             targetFunctionType.ReturnType != TypeSymbol.Error &&
-            !HaveExactDelegateSignatures(sourceFunction, targetFunctionType) {
+            RequiresLiteralDelegateAdapter(literal, targetFunctionType) {
             if (sourceFunction.ReturnType == TypeSymbol.Void && targetFunctionType.ReturnType != TypeSymbol.Void) ||
                 LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
                 !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
@@ -3039,7 +3039,7 @@ internal class ConversionClassifier {
                     } else if !parameters[paramIndex].ParameterType.IsByRef &&
                         LambdaBinder.TryGetFunctionLiteral(argument, out var callableLiteral) &&
                         MemberLookup.TryGetDelegateFunctionTypeFromSymbol(rejectionTargetType, out var callableShape) &&
-                        !HaveExactDelegateSignatures(callableLiteral.FunctionType, callableShape) {
+                        RequiresLiteralDelegateAdapter(callableLiteral, callableShape) {
                         rebound = BindSelectedDelegateValue(rejectionLocation, callableLiteral, rejectionTargetType)
                     } else if !parameterConversion.IsImplicit &&
                         !CanApplyUserDefinedImplicitArgumentConversion(argument, unifiedBranchyTarget) &&
@@ -9056,6 +9056,25 @@ internal class ConversionClassifier {
                 }
             }
             return true
+        }
+
+        private func RequiresLiteralDelegateAdapter(
+            literal BoundFunctionLiteralExpression,
+            target FunctionTypeSymbol
+        ) bool {
+            let source = literal.FunctionType
+            if !HaveExactDelegateSignatures(source, target) {
+                return true
+            }
+            if Conversion.Classify(source.ReturnType, target.ReturnType).RequiresPlatformNilCheck {
+                return true
+            }
+            for var i = 0; i < target.Arity; i++ {
+                if Conversion.Classify(target.ParameterTypes[i], source.ParameterTypes[i]).RequiresPlatformNilCheck {
+                    return true
+                }
+            }
+            return false
         }
 
         internal func CanAdaptLiteralParameter(

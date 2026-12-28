@@ -4268,8 +4268,17 @@ internal partial class ExpressionBinder {
             }
             let leftToRight = Conversion.Classify(left, right)
             let rightToLeft = Conversion.Classify(right, left)
-            let leftImplicit = leftToRight.IsImplicit || HasImportedUserDefinedImplicitConversion(left, right)
-            let rightImplicit = rightToLeft.IsImplicit || HasImportedUserDefinedImplicitConversion(right, left)
+            let functionArms = left is FunctionTypeSymbol && right is FunctionTypeSymbol
+            let leftImplicit = if functionArms {
+                HasImplicitCommonTypeConversion(left, right)
+            } else {
+                leftToRight.IsImplicit || HasImportedUserDefinedImplicitConversion(left, right)
+            }
+            let rightImplicit = if functionArms {
+                HasImplicitCommonTypeConversion(right, left)
+            } else {
+                rightToLeft.IsImplicit || HasImportedUserDefinedImplicitConversion(right, left)
+            }
             // Issue #6663: when either implicit direction rebuilds an arm's value, no pairwise type is chosen;
             // the best common type decides, which prefers a type that keeps every arm's value.
             if (leftImplicit && RebuildsValueForCommonType(left, right)) ||
