@@ -93,7 +93,8 @@ internal static class Shared {
         Assert.Contains("Lib.csproj' (Nullable=Enable)", message)
         Assert.Contains("App.csproj' (Nullable=Disable)", message)
         let location = root.GetProperty("sourceLocation")
-        Assert.Equal(Path.GetFullPath(Path.Combine(app, "App.csproj")), location.GetProperty("csFile").GetString())
+        // The reported path can go through a resolved symlink (macOS: /var is /private/var).
+        Assert.EndsWith(Path.Combine("source", "App", "App.csproj"), location.GetProperty("csFile").GetString()!!)
         Assert.Equal(5, location.GetProperty("csLine").GetInt32())
         Assert.Equal(6, location.GetProperty("csColumn").GetInt32())
         Assert.DoesNotContain("pipeline-crash", result.Output)
