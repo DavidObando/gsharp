@@ -5,8 +5,12 @@
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System
+import System.IO
 import System.Linq
 import Xunit
 
@@ -190,6 +194,206 @@ Console.WriteLine(box.Value)`)
         Assert.Equal(place, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
     }
 
+    /// A failed call of a nested type, or of a type whose simple name the program declares too, reports its mistake once.
+    /// @param expression The expression with one mistake.
+    /// @param id The ID of the only error.
+    /// @param place The source text that the error names.
+    @Theory
+    @InlineData(`System.Environment.SpecialFolder(nope)`, "GS0125", "nope")
+    @InlineData(`System.Environment.SpecialFolder(nope)[0]`, "GS0125", "nope")
+    @InlineData(`System.Environment.SpecialFolder(nope)?.ToString()`, "GS0125", "nope")
+    @InlineData(`System.Environment.SpecialFolder("x")`, "GS0267", "SpecialFolder")
+    @InlineData(`System.IO.StringReader(nope)`, "GS0125", "nope")
+    @InlineData(`System.IO.StringReader(nope)[0]`, "GS0125", "nope")
+    @InlineData(`System.IO.StringReader(5)`, "GS0267", "StringReader")
+    @InlineData(`System.IO.StringReader(5)[0]`, "GS0267", "StringReader")
+    @InlineData(`System.IO.StringReader(true ? "a" : 1)`, "GS0155", "1")
+    func FailedQualifiedCall_ReportsTheMistakeOnce(expression string, id string, place string) {
+        let diagnostic = Assert.Single(
+            Errors("package P\n\nclass StringReader { var Z int32 }\n\nlet value = $expression")
+        )
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(place, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    /// A member of a program type takes the call that the nested type of an imported type of the same name rejects.
+    /// @param homonym A further declaration of the program.
+    /// @param member The member of the program's type.
+    /// @param argument The argument of the call.
+    @Theory
+    @InlineData("", `func SpecialFolder(value string) string { return "own" }`, `"x"`)
+    @InlineData(
+        "class SpecialFolder { var Z int32 }",
+        `func SpecialFolder(value string) string { return "own" }`,
+        `"x"`
+    )
+    @InlineData("", `var SpecialFolder (string) -> string = (value string) -> "own"`, `"x"`)
+    @InlineData("", `prop SpecialFolder (string) -> string { get { return (value string) -> "own" } }`, `"x"`)
+    @InlineData("", `func SpecialFolder(value string) string { return "own" }`, `value: "x"`)
+    @InlineData("", `func SpecialFolder(value string?) string { return "own" }`, `true ? "x" : default`)
+    @InlineData(
+        "",
+        "func SpecialFolder(value string, out length int32) string { length = 1\n return \"own\" }",
+        `"x", out var found`
+    )
+    func MemberOfProgramType_TakesTheCallThatTheImportRejects(homonym string, member string, argument string) {
+        let call = "Console.WriteLine(Environment.SpecialFolder($argument))"
+        let result = EmittedOracle.Evaluate(
+            "package P\nimport System\n\n$homonym\nclass Environment { shared { $member } }\n\n$call"
+        )
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("own${Environment.NewLine}", result.Output)
+    }
+
+    /// A type of the program with the first name of the call does not take a call that the imported type accepts.
+    /// @param declaration The type of the program.
+    /// @param expression The expression to print.
+    /// @param expected The printed text.
+    @Theory
+    @InlineData("class Text { var Z int32 }", `Text.StringBuilder("ab").Length`, "2")
+    @InlineData("class Outer { class Text { var Z int32 } }", `Text.StringBuilder("ab").Length`, "2")
+    @InlineData("class Environment { var Z int32 }", "Environment.SpecialFolder(5)", "MyDocuments")
+    @InlineData("enum Environment { A, B }", "Environment.SpecialFolder(5)", "MyDocuments")
+    @InlineData("enum Environment { SpecialFolder, B }", "Environment.SpecialFolder(5)", "MyDocuments")
+    @InlineData(
+        "class Environment { shared { var SpecialFolder int32 } }",
+        "Environment.SpecialFolder(5)",
+        "MyDocuments"
+    )
+    @InlineData(
+        "class Environment[T any] { class SpecialFolder(N int32) { } }",
+        "Environment.SpecialFolder(5)",
+        "MyDocuments"
+    )
+    @InlineData(
+        "class Environment { shared { func SpecialFolder(value int32) string { return \"own\" } } }",
+        "Environment.SpecialFolder(5)",
+        "MyDocuments"
+    )
+    func ProgramTypeWithFirstName_LeavesAValidCallToTheImport(declaration string, expression string, expected string) {
+        let result = EmittedOracle.Evaluate(
+            "package P\nimport System\n\n$declaration\n\nConsole.WriteLine($expression)"
+        )
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("$expected${Environment.NewLine}", result.Output)
+    }
+
+    /// The program's function gets the arguments as they are before the import has bound them: an assignment in a later
+    /// argument does not end the narrowing of an earlier one.
+    @Fact
+    func ProgramCallAfterTheImport_StartsWithTheNarrowingOfTheCall() {
+        let result = EmittedOracle.Evaluate(`package P
+import System
+
+class Environment { shared { func SpecialFolder(length int32, text string) int32 { return length } } }
+
+func Measure(text string?) int32 {
+    var current = text
+    if current != nil {
+        return Environment.SpecialFolder(current.Length, (current = nil) ?? "z")
+    }
+    return 0
+}
+
+Console.WriteLine(Measure("abc"))`)
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("3${Environment.NewLine}", result.Output)
+    }
+
+    /// An ambiguous name in an argument stays an error, although the program's function takes the call.
+    @Fact
+    func AmbiguousArgument_StaysAnErrorOfTheCall() {
+        let ids = Errors(`package P
+import System
+import System.Threading
+import System.Timers
+
+class Environment { shared { func SpecialFolder(text string, order int32) string { return text } } }
+
+Console.WriteLine(Environment.SpecialFolder("x", Timer.ActiveCount.CompareTo(0L)))`)
+            .Select((diagnostic Diagnostic) -> diagnostic.Id)
+            .Order()
+        Assert.Equal("GS0267 GS0547", string.Join(" ", ids))
+    }
+
+    /// A call that the constructor of a referenced type rejects goes to the member of the same qualified name.
+    /// @param name The name of the case, for its folder.
+    /// @param libraries The sources of the referenced libraries, separated by a line with a dash.
+    /// @param program The program, which prints `own`.
+    @Theory
+    @InlineData(
+        "PackageTail",
+        "package A.Tokens\nclass Tokens(X int32) { }",
+        "package B.Tokens\nimport System\nimport A\nclass Tokens(S string) { }\nConsole.WriteLine(Tokens.Tokens(\"own\").S)"
+    )
+    @InlineData(
+        "TypeAndPackage",
+        "package A\nclass Foo { shared { func Bar(s string) string { return s } } }\n-\npackage A.Foo\nclass Bar(X int32) { }",
+        "package P\nimport System\nConsole.WriteLine(A.Foo.Bar(\"own\"))"
+    )
+    func RejectedConstructorOfAReference_LeavesTheCall(name string, libraries string, program string) {
+        let references = libraries
+            .Split("\n-\n")
+            .Select((source string, index int32) -> EmitLibrary(source, name, "QualifiedCall$name$index"))
+            .ToArray()
+        let result = EmittedOracle.Evaluate(program, references)
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("own${Environment.NewLine}", result.Output)
+    }
+
+    /// An error behind a call that the program's function takes is the only error.
+    @Fact
+    func MistakeBehindAProgramCall_IsTheOnlyError() {
+        let diagnostic = Assert.Single(Errors(`package P
+import System
+
+class Environment { shared { func SpecialFolder(name string) string { return name } } }
+
+let value = Environment.SpecialFolder("x").Missing`))
+        Assert.Equal("GS0158", diagnostic.Id)
+        Assert.Equal("Missing", diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    /// A mistake is the only error also when the program declares a type with the first name of the call.
+    /// @param declaration The type of the program.
+    /// @param expression The expression with one mistake.
+    /// @param id The ID of the only error.
+    /// @param place The source text that the error names.
+    @Theory
+    @InlineData("class System { var Z int32 }", "System.IO.StringReader(5)", "GS0267", "StringReader")
+    @InlineData("class System { var Z int32 }", "System.Text.StringBuilder(nope)[0]", "GS0125", "nope")
+    @InlineData(
+        "class Environment { shared { func SpecialFolder(name string) string { return name } } }",
+        "Environment.SpecialFolder(nope)",
+        "GS0125",
+        "nope"
+    )
+    func ProgramTypeWithFirstName_LeavesOneError(declaration string, expression string, id string, place string) {
+        let diagnostic = Assert.Single(Errors("package P\nimport System\n\n$declaration\n\nlet value = $expression"))
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(place, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    /// The code behind a rejected call sees the variables and the narrowing that the arguments leave, so it reports only
+    /// mistakes of its own.
+    /// @param arguments The arguments of the rejected call.
+    /// @param use The value that the code behind the call returns.
+    /// @param ids The IDs of all errors, in order.
+    @Theory
+    @InlineData(`int32.TryParse("1", out var found), 2, 3, 4, 5`, "found", "GS0267")
+    @InlineData(`int32.TryParse("1", out var found), nope`, "found", "GS0125")
+    @InlineData("out var found", "found", "GS0236")
+    @InlineData(`(current = nil) ?? "a", nope`, "current.Length", "GS0125 GS0158")
+    func RejectedCall_LeavesTheStateOfItsArguments(arguments string, use string, ids string) {
+        let body = "let builder = System.Text.StringBuilder($arguments)\nreturn $use"
+        let found = Errors(
+            "package P\nimport System\n\nclass StringBuilder { var Z int32 }\n\nfunc Measure(text string?) int32 {\nvar current = text\nif current != nil {\n$body\n}\nreturn 0\n}"
+        )
+            .Select((diagnostic Diagnostic) -> diagnostic.Id)
+            .Order()
+        Assert.Equal(ids, string.Join(" ", found))
+    }
+
     /// A type that cannot be constructed does not hide the mistakes in what follows it.
     /// @param expression The expression with a failed type and undefined names.
     /// @param ids The IDs of all errors, in order.
@@ -215,5 +419,16 @@ Console.WriteLine(box.Value)`)
             .Diagnostics
             .Where((diagnostic Diagnostic) -> diagnostic.IsError)
             .ToArray()
+
+        private func EmitLibrary(source string, caseName string, assemblyName string) string {
+            let folder = Path.Combine(AppContext.BaseDirectory, "Issue4055", caseName)
+            Directory.CreateDirectory(folder)
+            let path = Path.Combine(folder, assemblyName + ".dll")
+            let library = Compilation(SyntaxTree.Parse(SourceText.From(source))){IsLibrary = true}
+            using let stream = File.Create(path)
+            let result = library.Emit(stream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+            return path
+        }
     }
 }
