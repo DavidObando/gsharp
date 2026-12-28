@@ -4885,13 +4885,17 @@ internal partial class ExpressionBinder {
                 syntax.TargetIdentifier.Location
             )
         }
-        if variable is ImplicitFieldVariableSymbol or
-            ImplicitStaticFieldVariableSymbol &&
-            (
-                variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
-                    ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
-            ) &&
-            !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}}) {
+        if (
+            variable is ImplicitFieldVariableSymbol or
+                ImplicitStaticFieldVariableSymbol &&
+                (
+                    variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
+                        ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
+                ) &&
+                !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}})
+        ) ||
+            variable is ImplicitPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} or
+            ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} {
             // Bind value receivers through their field storage, not a copy of the field.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,

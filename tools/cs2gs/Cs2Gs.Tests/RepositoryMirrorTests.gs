@@ -9,6 +9,7 @@ import System.Collections.Generic
 import System.IO
 import System.Linq
 import System.Text
+import System.Text.Json
 import System.Threading.Tasks
 import System.Xml.Linq
 import Cs2Gs.Pipeline
@@ -16,6 +17,89 @@ import Xunit
 
 /// Tests repository discovery and exact file mirroring.
 class RepositoryMirrorTests {
+    @Fact
+    async func LinkedSourceWithDifferentNullableContexts_ReportsTheCompileItem() {
+        using let scratch = RepositoryMirrorTests.ScratchDirectory()
+        let source = Path.Combine(scratch.Path, "source")
+        let lib = Path.Combine(source, "Lib")
+        let app = Path.Combine(source, "App")
+        let artifacts = Path.Combine(scratch.Path, "artifacts")
+        Directory.CreateDirectory(lib)
+        Directory.CreateDirectory(app)
+        GsharpTestProjectRunner.WriteIsolationBoundary(source)
+        Assert.Equal(0, (await ProcessRunner.RunAsync("git", []string{"init", "--quiet"}, source)).ExitCode)
+        File.WriteAllText(Path.Combine(lib, "Lib.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup>
+</Project>`)
+        File.WriteAllText(Path.Combine(app, "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Lib/Lib.csproj" />
+    <Compile Include="../Lib/Shared.cs" Link="Shared.cs" />
+  </ItemGroup>
+</Project>`)
+        File.WriteAllText(Path.Combine(app, "Program.cs"), `
+using System;
+using System.Threading.Tasks;
+using Lib;
+Console.WriteLine(await Task.FromResult(43).Checked());
+`)
+        File.WriteAllText(Path.Combine(lib, "Shared.cs"), `
+using System;
+using System.Threading.Tasks;
+namespace Lib;
+internal static class Shared {
+    public static async Task<T> Checked<T>(this Task<T> task) {
+        if (task == null) throw new ArgumentNullException(nameof(task));
+        return await task;
+    }
+}`)
+        let compiler = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
+        Assert.NotNull(compiler)
+        let result = await ProcessRunner.RunAsync(
+            "dotnet",
+            []string{
+                typeof(Cs2Gs.Cli.Program).Assembly.Location,
+                "migrate",
+                "--corpus",
+                source,
+                "--out",
+                Path.Combine(scratch.Path, "destination"),
+                "--artifacts",
+                artifacts,
+                "--sdk-version",
+                SdkPin.ReadGlobalJsonPin(IlVerifyRunner().RepoRoot)!!,
+                "--sdk-pin",
+                "global-json",
+                "--config",
+                "Release",
+                "--gsc",
+                compiler!!,
+                "--translate-only"
+            },
+            source,
+            TimeSpan.FromMinutes(2)
+        )
+        Assert.False(result.TimedOut, result.Output)
+        Assert.NotEqual(0, result.ExitCode)
+        let reports = Directory.GetFiles(artifacts, "translate-*.json", SearchOption.AllDirectories)
+        Assert.True(reports.Length == 1, result.Output)
+        using let json = JsonDocument.Parse(File.ReadAllText(reports[0]))
+        let root = json.RootElement
+        Assert.Equal("translation-unsupported", root.GetProperty("category").GetString())
+        let diagnostic = root.GetProperty("diagnostic")
+        Assert.Equal("CS2GS-LINKED-SOURCE", diagnostic.GetProperty("id").GetString())
+        let message = diagnostic.GetProperty("message").GetString()
+        Assert.Contains("Lib.csproj' (Nullable=Enable)", message)
+        Assert.Contains("App.csproj' (Nullable=Disable)", message)
+        let location = root.GetProperty("sourceLocation")
+        // The reported path can go through a resolved symlink (macOS: /var is /private/var).
+        Assert.EndsWith(Path.Combine("source", "App", "App.csproj"), location.GetProperty("csFile").GetString()!!)
+        Assert.Equal(5, location.GetProperty("csLine").GetInt32())
+        Assert.Equal(6, location.GetProperty("csColumn").GetInt32())
+        Assert.DoesNotContain("pipeline-crash", result.Output)
+    }
+
     @Fact
     async func Migrate_ExcludedSiblingKeepsIncludedProjectAndSource() {
         using let scratch = RepositoryMirrorTests.ScratchDirectory()
