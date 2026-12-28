@@ -477,7 +477,8 @@ internal delegate OverloadResolver_TryBindInheritedClrInstanceCallDelegate(
     explicitTypeArgs []?Type,
     typeArgSymbols ImmutableArray[TypeSymbol],
     argumentNames ImmutableArray[string],
-    allowProtectedInherited bool = false
+    allowProtectedInherited bool = false,
+    unqualified bool = false
 ) bool;
 
 /// Custom delegate type for the `TryGetFunctionLiteral`

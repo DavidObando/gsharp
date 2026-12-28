@@ -2047,6 +2047,31 @@ internal partial class ExpressionBinder {
         return candidates
     }
 
+    private func CollectBareInheritedClrMethods(importedBase Type, name string) List[MethodInfo] {
+        let candidates = List[MethodInfo]()
+        var level Type? = importedBase
+        while level != nil {
+            for method in ClrTypeUtilities.SafeGetMethods(
+                level,
+                BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.Static | BindingFlags.Instance
+            ) {
+                if method.Name == name &&
+                    ClrMemberVisibility.IsVisibleFromDerived(method, CanAccessInternalsOf(method.DeclaringType)) &&
+                    !MemberLookup.HasSameSignature(candidates, method) {
+                    candidates.Add(method)
+                }
+            }
+            level = ClrTypeUtilities.SafeGetBaseType(level)
+        }
+        for method in CollectInheritedClrMethodCandidates(importedBase, name) {
+            if !MemberLookup.HasSameSignature(candidates, method) {
+                candidates.Add(method)
+            }
+        }
+        return candidates
+    }
+
     /// Issue #6794: binds the call syntax with [`receiver`](paramref) as its
     /// receiver through the member-call path when the receiver's G# class
     /// inherits an instance method of that name from an imported base, so its
@@ -2106,7 +2131,8 @@ internal partial class ExpressionBinder {
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         mapEnumArgumentsToBaseClr bool = false,
-        allowProtectedInherited bool = false
+        allowProtectedInherited bool = false,
+        unqualified bool = false
     ) bool {
         result = nil
         if receiver.Type is InterfaceSymbol &&
@@ -2142,7 +2168,18 @@ internal partial class ExpressionBinder {
         // implicit/explicit `this`). Otherwise `TryResolveAndBindClrInstanceCall`
         // below rejects the resolved protected candidate with a GS0379
         // accessibility diagnostic instead of silently binding it.
-        let candidates = CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
+        let candidates = if unqualified {
+            CollectBareInheritedClrMethods(importedBaseClr, methodName)
+        } else {
+            CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
+        }
+        // A static-only group retains the existing fallback order after lexical and imported statics.
+        if unqualified &&
+            receiver is not BoundDefaultExpression &&
+            candidates.Count > 0 &&
+            candidates.All((method MethodInfo) -> method.IsStatic) {
+            return false
+        }
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
@@ -2161,19 +2198,45 @@ internal partial class ExpressionBinder {
             }
             return false
         }
+        var callArguments = arguments
+        if unqualified {
+            let deferred = List[int32]()
+            for var i = 0; i < arguments.Length; i++ {
+                if arguments[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax} {
+                    deferred.Add(i)
+                }
+            }
+            if deferred.Count != 0 {
+                let rebound = arguments.ToArray()
+                ResolveDeferredArrowLambdaArgumentsWithProbes(
+                    List[MemberLookup.ImportedMethodProbe]{
+                        MemberLookup.ImportedMethodProbe(candidates, receiverParameterOffset: 0)
+                    },
+                    receiver.Type,
+                    ce,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    deferred,
+                    rebound,
+                    receiver: receiver
+                )
+                callArguments = ImmutableArray.CreateRange(rebound)
+            }
+        }
         return TryResolveAndBindClrInstanceCall(
             receiver,
             candidates,
             importedBaseClr,
             methodName,
-            arguments,
+            callArguments,
             ce,
             out result,
             explicitTypeArgs,
             typeArgSymbols,
             argumentNames,
             mapEnumArgumentsToBaseClr,
-            allowProtectedInherited: allowProtectedInherited
+            allowProtectedInherited: allowProtectedInherited,
+            unqualified: unqualified
         )
     }
 
@@ -2222,7 +2285,8 @@ internal partial class ExpressionBinder {
         allowProtectedInherited bool = true,
         callSyntax SyntaxNode? = nil,
         nonVirtualBaseTargetType TypeSymbol? = nil,
-        reportInterfaceAbstractAsGS0340 bool = false
+        reportInterfaceAbstractAsGS0340 bool = false,
+        unqualified bool = false
     ) bool {
         result = nil
         let symbolicReceiverType = nonVirtualBaseTargetType ?? receiver.Type
@@ -2370,12 +2434,30 @@ internal partial class ExpressionBinder {
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            preferDerivedDeclaringType: unqualified && candidates.Any((candidate MethodInfo) -> candidate.IsStatic),
             boundArguments: arguments
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
                 if resolution.Best is not{} best {
                     return false
+                }
+                if unqualified && !best.IsStatic && receiver is BoundDefaultExpression {
+                    if binderCtx.InConstructorInitializer {
+                        Diagnostics.ReportConstructorInitializerCannotReferenceInstanceMember(
+                            ce.Identifier.Location,
+                            methodName
+                        )
+                    } else {
+                        Diagnostics.ReportUndefinedFunction(
+                            ce.Identifier.Location,
+                            methodName,
+                            $scope,
+                            getCurrentFunction()
+                        )
+                    }
+                    result = BoundErrorExpression(ce)
+                    return true
                 }
                 // Issue #1260: a `base.M(...)` into an abstract BCL member has no
                 // base implementation to delegate to (e.g. Stream.Read). Match C#
@@ -2411,7 +2493,8 @@ internal partial class ExpressionBinder {
                 if !(
                     allowProtectedInherited &&
                         (
-                            IsCurrentThisReceiver(receiver) ||
+                            unqualified ||
+                                IsCurrentThisReceiver(receiver) ||
                                 IsFamilyAccessibleClrMember(best.DeclaringType ?? importedBaseClr, receiver)
                         )
                 ) &&
@@ -2431,7 +2514,7 @@ internal partial class ExpressionBinder {
                         ce.Location,
                         importedBaseClr,
                         methodName,
-                        isStatic: false,
+                        isStatic: best.IsStatic,
                         callArgCount: arguments.Length,
                         explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                         checkHierarchy: false,
@@ -2557,7 +2640,7 @@ internal partial class ExpressionBinder {
                         ce.Arguments,
                         inheritedParameters,
                         inheritedMapping,
-                        receiver,
+                        if best.IsStatic { nil } else { receiver },
                         ce.Location,
                         ce,
                         ClrCallDelegateRebindMode.Full,
@@ -2593,11 +2676,45 @@ internal partial class ExpressionBinder {
                     inheritedParameters
                 )
                 let inheritedCallReceiver = inheritedUpdatedReceiver ?? receiver
-                if TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
+                if !best.IsStatic && TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
                     result = BoundErrorExpression(nil)
                     return true
                 }
                 let effectiveSyntax SyntaxNode = callSyntax ?? ce
+                if best.IsStatic {
+                    let declaring = best.DeclaringType ?? importedBaseClr ?? typeof(object)
+                    let symbolicOwner = if declaring.IsGenericType &&
+                        symbolicReceiverType is StructSymbol source &&
+                        DeclarationBinderHandleQueries.GetNearestImportedBase(source) is {} importedBase &&
+                        TypeSymbol.RequiresSymbolicProjection(importedBase) {
+                        MemberLookup.GetClrMemberDeclaringTypeSymbol(importedBase, best)
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    let function = ImportedFunctionSymbol(
+                        methodName,
+                        $scope.CreateImportedClassSymbol(declaring, nil),
+                        best,
+                        ce,
+                        returnType
+                    )
+                    let staticCall = ConversionClassifier.AutoDereferenceRefReturn(
+                        BoundImportedCallExpression(
+                            effectiveSyntax,
+                            function,
+                            inheritedArguments,
+                            refKinds,
+                            inheritedTypeArgSymbolsForCall,
+                            symbolicOwner
+                        )
+                    )
+                    result = WrapWithHandlerPrelude(
+                        CompleteImportedSuspendingCall(staticCall, best, ce.Location),
+                        inheritedHandlerPrelude,
+                        effectiveSyntax
+                    )
+                    return true
+                }
                 var inheritedCall = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundImportedInstanceCallExpression(
                         effectiveSyntax,

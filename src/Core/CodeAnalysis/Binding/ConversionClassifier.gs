@@ -4179,7 +4179,7 @@ internal class ConversionClassifier {
                 }
                 let resolved = BoundClrMethodGroupExpression(
                     group.Syntax,
-                    group.Receiver,
+                    if resolvedMethod.IsStatic && !closesExtensionReceiver { nil } else { group.Receiver },
                     resolvedMethod,
                     Invariant.Required(
                         targetType,

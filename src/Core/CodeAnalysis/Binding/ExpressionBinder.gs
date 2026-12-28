@@ -3145,6 +3145,35 @@ internal partial class ExpressionBinder {
                 ) {
                     return true
                 }
+                if GetInheritedClrBaseType(enclosingType, $scope.References) is {} importedBase {
+                    let receiver = if effThis != nil {
+                        BoundVariableExpression(nil, effThis)
+                    } else {
+                        default(BoundVariableExpression?)
+                    }
+                    let methods = CollectBareInheritedClrMethods(importedBase, name)
+                        .Where((method MethodInfo) -> !method.IsSpecialName && (receiver != nil || method.IsStatic))
+                        .ToImmutableArray()
+                    if !methods.IsEmpty {
+                        let capturesReceiver = methods.Any((method MethodInfo) -> !method.IsStatic)
+                        let symbolicBase = DeclarationBinderHandleQueries.GetNearestImportedBase(enclosingType)
+                        methodGroup = BoundClrMethodGroupExpression(
+                            syntax,
+                            if capturesReceiver { receiver } else { nil },
+                            importedBase,
+                            name,
+                            methods
+                        ){
+                            DeclaringTypeSymbol = if symbolicBase != nil &&
+                                TypeSymbol.RequiresSymbolicProjection(symbolicBase) {
+                                symbolicBase
+                            } else {
+                                nil
+                            }
+                        }
+                        return true
+                    }
+                }
             }
         }
         if $scope.TryLookupSymbol(name) is not FunctionSymbol function {

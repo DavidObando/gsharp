@@ -269,7 +269,8 @@ partial class Binder {
                 explicitTypeArgs []?Type,
                 typeArgSymbols ImmutableArray[TypeSymbol],
                 argumentNames ImmutableArray[string],
-                allowProtectedInherited bool
+                allowProtectedInherited bool,
+                unqualified bool
             ) -> {
                 result = nil
                 let success = Expressions.TryBindInheritedClrInstanceCall(
@@ -282,7 +283,8 @@ partial class Binder {
                     explicitTypeArgs,
                     typeArgSymbols,
                     argumentNames,
-                    allowProtectedInherited: allowProtectedInherited
+                    allowProtectedInherited: allowProtectedInherited,
+                    unqualified: unqualified
                 )
                 return success
             },

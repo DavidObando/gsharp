@@ -844,6 +844,26 @@ internal partial class OverloadResolver {
             )
             return true
         }
+        // A type-only receiver carries the lexical owner for lookup. It never becomes an argument.
+        if !arguments.IsDefault &&
+            ExpressionBinder.GetInheritedClrBaseType(owner, binderCtx.References) is {} importedBase &&
+            TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) &&
+            TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) &&
+            tryBindInheritedClrInstanceCall(
+                BoundDefaultExpression(nil, owner),
+                importedBase,
+                syntax.Identifier.ValueText,
+                arguments,
+                syntax,
+                out result,
+                clrTypes,
+                typeSymbols,
+                argumentNames,
+                allowProtectedInherited: true,
+                unqualified: true
+            ) {
+            return true
+        }
         RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
         return TryBindInheritedImportedStaticCall(owner, syntax, rollbackPrebind, prebindDiagMark, out result)
     }
@@ -1904,6 +1924,42 @@ internal partial class OverloadResolver {
             // enclosing-instance member calls resolve and capture `this`.
             let effThis ParameterSymbol? = GetEffectiveThisParameter()
             if effThis != nil && effThis.Type is StructSymbol implicitReceiverStruct {
+                var inheritedFallback BoundExpression? = nil
+                let importedBase = ExpressionBinder.GetInheritedClrBaseType(
+                    implicitReceiverStruct,
+                    binderCtx.References
+                )
+                let tryInheritedFallback(() -> bool)? = if importedBase != nil &&
+                    syntax.TypeArgumentList == nil &&
+                    GetLexicallyEnclosingStaticCallOwner(syntax.Identifier.ValueText) == nil {
+                    () -> {
+                        let mark = Diagnostics.Count
+                        let suppressionMark = Diagnostics.SuppressionCount
+                        if tryBindInheritedClrInstanceCall(
+                            BoundVariableExpression(nil, effThis),
+                            importedBase,
+                            syntax.Identifier.ValueText,
+                            boundArguments.ToImmutable(),
+                            syntax,
+                            out var inherited,
+                            nil,
+                            default(ImmutableArray[TypeSymbol]),
+                            argumentNames,
+                            allowProtectedInherited: true,
+                            unqualified: true
+                        ) &&
+                            inherited is not BoundErrorExpression &&
+                            !Diagnostics.HasErrorSince(mark) {
+                            inheritedFallback = inherited
+                            return true
+                        }
+                        Diagnostics.TruncateTo(mark)
+                        Diagnostics.RestoreSuppressionsTo(suppressionMark)
+                        return false
+                    }
+                } else {
+                    nil
+                }
                 // Issue #1147 (Facet B): an unqualified same-named call inside an
                 // instance method resolves against the COMBINED instance + static
                 // (`shared`) overload set of the enclosing type — mirroring C#'s
@@ -1915,8 +1971,12 @@ internal partial class OverloadResolver {
                     boundArguments.ToImmutable(),
                     syntax,
                     argumentNames,
-                    out var implicitHasCandidates
+                    out var implicitHasCandidates,
+                    tryInheritedFallback
                 )
+                if inheritedFallback != nil {
+                    return inheritedFallback
+                }
                 if implicitHasCandidates {
                     if implicitMethod == nil {
                         return BoundErrorExpression(nil)
@@ -2027,7 +2087,10 @@ internal partial class OverloadResolver {
                     inheritedClrTypeArgs,
                     inheritedTypeArgSymbols,
                     argumentNames,
-                    effThis.Type is StructSymbol
+                    effThis.Type is StructSymbol,
+                    unqualified: effThis.Type is StructSymbol sourceReceiver &&
+                        ExpressionBinder.GetInheritedClrBaseType(sourceReceiver, binderCtx.References) != nil &&
+                        GetLexicallyEnclosingStaticCallOwner(syntax.Identifier.ValueText) == nil
                 ) {
                     return implicitInheritedCall!!
                 }
