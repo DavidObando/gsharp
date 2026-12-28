@@ -164,21 +164,15 @@ internal partial class ExpressionBinder {
             out var typeArgumentsFailed,
             honorStaticMemberHiding: true
         ) {
-            if constraintFailed {
+            if constraintFailed || typeArgumentsFailed {
+                BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
                 let error = BoundErrorExpression(syntax)
+                binderCtx.CompleteCall(error, terminalCall.Arguments)
                 CollectFailedPostfixes(postfixes, error)
                 result = error
                 return true
             }
             if terminalCall.TypeArgumentList is {} terminalTypeArguments {
-                if typeArgumentsFailed {
-                    BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
-                    let error = BoundErrorExpression(syntax)
-                    binderCtx.CompleteCall(error, terminalCall.Arguments)
-                    CollectFailedPostfixes(postfixes, error)
-                    result = error
-                    return true
-                }
                 if TryFindQualifiedClrTypeExpectedArity(
                     namespacePrefix,
                     typeSimpleName,
@@ -426,7 +420,7 @@ internal partial class ExpressionBinder {
     }
 
     /// Binds a member access, an index, an initializer or a call of a value whose target is already bound. A failed
-    /// target stays the result, because its error is reported.
+    /// target stays the result, because its error is reported, and the operands report their own errors.
     /// @param target The bound target.
     /// @param postfix The expression around the target, one that (cref:PostfixTarget) accepts.
     /// @returns The bound expression.
@@ -438,8 +432,9 @@ internal partial class ExpressionBinder {
         if postfix is CollectionInitializerExpressionSyntax collection {
             return BindCollectionInitializerSuffix(collection, target)
         }
-        if target is BoundErrorExpression {
-            return target
+        if target is BoundErrorExpression error {
+            CollectFailedOperands(postfix, error)
+            return error
         }
         switch postfix {
             case CallExpressionSyntax{Callee: {} callee} call {
