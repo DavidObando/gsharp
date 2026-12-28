@@ -1073,6 +1073,9 @@ Imported CLR params collections support expanded calls for spans, `List[T]`, the
 
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
 
+In expanded form, a bare `default` takes the element type, not the carrier type.
+For `func F(xs ...int32?)`, `F(default)` passes one element whose value is `nil`.
+
 A `;` in place of the `Block` body marks the declaration as "no managed body". The body-less form is reserved for functions annotated with `@DllImport("libname", ...)` or `@LibraryImport("libname", ...)` (top-level or in a `shared` block) — see [Native interop (P/Invoke)](#native-interop-pinvoke). An unannotated `;` body is rejected with `GS0325`.
 
 An `-> Expression` in place of the `Block` body declares an **expression-bodied
