@@ -3534,6 +3534,12 @@ internal partial class OverloadResolver {
             } else {
                 argument.Type
             }
+            if structuralArgumentType is TypeParameterSymbol recoveringParameter &&
+                binderCtx.WasSourceNullableAnnotationRejected(recoveringParameter) &&
+                argument.Type.IsStatedNullable &&
+                object.ReferenceEquals(recoveringParameter, expectedType) {
+                continue
+            }
             if nominalDelegateCallTarget is DelegateTypeSymbol && structuralArgumentType is FunctionTypeSymbol {
                 let namedDelegateLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} namedDelegateSyntax {
                     namedDelegateSyntax.Location
