@@ -225,7 +225,11 @@ internal shared class StructuralProjectionPlanner {
             !IsProjectionObjectType(target) ||
             target is InterfaceSymbol ||
             !Conversion.HaveCompatibleOptionalContracts(source, target) ||
-            Conversion.IsRejectedFixedArrayShapeMismatch(source, target) ||
+            (
+                TypeSymbol.ContainsSourceArrayShape(source) &&
+                    TypeSymbol.ContainsSourceArrayShape(target) &&
+                    Conversion.IsRejectedFixedArrayShapeMismatch(source, target)
+            ) ||
             (
                 Conversion.ShareImportedGenericDefinition(source, target) &&
                     Conversion.HasDifferentChannelDirections(source, target)
