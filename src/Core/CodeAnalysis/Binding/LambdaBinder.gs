@@ -2286,7 +2286,7 @@ internal class LambdaBinder {
             $package: literal.Function.Package
         )
         adapterFunction.IsAsync = literal.Function.IsAsync
-        adapterFunction.IsAsyncVoid = literal.Function.IsAsyncVoid
+        adapterFunction.IsAsyncVoid = literal.Function.IsAsync && targetReturnType == TypeSymbol.Void
         adapterFunction.AsyncReturnsValueTask = asyncReturnsValueTask
         adapterFunction.ReturnRefKind = literal.Function.ReturnRefKind
         // Issue #2381: propagate the original literal's lexical enclosing
@@ -6658,10 +6658,42 @@ internal class LambdaBinder {
         // the literal can flow through unchanged, which is the path needed
         // for the reified Func/Action TypeSpec dispatch to bind correctly
         // at runtime.
+        internal func QuotedLambdaAdapterTarget(
+            literal BoundFunctionLiteralExpression,
+            target FunctionTypeSymbol
+        ) FunctionTypeSymbol {
+            let result = target.ReturnType
+            if result.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+                literal.FunctionType is FunctionTypeSymbol source &&
+                (
+                    source.ReturnType == TypeSymbol.Null ||
+                        source.ReturnType.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                ) {
+                return target.WithSignature(target.ParameterTypes, NullableTypeSymbol.Get(result))
+            }
+            return target
+        }
+
+        internal func IsUnadaptedAsyncVoidLiteral(
+            literal BoundFunctionLiteralExpression,
+            shape FunctionTypeSymbol
+        ) bool -> literal
+            .Function
+            .IsAsync &&
+            !literal.Function.IsAsyncVoid &&
+            literal.Function.Type == TypeSymbol.Void &&
+            shape.ReturnType == TypeSymbol.Void &&
+            HasIdentityAdapterInputs(literal, shape)
+
         private func IsIdentityAdapter(literal BoundFunctionLiteralExpression, target FunctionTypeSymbol?) bool {
             if target == nil {
                 return false
             }
+            let literalReturn = (literal.FunctionType as FunctionTypeSymbol)?.ReturnType ?? literal.Function.Type
+            return object.ReferenceEquals(literalReturn, target.ReturnType) && HasIdentityAdapterInputs(literal, target)
+        }
+
+        private func HasIdentityAdapterInputs(literal BoundFunctionLiteralExpression, target FunctionTypeSymbol) bool {
             let paramOffset = if literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0 {
                 1
             } else {
@@ -6678,9 +6710,7 @@ internal class LambdaBinder {
                     return false
                 }
             }
-            let literalReturn = (literal.FunctionType as FunctionTypeSymbol)?.ReturnType ?? literal.Function.Type
-            let targetReturn = target.ReturnType ?? TypeSymbol.Void
-            return object.ReferenceEquals(literalReturn, targetReturn)
+            return true
         }
 
         /// Issue #2861: gathers every variable captured by a function literal (or

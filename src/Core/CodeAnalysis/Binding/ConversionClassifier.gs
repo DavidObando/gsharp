@@ -1643,9 +1643,14 @@ internal class ConversionClassifier {
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(type!!, out var targetFunctionType) &&
             targetFunctionType.ReturnType != TypeSymbol.Error &&
             !HaveExactDelegateSignatures(sourceFunction, targetFunctionType) {
-            if callParameter != nil &&
+            if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
+                callParameter != nil &&
                 !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
-                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                if callParameter == nil {
+                    Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                } else {
+                    ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                }
                 return BoundErrorExpression.WithFailedOperands(expression)
             }
             let mark = Diagnostics.Count

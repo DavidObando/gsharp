@@ -2495,8 +2495,9 @@ internal partial class OverloadResolver {
                     out var targetDelegateFunctionType
                 ) &&
                     literal.FunctionType != targetDelegateFunctionType {
-                    let targetShape FunctionTypeSymbol = targetDelegateFunctionType
-                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
+                    var targetShape FunctionTypeSymbol = targetDelegateFunctionType
+                    let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _)
+                    if isTree &&
                         literal.FunctionType is FunctionTypeSymbol sourceShape &&
                         (
                             sourceShape.Arity != targetShape.Arity ||
@@ -2516,6 +2517,18 @@ internal partial class OverloadResolver {
                             expectedType
                         )
                         return BoundErrorExpression(ce)
+                    }
+                    if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetShape) {
+                        Diagnostics.ReportWrongArgumentType(
+                            literal.Syntax?.Location ?? ce.Location,
+                            parameter.Name,
+                            expectedType,
+                            literal.FunctionType
+                        )
+                        return BoundErrorExpression(ce)
+                    }
+                    if isTree {
+                        targetShape = LambdaBinder.QuotedLambdaAdapterTarget(literal, targetShape)
                     }
                     let mark = Diagnostics.Count
                     let adapted = createErasedFunctionLiteralAdapter(literal, targetShape)
