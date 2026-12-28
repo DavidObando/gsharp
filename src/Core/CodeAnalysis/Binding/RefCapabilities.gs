@@ -96,7 +96,7 @@ internal shared class RefCapabilities {
                 case LocalVariableSymbol{RefKind: not RefKind.None, DeclaringSyntax: not nil}: true
                 case ParameterSymbol{RefKind: not RefKind.None}: true
                 case LocalVariableSymbol{ManagedReferenceOrigin: {} origin}: LocationNeedsBorrow(origin, knownLocations)
-                case LocalVariableSymbol{DeclaringSyntax: nil}: false
+                case LocalVariableSymbol: false
                 default: location.Type is ByRefTypeSymbol
             }
         case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call): true

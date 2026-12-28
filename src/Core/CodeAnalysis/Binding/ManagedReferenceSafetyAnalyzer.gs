@@ -296,6 +296,13 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             ) {
                 this.CheckScopedStore(globalAssignment.Expression, globalAssignment)
             }
+            case BoundAssignmentExpression{
+                Variable: LocalVariableSymbol{RefKind: RefKind.None, Type: ByRefTypeSymbol} local
+            } assignment {
+                if RefCapabilities.LocationNeedsBorrow(assignment.Expression, this.borrowedReceivers) {
+                    this.borrowedReceivers.Add(local)
+                }
+            }
             case indirect is BoundIndirectAssignmentExpression {
                 this.CheckScopedStore(indirect.Value, indirect)
             }
