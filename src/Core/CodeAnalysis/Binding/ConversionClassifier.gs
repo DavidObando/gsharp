@@ -2406,7 +2406,8 @@ internal class ConversionClassifier {
         symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
         expandedParamsIndex int32 = -1,
-        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?])
+        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?]),
+        checkConstrainedNullableArguments bool = false
     ) ImmutableArray[BoundExpression] {
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < arguments.Length; i++ {
@@ -3036,7 +3037,11 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if parameterTypeOverrides != nil &&
+                    if checkConstrainedNullableArguments &&
+                        (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
+                        !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
+                        rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
+                    } else if parameterTypeOverrides != nil &&
                         Conversion.IsCovariantArrayUpcast(
                             argument.Type,
                             rejectionTargetType.StripReferenceNullability(deep: false)

@@ -7041,7 +7041,7 @@ internal partial class ExpressionBinder {
                 }
                 return reported
             }
-            let target = if receiverType != nil {
+            let target TypeSymbol? = if receiverType != nil {
                 MemberLookup.GetClrMethodParameterTypeSymbol(
                     receiverType,
                     sole,
@@ -7051,7 +7051,8 @@ internal partial class ExpressionBinder {
             } else {
                 ClrNullability.GetParameterTypeSymbol(parameter)
             }
-            if target == TypeSymbol.Error ||
+            if target == nil ||
+                target == TypeSymbol.Error ||
                 (!requireSubstitutedParameter && TypeSymbol.ContainsTypeParameter(target)) {
                 return reported
             }

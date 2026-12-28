@@ -3523,7 +3523,8 @@ internal partial class ExpressionBinder {
         conversionReceiverType TypeSymbol? = nil,
         receiverArgCount int32 = 0,
         parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
-        isExpanded bool = false
+        isExpanded bool = false,
+        checkConstrainedNullableArguments bool = false
     ) ImmutableArray[BoundExpression] {
         var parameterMapping = parameterMapping
         let expandedMapping = if isExpanded { parameterMapping } else { default(ImmutableArray[int32]) }
@@ -3615,7 +3616,8 @@ internal partial class ExpressionBinder {
             conversionSymbolicMethodTypeArgs,
             parameterTypeOverrides,
             expandedParamsIndex: if isExpanded { parameters.Length - 1 } else { -1 },
-            parameterArgumentLocations: expandedArgumentLocations
+            parameterArgumentLocations: expandedArgumentLocations,
+            checkConstrainedNullableArguments: checkConstrainedNullableArguments
         )
         return if isExpanded {
             OverloadResolver.PreserveExpandedArgumentEvaluationOrder(converted, expandedMapping, receiverArgCount)
@@ -3640,8 +3642,13 @@ internal partial class ExpressionBinder {
                 overrides?.ContainsKey(slot) == true {
                 continue
             }
-            let target = MemberLookup.GetClrMethodParameterTypeSymbol(receiver, method, slot, methodTypeArguments)
-            if RequiresSymbolicCallSlot(arguments[i].Type) || RequiresSymbolicCallSlot(target) {
+            let target TypeSymbol? = MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiver,
+                method,
+                slot,
+                methodTypeArguments
+            )
+            if target != nil && (RequiresSymbolicCallSlot(arguments[i].Type) || RequiresSymbolicCallSlot(target)) {
                 overrides ??= Dictionary[int32, TypeSymbol]()
                 overrides.Add(slot, target)
             }
@@ -5894,7 +5901,8 @@ internal partial class ExpressionBinder {
                 symbolicMethodTypeArgs,
                 resolution.ParameterMapping
             ),
-            isExpanded: resolution.IsExpanded
+            isExpanded: resolution.IsExpanded,
+            checkConstrainedNullableArguments: tp != nil && !method.IsGenericMethod
         )
         let downstreamMapping = if resolution.IsExpanded {
             default(ImmutableArray[int32])
