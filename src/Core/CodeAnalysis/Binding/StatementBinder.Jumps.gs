@@ -2902,13 +2902,17 @@ internal partial class StatementBinder {
             function FunctionSymbol?,
             diagnostics DiagnosticBag?,
             fallbackLocalIsScoped bool = false,
-            trackLexicalSlots bool = false
+            trackLexicalSlots bool = false,
+            reportedStores HashSet[TextLocation]? = nil
         ) {
             this.function = function
             this.diagnostics = diagnostics
             this.fallbackLocalIsScoped = fallbackLocalIsScoped
             this.trackLexicalSlots = trackLexicalSlots
+            this.reportedStores = reportedStores
         }
+
+        private let reportedStores HashSet[TextLocation]?
 
         internal func Analyze(block BoundBlockStatement) {
             let _ = AnalyzeBlock(block, NewState(), emitDiagnostics: true)
@@ -2971,7 +2975,7 @@ internal partial class StatementBinder {
             }
             if (local is LocalVariableSymbol alias && alias.RefKind != RefKind.None) || local.Type is ByRefTypeSymbol {
                 diagnostics?.ReportRefLocalRhsHasNarrowerEscapeScope(location, local.Name)
-            } else {
+            } else if reportedStores?.Contains(location) != true {
                 diagnostics?.ReportByRefLikeEscape(
                     location,
                     local.Type,
@@ -7637,6 +7641,7 @@ internal partial class StatementBinder {
             if trackLexicalSlots {
                 return
             }
+            reportedStores?.Add(location)
             diagnostics?.ReportByRefLikeEscape(
                 location,
                 type,
@@ -8815,13 +8820,19 @@ internal partial class StatementBinder {
             if lowered == nil {
                 return
             }
+            let reportedStores = HashSet[TextLocation]()
             if MayNeedByRefLikeEscapeAnalysis(lowered, function) {
-                ByRefLikeEscapeAnalyzer(function, diagnostics).Analyze(lowered)
+                ByRefLikeEscapeAnalyzer(function, diagnostics, reportedStores: reportedStores).Analyze(lowered)
             }
             let scanner = ByRefLikePresenceScanner(includeManagedPointers: true)
             scanner.Visit(lowered)
             if scanner.Found {
-                ByRefLikeEscapeAnalyzer(function, diagnostics, trackLexicalSlots: true).Analyze(lowered)
+                ByRefLikeEscapeAnalyzer(
+                    function,
+                    diagnostics,
+                    trackLexicalSlots: true,
+                    reportedStores: reportedStores
+                ).Analyze(lowered)
             }
         }
 

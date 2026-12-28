@@ -628,15 +628,7 @@ internal class LambdaBinder {
         if synthetic.ReturnRefKind == RefKind.None {
             body = SynthesizeFunctionLiteralTrailingReturn(cast[BoundBlockStatement](body), syntax, synthetic.Type)
         }
-        if synthetic.ReturnRefKind != RefKind.None || StatementBinder.MayNeedByRefLikeEscapeAnalysis(body, synthetic) {
-            let loweredForEscape = BodyFacts.LowerLambdaBody(cast[BoundBlockStatement](body))
-            StatementBinder.ValidateRefReturnEscapes(
-                body,
-                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
-                synthetic,
-                Diagnostics
-            )
-        }
+        ValidateLiteralEscapes(cast[BoundBlockStatement](body), synthetic)
         if !hasInvalidGoto {
             CheckAllPathsReturn(cast[BoundBlockStatement](body), synthetic.Type, syntax.Body.Location)
         }
@@ -1992,14 +1984,7 @@ internal class LambdaBinder {
             setCurrentFunction(outerFunction)
         }
         let bodyBlock = BoundBlockStatement(syntax.Body, bodyStatements.ToImmutable())
-        if StatementBinder.MayNeedByRefLikeEscapeAnalysis(bodyBlock, synthetic, includeManagedPointers: true) {
-            let loweredForEscape = BodyFacts.LowerLambdaBody(bodyBlock)
-            StatementBinder.ValidateByRefLikeEscapes(
-                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
-                synthetic,
-                Diagnostics
-            )
-        }
+        ValidateLiteralEscapes(bodyBlock, synthetic)
         if !hasInvalidGoto {
             CheckAllPathsReturn(bodyBlock, returnType, syntax.Body.Location)
         }
@@ -3412,6 +3397,15 @@ internal class LambdaBinder {
             }
         }
         return element
+    }
+
+    private func ValidateLiteralEscapes(body BoundBlockStatement, function FunctionSymbol) {
+        if function.ReturnRefKind == RefKind.None &&
+            !StatementBinder.MayNeedByRefLikeEscapeAnalysis(body, function, includeManagedPointers: true) {
+            return
+        }
+        let lowered = BodyFacts.LowerLambdaBody(body)
+        StatementBinder.ValidateRefReturnEscapes(body, lowered.PreEmitAnalysisBody ?? lowered, function, Diagnostics)
     }
 
     private func CheckAllPathsReturn(body BoundBlockStatement, returnType TypeSymbol, location TextLocation) {

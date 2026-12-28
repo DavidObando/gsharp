@@ -4,6 +4,7 @@ package GSharp.Compiler.Tests
 
 import System
 import System.IO
+import System.Linq
 import Xunit
 
 open class Issue7032BlockBorrowTests {
@@ -82,6 +83,37 @@ Console.Write(*p)
 `, "(6,25,6,31): error GS0257:", "/target:exe")
     }
 
+    @Theory
+    @InlineData("let g = func() int32 {", "return *p", "}\nConsole.Write(g())")
+    @InlineData("let g = async func() int32 {", "return *p", "}\nConsole.Write(g().Result)")
+    @InlineData("let outer = () -> Use(func() int32 {", "return *p", "})\nConsole.Write(outer())")
+    @InlineData("go func() {", "Console.Write(*p)", "}()")
+    func FunctionLiteralCannotRetainBorrowOfLoopSlot(opening string, result string, closing string) {
+        Reject(`import System
+class G { shared { var x int32 = 1 } }
+func Use(body () -> int32) int32 -> body()
+` + opening + `
+    var p = &G.x
+    for v in []int32{7, 8} {
+        var local = v
+        if v == 7 { p = &local }
+    }
+    ` + result + "\n" + closing, "(8,25,8,31): error GS0257:", "/target:exe")
+    }
+
+    @Fact
+    func EntryPointSpanStoreReportsOnlyOneEscape() {
+        Reject(`import System
+var outer = 1
+var span = Span[int32](&outer)
+for v in []int32{7, 8} {
+    var local = v
+    if v == 7 { span = Span[int32](&local) }
+}
+Console.Write(span[0])
+`, "(6,24,6,43): error GS0219:", "/target:exe")
+    }
+
     private func Reject(source string, diagnostic string, target string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let input = Path.Combine(fixture.Directory, "Borrow.gs")
@@ -93,7 +125,10 @@ Console.Write(*p)
             []string{target, "/targetframework:net10.0", "/out:" + output, input}
         )
         Assert.NotEqual(0, code)
-        Assert.Contains(diagnostic, stdout + stderr, StringComparison.Ordinal)
+        let errors = (stdout + stderr)
+            .Split('\n')
+            .Where((line string) -> line.Contains(": error ", StringComparison.Ordinal))
+        Assert.Contains(diagnostic, Assert.Single(errors), StringComparison.Ordinal)
         Assert.False(File.Exists(output))
     }
 
