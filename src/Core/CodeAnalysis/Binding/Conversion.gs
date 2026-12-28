@@ -3455,6 +3455,16 @@ class Conversion {
         internal func HasErasedCheckedReferenceOverlap(from TypeSymbol, to TypeSymbol) bool {
             let source = from.StripReferenceNullability(deep: false)
             let target = to.StripReferenceNullability(deep: false)
+            // Erasure cannot make two invariant native carriers overlap.
+            if MapTypeSymbol.TryGetMapShape(source, out _, out _) &&
+                MapTypeSymbol.TryGetMapShape(target, out _, out _) {
+                return false
+            }
+            if ChannelTypeSymbol.TryGetChannelShape(source, out var sourceElement, out _, out _) &&
+                ChannelTypeSymbol.TryGetChannelShape(target, out var targetElement, out _, out _) &&
+                !AreTypeArgumentsEquivalent(sourceElement, targetElement) {
+                return false
+            }
             if ClassifyCheckedArrayInterfaceOverlap(from, to) == true ||
                 ClassifyCheckedArrayInterfaceOverlap(to, from) == true {
                 return true
