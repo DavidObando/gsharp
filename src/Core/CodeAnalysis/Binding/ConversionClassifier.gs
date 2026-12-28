@@ -2414,7 +2414,8 @@ internal class ConversionClassifier {
         symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
         expandedParamsIndex int32 = -1,
-        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?])
+        parameterArgumentLocations ImmutableArray[TextLocation?] = default(ImmutableArray[TextLocation?]),
+        checkConstrainedNullableArguments bool = false
     ) ImmutableArray[BoundExpression] {
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < arguments.Length; i++ {
@@ -3044,7 +3045,17 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    if checkConstrainedNullableArguments &&
+                        (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
+                        !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
+                        rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
+                    } else if parameterTypeOverrides != nil &&
+                        Conversion.IsCovariantArrayUpcast(
+                            argument.Type,
+                            rejectionTargetType.StripReferenceNullability(deep: false)
+                        ) {
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: true)
+                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&
