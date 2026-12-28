@@ -902,9 +902,10 @@ shared class GSharpPrinter {
                 let anonymousMembers = string.Join(
                     "; ",
                     anonymousClass.Members.Select(
-                        (
-                            f AnonymousClassMemberInitializer
-                        ) -> "let ${f.Name} ${RenderType(f.Type)} = ${RenderExpression(f.Value, indent)}"
+                        (f AnonymousClassMemberInitializer) -> {
+                            let type = if f.Type == nil { string.Empty } else { " ${RenderType(f.Type)}" }
+                            return "let ${f.Name}$type = ${RenderExpression(f.Value, indent)}"
+                        }
                     )
                 )
                 return "object { $anonymousMembers }"
@@ -1065,6 +1066,9 @@ shared class GSharpPrinter {
                 return "if ${RenderHead(ifExpression.Condition, indent)} " +
                     "${RenderBranch(ifExpression.ThenStatements, ifExpression.ThenExpression, indent)} else " +
                     "${RenderBranch(ifExpression.ElseStatements, ifExpression.ElseExpression, indent)}"
+            }
+            case location is ConditionalLocationExpression {
+                return "(${RenderExpression(location.Condition, indent)} ? ${RenderExpression(location.WhenTrue, indent)} : ${RenderExpression(location.WhenFalse, indent)})"
             }
             case ifLetExpression is IfLetExpression {
                 return RenderIfLetExpression(ifLetExpression, indent)
@@ -1368,7 +1372,20 @@ shared class GSharpPrinter {
 
     private func RenderLambda(lambda LambdaExpression, indent int32) string {
         let asyncPrefix = if lambda.IsAsync { "async " } else { string.Empty }
-        let parameters = RenderParameterList(lambda.Parameters)
+        let parameters = if lambda.IsFunctionLiteral {
+            RenderParameterList(lambda.Parameters)
+        } else {
+            string.Join(
+                ", ",
+                lambda.Parameters.Select(
+                    (parameter Parameter) -> if !parameter.IsDestructured && parameter.Type == nil {
+                        parameter.Name
+                    } else {
+                        RenderParameter(parameter)
+                    }
+                )
+            )
+        }
         if lambda.BlockBody != nil {
             // ADR-0128 / issue #1172: a block-bodied arrow lambda renders as the
             // idiomatic G# arrow form `(params) -> { … }`. The arrow lambda's block
@@ -1765,7 +1782,8 @@ shared class GSharpPrinter {
                 } else {
                     (if local.IsRefAlias { "ref " } else { string.Empty })
                 }
-                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $refPrefix${local.Name}$typeClause"
+                let scopedPrefix = if local.IsScoped { "scoped " } else { string.Empty }
+                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $scopedPrefix$refPrefix${local.Name}$typeClause"
                 let initClause = if local.Initializer == nil {
                     string.Empty
                 } else {

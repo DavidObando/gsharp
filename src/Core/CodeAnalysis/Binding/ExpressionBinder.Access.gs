@@ -338,7 +338,7 @@ internal partial class ExpressionBinder {
                 namespacePrefix.Length > 0 &&
                 !$scope.TryResolveType(namespacePrefix, out _) &&
                 !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
-                Diagnostics.ReportNoApplicableOverload(terminalCall.Identifier.Location, typeSimpleName)
+                ReportNoApplicableClrConstructor(terminalCall, typeSimpleName, constructedTarget, boundArguments)
                 result = BoundErrorExpression(terminalCall)
                 handled = true
             }

@@ -75,11 +75,9 @@ Implemented contracts:
 
 Explicit boundaries:
 
-- A write whose selected element/value-field location must survive suspension
-  is rejected with **GS0602** (and existing ref-liveness diagnostics where
-  applicable). Saving/reconstituting an owner/index across suspension is not
-  falsely presented as implemented. Slices themselves are heap-storable, and
-  segment-local element borrows and spans use the existing lifetime rules.
+- A directly selected slice element location can be rebuilt after suspension
+  from the descriptor and index evaluated before suspension. An explicit
+  borrowed reference or span still obeys the existing lifetime rules.
 - Persistent handles (ADR-0188), interface adaptation (ADR-0189), arbitrary
   memory owners, pooling/disposal, Go nil/panic semantics, native Go fixed-value
   arrays, and go2gs are deferred/outside this capability. Native buffer literals

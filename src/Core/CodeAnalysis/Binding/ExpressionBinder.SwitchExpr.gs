@@ -486,7 +486,7 @@ internal partial class ExpressionBinder {
         // resolved parameter type.
         Diagnostics.PopPremiseIf(resultTypePushed)
         if anyArmFailed && deferOnFailure {
-            Diagnostics.TruncateTo(diagMark)
+            Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
             return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
         }

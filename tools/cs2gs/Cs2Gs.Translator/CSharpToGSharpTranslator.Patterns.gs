@@ -5466,6 +5466,9 @@ partial class CSharpToGSharpTranslator {
         // A deconstruction assignment (`(a, b) = …`) has no single target and is
         // left to the existing tuple lowering.
         private func TranslateAssignmentAsExpression(assignment AssignmentExpressionSyntax) GExpression? {
+            if this.RejectRefReassignment(assignment) is {} rejection {
+                return ThrowExpression(rejection, this.ResolveExpressionType(assignment))
+            }
             if this.TranslatePromotedCompound(assignment) is {} lowered {
                 return NumericUpdateExpression(lowered)
             }

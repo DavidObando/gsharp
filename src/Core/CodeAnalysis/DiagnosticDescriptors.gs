@@ -74,11 +74,6 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Invalid native buffer type or operation: {0}."
     )
-    internal let NativeSliceSuspendingWrite DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0602",
-        DiagnosticSeverity.Error,
-        "A native slice element write cannot suspend while its location is borrowed. Evaluate the suspending value before selecting the element."
-    )
     internal let NativeSliceReadOnlyElement DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0603",
         DiagnosticSeverity.Error,

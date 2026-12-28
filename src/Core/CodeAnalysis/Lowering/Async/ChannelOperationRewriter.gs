@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Lowering.Async
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.Suspension
 import GSharp.Core.CodeAnalysis.Symbols
 
 /// ADR-0174 D4 (Phase 3-1): inside a state-machine body, a channel operation
@@ -41,7 +42,7 @@ internal class ChannelOperationRewriter : BoundTreeRewriter {
     /// <inheritdoc />
     /// ```
     protected override func RewriteTryStatement(node BoundTryStatement) BoundStatement {
-        if !IsLockRegion(node) {
+        if !LockRegions.IsLockRegion(node) {
             return base.RewriteTryStatement(node)
         }
         lockDepth++
@@ -132,6 +133,16 @@ internal class ChannelOperationRewriter : BoundTreeRewriter {
     }
 
     shared {
+        internal func IsAwaitedOperation(node BoundExpression) bool -> switch node {
+            case call is BoundImportedCallExpression: ChannelRuntimeBinder.IsFacadeCall(call, "Receive") ||
+                ChannelRuntimeBinder.IsFacadeCall(call, "Receive2") ||
+                ChannelRuntimeBinder.IsFacadeCall(call, "Send")
+            case call is BoundImportedInstanceCallExpression: ChannelRuntimeBinder.IsScopeExit(call) ||
+                ChannelRuntimeBinder.IsSelectWait(call) ||
+                ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(call)
+            default: false
+        }
+
         /// Rewrites the blocking channel operations in [`body`](paramref) into awaited ones.
         /// @param body A state-machine body.
         /// @param references The compilation's reference resolver; when it does not resolve the runtime the
@@ -148,23 +159,5 @@ internal class ChannelOperationRewriter : BoundTreeRewriter {
             let rewriter = ChannelOperationRewriter(runtime)
             return cast[BoundBlockStatement](rewriter.RewriteStatement(body))
         }
-
-        private func IsLockRegion(node BoundTryStatement) bool {
-            if node.FinallyBlock is not BoundBlockStatement finallyBlock {
-                return node.FinallyBlock is BoundExpressionStatement single && IsMonitorExit(single.Expression)
-            }
-            for statement in finallyBlock.Statements {
-                if statement is BoundExpressionStatement expressionStatement &&
-                    IsMonitorExit(expressionStatement.Expression) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func IsMonitorExit(expression BoundExpression) bool -> expression is BoundImportedCallExpression{
-            Function: {Name: "Exit"} function
-        } &&
-            function.ImportedClass.ClassType.FullName == "System.Threading.Monitor"
     }
 }

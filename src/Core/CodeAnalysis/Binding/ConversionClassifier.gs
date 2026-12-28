@@ -1674,6 +1674,14 @@ internal class ConversionClassifier {
                 voidTargetFnType.ReturnType == TypeSymbol.Void &&
                 voidTargetFnType.Arity == voidCandidateFnType.Arity &&
                 !object.ReferenceEquals(type, voidCandidateFnType) {
+                if LambdaBinder.IsUnadaptedAsyncVoidLiteral(voidCandidateLiteral, voidTargetFnType) {
+                    if callParameter == nil {
+                        Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                    } else {
+                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                    }
+                    return BoundErrorExpression.WithFailedOperands(expression)
+                }
                 let voidized = createErasedFunctionLiteralAdapter(voidCandidateLiteral, voidTargetFnType, false)
                 if !object.ReferenceEquals(voidized, voidCandidateLiteral) {
                     return BindConversion(diagnosticLocation, voidized, type, allowExplicit, callParameter)
@@ -9057,6 +9065,30 @@ internal class ConversionClassifier {
                 return invokeVoid && methodVoid
             }
             return ClrTypeUtilities.IsAssignableByName(invokeReturn, methodReturn)
+        }
+
+        internal func HaveExactDelegateSignatures(source TypeSymbol, target TypeSymbol) bool {
+            if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(source, out var left) ||
+                !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var right) ||
+                left.Arity != right.Arity ||
+                !left.IsVariadic.SequenceEqual(right.IsVariadic) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left.ReturnType, right.ReturnType) {
+                return false
+            }
+            let leftKinds = GetMethodGroupTargetRefKinds(source, left.Arity, out var leftReturn)
+            let rightKinds = GetMethodGroupTargetRefKinds(target, right.Arity, out var rightReturn)
+            if leftReturn != rightReturn || !leftKinds.SequenceEqual(rightKinds) {
+                return false
+            }
+            for var i = 0; i < left.Arity; i++ {
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    left.ParameterTypes[i],
+                    right.ParameterTypes[i]
+                ) {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every
