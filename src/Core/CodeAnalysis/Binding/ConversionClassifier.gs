@@ -9048,11 +9048,6 @@ internal class ConversionClassifier {
             return ClrTypeUtilities.IsAssignableByName(invokeReturn, methodReturn)
         }
 
-        /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every
-        /// other function value keeps its delegate, which emission can reuse or bind again but cannot convert.
-        /// @param expression The converted expression.
-        /// @param target The conversion target.
-        /// @returns `false` when the conversion needs a new function body.
         internal func HaveExactDelegateSignatures(source TypeSymbol, target TypeSymbol) bool {
             if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(source, out var left) ||
                 !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var right) ||
@@ -9077,6 +9072,11 @@ internal class ConversionClassifier {
             return true
         }
 
+        /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every
+        /// other function value keeps its delegate, which emission can reuse or bind again but cannot convert.
+        /// @param expression The converted expression.
+        /// @param target The conversion target.
+        /// @returns `false` when the conversion needs a new function body.
         internal func KeepsConvertedDelegate(
             expression BoundExpression,
             target TypeSymbol
