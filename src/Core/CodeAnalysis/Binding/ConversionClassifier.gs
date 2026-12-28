@@ -1950,6 +1950,7 @@ internal class ConversionClassifier {
                 targetType != TypeSymbol.Error {
                 if !conversion.IsInvariantArgumentMismatch &&
                     !Conversion.HasIncompatibleCheckedDowncastView(sourceType, targetType) &&
+                    (callParameter == nil || !Conversion.ShareImportedGenericDefinition(sourceType, targetType)) &&
                     !StructuralProjectionPlanner.TryCreate(
                         sourceType,
                         targetType,
