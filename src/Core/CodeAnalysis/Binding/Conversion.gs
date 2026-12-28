@@ -2344,7 +2344,11 @@ class Conversion {
                     annotatedTo != nil &&
                     (
                         to is FunctionTypeSymbol ||
-                            (!NeedsSymbolicNominalProof(from) && !NeedsSymbolicNominalProof(to)) ||
+                            (
+                                !NeedsSymbolicNominalProof(from) &&
+                                    !NeedsSymbolicNominalProof(to) &&
+                                    HasUnchangedProjectedContracts(annotatedTo, annotatedFrom)
+                            ) ||
                             HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)
                     ) &&
                     HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
