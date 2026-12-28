@@ -3018,7 +3018,7 @@ internal class ConversionClassifier {
                     var effectiveTargetType = if isMethodGroupTarget {
                         rejectionTargetType
                     } else {
-                        PreserveObliviousGenericReferenceInput(parameters[paramIndex], argument.Type, targetType)
+                        PreserveImportedGenericReferenceInput(parameters[paramIndex], argument.Type, targetType)
                     }
                     var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
                     if !object.ReferenceEquals(rejectionTargetType, effectiveTargetType) &&
@@ -3052,7 +3052,10 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if checkConstrainedNullableArguments &&
+                    if Conversion.IsNonNominalChannelArrayView(argument.Type, rejectionTargetType) {
+                        Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
+                        rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if checkConstrainedNullableArguments &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                         !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
                         rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
@@ -5798,7 +5801,7 @@ internal class ConversionClassifier {
         return BindParamsElementConversion(location, value, parameter, target)
     }
 
-    internal func PreserveObliviousGenericReferenceInput(
+    internal func PreserveImportedGenericReferenceInput(
         parameter ParameterInfo,
         source TypeSymbol,
         target TypeSymbol
@@ -5806,7 +5809,10 @@ internal class ConversionClassifier {
         if source.TryGetReferenceNullableUnderlying(out var sourceBase) &&
             !target.IsStatedNullable &&
             ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericMethodParameter &&
-            ClrNullability.GetParameterDeclaredState(parameter) == ClrNullabilityState.Oblivious &&
+            (
+                ClrNullability.GetParameterDeclaredState(parameter) != ClrNullabilityState.NotAnnotated ||
+                    Conversion.NeedsSymbolicNominalProof(target)
+            ) &&
             Conversion.HaveIdenticalTypeArgumentContracts(sourceBase, target.StripToBareShape()) &&
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceBase, target) {
             return NullabilityImportRule.ApplyAllowNullInput(target.StripToBareShape())

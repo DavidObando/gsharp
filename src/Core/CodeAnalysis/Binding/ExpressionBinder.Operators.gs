@@ -5163,7 +5163,7 @@ internal partial class ExpressionBinder {
                     return nil
                 }
                 if nativeConversions != nil && !clrParameterType.IsByRef && !isExpandedParams {
-                    nativeTarget = nativeConversions.PreserveObliviousGenericReferenceInput(
+                    nativeTarget = nativeConversions.PreserveImportedGenericReferenceInput(
                         parameter,
                         sourceType,
                         nativeTarget

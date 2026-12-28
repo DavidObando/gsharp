@@ -10,6 +10,57 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func CheckedDelegateCastsAndAnnotatedGenericInputsRetainMainBehavior() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections
+import System.Collections.Generic
+import System.Threading.Tasks
+class D {}
+struct W { var Value int32 }
+func Annotated[E](v List[E]?) Task[List[E]] -> Task.FromResult[List[E]](v)
+func CastClass(f Func[D]) Func[IEnumerable] -> cast[Func[IEnumerable]](f)
+func CastStruct(f Func[W]) Func[IEnumerable] -> cast[Func[IEnumerable]](f)
+func Checked(f []Action[D]) []?Action[object] -> f as []Action[object]
+func Run() {
+    let n List[int32]? = nil
+    Console.WriteLine(object.ReferenceEquals(Annotated[int32](n).Result, nil))
+    let c Func[D] = () -> D()
+    let s Func[W] = () -> W{Value: 42}
+    try { let _ = CastClass(c) } catch (ex InvalidCastException) { Console.WriteLine("class checked") }
+    try { let _ = CastStruct(s) } catch (ex InvalidCastException) { Console.WriteLine("struct checked") }
+    let acceptsObject Action[object] = (v object) -> Console.WriteLine(v)
+    let actual = []Action[object]{acceptsObject}
+    let widened = cast[[]Action[D]](actual)
+    Console.WriteLine(object.ReferenceEquals(Checked(widened), actual))
+    let acceptsD Action[D] = (v D) -> Console.WriteLine(v)
+    Console.WriteLine(Checked([]Action[D]{acceptsD}) == nil)
+}
+Run()`, "checked-delegate-and-annotated-slot", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nclass checked\nstruct checked\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ImportedCollectionDoesNotTreatChannelProjectionAsArrayCovariance() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+class D {}
+func Insert(xs []chan[D]) {
+    let values = List[IEnumerable[in chan[D]]]()
+    values.Add(xs)
+}
+func Literal(xs []chan[D]) {
+    let values = List[IEnumerable[in chan[D]]]{xs}
+}`, "channel-array-view", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("channel-array-view.gs(5,16,5,18): error GS0155:", output)
+        Assert.Contains("channel-array-view.gs(8,48,8,50): error GS0155:", output)
+        Assert.Contains("[]chan[D]", output)
+        Assert.Contains("IEnumerable[in chan[D]]", output)
+    }
+
+    @Fact
     func OrdinaryConversionsRejectDifferentSymbolicTypeArguments() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System

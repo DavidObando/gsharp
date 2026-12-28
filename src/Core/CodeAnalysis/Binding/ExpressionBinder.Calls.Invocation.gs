@@ -7063,12 +7063,16 @@ internal partial class ExpressionBinder {
             let opinion = symbolicCheck?(i, parameter.ParameterType, parameter, default(ImmutableArray[TypeSymbol?]))
             if opinion == ClrOverloadResolution.ImplicitConversionKind.None ||
                 (opinion == nil && !IsNonDeferredClrArgumentApplicable(argument, parameter, target)) {
-                Diagnostics.ReportWrongArgumentType(
-                    ce.Arguments[i].Location,
-                    parameter.Name ?? string.Empty,
-                    target,
-                    argument.Type
-                )
+                if Conversion.IsNonNominalChannelArrayView(argument.Type, target) {
+                    Diagnostics.ReportCannotConvert(ce.Arguments[i].Location, argument.Type, target)
+                } else {
+                    Diagnostics.ReportWrongArgumentType(
+                        ce.Arguments[i].Location,
+                        parameter.Name ?? string.Empty,
+                        target,
+                        argument.Type
+                    )
+                }
                 if !requireSubstitutedParameter {
                     return true
                 }

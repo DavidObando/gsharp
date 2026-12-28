@@ -3404,6 +3404,12 @@ class Conversion {
             if HasIncompatibleCheckedReferenceContract(contractFrom, contractTo) {
                 return false
             }
+            if (NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) &&
+                OneDimensionalArrayElement(from) != nil &&
+                OneDimensionalArrayElement(to) != nil &&
+                (ProvesNominalReference(from, to) || ProvesNominalReference(to, from)) {
+                return true
+            }
             // A checked downcast exists whenever the target widens back to the
             // source. Disable this same explicit-reference fallback during the
             // reverse probe so unrelated reference pairs cannot recurse forever.
@@ -3451,6 +3457,18 @@ class Conversion {
             let target = to.StripReferenceNullability(deep: false)
             if ClassifyCheckedArrayInterfaceOverlap(from, to) == true ||
                 ClassifyCheckedArrayInterfaceOverlap(to, from) == true {
+                return true
+            }
+            // A cast of a constructed covariant delegate to a nongeneric interface result
+            // keeps the existing runtime test; it does not relax implicit delegate variance.
+            if NeedsSymbolicNominalProof(source) &&
+                IsDelegateToDelegatePair(source, target) &&
+                ShareImportedGenericDefinition(source, target) &&
+                CheckedOverlapPreservesNestedNullability(source, target) &&
+                ConversionMetadataHelpers.GetElementPositions(target) is {Length: 1} targetSlots &&
+                GetPositionVariance(target, 0) == TypeParameterVariance.Out &&
+                IsInterfaceLikeType(targetSlots[0]) &&
+                ConversionMetadataHelpers.GetElementPositions(targetSlots[0]).IsDefaultOrEmpty {
                 return true
             }
             return source is not TypeParameterSymbol &&
@@ -8202,6 +8220,16 @@ class Conversion {
             }
             return false
         }
+
+        internal func IsNonNominalChannelArrayView(source TypeSymbol, target TypeSymbol) bool ->
+        OneDimensionalArrayElement(source.StripTopLevelReferenceNullability()) is {} element &&
+            IsInterfaceLikeType(target.StripTopLevelReferenceNullability()) &&
+            HasDifferentChannelDirections(source, target) &&
+            !ArrayElementConvertsToInterfaceSymbolically(
+                element,
+                target.StripTopLevelReferenceNullability(),
+                nominalOnly: true
+            )
 
         // Issue #3962: the escalation gate for the #2290 identity rule. A
         // constructed generic's CLR shape is only a faithful stand-in for its
