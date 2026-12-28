@@ -458,17 +458,20 @@ import NestedNilTrees
 Console.WriteLine(Api.Best(() -> () -> nil))
 `, "NestedNilTreeBest", true, "/r:" + api)
         Assert.Equal(Encoding.UTF8.GetBytes("tree" + Environment.NewLine), fixture.RunBytes(program))
-        for (method, span) in[](string, string){("Tie", "(2,5,2,25)"), ("Nested", "(2,5,2,28)")} {
-            let (code, output) = fixture.TryCompile(
-                "import NestedNilTrees\nApi." + method + "(() -> () -> nil)\n",
-                method,
-                true,
-                "/r:" + api
-            )
-            Assert.NotEqual(0, code)
-            let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
-            Assert.Contains(".gs$span: error GS0160", line)
-        }
+        let nested = fixture.Compile(`import System
+import NestedNilTrees
+Console.WriteLine(Api.Nested(() -> () -> nil))
+`, "NestedNilTreeNested", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("nested" + Environment.NewLine), fixture.RunBytes(nested))
+        let (code, output) = fixture.TryCompile(
+            "import NestedNilTrees\nApi.Tie(() -> () -> nil)\n",
+            "Tie",
+            true,
+            "/r:" + api
+        )
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,5,2,25): error GS0160", line)
     }
 
     @Theory
