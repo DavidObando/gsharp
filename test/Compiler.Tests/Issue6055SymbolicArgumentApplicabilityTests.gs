@@ -121,13 +121,17 @@ func Free[E](x []object) IEnumerable[E] -> Id[IEnumerable[E]](x)
 func Instance[E](a Receiver, x []object) IEnumerable[E] -> a.Id[IEnumerable[E]](x)
 func Explicit[E](x []object) { Consume[E](x) }
 func AddArray(l List[[]object], x []S) { l.Add(x) }
-func AddReadOnly(l List[IReadOnlyList[object]], x []S) { l.Add(x) }`, "symbolic-source-and-imported-slots", executable: false)
+func AddReadOnly(l List[IReadOnlyList[object]], x []S) { l.Add(x) }
+func AddList(x []S) { let values = List[[]object]{x} }
+func AddDictionary(x []S) { let values = Dictionary[string, []object]{"k": x} }`, "symbolic-source-and-imported-slots", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("symbolic-source-and-imported-slots.gs(6,63,6,64): error GS0154:", output)
         Assert.Contains("symbolic-source-and-imported-slots.gs(7,81,7,82): error GS0154:", output)
         Assert.Contains("symbolic-source-and-imported-slots.gs(8,43,8,44): error GS0154:", output)
         Assert.Contains("symbolic-source-and-imported-slots.gs(9,48,9,49): error GS0154:", output)
         Assert.Contains("symbolic-source-and-imported-slots.gs(10,64,10,65): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(11,51,11,52): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(12,76,12,77): error GS0154:", output)
     }
 
     @Fact

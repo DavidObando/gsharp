@@ -236,7 +236,8 @@ internal shared class StructuralProjectionPlanner {
             return false
         }
         let sourceMembers = CollectSourceMembers(source, references)
-        if IsDistinctConstructionOfTheSameClrGeneric(source, target) &&
+        if !Conversion.IsInterfaceLikeType(target) &&
+            IsDistinctConstructionOfTheSameClrGeneric(source, target) &&
             !MemberSurfaceCarriesTheDifference(sourceMembers, target, references) {
             failure = "Type '$target' is another construction of the same generic type as '$source', and the two expose an identical public member surface, so a projection between them would silently discard the state the type argument names."
             return false

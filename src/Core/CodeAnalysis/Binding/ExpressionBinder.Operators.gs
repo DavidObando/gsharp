@@ -5321,11 +5321,22 @@ internal partial class ExpressionBinder {
                                     ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                             ) &&
                                 !(boundArguments[argIndex] is BoundFunctionLiteralExpression) &&
+                                parameter.Member is not ConstructorInfo &&
+                                sourceType.StripToBareShape() is not StructSymbol &&
+                                !Conversion.IsRejectedFixedArrayShapeMismatch(sourceType, nativeTarget) &&
                                 !ChannelTypeSymbol.TryGetChannelShape(sourceType, out _, out _, out _) &&
                                 sourceType.StripToBareShape() is not MapTypeSymbol &&
                                 (
-                                    Conversion.NeedsSymbolicNominalProof(sourceType) ||
-                                        Conversion.NeedsSymbolicNominalProof(nativeTarget)
+                                    TypeSymbol.ContainsTypeParameter(sourceType) ||
+                                        TypeSymbol.ContainsTypeParameter(nativeTarget) ||
+                                        (
+                                            receiverType != nil &&
+                                                Conversion.IsConstructedImportedReferenceTarget(receiverType) &&
+                                                (
+                                                    Conversion.NeedsSymbolicNominalProof(sourceType) ||
+                                                        Conversion.NeedsSymbolicNominalProof(nativeTarget)
+                                                )
+                                        )
                                 )
                         )
                 ) &&
