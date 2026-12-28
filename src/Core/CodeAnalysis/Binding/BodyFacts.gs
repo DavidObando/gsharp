@@ -76,7 +76,7 @@ internal shared class BodyFacts {
                         Flags |= BodyFactFlags.ContainsControlFlowInBlockExpressionInOwnScope
                     }
                 }
-                case BoundNodeKind.ReturnStatement, BoundNodeKind.ThrowStatement {
+                case BoundNodeKind.ReturnStatement, BoundNodeKind.ThrowStatement, BoundNodeKind.TryStatement {
                     if blockExpressionDepth > 0 {
                         Flags |= BodyFactFlags.ContainsControlFlowInBlockExpressionInOwnScope
                     }

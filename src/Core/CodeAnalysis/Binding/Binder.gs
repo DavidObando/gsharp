@@ -295,7 +295,7 @@ partial class Binder {
             createErasedFunctionLiteralAdapter: (
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType),
+            ) -> Lambdas.AdaptFunctionLiteralToSourceTarget(literal, targetFunctionType),
             wrapAsTask: (t TypeSymbol, useValueTask bool) -> Lambdas.WrapAsTask(t, useValueTask),
             isAsyncIteratorReturnType: IsAsyncIteratorReturnType,
             completeSuspendingCall: (
@@ -11490,9 +11490,6 @@ partial class Binder {
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
-            if function.IsAsyncOrSuspending {
-                NativeSliceSuspensionAnalyzer(diagnostics).Visit(body)
-            }
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,

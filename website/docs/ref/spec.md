@@ -684,10 +684,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -2090,6 +2090,8 @@ let inc = func (x int32) int32 { return x + 1 }
 
 Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. When a generic method's type parameter appears only in a delegate parameter's return type, it is inferred from the lambda's body once the delegate's parameter types are known, as in C# output-type inference: `Map(xs, x -> x.ToString())` against `func Map[T, R](xs List[T], f Func[T, R]) R` infers `R = string`. An untyped lambda has no type of its own, so it can't infer an ordinary `T` parameter; `Add(sp -> Gate())` selects `Add[T](f Func[IServiceProvider, T])` over `Add[T](x T)`. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
 
+A value returned by a lambda must convert implicitly to the target delegate's result type, even when the lambda spells out its parameter types and the delegate's result type is determined by generic substitution. For an async lambda, this conversion applies to the awaited result type.
+
 ### If expressions
 
 `if` can also appear in value position. The expression form is selected by the parser whenever an `if` appears where a primary expression is expected (let-init, call argument, return operand, switch-expression arm, the trailing position of a block, etc.); when an `if` is the head of a statement the existing statement form is preserved. The same `if` keyword is used for both shapes — there is no separate `if-expression` keyword.
@@ -2428,6 +2430,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.

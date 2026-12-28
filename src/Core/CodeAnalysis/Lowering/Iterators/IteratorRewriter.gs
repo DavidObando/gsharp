@@ -156,7 +156,8 @@ shared class IteratorRewriter {
             return false
         }
         let spilledBody = SpillSequenceSpiller.RewriteIteratorBlocks(body)
-        plan = BuildPlan(function, spilledBody, elementType)
+        let reconstructed = RefInitializationHoister.RewriteCrossingLocations(spilledBody)
+        plan = BuildPlan(function, reconstructed, elementType)
         return true
     }
 
