@@ -684,10 +684,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays

@@ -128,9 +128,9 @@ public static class Consumer {
     }
 
     @Theory
-    @InlineData("managed[[]Counter]", "(*value)[0].Update(await Next())")
-    @InlineData("readonly managed[[]Counter]", "(*value)[0].Update(await Next())")
-    func ArrayElementsSelectedThroughHandlesCannotCrossAwait(handleType string, operation string) {
+    @InlineData("managed")
+    @InlineData("readonly managed")
+    func ArrayElementsSelectedThroughHandlesKeepTheirArrayAcrossAwait(handleKind string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = (`package ArrayElementSuspension
 import System.Threading.Tasks
@@ -142,10 +142,15 @@ async func Next() int32 {
     await Task.Delay(1)
     return 42
 }
-async func Bad(value ` + "$handleType" + `) { ` + "$operation" + ` }`)
-        let (code, output) = fixture.TryCompile(source, "ArrayElementSuspension", executable: false)
-        Assert.NotEqual(0, code)
-        Assert.Contains("error GS0604:", output, StringComparison.Ordinal)
+async func Write(value ` + "$handleKind" + `[[]Counter]) { (*value)[0].Update(await Next()) }
+func Main() {
+    var cells = []Counter{Counter{Value: 1}}
+    Write(` + "$handleKind" + `(cells)).Wait()
+    System.Console.Write(cells[0].Value)
+}`)
+        let program = fixture.Compile(source, "ArrayElementSuspension", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal("42", fixture.Run(program))
     }
 
     @Theory

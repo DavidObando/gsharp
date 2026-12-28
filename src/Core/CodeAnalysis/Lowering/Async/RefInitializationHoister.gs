@@ -1016,6 +1016,18 @@ shared class RefInitializationHoister {
                     siteComponents?.AddRange(captured)
                     return rebuiltAddress
                 }
+                case index is BoundClrIndexExpression when SideEffectSpiller.IsNativeSliceElementOperand(index) {
+                    let operand = BoundDereferenceExpression(index.Syntax, index)
+                    return HoistAddressTemplate(
+                        targetLocal,
+                        BoundAddressOfExpression(index.Syntax, operand),
+                        prelude,
+                        syntax,
+                        preserveEffects,
+                        stageComponents,
+                        siteComponents
+                    )
+                }
                 case condAddr is BoundConditionalAddressExpression {
                     let previousStaged = this.stagedTemps
                     let captured = List[LocalVariableSymbol]()
@@ -1472,6 +1484,7 @@ shared class RefInitializationHoister {
                     case _ is BoundVariableExpression: true
                     case _ is BoundDereferenceExpression: true
                     case _ is BoundIndexExpression: true
+                    case index is BoundClrIndexExpression: SideEffectSpiller.IsNativeSliceElementOperand(index)
                     case boundFieldAccessExpression is BoundFieldAccessExpression when boundFieldAccessExpression.Receiver == nil: true
                     case BoundFieldAccessExpression{Receiver: {} receiver}: Binder.IsReferenceTypeForConstraint(
                         receiver.Type
@@ -1764,7 +1777,7 @@ shared class RefInitializationHoister {
     /// Rewrites [`body`](paramref) by reconstructing ref locals where possible.
     /// @param body The spilled async method body.
     /// @returns The rewritten body, preserving opaque ref locals only within a suspension-free lifetime.
-    func Rewrite(body BoundBlockStatement) BoundBlockStatement {
+    func Rewrite(body BoundBlockStatement, onlyCrossing bool = false) BoundBlockStatement {
         if body == nil {
             return body
         }
@@ -1788,7 +1801,11 @@ shared class RefInitializationHoister {
             let initAddr = decl.Initializer as BoundAddressOfExpression
             if assignCount == 0 && initAddr != nil {
                 if crossing.Contains(local) ||
-                    (local.Type is ByRefTypeSymbol && !RefCapabilities.IsBorrowedLocation(initAddr.Operand)) {
+                    (
+                        !onlyCrossing &&
+                            local.Type is ByRefTypeSymbol &&
+                            !RefCapabilities.LocationNeedsBorrow(initAddr.Operand)
+                    ) {
                     rewriteLocals.Add(local)
                 }
             } else if crossing.Contains(local) {

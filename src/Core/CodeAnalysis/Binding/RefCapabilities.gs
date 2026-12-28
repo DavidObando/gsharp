@@ -61,138 +61,47 @@ internal shared class RefCapabilities {
             default: false
         }
 
-    // Receiver spilling can snapshot a heap owner or reconstruct a native slice element.
-    internal func ReceiverNeedsBorrow(
-        receiver BoundExpression,
-        knownLocations HashSet[VariableSymbol]? = nil,
-        reconstructNativeSlice bool = true
-    ) bool {
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
-            return false
-        }
-        return switch receiver {
-            case field is BoundFieldAccessExpression when field.Receiver != nil:
-            ReceiverNeedsBorrow(field.Receiver, knownLocations, reconstructNativeSlice)
-            case BoundClrPropertyAccessExpression{Member: FieldInfo field, Receiver: {} owner}
-            when !field.FieldType.IsByRef: ReceiverNeedsBorrow(owner, knownLocations, reconstructNativeSlice)
-            case tuple is BoundTupleElementAccessExpression: ReceiverNeedsBorrow(
-                tuple.Receiver,
-                knownLocations,
-                reconstructNativeSlice
-            )
-            case block is BoundBlockExpression: ReceiverNeedsBorrow(
-                block.Expression,
-                knownLocations,
-                reconstructNativeSlice
-            )
-            case conditional is BoundConditionalExpression: ReceiverNeedsBorrow(
-                conditional.WhenTrue,
-                knownLocations,
-                reconstructNativeSlice
-            ) ||
-                ReceiverNeedsBorrow(conditional.WhenFalse, knownLocations, reconstructNativeSlice)
-            case address is BoundConditionalAddressExpression:
-            ReceiverNeedsBorrow(address.WhenTrueOperand, knownLocations, reconstructNativeSlice) ||
-                ReceiverNeedsBorrow(address.WhenFalseOperand, knownLocations, reconstructNativeSlice)
-            case address is BoundAddressOfExpression:
-            ReceiverNeedsBorrow(address.Operand, knownLocations, reconstructNativeSlice)
-            case dereference is BoundDereferenceExpression when reconstructNativeSlice &&
-                SideEffectSpiller.IsNativeSliceElementOperand(dereference.Operand): false
-            case dereference is BoundDereferenceExpression: ReceiverNeedsBorrow(
-                dereference.Operand,
-                knownLocations,
-                reconstructNativeSlice
-            )
-            case index is BoundClrIndexExpression when reconstructNativeSlice &&
-                SideEffectSpiller.IsNativeSliceElementOperand(index): false
-            case index is BoundIndexExpression when !reconstructNativeSlice && index.IsArrayBackedElementAccess:
-            IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners: false)
-            case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
-                (
-                    variable.Variable is LocalVariableSymbol{
-                        RefKind: not RefKind.None,
-                        ManagedReferenceOrigin: {} origin
-                    } &&
-                        ReceiverNeedsBorrow(origin, knownLocations, reconstructNativeSlice)
-                )
-            default: IsBorrowedLocation(receiver, knownLocations)
-        }
+    // Heap owners and native slice values can be captured without keeping a managed address.
+    internal func LocationNeedsBorrow(
+        location BoundExpression,
+        knownLocations HashSet[VariableSymbol]? = nil
+    ) bool -> switch location {
+        case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            wrapped,
+            out var operand,
+            out _,
+            out _,
+            out _
+        ): LocationNeedsBorrow(operand, knownLocations)
+        case BoundFieldAccessExpression{Receiver: {} owner}: !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+            LocationNeedsBorrow(owner, knownLocations)
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field} access when !field.FieldType.IsByRef:
+        access.Receiver is {} owner &&
+            !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+            LocationNeedsBorrow(owner, knownLocations)
+        case index is BoundIndexExpression: !index.IsArrayBackedElementAccess
+        case index is BoundClrIndexExpression when SideEffectSpiller.IsNativeSliceElementOperand(index): false
+        case tuple is BoundTupleElementAccessExpression: LocationNeedsBorrow(tuple.Receiver, knownLocations)
+        case block is BoundBlockExpression: LocationNeedsBorrow(block.Expression, knownLocations)
+        case conditional is BoundConditionalExpression: LocationNeedsBorrow(conditional.WhenTrue, knownLocations) ||
+            LocationNeedsBorrow(conditional.WhenFalse, knownLocations)
+        case address is BoundConditionalAddressExpression:
+        LocationNeedsBorrow(address.WhenTrueOperand, knownLocations) ||
+            LocationNeedsBorrow(address.WhenFalseOperand, knownLocations)
+        case address is BoundAddressOfExpression: !address.IsUnmanaged &&
+            LocationNeedsBorrow(address.Operand, knownLocations)
+        case dereference is BoundDereferenceExpression: LocationNeedsBorrow(dereference.Operand, knownLocations)
+        case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
+            switch variable.Variable {
+                case LocalVariableSymbol{RefKind: not RefKind.None, DeclaringSyntax: not nil}: true
+                case ParameterSymbol{RefKind: not RefKind.None}: true
+                case LocalVariableSymbol{ManagedReferenceOrigin: {} origin}: LocationNeedsBorrow(origin, knownLocations)
+                case LocalVariableSymbol{DeclaringSyntax: nil}: false
+                default: location.Type is ByRefTypeSymbol
+            }
+        case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call): true
+        default: location.Type is ByRefTypeSymbol || IsRefReturningAccess(location)
     }
-
-    internal func IsBorrowedLocation(
-        expression BoundExpression,
-        knownLocations HashSet[VariableSymbol]? = nil,
-        captureReferenceOwners bool = true
-    ) bool -> IsRefReturningAccess(expression) ||
-        switch expression {
-            case call is BoundImportedInstanceCallExpression: ManagedReferenceOrigins.IsHandleBorrow(call) ||
-                call.Type is ByRefTypeSymbol
-            case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind != RefKind.None &&
-                IsBorrowedLocation(call.Receiver, knownLocations, captureReferenceOwners)
-            case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind != RefKind.None
-            case call is BoundBaseClassCallExpression: (
-                call.Method?.ReturnRefKind ?? call.Property?.ReturnRefKind
-            ) != RefKind.None
-            case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind != RefKind.None &&
-                property.Receiver != nil &&
-                IsBorrowedLocation(property.Receiver, knownLocations, captureReferenceOwners)
-            case block is BoundBlockExpression: IsBorrowedLocation(
-                block.Expression,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case address is BoundAddressOfExpression: IsBorrowedLocation(
-                address.Operand,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case dereference is BoundDereferenceExpression: IsBorrowedLocation(
-                dereference.Operand,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case tuple is BoundTupleElementAccessExpression: IsBorrowedLocation(
-                tuple.Receiver,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case conditional is BoundConditionalAddressExpression: IsBorrowedLocation(
-                conditional.WhenTrueOperand,
-                knownLocations,
-                captureReferenceOwners
-            ) ||
-                IsBorrowedLocation(conditional.WhenFalseOperand, knownLocations, captureReferenceOwners)
-            case BoundFieldAccessExpression{Receiver: {} receiver}: (
-                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-            ) &&
-                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-            case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo}: (
-                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-            ) &&
-                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-            case index is BoundIndexExpression when index.IsArrayBackedElementAccess: !captureReferenceOwners &&
-                IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
-            case index is BoundClrIndexExpression when GetReturnRefKind(
-                index.Indexer
-            ) != RefKind.None: IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
-            case BoundClrPropertyAccessExpression{
-                Receiver: {} receiver,
-                Member: PropertyInfo property
-            } when GetReturnRefKind(property) != RefKind.None: IsBorrowedLocation(
-                receiver,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
-                (
-                    variable.Variable is LocalVariableSymbol{
-                        RefKind: not RefKind.None,
-                        ManagedReferenceOrigin: {} origin
-                    } &&
-                        IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
-                )
-            default: expression.Type is ByRefTypeSymbol
-        }
 
     /// Issue #4224 (root cause #4) / #4265: decomposes a native ref-returning
     /// call or property read into the pieces the caller-side ref-safe-scope

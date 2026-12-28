@@ -263,20 +263,34 @@ True
     }
 
     @Theory
-    @InlineData("s[0] = await Task.FromResult(2)")
-    @InlineData("s[0] += await Task.FromResult(2)")
-    @InlineData("frames[0].Value = await Task.FromResult(2)")
-    @InlineData("frames[0].Value += await Task.FromResult(2)")
-    func SuspendedElementLocationsAreDiagnosed(statement string) {
+    @InlineData("s[0] = await Next()", "2:1")
+    @InlineData("s[0] += await Next()", "3:1")
+    @InlineData("frames[0].Value = await Next()", "1:2")
+    @InlineData("frames[0].Value += await Next()", "1:3")
+    @InlineData("frames[0] = Frame{Value: await Next()}", "1:2")
+    @InlineData("frames[0].Value, q = await Next(), 0", "1:2")
+    func SuspendedElementLocationsRetainTheirStorage(statement string, expected string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let source = `package NativeSuspension
+        let source = (`package NativeSuspension
 import System.Threading.Tasks
 struct Frame { var Value int32 }
-async func Run(s slice[int32], frames slice[Frame]) {` + "\n" + statement + "\n}"
-        let (code, output) = fixture.TryCompile(source, "NativeSuspension", false)
-        Assert.NotEqual(0, code)
-        Assert.True(output.Contains("GS0602", StringComparison.Ordinal), output)
-        Assert.Contains(".gs(5,", output, StringComparison.Ordinal)
+async func Next() int32 {
+    await Task.Delay(5)
+    return 2
+}
+async func Run(s slice[int32], frames slice[Frame]) {
+    var q = 0
+    ` + statement + `
+}
+func Main() {
+    let s = slice[int32]{1}
+    let frames = slice[Frame]{Frame{Value: 1}}
+    Run(s, frames).GetAwaiter().GetResult()
+    System.Console.Write("${s[0]}:${frames[0].Value}")
+}`)
+        let dll = fixture.Compile(source, "NativeSuspension", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal(expected, fixture.Run(dll))
     }
 
     @Fact
