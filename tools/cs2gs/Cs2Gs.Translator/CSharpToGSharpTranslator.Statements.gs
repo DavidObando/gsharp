@@ -10396,7 +10396,8 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpExpressionType(voidConditionalAccess, RawRoslynTypeReason.SyntaxDispatch)
                     ?.SpecialType == SpecialType.System_Void &&
                 (
-                    this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
+                    this.ConditionalContinuationNeedsReceiverCopy(voidConditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsFunctionArgumentSpillSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(voidConditionalAccess.WhenNotNull) ||
                         this.ConditionalIndexNeedsRuntimeGuard(voidConditionalAccess)
@@ -10683,11 +10684,7 @@ partial class CSharpToGSharpTranslator {
             let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
             let statements = List[GStatement]()
             let replacements = List[ExpressionSyntax]()
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             this.state.ConditionalReceiverReplacement = guardedReceiver
             this.state.PendingSpillPrologue = statements
             let embedded = this.HoistAssignmentsInOrder(
@@ -10957,6 +10954,9 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
+                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
                     (receiverSymbol.Kind == SymbolKind.Property || receiverSymbol.Kind == SymbolKind.Field) {
