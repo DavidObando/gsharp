@@ -7188,18 +7188,45 @@ internal partial class ExpressionBinder {
             if branchySyntax is not{} syntaxToBind {
                 continue
             }
-            let rebind() -> BoundExpression = () -> if targetForRebind != nil {
-                BindExpression(syntaxToBind, targetForRebind)
-            } else {
-                BindExpression(syntaxToBind)
-            }
-            let _ = if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
-            } else {
-                rebind()
-            }
+            RebindWaitingArgument(syntaxToBind, targetForRebind)
         }
         return HasErrorDiagnosticSince(diagMark)
+    }
+
+    /// Binds a waiting argument again for its diagnostics.
+    /// @param target The type that the argument has to have, or nil for none.
+    private func RebindWaitingArgument(syntax ExpressionSyntax, target TypeSymbol?) {
+        let rebind() -> BoundExpression = () -> if target != nil {
+            BindExpression(syntax, target)
+        } else {
+            BindExpression(syntax)
+        }
+        let _ = if rebindDeferredArgumentWithSnapshot != nil {
+            rebindDeferredArgumentWithSnapshot(syntax, rebind)
+        } else {
+            rebind()
+        }
+    }
+
+    /// Issue #6933: reports the errors inside the branches of waiting arguments when no candidate says what their
+    /// type has to be. The type is `object?` then, so an argument with a by-ref-like branch is left out: the error
+    /// that such a value cannot be boxed would name a type that the program does not.
+    private func TryReportErrorsInsideWaitingArguments(arguments ImmutableArray[BoundExpression]) bool {
+        let mark = Diagnostics.Count
+        for argument in arguments {
+            if IsDeferredBranchyArgumentPlaceholder(argument, out var syntax) && !HasByRefLikeBranch(argument) {
+                RebindWaitingArgument(syntax, NullableTypeSymbol.Get(TypeSymbol.Object))
+            }
+        }
+        return HasErrorDiagnosticSince(mark)
+    }
+
+    /// Returns whether a branch of an argument, also a nested one, is a by-ref-like value, which cannot be boxed.
+    private func HasByRefLikeBranch(argument BoundExpression) bool -> switch argument {
+        case waiting is BoundErrorExpression: !waiting.DeferredBranches.IsDefaultOrEmpty &&
+            waiting.DeferredBranches.Any(HasByRefLikeBranch)
+        case block is BoundBlockExpression: HasByRefLikeBranch(block.Expression)
+        default: TypeSymbol.IsByRefLike(argument.Type)
     }
 
     private func TryMatchClrCandidateArity(

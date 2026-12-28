@@ -144,11 +144,18 @@ class B(Value object)
 func operator implicit(a A) StrongBox[object] -> StrongBox[object]("operator")
 func operator implicit(b B) StrongBox[object] -> StrongBox[object]("operator")
 Console.WriteLine(StrongBox[object](c ? A(1) : B(2)).Value is A)`, "True")
-    // A value type converts first, because its constructor for float32 would lose digits.
+    // The constructor for float32 would lose digits that the constructors for the two integers keep.
     @InlineData(`let i = 123456789
 let u = 5UL
 Console.WriteLine(Decimal(c ? i : u))`, "123456789")
-    // An open value type is constructed, because every branch seems to convert to a type with a type parameter.
+    @InlineData(`let i = 123456789
+let u = 5UL
+Console.WriteLine(Decimal(value: c ? i : u))`, "123456789")
+    // Its constructors for float32 and for decimal fit equally well.
+    @InlineData(`let i = 123456789
+let u = 5UL
+Console.WriteLine(System.Numerics.BigInteger(c ? i : u))`, "123456789")
+    // A value type calls its constructor too, also with a type parameter of the caller.
     @InlineData(`func Make[T](x T, c bool) ValueTuple[System.Collections.Generic.IEnumerable[T]] {
     return ValueTuple[System.Collections.Generic.IEnumerable[T]](c ? []T{x} : System.Collections.Generic.List[T]())
 }
@@ -178,10 +185,27 @@ Console.WriteLine(Copied(a ?? CopyB()).N)`, "100")
     // A constructor goes before a structural projection to the type, also to a value type.
     @InlineData(`Console.WriteLine(Settable(c ? A(1) : B(2)).Value)`, "constructor")
     @InlineData(`Console.WriteLine(Boxed(c ? A(1) : B(2)).Text)`, "constructor")
-    // A conversion operator to a value type goes before its constructor, also when the branches could be projected.
+    // A constructor goes before a conversion operator, also of a value type and for a named argument.
     @InlineData(`func operator implicit(a A) Boxed -> Boxed("operator")
 func operator implicit(b B) Boxed -> Boxed("operator")
-Console.WriteLine(Boxed(c ? A(1) : B(2)).Value)`, "operator")
+Console.WriteLine(Boxed(c ? A(1) : B(2)).Value is A)`, "True")
+    @InlineData(`func operator implicit(a A) Boxed -> Boxed("operator")
+func operator implicit(b B) Boxed -> Boxed("operator")
+Console.WriteLine(Boxed(value: c ? A(1) : B(2)).Value is A)`, "True")
+    // A constructor that rounds goes after the conversion, unless the argument names its parameter.
+    @InlineData(`let i = 3
+let u = 5UL
+Console.WriteLine(Measure(c ? i : u).Text)`, "integer")
+    @InlineData(`let i = 3
+let u = 5UL
+Console.WriteLine(Measure(ratio: c ? i : u).Text)`, "ratio")
+    // A type parameter of the caller is a type like any other: neither branch is a List[T].
+    @InlineData(`func Make[T](x T, c bool) string { return Choice[T](c ? "a" : 1).Text }
+Console.WriteLine(Make(5, c))`, "object")
+    @InlineData(`func Make[T](x T, c bool) string {
+    return Choice[T](c ? []T{x} : System.Collections.Generic.List[T]()).Text
+}
+Console.WriteLine(Make(5, c))`, "items")
     // An imported method prefers a conversion operator to a projection, as with an ordinary argument.
     @InlineData(`func operator implicit(a A) Tagged -> Tagged("operator")
 func operator implicit(b B) Tagged -> Tagged("operator")
@@ -193,14 +217,20 @@ class B(Value object)
         Assert.Equal(expected + Environment.NewLine, CompileAndRun(source, ConstructorLibrary))
     }
 
-    /// Issue #6933: only a constructor that can take the inline `out` variable says what the argument has to be.
-    @Fact
-    func LibraryConstructor_WithInlineOut_ReportsTheMisfitOfItsOwnParameter() {
-        let source = ImportedConstructorProgram(
-            `let x = Rejecting(c ? "a" : 1, "b", out var n)`,
-            "import ConstructorLibrary\n"
-        )
-        Assert.Equal("6,29 GS0155", DiagnosticsOf(source, ConstructorLibrary))
+    /// Issue #6933: only a constructor that can take the other arguments says what the waiting one has to be.
+    /// @param expression The rejected call, which starts at column 9 of line 6.
+    /// @param expected The position and the ID of each diagnostic.
+    @Theory
+    @InlineData(`Rejecting(c ? "a" : 1, "b", out var n)`, "6,29 GS0155")
+    @InlineData(`ConstructorLibrary.Pair(c ? "a" : 1, true)`, "6,43 GS0155")
+    @InlineData(`ConstructorLibrary.Pair(c ? "a" : 1, "wrong")`, "6,28 GS0267")
+    // Overload resolution decides what fits, so an interpolated string fits FormattableString.
+    @InlineData(`ConstructorLibrary.Formatted(c ? "a" : 1, "n${c}")`, "6,48 GS0155")
+    // A lambda gets its type from the parameter, so it does not rule out a constructor.
+    @InlineData(`Made[DayOfWeek](c ? "a" : 1, () -> DayOfWeek.Friday)`, "6,35 GS0155")
+    func LibraryConstructor_ThatFitsNoCall_ReportsTheArgumentThatDoesNotFit(expression string, expected string) {
+        let source = ImportedConstructorProgram("let x = " + expression, "import ConstructorLibrary\n")
+        Assert.Equal(expected, DiagnosticsOf(source, ConstructorLibrary))
     }
 
     /// Issue #6933: a generic or qualified call that no imported constructor accepts reports what is wrong
@@ -217,9 +247,18 @@ class B(Value object)
     @InlineData(`System.Threading.Mutex(c ? true : "x", "n", out var created)`, "5,43 GS0155")
     @InlineData(`System.Text.StringBuilder(c ? "a" : 5)`, "5,35 GS0263")
     @InlineData(`Tuple[string](c ? 2 : System.DateTime.Now)`, "5,27 GS0155; 5,31 GS0155")
+    @InlineData(`Tuple[string, string](c ? "a" : 1, default(string?))`, "5,41 GS0155")
+    // No constructor takes two arguments, so nothing says that the span has to be an object.
+    @InlineData(`Tuple[object](c ? "a".AsSpan() : 1, "x")`, "5,9 GS0267")
+    @InlineData(`Tuple[object](c ? (c ? "a".AsSpan() : 1) : "b", "x")`, "5,9 GS0267")
     // An error inside a branch is reported, also when another argument makes the call fail.
     @InlineData(`Tuple[object, int32](if c { let y int32 = "s"
 "a" } else { 1 }, "x")`, "5,51 GS0155")
+    @InlineData(`Tuple[object](if c { let y int32 = "s"
+"a" } else { 1 }, "x")`, "5,44 GS0155")
+    // An error in the guard of a switch is reported once, although the argument is bound twice.
+    @InlineData(`Tuple[object](switch c { case true when missing: "a" default: 1 })`, "5,49 GS0125")
+    @InlineData(`Tuple.Create[object](switch c { case true when missing: "a" default: 1 })`, "5,56 GS0125")
     // An error inside an argument stays the only one.
     @InlineData(`Tuple[object](c ? missing : 1)`, "5,27 GS0125")
     @InlineData(`Tuple[object, int32](c ? "a" : 1, missing)`, "5,43 GS0125")
@@ -276,6 +315,30 @@ public struct Boxed {
         Value = value
         Text = "constructor"
     }
+}
+public struct Measure {
+    public let Text string
+    public init(count int32) { Text = "integer" }
+    public init(ratio float64) { Text = "ratio" }
+}
+public func operator implicit(value int32) Measure -> Measure(count: value)
+public func operator implicit(value uint64) Measure -> Measure(count: 0)
+public class Choice[T] {
+    public let Text string
+    public init(value System.Collections.Generic.List[T]?) { Text = "list" }
+    public init(value System.Collections.Generic.IEnumerable[T]) { Text = "items" }
+    public init(value object) { Text = "object" }
+}
+public class Formatted {
+    public init(value string, text FormattableString) { }
+}
+public class Made[T] {
+    public init(text string, value Func[T]) { }
+    public init(flag bool) { }
+}
+public class Pair {
+    public init(value object, number int32) { }
+    public init(value string, flag bool) { }
 }
 public data class Projected(Value object)
 public class Tagged(Tag string) { }

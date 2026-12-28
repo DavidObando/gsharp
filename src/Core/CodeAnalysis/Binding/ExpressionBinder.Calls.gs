@@ -1657,37 +1657,149 @@ internal partial class ExpressionBinder {
         candidates []?ConstructorInfo = nil
     ) {
         overloads.TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames)
-        if !arguments.Any(IsDeferredBranchyClrArgumentPlaceholder) ||
-            !MemberLookupHandleQueries.TryGetReflectionType(
-                constructedType,
+        if arguments.Any(IsDeferredBranchyClrArgumentPlaceholder) &&
+            constructedType is {} type &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+                type,
                 $scope.References,
                 out var clrType,
                 allowSymbolicErasure: true
-            ) ||
-            !TryReportDeferredBranchyClrCallFailure(
+            ) {
+            // A constructor that another argument rules out does not say what a waiting argument has to be.
+            let fitting = ConstructorsForOrdinaryArguments(
+                syntax,
+                type,
                 candidates ?? AccessibleClrConstructors(clrType),
+                arguments,
+                argumentNames
+            )
+            if TryReportDeferredBranchyClrCallFailure(
+                fitting,
                 arguments,
                 syntax,
                 argumentNames,
-                constructedType,
+                type,
                 default(ImmutableArray[TypeSymbol])
-            ) {
-            Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, typeName)
+            ) ||
+                TryReportErrorsInsideWaitingArguments(arguments) {
+                return
+            }
         }
+        Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, typeName)
+    }
+
+    /// Issue #6933: returns the constructors that take every argument with a type of its own. A `default` without a
+    /// type fits every parameter, so it stands for the waiting arguments, and for lambdas, which get their type from
+    /// the parameter as well. O(n) resolutions of one constructor.
+    private func ConstructorsForOrdinaryArguments(
+        syntax CallExpressionSyntax,
+        constructedType TypeSymbol,
+        constructors []ConstructorInfo,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string]
+    ) []ConstructorInfo {
+        let ordinary = arguments
+            .Select(
+                (argument BoundExpression) -> if IsDeferredBranchyClrArgumentPlaceholder(argument) ||
+                    argument is BoundFunctionLiteralExpression {
+                    BoundDefaultExpression(argument.Syntax, TypeSymbol.Error)
+                } else {
+                    argument
+                }
+            )
+            .ToImmutableArray()
+        let types = [ordinary.Length]Type?
+        for var i = 0; i < types.Length; i++ {
+            types[i] = if TryGetInlineOutVarArgument(syntax, i, out _) {
+                ClrOverloadResolution.InlineOutVarArgumentType
+            } else if ordinary[i].Type == TypeSymbol.Error {
+                ClrOverloadResolution.DefaultLiteralArgumentType
+            } else {
+                GetEffectiveArgumentClrTypeForOverloadResolution(ordinary[i].Type)
+            }
+        }
+        return constructors
+            .Where(
+                (constructor ConstructorInfo) -> ClrOverloadResolution
+                    .Resolve[ConstructorInfo](
+                        []ConstructorInfo{constructor},
+                        types,
+                        interpolatedStringArgs: ComputeInterpolatedStringArgFlags(syntax.Arguments, types.Length),
+                        argumentNames: if argumentNames.IsDefault {
+                            default(IReadOnlyList[string?]?)
+                        } else {
+                            cast[IReadOnlyList[string?]](argumentNames)
+                        },
+                        supplementaryInterfaceCheck: (source Type, target Type) ->
+                        IsUserClassAssignableToInterfaceFromArgs(ordinary, types, source, target),
+                        constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(ordinary),
+                        structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
+                            ordinary,
+                            nativeConversions: conversions
+                        ),
+                        erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(ordinary),
+                        delegateArgumentCheck: MakeDelegateArgumentCheck(ordinary),
+                        symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
+                            ordinary,
+                            nativeConversions: conversions,
+                            receiverType: constructedType
+                        ),
+                        symbolicParameterType: (
+                            method MethodBase,
+                            index int32,
+                            isExpanded bool
+                        ) -> MemberLookup.GetClrMethodParameterTypeSymbol(constructedType, method, index),
+                        anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(ordinary),
+                        boundArguments: ordinary
+                    )
+                    .Outcome == ClrOverloadResolution
+                    .ResolutionOutcome
+                    .Resolved
+            )
+            .ToArray()
     }
 
     /// Issue #6933: classifies the conversion that `T(x)` makes from a waiting argument to `T`, or None when a
-    /// branch of `x` does not convert. An open target is None, because every branch seems to fit a type parameter.
+    /// branch of `x` does not convert.
     private func ClassifyConversionOfWaitingArgument(
         arguments IReadOnlyList[BoundExpression],
         target TypeSymbol
     ) ClrOverloadResolution
         .ImplicitConversionKind {
-        return if arguments.Count == 1 && !TypeSymbol.ContainsTypeParameter(target) {
-            ClassifyDeferredBranchyArgumentForClr(arguments[0], target, conversions)
+        return if arguments.Count == 1 {
+            ClassifyDeferredBranches(arguments[0], target, conversions)
         } else {
             ClrOverloadResolution.ImplicitConversionKind.None
         }
+    }
+
+    /// Issue #6933: returns whether a best constructor would round an integer that the type also takes exactly:
+    /// `Decimal(c ? i : u)` finds `float32`, the best parameter that takes both int32 and uint64, and loses digits,
+    /// although `Decimal(i)` and `Decimal(u)` keep them. `BigInteger` finds `float32` and `decimal`, which is ambiguous.
+    /// @param best The best constructors, more than one when the call is ambiguous.
+    /// @param name The name of the only argument, or nil. Only constructors with such a parameter count.
+    private func RoundsWaitingInteger(
+        best ImmutableArray[ConstructorInfo],
+        constructors []ConstructorInfo,
+        name string?
+    ) bool {
+        let ParameterType = func(constructor ConstructorInfo) TypeSymbol {
+            let parameters = constructor.GetParameters()
+            let index = if name == nil { 0 } else { FindClrParameterIndex(parameters, name) }
+            return if index >= 0 && index < parameters.Length {
+                ClrNullability.GetParameterTypeSymbol(parameters[index])
+            } else {
+                TypeSymbol.Error
+            }
+        }
+        return best.Any(
+            (constructor ConstructorInfo) -> ParameterType(constructor) == TypeSymbol.Float32 ||
+                ParameterType(constructor) == TypeSymbol.Float64
+        ) &&
+            constructors.Any(
+                (constructor ConstructorInfo) -> constructor.GetParameters().Length == 1 &&
+                    IsIntegerType(ParameterType(constructor))
+            )
     }
 
     /// Returns the constructors of an imported type that this compilation can call.
@@ -2157,18 +2269,6 @@ internal partial class ExpressionBinder {
             // Issue #6933: a branchy argument without a common type waits for the
             // type of the parameter, as in imported method calls (#6480).
             if IsDeferredBranchyClrArgumentPlaceholder(boundArguments[i]) {
-                // A conversion to a value type goes first: `Decimal(c ? i : u)` would choose the constructor for
-                // `float32`, the best one that takes both int32 and uint64, and lose digits. A reference type
-                // calls its constructor, because `List[object](a ?? b)` has to copy. A structural projection
-                // goes after the constructors (ADR-0148).
-                let conversion = ClassifyConversionOfWaitingArgument(boundArguments, constructedType())
-                if ClrTypeUtilities.SafeIsValueType(clrType) &&
-                    conversion != ClrOverloadResolution.ImplicitConversionKind.None &&
-                    conversion != ClrOverloadResolution.ImplicitConversionKind.StructuralProjection {
-                    // No constructor is chosen, so the failure path converts the argument.
-                    argsAllTyped = false
-                    break
-                }
                 argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                 continue
             }
@@ -2266,7 +2366,16 @@ internal partial class ExpressionBinder {
                 anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments),
                 boundArguments: boundArguments
             )
-            switch resolution.Outcome {
+            // Issue #6933: a constructor goes before a conversion, as with an ordinary argument, unless it would
+            // round. Then no constructor is chosen, and the failure path converts the argument.
+            let best = if resolution.Best is {} only { ImmutableArray.Create(only) } else { resolution.Ambiguous }
+            let converts = !best.IsDefaultOrEmpty &&
+                boundArguments.Count == 1 &&
+                IsDeferredBranchyClrArgumentPlaceholder(boundArguments[0]) &&
+                RoundsWaitingInteger(best, ctors, if argumentNames.IsDefault { nil } else { argumentNames[0] }) &&
+                ClassifyConversionOfWaitingArgument(boundArguments, constructedType()) !=
+            ClrOverloadResolution.ImplicitConversionKind.None
+            switch if converts { ClrOverloadResolution.ResolutionOutcome.NoneApplicable } else { resolution.Outcome } {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
                     bestCtor = Invariant.Required(
                         resolution.Best,
