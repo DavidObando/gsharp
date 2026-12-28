@@ -142,7 +142,11 @@ class MigrationPipeline {
                 .Where((path RelativePath) -> path.HasExtension(".cs"))
                 .Select((path RelativePath) -> Path.GetFullPath(path.LocationIn(this.options.SourceRoot!!)))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            this.options.RepositoryTranslations = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
+            this
+                .options
+                .RepositoryTranslations = Dictionary[string, (Text string, Project string, NullableContext string)](
+                    StringComparer.OrdinalIgnoreCase
+                )
             this
                 .options
                 .RepositoryEmittedOutputs = Dictionary[string, (Source string, Text string)](

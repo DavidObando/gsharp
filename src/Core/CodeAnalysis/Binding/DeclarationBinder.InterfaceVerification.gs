@@ -8725,10 +8725,12 @@ internal partial class DeclarationBinder {
                     for lambdaParam in lambda.Parameters {
                         if lambdaParam.DeconstructionPattern is {} pattern {
                             for element in pattern.Elements {
-                                lambdaParameterNames.Add(element.Identifier!!.ValueText)
+                                if SyntaxFacts.BindingName(element.Identifier) is {} name {
+                                    lambdaParameterNames.Add(name)
+                                }
                             }
-                        } else {
-                            lambdaParameterNames.Add(lambdaParam.Identifier!!.ValueText)
+                        } else if SyntaxFacts.BindingName(lambdaParam.Identifier) is {} name {
+                            lambdaParameterNames.Add(name)
                         }
                     }
                     return TryFindInstanceMemberReference(
@@ -8740,14 +8742,10 @@ internal partial class DeclarationBinder {
                     )
                 }
                 case func_ is FunctionLiteralExpressionSyntax {
-                    let functionParameterNames = [func_.Parameters.Count]string
-                    for var i = 0; i < func_.Parameters.Count; i++ {
-                        // ADR-0185: a function-literal's parameters are parsed via
-                        // Parser.Members.cs's ParseParameter (never the
-                        // destructured arrow-lambda path — see ADR-0185 Decision
-                        // point 2), so Identifier is always set.
-                        functionParameterNames[i] = func_.Parameters[i].Identifier!!.ValueText
-                    }
+                    let functionParameterNames = func_
+                        .Parameters
+                        .Select((parameter ParameterSyntax) -> SyntaxFacts.BindingName(parameter.Identifier))
+                        .OfType[string]()
                     return TryFindInstanceMemberReference(
                         func_.Body,
                         forbiddenNames,
@@ -8756,11 +8754,11 @@ internal partial class DeclarationBinder {
                         out offendingLocation
                     )
                 }
-                case catchClause is CatchClauseSyntax when catchClause.Identifier != nil {
+                case catchClause is CatchClauseSyntax when SyntaxFacts.BindingName(catchClause.Identifier) is {} name {
                     return TryFindInstanceMemberReference(
                         catchClause.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, []string{catchClause.Identifier.ValueText}),
+                        WithShadowed(shadowedNames, []string{name}),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8775,12 +8773,9 @@ internal partial class DeclarationBinder {
                     ) {
                         return true
                     }
-                    let firstName = forRange.FirstIdentifier.ValueText
-                    let forRangeNames = if forRange.SecondIdentifier is {} secondIdentifier {
-                        []string{firstName, secondIdentifier.ValueText}
-                    } else {
-                        []string{firstName}
-                    }
+                    let forRangeNames = BindingNames(
+                        []SyntaxToken? {forRange.FirstIdentifier, forRange.SecondIdentifier}
+                    )
                     return TryFindInstanceMemberReference(
                         forRange.Body,
                         forbiddenNames,
@@ -8799,10 +8794,10 @@ internal partial class DeclarationBinder {
                     ) {
                         return true
                     }
-                    let forTupleRangeNames = [forTupleRange.Identifiers.Count]string
-                    for var i = 0; i < forTupleRange.Identifiers.Count; i++ {
-                        forTupleRangeNames[i] = forTupleRange.Identifiers[i].Text
-                    }
+                    let forTupleRangeNames = forTupleRange
+                        .Identifiers
+                        .Select((token SyntaxToken) -> SyntaxFacts.BindingName(token))
+                        .OfType[string]()
                     return TryFindInstanceMemberReference(
                         forTupleRange.Body,
                         forbiddenNames,
@@ -8831,7 +8826,7 @@ internal partial class DeclarationBinder {
                     return TryFindInstanceMemberReference(
                         forEllipsis.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, []string{forEllipsis.Identifier.ValueText}),
+                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken? {forEllipsis.Identifier})),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8849,7 +8844,7 @@ internal partial class DeclarationBinder {
                     return TryFindInstanceMemberReference(
                         awaitForRange.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, []string{awaitForRange.Identifier.ValueText}),
+                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken? {awaitForRange.Identifier})),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8866,7 +8861,9 @@ internal partial class DeclarationBinder {
                         ) {
                             return true
                         }
-                        ifLetNames.Add(binding.Identifier.ValueText)
+                        if SyntaxFacts.BindingName(binding.Identifier) is {} name {
+                            ifLetNames.Add(name)
+                        }
                     }
                     let ifLetShadowed = WithShadowed(shadowedNames, ifLetNames)
                     if TryFindInstanceMemberReference(
@@ -8899,7 +8896,9 @@ internal partial class DeclarationBinder {
                         ) {
                             return true
                         }
-                        whileLetNames.Add(binding.Identifier.ValueText)
+                        if SyntaxFacts.BindingName(binding.Identifier) is {} name {
+                            whileLetNames.Add(name)
+                        }
                     }
                     return TryFindInstanceMemberReference(
                         whileLet.Body,
@@ -8953,6 +8952,9 @@ internal partial class DeclarationBinder {
             return result
         }
 
+        private func BindingNames(tokens []SyntaxToken?) IEnumerable[string] ->
+        tokens.Select((token SyntaxToken?) -> SyntaxFacts.BindingName(token)).OfType[string]()
+
         /// Names bound by [`node`](paramref) that remain visible to its
         /// following siblings within the enclosing node's child list — plain
         /// local declarations (`let`/`var`, tuple/named deconstruction,
@@ -8964,28 +8966,27 @@ internal partial class DeclarationBinder {
         private func GetSequentiallyDeclaredNames(node SyntaxNode) IEnumerable[string]? {
             switch node {
                 case variableDeclaration is VariableDeclarationSyntax {
-                    return []string{variableDeclaration.Identifier.ValueText}
+                    return BindingNames([]SyntaxToken? {variableDeclaration.Identifier})
                 }
                 case tupleDeconstruction is TupleDeconstructionStatementSyntax {
-                    let tupleNames = [tupleDeconstruction.Identifiers.Count]string
-                    for var i = 0; i < tupleDeconstruction.Identifiers.Count; i++ {
-                        tupleNames[i] = tupleDeconstruction.Identifiers[i].Text
-                    }
-                    return tupleNames
+                    return tupleDeconstruction
+                        .Identifiers
+                        .Select((token SyntaxToken) -> SyntaxFacts.BindingName(token))
+                        .OfType[string]()
                 }
                 case namedDeconstruction is NamedDeconstructionStatementSyntax {
-                    let fieldNames = [namedDeconstruction.Fields.Count]string
-                    for var i = 0; i < namedDeconstruction.Fields.Count; i++ {
-                        fieldNames[i] = namedDeconstruction.Fields[i].LocalIdentifier.ValueText
-                    }
-                    return fieldNames
+                    return namedDeconstruction
+                        .Fields
+                        .Select(
+                            (field NamedDeconstructionFieldSyntax) -> SyntaxFacts.BindingName(field.LocalIdentifier)
+                        )
+                        .OfType[string]()
                 }
                 case guardLet is GuardLetStatementSyntax {
-                    let names = [guardLet.Bindings.Count]string
-                    for var i = 0; i < guardLet.Bindings.Count; i++ {
-                        names[i] = guardLet.Bindings[i].Identifier.ValueText
-                    }
-                    return names
+                    return guardLet
+                        .Bindings
+                        .Select((binding IfLetBindingClauseSyntax) -> SyntaxFacts.BindingName(binding.Identifier))
+                        .OfType[string]()
                 }
                 case pattern is PatternSyntax {
                     let captures = List[string]()
@@ -9002,17 +9003,23 @@ internal partial class DeclarationBinder {
         /// pattern) from a pattern subtree.
         private func CollectPatternCaptureNames(node SyntaxNode, captures List[string]) {
             switch node {
-                case typePattern is TypePatternSyntax when typePattern.BindingIdentifier != nil {
-                    captures.Add(typePattern.BindingIdentifier!!.ValueText)
+                case typePattern is TypePatternSyntax when SyntaxFacts.BindingName(
+                    typePattern.BindingIdentifier
+                ) is {} typeName {
+                    captures.Add(typeName)
                 }
-                case propertyPattern is PropertyPatternSyntax when propertyPattern.Designation != nil {
-                    captures.Add(propertyPattern.Designation.Text)
+                case propertyPattern is PropertyPatternSyntax when SyntaxFacts.BindingName(
+                    propertyPattern.Designation
+                ) is {} propertyName {
+                    captures.Add(propertyName)
                 }
-                case varPattern is VarPatternSyntax when varPattern.Designation.Text != "_" {
-                    captures.Add(varPattern.Designation.Text)
+                case varPattern is VarPatternSyntax when SyntaxFacts.BindingName(varPattern.Designation) is {} varName {
+                    captures.Add(varName)
                 }
-                case slicePattern is SlicePatternSyntax when slicePattern.CaptureIdentifier != nil {
-                    captures.Add(slicePattern.CaptureIdentifier.ValueText)
+                case slicePattern is SlicePatternSyntax when SyntaxFacts.BindingName(
+                    slicePattern.CaptureIdentifier
+                ) is {} sliceName {
+                    captures.Add(sliceName)
                 }
             }
             for child in node.GetChildren() {
@@ -9023,6 +9030,10 @@ internal partial class DeclarationBinder {
         private func GetBaseClauseTypeDisplayName(typeClause TypeClauseSyntax?) string {
             if typeClause == nil {
                 return string.Empty
+            }
+            // A clause without a name, such as a tuple, is shown as it is written.
+            if typeClause.Identifier == nil {
+                return typeClause.SpanText
             }
             let dotted = typeClause.DottedName
             if !typeClause.HasTypeArguments {

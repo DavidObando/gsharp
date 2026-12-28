@@ -80,7 +80,9 @@ internal shared class DotnetProcess {
                     output.Append(buffer, 0, count)
                 }
             }
-        } catch (ex Exception) when ex is IOException || ex is ObjectDisposedException { }
+        } catch (ex Exception) when ex is IOException || ex is ObjectDisposedException {
+            /* Closing the redirected stream can interrupt its read pump. */
+        }
     }
 
     private async func StopPumpsAsync(process Process, outputPump Task, errorPump Task) {
@@ -88,7 +90,9 @@ internal shared class DotnetProcess {
         process.StandardError.Dispose()
         try {
             await Task.WhenAll(outputPump, errorPump).WaitAsync(CleanupTimeout)
-        } catch (TimeoutException) { }
+        } catch (TimeoutException) {
+            /* A stopped pump need not complete successfully during process cleanup. */
+        }
     }
 
     private async func TerminateAsync(process Process) {
@@ -96,10 +100,14 @@ internal shared class DotnetProcess {
             if !process.HasExited {
                 process.Kill(entireProcessTree: true)
             }
-        } catch (InvalidOperationException) when process.HasExited { }
+        } catch (InvalidOperationException) when process.HasExited {
+            /* The process can exit before the termination request arrives. */
+        }
         try {
             await process.WaitForExitAsync().WaitAsync(CleanupTimeout)
-        } catch (TimeoutException) { }
+        } catch (TimeoutException) {
+            /* The process wait is bounded; a cleanup timeout must not block disposal. */
+        }
     }
 
     private func FormatFailure(

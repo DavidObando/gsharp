@@ -64,7 +64,7 @@ total
         // starts.
         let source = `
 let n = 42
-await for v in (n + 1) {
+await for v in (n + 1) { /* The loop header is under test. */
 }
 `
         let result = Evaluate(source)
@@ -77,6 +77,7 @@ await for v in (n + 1) {
 import GSharp.Core.Tests.CodeAnalysis.Binding
 
 await for v in AsyncStreamFixture.Empty() {
+    // An empty stream cannot reach the body.
 }
 `
         let result = Evaluate(source)

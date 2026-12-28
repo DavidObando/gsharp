@@ -372,8 +372,8 @@ public static class Use
         Assert.DoesNotContain("((slot = p + \"!\")).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("((x int32) -> x + 1).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("(pair with { Value = 9 }).Pack()", printed, StringComparison.Ordinal)
-        Assert.Contains("(n += 1).Pack()", printed, StringComparison.Ordinal)
-        Assert.DoesNotContain("((n += 1)).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(++n).Pack()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("((++n)).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("([2]string).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("(switch n {", printed, StringComparison.Ordinal)
         Assert.Contains("(ubox?.Text).Pack()", printed, StringComparison.Ordinal)
@@ -534,7 +534,11 @@ Translated G#:
             } finally {
                 try {
                     Directory.Delete(workDir, recursive: true)
-                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on removing its build output. */
+                } catch (UnauthorizedAccessException) {
+                    /* Keep the test result if permissions prevent removing its files. */
+                }
             }
         }
 

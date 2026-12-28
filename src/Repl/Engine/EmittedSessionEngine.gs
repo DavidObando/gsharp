@@ -130,12 +130,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
             let snapshot = CaptureChainSnapshot()
             let compilation = CreateAnalysisCompilation(content.SyntaxTree, snapshot)
             let baseline = AnalysisBridge.AnalyzeTokens(content, compilation)
-            let diagnostics = content
-                .SyntaxTree
-                .Diagnostics
-                .Concat(compilation.GlobalScope.Diagnostics)
-                .Concat(compilation.BoundProgram.Diagnostics)
-            return AnalysisBridge.WithDiagnostics(baseline, diagnostics, content.SyntaxTree.Text)
+            return AnalysisBridge.WithDiagnostics(baseline, compilation.GetDiagnostics(), content.SyntaxTree.Text)
         } catch {
             return AnalysisBridge.AnalyzeTokens(text)
         }
@@ -292,7 +287,11 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
         ReleaseCompilations()
         try {
             Directory.Delete(submissionsDirectory, recursive: true)
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        } catch (IOException) {
+            /* The REPL session can close even if its submission directory remains. */
+        } catch (UnauthorizedAccessException) {
+            /* The REPL session can close even if its submission directory remains. */
+        }
     }
 
     private func Display(symbol Symbol, submission SubmissionState) string -> SymbolDisplay.ToDisplayString(
@@ -663,7 +662,11 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
         private func TryDeleteFile(path string) {
             try {
                 File.Delete(path)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The operation does not depend on removing this file. */
+            } catch (UnauthorizedAccessException) {
+                /* The operation does not depend on removing this file. */
+            }
         }
     }
 }

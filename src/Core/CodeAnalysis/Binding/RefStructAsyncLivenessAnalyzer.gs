@@ -208,15 +208,19 @@ internal shared class RefStructAsyncLivenessAnalyzer {
     }
 
     private class ReportingContext {
-        init(diagnostics DiagnosticBag?) {
+        init(diagnostics DiagnosticBag?, reconstructableAliases HashSet[VariableSymbol]? = nil) {
             Diagnostics = diagnostics
             Crossing = HashSet[VariableSymbol]()
+            ReconstructableAliases = reconstructableAliases
         }
 
         prop Diagnostics DiagnosticBag? {
             get;
         }
         prop Crossing HashSet[VariableSymbol] {
+            get;
+        }
+        prop ReconstructableAliases HashSet[VariableSymbol]? {
             get;
         }
     }
@@ -233,6 +237,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
     /// liveness — see (cref:AsyncLambdaScopeFinder).
     private class InterestingLocalCollector : BoundTreeWalker {
         private let collectByRefLikeLocals bool
+        private let opaqueAliases HashSet[VariableSymbol] = HashSet[VariableSymbol]()
 
         init(collectByRefLikeLocals bool) {
             Locals = HashSet[VariableSymbol]()
@@ -243,6 +248,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             get;
         }
 
+        let ReconstructableAliases HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+
         protected override func VisitBlockExpression(node BoundBlockExpression) {
             // Expression-scoped locals cannot cross suspension outside their own block.
             if AsyncBoundTreeQueries.HasAwait(node) || BodyFacts.ContainsYield(BoundExpressionStatement(nil, node)) {
@@ -252,6 +259,17 @@ internal shared class RefStructAsyncLivenessAnalyzer {
 
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             Record(node.Variable)
+            if !collectByRefLikeLocals &&
+                node.Variable is LocalVariableSymbol{Type: ByRefTypeSymbol, DeclaringSyntax: nil} local &&
+                node.Initializer is {} initializer {
+                if !local.IsReadOnly ||
+                    RefCapabilities.LocationNeedsBorrow(initializer, opaqueAliases) ||
+                    RefInitializationHoister.ContainsOpaqueStorage(initializer) {
+                    opaqueAliases.Add(local)
+                } else {
+                    ReconstructableAliases.Add(local)
+                }
+            }
             base.VisitVariableDeclaration(node)
         }
 
@@ -3106,7 +3124,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         if byRefLikeReceiver != nil {
             collector.Locals.Add(byRefLikeReceiver)
         }
-        let reporting = ReportingContext(diagnostics)
+        let reporting = ReportingContext(diagnostics, collector.ReconstructableAliases)
         if collector.Locals.Count != 0 {
             AnalyzeRegion(
                 body,
@@ -7338,6 +7356,19 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let suspensionContext = if suspensionKeyword == "yield" { "an iterator" } else { "an async function" }
             let article = if suspensionKeyword == "yield" { "a" } else { "an" }
             if IsNativeRefAlias(v) {
+                if v is LocalVariableSymbol{IsSpilledBorrowedReceiver: true} {
+                    bag.ReportManagedReference(
+                        location,
+                        "a borrowed receiver cannot survive suspension; evaluate the suspending value before selecting the location"
+                    )
+                    continue
+                }
+                // The state-machine rewriters reconstruct compiler-owned aliases.
+                if v is LocalVariableSymbol{DeclaringSyntax: nil, ManagedReferenceOrigin: {} origin} &&
+                    !RefCapabilities.LocationNeedsBorrow(origin) &&
+                    !RefInitializationHoister.ContainsOpaqueStorage(origin) {
+                    continue
+                }
                 // Issue #4222: GS0258 (not GS0219 — this is an alias local,
                 // not a by-ref-like value), precisely for the one case the
                 // old blanket declaration-site rejection used to cover
@@ -7349,6 +7380,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     "a local live across $article '$suspensionKeyword' suspension point in $suspensionContext (it would require hoisting a managed pointer into the state machine)"
                 )
             } else if v.Type is ByRefTypeSymbol || (v is LocalVariableSymbol mp && mp.IsManagedPointerSlot) {
+                if diagnostics.ReconstructableAliases?.Contains(v) == true {
+                    continue
+                }
                 let subject = if v.DeclaringSyntax == nil {
                     "compiler-generated managed-pointer temporary"
                 } else {

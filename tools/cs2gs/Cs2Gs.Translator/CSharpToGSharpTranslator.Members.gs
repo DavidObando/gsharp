@@ -2118,19 +2118,20 @@ partial class CSharpToGSharpTranslator {
                         this.nameAllocator,
                         widenObliviousReferenceFields: this.widenObliviousReferenceFields
                     )
-                    return ownerVisitor.IsPreservedOwnedExtension(declared)
+                    // A compilation reference can expose a retargeted symbol.
+                    // Bind its declaration in the producer, not in the consumer.
+                    return ownerContext.GetDeclaredSymbol(reference.GetSyntax()) is IMethodSymbol ownerMethod &&
+                        ownerVisitor.IsPreservedLocalOwnedExtension(ownerMethod)
                 }
             }
-            return original != nil &&
-                original.DeclaringSyntaxReferences.Any(
-                    (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
-                        this.ownedExtensions.Contains(declaration) &&
-                        (
-                            original.DeclaredAccessibility == Accessibility.Private ||
-                                this.CanLowerOwnedExtension(declaration)
-                        )
-                )
+            return original != nil && this.IsPreservedLocalOwnedExtension(original)
         }
+
+        private func IsPreservedLocalOwnedExtension(method IMethodSymbol) bool -> method.DeclaringSyntaxReferences.Any(
+            (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
+                this.ownedExtensions.Contains(declaration) &&
+                (method.DeclaredAccessibility == Accessibility.Private || this.CanLowerOwnedExtension(declaration))
+        )
 
         private func IsStaticExtensionHelper(method IMethodSymbol?) bool {
             let original IMethodSymbol? = method?.ReducedFrom ?? method
@@ -2199,6 +2200,16 @@ partial class CSharpToGSharpTranslator {
                 this.context.ReportUnsupported(
                     node,
                     "user-defined '$operatorSpelling' declaration has no G# declaration form (issues #6318, #6368).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+                return (nil, false)
+            }
+            if node.Parent is InterfaceDeclarationSyntax &&
+                (node.Modifiers.Any(SyntaxKind.AbstractKeyword) || node.Modifiers.Any(SyntaxKind.VirtualKeyword)) {
+                let spelling = FormatOperatorDeclarationSpelling(node)
+                this.context.ReportUnsupported(
+                    node,
+                    "static interface '$spelling' has no G# declaration form (issue #6926).",
                     CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
                 )
                 return (nil, false)
@@ -2641,6 +2652,10 @@ partial class CSharpToGSharpTranslator {
                 usesExplicitInterfacePropertyClause,
                 reportEnvelope: true
             )
+            // Keep the C# declaration's CLR nullability for consumers such as EF.
+            if type is {IsNullable: false} && this.IsPinnedObliviousProperty(symbol) {
+                attributes.Add(AttributeUse("Oblivious"))
+            }
             // Issue #1907: register a synthesized backing field BEFORE mapping the
             // accessor bodies below, so a `field` reference inside them (bound via
             // TranslateExpression's FieldExpressionSyntax case) resolves to it.

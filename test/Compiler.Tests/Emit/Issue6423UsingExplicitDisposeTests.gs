@@ -750,10 +750,18 @@ func Run() {
             if !proc.WaitForExit(timeoutMs) {
                 try {
                     proc.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                } catch (System.ComponentModel.Win32Exception) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 try {
                     proc.WaitForExit()
-                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                } catch (InvalidOperationException) {
+                    /* The process may already be unavailable when cleanup waits for it. */
+                } catch (System.ComponentModel.Win32Exception) {
+                    /* The process may already be unavailable when cleanup waits for it. */
+                }
                 let partialOut = stdoutTask.GetAwaiter().GetResult()
                 let partialErr = stderrTask.GetAwaiter().GetResult()
                 Assert.Fail("$fileName timed out after ${timeoutMs}ms\nstdout:\n$partialOut\nstderr:\n$partialErr")
@@ -972,7 +980,9 @@ func Run() {
         private func TryDeleteDir(dir string) {
             try {
                 Directory.Delete(dir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

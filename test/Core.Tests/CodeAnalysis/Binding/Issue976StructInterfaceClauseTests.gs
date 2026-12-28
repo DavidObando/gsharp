@@ -90,6 +90,31 @@ struct Money : IComparable[Money] {
         Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0187")
     }
 
+    /// A base that has no name, such as a tuple, is reported as it is written.
+    @Theory
+    @InlineData("class D : (int32) -> void { }", "GS0157", "(int32) -> void")
+    @InlineData("class D : (int32, int32) { }", "GS0157", "(int32, int32)")
+    @InlineData("class D : B, (int32, int32) { }", "GS0157", "(int32, int32)")
+    @InlineData("partial class D : (int32, int32) { }\npartial class D { }", "GS0157", "(int32, int32)")
+    @InlineData("struct S : (int32, int32) { }", "GS0382", "(int32, int32)")
+    @InlineData("interface I : (int32, int32) { }", "GS0391", "(int32, int32)")
+    @InlineData("let value = object : (int32, int32) { }", "GS0157", "(int32, int32)")
+    func BaseWithoutAName_IsReportedOnce(declaration string, id string, written string) {
+        let source = "package P\nopen class B { }\n" + declaration
+        let diagnostic = Assert.Single(Bind(source))
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Contains(written, diagnostic.Message)
+        Assert.Equal(written, source.Substring(diagnostic.Location.Span.Start, diagnostic.Location.Span.Length))
+    }
+
+    /// A type argument that has no name is written out in the name of the base.
+    @Fact
+    func BaseWithATupleArgument_IsNamedAsWritten() {
+        let diagnostic = Assert.Single(Bind("package P\nclass C[T] { }\nclass D : C[(int32, int32)] { }"))
+        Assert.Equal("GS0181", diagnostic.Id)
+        Assert.Contains("'C[(int32, int32)]'", diagnostic.Message)
+    }
+
     shared {
         private func Bind(source string) IReadOnlyList[Diagnostic] {
             let tree = SyntaxTree.Parse(SourceText.From(source))

@@ -115,7 +115,7 @@ func Run(condition bool, out value int32) {
     for condition {
         try {
             if condition { value = 1 }
-        } catch (e Exception) {
+        } catch (e Exception) { /* The exceptional path completes without assigning the tracked value. */
         }
     }
 }`
@@ -133,7 +133,7 @@ unsafe func Run(condition bool, out value int32) {
     for condition {
         try {
             *p = 5
-        } catch (e Exception) {
+        } catch (e Exception) { /* The exceptional path completes without assigning the tracked value. */
         }
     }
 }`

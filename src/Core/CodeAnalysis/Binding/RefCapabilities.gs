@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -60,80 +61,47 @@ internal shared class RefCapabilities {
             default: false
         }
 
-    internal func IsBorrowedLocation(
-        expression BoundExpression,
-        knownLocations HashSet[VariableSymbol]? = nil,
-        captureReferenceOwners bool = true
-    ) bool -> IsRefReturningAccess(expression) ||
-        switch expression {
-            case call is BoundImportedInstanceCallExpression: ManagedReferenceOrigins.IsHandleBorrow(call) ||
-                call.Type is ByRefTypeSymbol
-            case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind != RefKind.None &&
-                IsBorrowedLocation(call.Receiver, knownLocations, captureReferenceOwners)
-            case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind != RefKind.None
-            case call is BoundBaseClassCallExpression: (
-                call.Method?.ReturnRefKind ?? call.Property?.ReturnRefKind
-            ) != RefKind.None
-            case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind != RefKind.None &&
-                property.Receiver != nil &&
-                IsBorrowedLocation(property.Receiver, knownLocations, captureReferenceOwners)
-            case block is BoundBlockExpression: IsBorrowedLocation(
-                block.Expression,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case address is BoundAddressOfExpression: IsBorrowedLocation(
-                address.Operand,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case dereference is BoundDereferenceExpression: IsBorrowedLocation(
-                dereference.Operand,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case tuple is BoundTupleElementAccessExpression: IsBorrowedLocation(
-                tuple.Receiver,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case conditional is BoundConditionalAddressExpression: IsBorrowedLocation(
-                conditional.WhenTrueOperand,
-                knownLocations,
-                captureReferenceOwners
-            ) ||
-                IsBorrowedLocation(conditional.WhenFalseOperand, knownLocations, captureReferenceOwners)
-            case BoundFieldAccessExpression{Receiver: {} receiver}: (
-                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-            ) &&
-                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-            case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo}: (
-                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-            ) &&
-                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-            case index is BoundIndexExpression when index.IsArrayBackedElementAccess: !captureReferenceOwners &&
-                IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
-            case index is BoundClrIndexExpression when GetReturnRefKind(
-                index.Indexer
-            ) != RefKind.None: IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
-            case BoundClrPropertyAccessExpression{
-                Receiver: {} receiver,
-                Member: PropertyInfo property
-            } when GetReturnRefKind(property) != RefKind.None: IsBorrowedLocation(
-                receiver,
-                knownLocations,
-                captureReferenceOwners
-            )
-            case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
-                (
-                    variable.Variable is LocalVariableSymbol{
-                        RefKind: not RefKind.None,
-                        ManagedReferenceOrigin: {} origin
-                    } &&
-                        IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
-                )
-            default: expression.Type is ByRefTypeSymbol
-        }
+    // Heap owners and native slice values can be captured without keeping a managed address.
+    internal func LocationNeedsBorrow(
+        location BoundExpression,
+        knownLocations HashSet[VariableSymbol]? = nil
+    ) bool -> switch location {
+        case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            wrapped,
+            out var operand,
+            out _,
+            out _,
+            out _
+        ): LocationNeedsBorrow(operand, knownLocations)
+        case BoundFieldAccessExpression{Receiver: {} owner}: !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+            LocationNeedsBorrow(owner, knownLocations)
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field} access when !field.FieldType.IsByRef:
+        access.Receiver is {} owner &&
+            !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+            LocationNeedsBorrow(owner, knownLocations)
+        case index is BoundIndexExpression: !index.IsArrayBackedElementAccess
+        case index is BoundClrIndexExpression when SideEffectSpiller.IsNativeSliceElementOperand(index): false
+        case tuple is BoundTupleElementAccessExpression: LocationNeedsBorrow(tuple.Receiver, knownLocations)
+        case block is BoundBlockExpression: LocationNeedsBorrow(block.Expression, knownLocations)
+        case conditional is BoundConditionalExpression: LocationNeedsBorrow(conditional.WhenTrue, knownLocations) ||
+            LocationNeedsBorrow(conditional.WhenFalse, knownLocations)
+        case address is BoundConditionalAddressExpression:
+        LocationNeedsBorrow(address.WhenTrueOperand, knownLocations) ||
+            LocationNeedsBorrow(address.WhenFalseOperand, knownLocations)
+        case address is BoundAddressOfExpression: !address.IsUnmanaged &&
+            LocationNeedsBorrow(address.Operand, knownLocations)
+        case dereference is BoundDereferenceExpression: LocationNeedsBorrow(dereference.Operand, knownLocations)
+        case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
+            switch variable.Variable {
+                case LocalVariableSymbol{RefKind: not RefKind.None, DeclaringSyntax: not nil}: true
+                case ParameterSymbol{RefKind: not RefKind.None}: true
+                case LocalVariableSymbol{ManagedReferenceOrigin: {} origin}: LocationNeedsBorrow(origin, knownLocations)
+                case LocalVariableSymbol: false
+                default: location.Type is ByRefTypeSymbol
+            }
+        case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call): true
+        default: location.Type is ByRefTypeSymbol || IsRefReturningAccess(location)
+    }
 
     /// Issue #4224 (root cause #4) / #4265: decomposes a native ref-returning
     /// call or property read into the pieces the caller-side ref-safe-scope
@@ -1937,6 +1905,18 @@ internal shared class RefCapabilities {
         )
     }
 
+    /// Returns whether the expression reads a constant of the source, which is
+    /// an lvalue in form but has no storage whose address can be passed.
+    /// O(1) time.
+    /// @param expression The bound expression.
+    /// @returns `true` for a global, local or member constant.
+    internal func IsConstantRead(expression BoundExpression) bool -> switch expression {
+        case BoundVariableExpression{Variable: GlobalVariableSymbol{IsConst: true}}: true
+        case BoundVariableExpression{Variable: LocalVariableSymbol{IsConst: true}}: true
+        case BoundFieldAccessExpression{Field: {IsConst: true}}: true
+        default: false
+    }
+
     /// Issue #4400: whether an argument written without a modifier at an
     /// `in` parameter passes its own storage's address (as C# does) —
     /// a variable (not a smart-cast narrowed read, whose storage has another
@@ -1948,6 +1928,7 @@ internal shared class RefCapabilities {
     /// @param value The converted argument.
     /// @returns `true` when its address is taken directly.
     internal func IsDirectlyAddressableForImplicitIn(value BoundExpression) bool -> switch value {
+        case _ when IsConstantRead(value): false
         case tuple is BoundTupleElementAccessExpression: IsDirectlyAddressableForImplicitIn(tuple.Receiver)
         case BoundVariableExpression{
             Variable: ParameterSymbol{IsReceiverParameter: true}
@@ -1955,12 +1936,7 @@ internal shared class RefCapabilities {
         case variable is BoundVariableExpression: !BinderContext.NarrowedReadChangesRuntimeType(
             variable.Variable.Type,
             variable.NarrowedType
-        ) &&
-            variable.Variable is not(GlobalVariableSymbol and {IsConst: true}) &&
-            variable.Variable is not(LocalVariableSymbol and {IsConst: true})
-        case boundFieldAccessExpression is BoundFieldAccessExpression when boundFieldAccessExpression
-            .Field
-            .IsConst == true: false
+        )
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsLiteral ||
             (field.IsStatic && field.IsInitOnly): false
         case BoundFieldAccessExpression{Receiver: {} receiver} access: !BinderContext.NarrowedReadChangesRuntimeType(
@@ -2008,33 +1984,48 @@ internal shared class RefCapabilities {
         default: false
     }
 
-    internal func IsReadOnlyStorage(expression BoundExpression) bool -> switch expression {
+    internal func IsReadOnlyStorage(expression BoundExpression) bool ->
+    IsReadOnlyStorage(expression, forReceiverCall: false)
+
+    // Calling a member can mutate a by-value local or parameter with a readonly binding.
+    internal func IsReadOnlyCallReceiverStorage(expression BoundExpression) bool ->
+    IsReadOnlyStorage(expression, forReceiverCall: true)
+
+    private func IsReadOnlyStorage(expression BoundExpression, forReceiverCall bool) bool -> switch expression {
         case {} wrapped when GSharp
             .Core
             .CodeAnalysis
             .Lowering
             .SideEffectSpiller
             .TryUnwrapPlatformOpenTypeParameterReceiver(wrapped, out var unwrapped, out _, out _, out _):
-        IsReadOnlyStorage(unwrapped)
+        IsReadOnlyStorage(unwrapped, forReceiverCall)
         case BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}} receiver: receiver
             .Variable
             .IsReadOnly &&
             Binder.IsReferenceTypeForConstraint(receiver.Type)
-        case variable is BoundVariableExpression: variable.Variable.IsReadOnly ||
-            variable.Variable is LocalVariableSymbol{RefKind: RefKind.RefReadOnly or RefKind.In}
-        case tuple is BoundTupleElementAccessExpression: IsReadOnlyValueReceiver(tuple.Receiver)
-        case block is BoundBlockExpression: IsReadOnlyStorage(block.Expression)
-        case conditional is BoundConditionalExpression: IsReadOnlyStorage(conditional.WhenTrue) ||
-            IsReadOnlyStorage(conditional.WhenFalse)
-        case conditional is BoundConditionalAddressExpression: IsReadOnlyStorage(conditional.WhenTrueOperand) ||
-            IsReadOnlyStorage(conditional.WhenFalseOperand)
-        case field is BoundFieldAccessExpression: field.Field.IsReadOnly || IsReadOnlyValueReceiver(field.Receiver)
+        case variable is BoundVariableExpression: if forReceiverCall {
+            IsReadOnlyReference(variable)
+        } else {
+            variable.Variable.IsReadOnly ||
+                variable.Variable is LocalVariableSymbol{RefKind: RefKind.RefReadOnly or RefKind.In}
+        }
+        case tuple is BoundTupleElementAccessExpression: IsReadOnlyValueReceiver(tuple.Receiver, forReceiverCall)
+        case block is BoundBlockExpression: IsReadOnlyStorage(block.Expression, forReceiverCall)
+        case conditional is BoundConditionalExpression: IsReadOnlyStorage(conditional.WhenTrue, forReceiverCall) ||
+            IsReadOnlyStorage(conditional.WhenFalse, forReceiverCall)
+        case conditional is BoundConditionalAddressExpression: IsReadOnlyStorage(
+            conditional.WhenTrueOperand,
+            forReceiverCall
+        ) ||
+            IsReadOnlyStorage(conditional.WhenFalseOperand, forReceiverCall)
+        case field is BoundFieldAccessExpression: field.Field.IsReadOnly ||
+            IsReadOnlyValueReceiver(field.Receiver, forReceiverCall)
         case address is BoundAddressOfExpression: address.IsReadOnly
         case dereference is BoundDereferenceExpression: IsReadOnlyReference(dereference.Operand)
         case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.RefReadOnly ||
             (
                 property.Property.ReturnRefKind == RefKind.Ref &&
-                    IsReadOnlyValueReceiver(property.Receiver) &&
+                    IsReadOnlyValueReceiver(property.Receiver, forReceiverCall) &&
                     (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
             )
         case call is BoundCallExpression: call.Function.ReturnRefKind == RefKind.RefReadOnly
@@ -2043,7 +2034,7 @@ internal shared class RefCapabilities {
         case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly ||
             (
                 call.Method.ReturnRefKind == RefKind.Ref &&
-                    IsReadOnlyValueReceiver(call.Receiver) &&
+                    IsReadOnlyValueReceiver(call.Receiver, forReceiverCall) &&
                     ReceiverContributesRefScope(call, call.Receiver)
             )
         case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly
@@ -2063,13 +2054,16 @@ internal shared class RefCapabilities {
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} access: field.IsInitOnly ||
             field.IsLiteral ||
             access.IsReadOnlySubmissionGlobal ||
-            IsReadOnlyValueReceiver(access.Receiver)
+            IsReadOnlyValueReceiver(access.Receiver, forReceiverCall)
         default: false
     }
 
-    internal func IsReadOnlyValueReceiver(expression BoundExpression?) bool -> expression != nil &&
+    internal func IsReadOnlyValueReceiver(expression BoundExpression?) bool ->
+    IsReadOnlyValueReceiver(expression, forReceiverCall: false)
+
+    private func IsReadOnlyValueReceiver(expression BoundExpression?, forReceiverCall bool) bool -> expression != nil &&
         !Binder.IsReferenceTypeForConstraint(expression.Type) &&
-        IsReadOnlyStorage(expression)
+        IsReadOnlyStorage(expression, forReceiverCall)
 
     internal func IsReadOnlyValueReference(expression BoundExpression) bool -> !Binder.IsReferenceTypeForConstraint(
         expression.Type

@@ -2740,6 +2740,24 @@ internal partial class StatementBinder {
     }
 
     private func BindExpressionStatement(syntax ExpressionStatementSyntax) BoundStatement {
+        if syntax.Expression is AssignmentExpressionSyntax assignment && IsDiscard(assignment.IdentifierToken) {
+            return BindOrdinaryVariableDeclaration(
+                VariableDeclarationSyntax(
+                    assignment.SyntaxTree,
+                    nil,
+                    SyntaxToken.Missing(
+                        assignment.SyntaxTree,
+                        SyntaxKind.LetKeyword,
+                        assignment.IdentifierToken.Position
+                    ),
+                    assignment.IdentifierToken,
+                    nil,
+                    assignment.EqualsToken,
+                    assignment.Expression
+                ),
+                syntax
+            )
+        }
         // ADR-0072 / issue #4967: a `??=` statement discards its value, so it
         // keeps the statement lowering (`if read == nil { write }`) instead
         // of the value-producing one; both share one operand binder.
@@ -2748,17 +2766,7 @@ internal partial class StatementBinder {
             return bindCoalescingStatement(syntax, coalescing)
         }
         var expression = bindExpression(syntax.Expression, true)
-        if expression.Type == TypeSymbol.Null || expression.Type is TupleTypeSymbol{HasNilElement: true} {
-            expression = conversions.BindConversion(
-                syntax.Expression.Location,
-                expression,
-                TupleTypeSymbol.ResolveNilElements(expression.Type)
-            )
-        }
-        let materializedType = TypeSymbol.MaterializeNeverFunctionReturns(expression.Type)
-        if !object.ReferenceEquals(materializedType, expression.Type) {
-            expression = conversions.BindConversion(syntax.Expression.Location, expression, materializedType)
-        }
+        expression = conversions.MaterializeUntargetedValue(syntax.Expression.Location, expression)
         if expression.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(expression.Type) {
             Diagnostics.ReportExpressionMustHaveValue(syntax.Expression.Location)
             expression = BoundErrorExpression(nil)

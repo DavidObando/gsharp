@@ -207,7 +207,9 @@ if !File.Exists(cliArgs[2]) {
         cts.Cancel()
         try {
             drainTask.Wait(TimeSpan.FromMinutes(5))
-        } catch (AggregateException) { }
+        } catch (AggregateException) {
+            /* The canceled read can fail while the test releases its pipe. */
+        }
         Assert.True(drainTask.IsCanceled, "Drain task should cancel cleanly when the pipe stays open.")
         Assert.Equal(expected, SnapshotBuffer(buffer))
     }
@@ -500,7 +502,9 @@ if !File.Exists(cliArgs[2]) {
                     stderrTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
                     try {
                         drainTask.Wait(1_000)
-                    } catch (AggregateException) { }
+                    } catch (AggregateException) {
+                        /* The drain task can fail after the child process has been stopped. */
+                    }
                 }
                 process.StandardOutput.Dispose()
                 process.StandardError.Dispose()
@@ -547,7 +551,9 @@ if !File.Exists(cliArgs[2]) {
                 stderrTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
                 try {
                     drainTask.Wait(1_000)
-                } catch (AggregateException) { }
+                } catch (AggregateException) {
+                    /* The drain task can fail after the child process has been stopped. */
+                }
             }
             if stdoutTask.IsFaulted {
                 let error = stdoutTask.Exception?.GetBaseException()

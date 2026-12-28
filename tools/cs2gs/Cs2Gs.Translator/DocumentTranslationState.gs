@@ -36,6 +36,7 @@ internal class DocumentTranslationState {
         OverlayEpoch = overlayEpoch
         ManagedReferenceOverlayEpoch = managedReferenceOverlayEpoch
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
+        QueryScopeBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
         SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NativePatternConditionCache = Dictionary[SyntaxNode, bool]()
@@ -63,7 +64,6 @@ internal class DocumentTranslationState {
             managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
         )
-        SuppressedPostfix = HashSet[SyntaxNode]()
         SuppressedAssignments = HashSet[SyntaxNode]()
         AssignmentValues = Dictionary[AssignmentExpressionSyntax, GExpression]()
         TupleAssignmentValues = Dictionary[TupleExpressionSyntax, GExpression]()
@@ -282,15 +282,6 @@ internal class DocumentTranslationState {
     // Active lambda parameters whose emitted type comes from a projected
     // delegate Invoke signature rather than Roslyn's original target.
     prop ProjectedCallableParameterType EpochTrackedDictionary[IParameterSymbol, ITypeSymbol] {
-        get;
-    }
-
-    // C# post-increment/decrement (`i++`, `i--`) sub-expressions that the
-    // surrounding statement seam has hoisted into trailing `i++` statements
-    // (G# models inc/dec as statements, not expressions; spec §Statements).
-    // While a node is in this set, `TranslateExpression` renders it as a bare
-    // read of its operand (the pre-increment value).
-    prop SuppressedPostfix HashSet[SyntaxNode] {
         get;
     }
 
@@ -710,6 +701,12 @@ internal class DocumentTranslationState {
     // `TranslateQuery` — anchors the arity-cap diagnostic in
     // `BuildScopeParameter`.
     prop CurrentQueryNode QueryExpressionSyntax?
+
+    prop CurrentQueryUsesQuotedScope bool
+
+    prop QueryScopeBindings Dictionary[ISymbol, GExpression] {
+        get;
+    }
 
     // Instance helpers synthesized while translating the current aggregate.
     prop PendingInstanceSynthHelpers List[MethodDeclaration]?

@@ -2285,6 +2285,7 @@ partial class CSharpToGSharpTranslator {
                     case postfix is PostfixUnaryExpressionSyntax: postfix.Operand
                     case argument is ArgumentSyntax: argument.Expression
                     case InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax member}: member.Expression
+                    case invocation is InvocationExpressionSyntax: DirectConditionalCallReceiver(invocation)
                     case reference is RefExpressionSyntax: reference.Expression
                     case member is MemberAccessExpressionSyntax: member.Expression
                     case element is ElementAccessExpressionSyntax: element.Expression
@@ -2507,18 +2508,43 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private let emittedScopeCandidates Dictionary[
+            (CSharpCompilation, SemanticModel, SyntaxNode, bool),
+            Dictionary[SyntaxNode, bool]
+        ] = Dictionary[(CSharpCompilation, SemanticModel, SyntaxNode, bool), Dictionary[SyntaxNode, bool]]()
+
         private func IsEmittedScopeCandidate(candidate SyntaxNode, scope_ SyntaxNode, excludeNested bool = false) bool {
+            // Drop checks use raw bindings and source symbol state, not emission state.
+            let key = (this.context.Compilation, this.context.SemanticModel, scope_, excludeNested)
+            if !this.emittedScopeCandidates.TryGetValue(key, out var answers) {
+                answers = Dictionary[SyntaxNode, bool](ReferenceEqualityComparer.Instance)
+                this.emittedScopeCandidates.Add(key, answers)
+            }
+            if answers.TryGetValue(candidate, out var cached) {
+                return cached
+            }
+            let visited = List[SyntaxNode]()
+            var emitted = true
             for var ancestor SyntaxNode? = candidate; ancestor != nil; ancestor = ancestor!!.Parent {
+                if answers.TryGetValue(ancestor, out var answer) {
+                    emitted = answer
+                    break
+                }
                 CompilationMeasurements.Count("translation.scope_boundary_visits")
+                visited.Add(ancestor)
                 if this.IsDroppedStatementOrLoopClause(ancestor) ||
                     (excludeNested && !object.ReferenceEquals(ancestor, scope_) && this.IsClosureBoundary(ancestor)) {
-                    return false
+                    emitted = false
+                    break
                 }
                 if object.ReferenceEquals(ancestor, scope_) {
                     break
                 }
             }
-            return true
+            for ancestor in visited {
+                answers.Add(ancestor, emitted)
+            }
+            return emitted
         }
 
         // Issue #4709: whether an uninitialized struct local is written through
@@ -3017,7 +3043,13 @@ partial class CSharpToGSharpTranslator {
                 case InvocationExpressionSyntax{
                     Expression: MemberAccessExpressionSyntax member
                 } invocation when ExtensionReceiverWritesSymbol(invocation, member.Expression, symbol, model) ||
-                    MutatingStructCallWritesSymbol(invocation, member, symbol, model): true
+                    MutatingStructCallWritesSymbol(invocation, member.Expression, symbol, model): true
+                case invocation is InvocationExpressionSyntax when DirectConditionalCallReceiver(
+                    invocation
+                ) is {} receiver &&
+                    TranslationContext.GetRawCSharpExpressionType(model, receiver, RawRoslynTypeReason.SyntaxDispatch)
+                is ITypeParameterSymbol{IsReferenceType: false} &&
+                    MutatingStructCallWritesSymbol(invocation, receiver, symbol, model): true
                 case refOf is RefExpressionSyntax when WritesStorageOf(refOf.Expression, symbol, model) &&
                     !(
                         refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
@@ -3199,9 +3231,18 @@ partial class CSharpToGSharpTranslator {
         ) bool -> !BindsTo(target, symbol, model) &&
             WritesStorageOf(target, symbol, model)
 
+        private func DirectConditionalCallReceiver(invocation InvocationExpressionSyntax) ExpressionSyntax? ->
+        if invocation.Expression is MemberBindingExpressionSyntax &&
+            invocation.Parent is ConditionalAccessExpressionSyntax conditional &&
+            conditional.WhenNotNull == invocation {
+            conditional.Expression
+        } else {
+            default(ExpressionSyntax?)
+        }
+
         private func MutatingStructCallWritesSymbol(
             invocation InvocationExpressionSyntax,
-            member MemberAccessExpressionSyntax,
+            receiver ExpressionSyntax,
             symbol ISymbol?,
             model SemanticModel
         ) bool {
@@ -3217,7 +3258,7 @@ partial class CSharpToGSharpTranslator {
             }
             let receiverType ITypeSymbol? = TranslationContext.GetRawCSharpExpressionType(
                 model,
-                member.Expression,
+                receiver,
                 RawRoslynTypeReason.SyntaxDispatch
             )
             let mutableValueReceiver = if receiverType is ITypeParameterSymbol typeParameter {
@@ -3225,7 +3266,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 receiverType is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && !named.IsReadOnly
             }
-            return mutableValueReceiver && WritesStorageOf(member.Expression, symbol, model)
+            return mutableValueReceiver && WritesStorageOf(receiver, symbol, model)
         }
 
         private func MutatingStructAccessorWritesSymbol(

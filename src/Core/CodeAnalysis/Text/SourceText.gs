@@ -210,7 +210,7 @@ class SourceText {
                     rawBytesRetained: bytes,
                     isEncodingValid: true
                 )
-            } catch (_ DecoderFallbackException) {
+            } catch (DecoderFallbackException) {
                 using let stream = MemoryStream(bytes, writable: false)
                 using let reader = StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true)
                 return SourceText(
@@ -258,7 +258,7 @@ class SourceText {
                     rawBytesRetained: rawBytes,
                     isEncodingValid: true
                 )
-            } catch (_ DecoderFallbackException) {
+            } catch (DecoderFallbackException) {
                 return SourceText(
                     text,
                     fileName,
@@ -315,7 +315,7 @@ class SourceText {
             try {
                 let preambleLength = GetPreamble(kind).Length
                 return preambleLength + GetEncoding(kind).GetByteCount(text) == expectedLength
-            } catch (_ EncoderFallbackException) {
+            } catch (EncoderFallbackException) {
                 return false
             }
         }

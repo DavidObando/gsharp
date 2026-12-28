@@ -170,17 +170,22 @@ internal partial class DeclarationBinder {
                 symbol,
                 () -> {
                     let syntax = symbol.Declaration!!
-                    if syntax.IsClass && syntax.BaseTypeClauses.Count > 0 {
-                        let identity = ResolveTypeHeaderIdentity(
-                            syntax.BaseTypeClauses[0],
-                            active,
-                            out prerequisite,
-                            nominalOnly: true
-                        )
+                    if !syntax.IsClass {
+                        return
+                    }
+                    for clause in syntax.BaseTypeClauses {
+                        if !DeclaringPart(syntax, clause).IsFirstBase(clause) {
+                            continue
+                        }
+                        let identity = ResolveTypeHeaderIdentity(clause, active, out prerequisite, nominalOnly: true)
+                        if prerequisite != nil {
+                            return
+                        }
                         if identity is StructSymbol sourceBase &&
                             sourceBase.IsClass &&
                             !MetadataTypeSymbolQueries.IsImportedAggregate(sourceBase) {
                             symbol.SetBaseClass(sourceBase)
+                            return
                         }
                     }
                 }
@@ -326,6 +331,7 @@ internal partial class DeclarationBinder {
             structBaseBindings[symbol] = StructBaseBindingResult(
                 symbol.BaseClass,
                 binding.ImportedBaseType,
+                binding.BaseClassClause,
                 binding.ImplementedInterfaces,
                 binding.ImplementedClrInterfaces
             )
@@ -682,6 +688,7 @@ internal partial class DeclarationBinder {
     private data struct StructBaseBindingResult(
         BaseClass StructSymbol?,
         ImportedBaseType TypeSymbol?,
+        BaseClassClause TypeClauseSyntax?,
         ImplementedInterfaces ImmutableArray[InterfaceSymbol].Builder,
         ImplementedClrInterfaces ImmutableArray[TypeSymbol].Builder
     ) : IEquatable[StructBaseBindingResult] { }
@@ -1094,6 +1101,35 @@ internal partial class DeclarationBinder {
         )
     }
 
+    /// DeclaringPart returns the part of a partial type that lists the base, or the declaration itself.
+    /// Only a merged declaration asks for the parent, a lookup in the whole tree: the clauses keep the nodes of their part.
+    private func DeclaringPart(
+        syntax StructDeclarationSyntax,
+        clause TypeClauseSyntax
+    ) StructDeclarationSyntax -> if syntax
+        .PartialPartLocations
+        .Length > 1 {
+        clause.Parent as StructDeclarationSyntax ?? syntax
+    } else {
+        syntax
+    }
+
+    /// OwnsBaseArguments tells whether the constructor arguments of the type stand on the part that lists the base.
+    private func OwnsBaseArguments(syntax StructDeclarationSyntax, clause TypeClauseSyntax) bool ->
+    syntax.HasBaseConstructorArguments &&
+        object.ReferenceEquals(
+            DeclaringPart(syntax, clause).BaseConstructorOpenParenthesisToken,
+            syntax.BaseConstructorOpenParenthesisToken
+        )
+
+    /// AddInterface lists an interface once, however often and in whatever spelling the declaration names it.
+    /// O(n) time in the number of interfaces already listed: the type comparison has no hash.
+    private func AddInterface[T TypeSymbol](listed ImmutableArray[T].Builder, added T) {
+        if !listed.Any((known T) -> ConformanceSignaturesEquivalent(known, added)) {
+            listed.Add(added)
+        }
+    }
+
     private func BindStructBaseTypes(
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol
@@ -1110,10 +1146,12 @@ internal partial class DeclarationBinder {
         // Phase 3.B.3 sub-step 3 + 3.B.4: resolve the optional `: X, Y, Z` clause.
         // Each identifier is either the (single) base class or an interface
         // implemented by this class. A base class, if present, must be the
-        // first identifier. All same-compilation type shells are already
+        // first identifier of its part. All same-compilation type shells are already
         // declared, and the global binder orders class bodies base-first.
         var baseClassSymbol StructSymbol? = nil
         var importedBaseType TypeSymbol? = nil
+        var baseClassClause TypeClauseSyntax? = nil
+        let claimedProtocols = HashSet[(StructDeclarationSyntax, TypeSymbol)]()
         let implementedInterfaces = ImmutableArray.CreateBuilder[InterfaceSymbol]()
         let implementedClrInterfaces = ImmutableArray.CreateBuilder[TypeSymbol]()
         if syntax.HasBaseType {
@@ -1143,12 +1181,49 @@ internal partial class DeclarationBinder {
                 for var i = 0; i < allBaseTypes.Count; i++ {
                     let baseTypeSyntax = allBaseTypes[i]
                     let baseName = GetBaseClauseTypeDisplayName(baseTypeSyntax)
-                    let baseLocation = baseTypeSyntax.Identifier?.Location ?? syntax.Identifier.Location
+                    let baseLocation = baseTypeSyntax.Identifier?.Location ?? baseTypeSyntax.Location
+                    let part = DeclaringPart(syntax, baseTypeSyntax)
+                    let leadsPart = i == 0 || part.IsFirstBase(baseTypeSyntax)
+                    // Takes the type as the base class, or reports why not. Only the first base of a part names one, and
+                    // all parts that name one name the same (GS0481). The clause with the constructor arguments wins, so
+                    // that they are checked against their own class also after a conflict; otherwise the first one does.
+                    let TryTakeBaseClass = func(candidate TypeSymbol, isInheritable bool) bool {
+                        if !leadsPart {
+                            Diagnostics.ReportUnableToFindType(baseLocation, baseName)
+                            return false
+                        }
+                        if hasAttributeSugar {
+                            // Phase 4 of #141 / ADR-0047 §5: @Attribute sugar
+                            // forces System.Attribute as the base; conflict.
+                            Diagnostics.ReportAttributeClassExplicitBase(baseLocation, baseName)
+                            return false
+                        }
+                        // Before a known base is replaced, and only where opening the class would help.
+                        if !isInheritable {
+                            Diagnostics.ReportBaseClassNotOpen(baseLocation, baseName)
+                            return false
+                        }
+                        let ownsArguments = OwnsBaseArguments(syntax, baseTypeSyntax)
+                        if (baseClassSymbol ?? importedBaseType) is {} known {
+                            // The merger has reported a second argument list at the same place.
+                            if !ConformanceSignaturesEquivalent(known, candidate) &&
+                                (ownsArguments || !part.HasBaseConstructorArguments) {
+                                Diagnostics.ReportPartialBaseClauseConflict(part.Identifier.Location, name)
+                            }
+                            if !ownsArguments {
+                                return false
+                            }
+                        }
+                        baseClassSymbol = nil
+                        importedBaseType = nil
+                        baseClassClause = baseTypeSyntax
+                        return true
+                    }
                     // Phase 4 of #141: tolerate an explicit `: Attribute` on an
                     // @Attribute-marked class (redundant restatement). The
                     // System.Attribute base is supplied by the emitter.
                     if hasAttributeSugar &&
-                        i == 0 &&
+                        leadsPart &&
                         !baseTypeSyntax.HasTypeArguments &&
                         (baseName == "Attribute" || baseName == "System.Attribute") {
                         continue
@@ -1158,18 +1233,19 @@ internal partial class DeclarationBinder {
                         continue
                     }
                     if NativeProtocolMetadata.IsProtocol(resolved) {
-                        if i == 0 && syntax.HasBaseConstructorArguments {
+                        if leadsPart && OwnsBaseArguments(syntax, baseTypeSyntax) {
                             Diagnostics.ReportNativeProtocol(
                                 baseLocation,
                                 "native protocol claims do not have constructor arguments"
                             )
                         }
-                        if structSymbol.NativeProtocols.Contains(resolved) {
+                        // Two parts may claim one protocol, as they may list one interface.
+                        if !claimedProtocols.Add((part, resolved)) {
                             Diagnostics.ReportNativeProtocol(
                                 baseLocation,
                                 "duplicate conformance to '${resolved.Name}'"
                             )
-                        } else {
+                        } else if !structSymbol.NativeProtocols.Contains(resolved) {
                             structSymbol.NativeProtocols = structSymbol.NativeProtocols.Add(resolved)
                         }
                         continue
@@ -1196,7 +1272,7 @@ internal partial class DeclarationBinder {
                             )
                             continue
                         }
-                        implementedInterfaces.Add(iface)
+                        AddInterface(implementedInterfaces, iface)
                         continue
                     }
                     // Imported semantic aggregates still follow CLR inheritance
@@ -1225,21 +1301,9 @@ internal partial class DeclarationBinder {
                             )
                             continue
                         }
-                        if i != 0 {
-                            Diagnostics.ReportUnableToFindType(baseLocation, baseName)
-                            continue
+                        if TryTakeBaseClass(baseStruct, baseStruct.IsOpen || baseStruct.IsSealedHierarchy) {
+                            baseClassSymbol = baseStruct
                         }
-                        if hasAttributeSugar {
-                            // Phase 4 of #141 / ADR-0047 §5: @Attribute sugar
-                            // forces System.Attribute as the base; conflict.
-                            Diagnostics.ReportAttributeClassExplicitBase(baseLocation, baseName)
-                            continue
-                        }
-                        if !baseStruct.IsOpen && !baseStruct.IsSealedHierarchy {
-                            Diagnostics.ReportBaseClassNotOpen(baseLocation, baseName)
-                            continue
-                        }
-                        baseClassSymbol = baseStruct
                         continue
                     }
                     if DeclarationBinderHandleQueries.IsImportedBaseOrInterfaceCandidate(resolved) {
@@ -1260,23 +1324,16 @@ internal partial class DeclarationBinder {
                             continue
                         }
                         if MetadataTypeSymbolQueries.IsImportedInterface(resolved) {
-                            implementedClrInterfaces.Add(resolved)
+                            AddInterface(implementedClrInterfaces, resolved)
                             continue
                         }
                         if DeclarationBinderHandleQueries.IsImportedUnsealedClass(resolved) {
-                            if !DeclarationBinderHandleQueries.IsInheritableImportedClass(resolved, $scope.References) {
-                                Diagnostics.ReportBaseClassNotOpen(baseLocation, baseName)
-                                continue
+                            if TryTakeBaseClass(
+                                resolved,
+                                DeclarationBinderHandleQueries.IsInheritableImportedClass(resolved, $scope.References)
+                            ) {
+                                importedBaseType = resolved
                             }
-                            if i != 0 {
-                                Diagnostics.ReportUnableToFindType(baseLocation, baseName)
-                                continue
-                            }
-                            if hasAttributeSugar {
-                                Diagnostics.ReportAttributeClassExplicitBase(baseLocation, baseName)
-                                continue
-                            }
-                            importedBaseType = resolved
                             continue
                         }
                     }
@@ -1300,6 +1357,7 @@ internal partial class DeclarationBinder {
         return StructBaseBindingResult(
             baseClassSymbol,
             importedBaseType,
+            baseClassClause,
             implementedInterfaces,
             implementedClrInterfaces
         )
@@ -1476,6 +1534,7 @@ internal partial class DeclarationBinder {
                 structSymbol,
                 baseClassSymbol,
                 importedBaseType,
+                baseBinding.BaseClassClause,
                 primaryCtorParameters
             )
         }
@@ -1826,7 +1885,8 @@ internal partial class DeclarationBinder {
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
                         // permitted on named functions/methods. Each `_` occupies a positional slot
                         // but is not added to the body scope, so non-`_` duplicates still error.
-                        if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                        if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                            !seenParameterNames.Add(parameterName) {
                             Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                         } else {
                             let classMethodParam = ParameterSymbol(
@@ -2857,7 +2917,11 @@ internal partial class DeclarationBinder {
                         propertySymbol.GetterBodySyntax = getAccessor?.Body
                     }
                     if hasSetter && (setAccessor?.Body != nil || isExplicitAbstract) {
-                        let setterParam = ParameterSymbol(setterParamName, propType)
+                        let setterParam = ParameterSymbol(
+                            setterParamName,
+                            propType,
+                            declaringSyntax: setAccessor?.ParameterIdentifier
+                        )
                         let setterParameters = if isIndexer {
                             indexerParameters.Add(setterParam)
                         } else {
@@ -3561,7 +3625,8 @@ internal partial class DeclarationBinder {
                         // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
                         // permitted on named functions/methods. Each `_` occupies a positional slot
                         // but is not added to the body scope, so non-`_` duplicates still error.
-                        if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                        if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                            !seenParameterNames.Add(parameterName) {
                             Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                         } else {
                             let staticMethodParam = ParameterSymbol(
@@ -3925,7 +3990,11 @@ internal partial class DeclarationBinder {
                         propertySymbol.GetterBodySyntax = getAccessor.Body
                     }
                     if hasSetter && setAccessor?.Body != nil {
-                        let setterParam = ParameterSymbol(setterParamName, propType)
+                        let setterParam = ParameterSymbol(
+                            setterParamName,
+                            propType,
+                            declaringSyntax: setAccessor?.ParameterIdentifier
+                        )
                         let setterSymbol = FunctionSymbol(
                             "set_$propName",
                             ImmutableArray.Create(setterParam),

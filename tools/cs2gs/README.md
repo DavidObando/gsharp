@@ -42,6 +42,36 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+Reassigned setter `value` parameters use a mutable local, like reassigned
+method parameters. A null literal stored by deconstruction into an oblivious
+reference property uses `default(T)` when its emitted setter requires `T`.
+This does not change the property's signature or metadata.
+Plain assignments to imported indexers in nullable-disabled code also use
+`default(T)` for null literals when the emitted setter requires `T`.
+Nullable setter values and dictionary initializers keep `nil`.
+
+LINQ query syntax uses anonymous scope objects when the selected operator
+quotes its selectors. A `let` reference member can infer its nullable type
+from the emitted expression. Operators that take delegates keep the tuple
+lowering even if the query is inside an expression tree.
+
+When a call can infer a delegate from an assignment or increment/decrement
+lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
+overload. Void delegates still discard the result.
+
+C# numeric operators retain Roslyn's promoted operand and result types.
+For example, `byte + byte` emits an `int32` operand so G# computes an
+`int32` result. Unchecked arithmetic that stores only the same low bits can
+keep a narrow operation. A literal shift widens a narrow count explicitly
+to keep the left operand's width. Updates that need the promoted value
+preserve the target and convert the result back to the storage type. If
+the right side awaits, the update keeps the receiver and indices, not a
+managed reference, across suspension. A value-type receiver keeps its
+storage; a reference-type receiver keeps the object selected before the update.
+Numeric increments and decrements also capture unstable generic receivers once.
+Narrow C# enum arithmetic also converts back through the C# underlying type;
+G# enum declarations themselves are still `int32`-backed.
+
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
 their entire cycles on the existing lift fallback. G# now supports consecutive
@@ -89,6 +119,39 @@ conversion operator's input contract. Authored expression-tree suppressions
 retain the emitted-member rule rather than the injected-bridge exemption.
 Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
 operand suppressions do not become throwing G# checks at that sink.
+Non-string reference operands and generic operands that can be null use `string.Concat(object?)`.
+Interpolated strings keep their native format holes, which also render null as empty.
+
+Collection initializers and collection expressions lowered to `Add` calls use
+the selected parameter types to preserve constant numeric conversions and array
+covariance. An array cast keeps the original array instance.
+
+Object initializers keep the literal form when it runs the same construction.
+If a literal would skip the selected parameterless constructor, cs2gs emits
+`T() { Member = value }` so the constructor runs before the member writes.
+In control-flow heads and exception filters, parentheses separate exposed
+braces from the body. For implicit parameterless construction of a
+primary-constructor struct, the translator keeps equivalent literals. If a
+literal would run member initializers that C# skips, the translation starts
+from `default(T)` and applies the member writes. This also skips boxing,
+nullable wrapping, and user-defined conversions of primary parameters.
+
+Calls and initializers pin an integer constant to the C# parameter type
+when a narrower G# overload could change selection, including where a different
+argument makes the narrower overload competitive. If the other call arguments
+can match their parameter types with literal suffixes, those suffixes keep the
+wide constant unchanged. A reference conversion preserves the original integer
+type when the value is boxed, including when an expanded `params object[]`
+overload competes with an `object?` parameter.
+
+Coordinated interpolated-string handlers use the translated call or constructor
+type arguments for captured parameters and the handler. Where a forwarded
+class-constrained `T?[]` retains `?` but an unconstrained handler constructor
+slot erases it, the handler uses a nullable argument at that slot. Boxing an
+absent nullable value for an `object?` constructor parameter passes nil.
+Explicit handler construction keeps its selected constructor and arguments.
+The call adapts the resulting value when the coordinated parameter differs
+only in reference annotations that erase to the same CLR type.
 
 ## Build
 
@@ -117,6 +180,12 @@ cs2gs migrate --help
 ## Run
 
 ### `migrate` — create and verify a mirrored G# repository
+
+Build the C# repository in the same configuration before migration to use its
+reference assemblies. If MSBuild loads a project reference from source instead,
+`CS2GS-SOURCE-REFERENCE-FALLBACK` names the assembly in stderr and `translate.log`.
+Translation can continue, but its output can differ from a built checkout even
+when there are no C# binding errors.
 
 ```sh
 dotnet out/bin/Release/Cs2Gs.Cli/cs2gs.dll migrate \
@@ -234,7 +303,10 @@ Two invariants make this safe, and both are load-bearing:
 * **Translation stays ONE whole-repository pass.** Linked sources (e.g.
   `test/Shared/EmittedOracle.gs`) are compiled into several projects, and
   `TranslateStage` cross-checks that such a file translates identically in all
-  of them. That guard only exists when every project translates in the same
+  of them. When the translations differ, `CS2GS-LINKED-SOURCE` names the
+  projects and their nullable settings, shows the first difference, and
+  points to the linked `Compile` item when it can locate the item in a project
+  file. That guard only exists when every project translates in the same
   run, so `validate` never runs the translate stage — it is absent from the
   shard's stage list by construction, not skipped at runtime.
 * **`--exclude` is never a sharding mechanism.** It defines the *discovered*
@@ -443,10 +515,16 @@ body-hoist fallback.
 
 ### ILVerify exception policy
 
+Static interface dispatch through a type parameter emits `constrained. T` before
+`call` for both methods and property getters. ILVerify 11.0.0 and 11.0.1 report
+`CallAbstract` and `Constrained` for this valid IL in both C# and G# assemblies.
+The corpus globally ignores these diagnostic codes until a released ILVerify
+includes [the upstream correction](https://github.com/dotnet/runtime/pull/132944).
+
 Stage 3 does not treat green CI or an application that happens to run as proof
-that invalid non-unsafe IL is acceptable. An exception is method- and
-diagnostic-scoped and requires a matching C#-built baseline. Issue #2671 adds
-one such upstream exception for Avalonia 11.2.7 XamlIl-generated
+that invalid non-unsafe IL is acceptable. The Avalonia exception in #2671
+is method- and diagnostic-scoped and requires a matching C#-built baseline.
+It applies to Avalonia 11.2.7 XamlIl-generated
 `XamlClosure_N::Build_N(IServiceProvider)` methods. The filter requires all of:
 
 - `StackUnexpected`;
@@ -529,6 +607,16 @@ by a never-raise ratchet). The human-readable rollup is generated into
 must stay equal to the inventory's unsupported rows
 (`TranslatorExhaustivenessTests`), so an accidental fallthrough is minted
 `CS2GS-GAP` instead of hiding behind `CS2GS-UNSUPPORTED`.
+
+G# cannot declare CLR `ref` fields, even in `ref struct` types. cs2gs
+reports `CS2GS-GAP` at these declarations instead of emitting value fields.
+It also rejects reference reassignment (`alias = ref value`). For `ref` and
+`ref readonly` iteration it borrows each element from the original span or
+from a directly callable ref enumerator, and reports a gap for other enumerator
+patterns. An entry point with a ref loop keeps an explicit `Main`, so the
+reference remains local. An iterator can read array-backed spans by value
+when the loop body cannot observe a difference; other ref loops in iterators
+report a gap. A `scoped ref` local keeps its alias and scope.
 
 The `corpus/grid/G01…G14` apps are the per-construct differential fixtures:
 one construct per `Constructs/<SyntaxKind>.cs`, executable, stdout
@@ -675,6 +763,29 @@ and a parameterless constructor that initializes a **property** keeps its explic
 `init()` body (G# has no property member initializer).
 
 ## Conventions
+
+The printer checks adjacent statements and member bodies against the G# parser.
+It adds parentheses only if the parser would consume part of the next item as
+an initializer, conversion, or trailing function literal. The same rule applies
+to source blocks and generated spill blocks.
+
+A constrained call or setter uses writable receiver storage when its type
+parameter can be a value type. Mutating calls and getters use a separate copy
+when C# reads a value but the translated receiver could alias storage. The translator
+applies the same rule to a `?.` receiver, including fields of a readonly
+struct receiver. It captures each enclosing conditional receiver before it
+copies readonly storage inside the continuation, including get-only and init-only auto-properties.
+Other by-value property results already hold a copy. During field initialization, it uses
+`Unsafe.AsRef` for a conditional call or property write that C# permits to
+mutate the readonly field. A generic static field or property initializer
+also uses `Unsafe.AsRef` when available. Without it (for example, on
+netstandard2.0), the translator emits a direct access: a mutating struct
+used as the type argument can then mutate a copy rather than the field.
+Expression trees and quoted query clauses keep
+their original form.
+Definite reference receivers keep their argument evaluation order and deferred
+null check. Property writes and promoted numeric updates use the same storage
+decision. Readonly async and iterator struct methods mutate their own copy of `this`.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

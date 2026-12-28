@@ -14,6 +14,17 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    internal func ReportMissingImportedZeroConstructor(location TextLocation, typeName string, fieldName string) {
+        if diagnostics.Any(
+            (d Diagnostic) -> d.Id == DiagnosticDescriptors.MissingImportedZeroConstructor.Id &&
+                object.ReferenceEquals(d.Location.Text, location.Text) &&
+                d.Location.Span.Equals(location.Span)
+        ) {
+            return
+        }
+        Report(location, DiagnosticDescriptors.MissingImportedZeroConstructor, typeName, fieldName)
+    }
+
     private let pendingPartialImplementations Dictionary[
         FunctionDeclarationSyntax,
         (Order int32, NeedsRemainder bool)

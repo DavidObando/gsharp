@@ -58,7 +58,7 @@ class Issue3420VarPatternBindingTests {
 }`)
         Assert.Empty(diagnostics)
         let outside = Assert.Single(Bind(Shapes + `func Use(value object?) bool {
-    if value is var captured { }
+    if value is var captured { /* Only the scope of the capture is under test. */ }
     return captured == nil
 }`))
         Assert.Equal("GS0532", outside.Id)

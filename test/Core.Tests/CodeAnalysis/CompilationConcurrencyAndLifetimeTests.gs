@@ -955,7 +955,9 @@ func Keep() int32 {
                 let cancelBarrier = () -> {
                     try {
                         cts.Cancel()
-                    } catch (ObjectDisposedException) { }
+                    } catch (ObjectDisposedException) {
+                        /* Shutdown continues even when the request cannot be canceled. */
+                    }
                 }
 
                 allWorkersJoined = false

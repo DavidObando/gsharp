@@ -47,7 +47,9 @@ class Adr0169Gsa0006ParityTests : IDisposable {
     func Dispose() {
         try {
             workDirectory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     /// Roslyn GSA0006 and the cs2gs-translated GSA0006 must agree on every

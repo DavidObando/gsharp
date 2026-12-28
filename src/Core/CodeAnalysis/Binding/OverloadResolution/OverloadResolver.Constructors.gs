@@ -290,7 +290,7 @@ internal partial class OverloadResolver {
         if !openGenericPrimary {
             CallCandidateRecorder.RecordSourcePrimaryConstructor(classType)
         }
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].CallSiteName
         var boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
         for argument in syntax.Arguments {
             // Issue #343: bind the value behind any named-argument wrapper.
@@ -569,7 +569,7 @@ internal partial class OverloadResolver {
                 boundArguments.ToImmutable(),
                 parameters.Length,
                 (p int32) -> {
-                    return parameters[p].Name
+                    return parameters[p].CallSiteName
                 },
                 classType.Name,
                 out parameterSyntax,
@@ -933,7 +933,7 @@ internal partial class OverloadResolver {
                 if !argumentNames.IsDefault && ai < argumentNames.Length && argumentNames[ai] is {} argumentName {
                     parameterIndex = -1
                     for var pi = 0; pi < ctorOverloads[0].Parameters.Length; pi++ {
-                        if ctorOverloads[0].Parameters[pi].Name == argumentName {
+                        if ctorOverloads[0].Parameters[pi].CallSiteName == argumentName {
                             parameterIndex = pi
                             break
                         }
@@ -1116,7 +1116,7 @@ internal partial class OverloadResolver {
             )
         )
         let parameters = selectedCtor.Parameters
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].CallSiteName
         // Issue #1214: for a closed generic construction, surface the
         // constructor's parameter types with the construction's type arguments
         // substituted (`init(v T)` on `Box[int32]` → `init(v int32)`), so the
@@ -1356,6 +1356,7 @@ internal partial class OverloadResolver {
                     continue
                 }
             }
+            argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, paramType, parameter.RefKind)
             if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression addrCtor {
                 let pointee TypeSymbol? = addrCtor.Operand?.Type
                 if pointee == TypeSymbol.Error ||
@@ -1787,74 +1788,94 @@ internal partial class OverloadResolver {
             var unresolvedTypeParameter TypeParameterSymbol? = nil
             var constraintFailureSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
             let inferenceConstructors = GetAccessibleExplicitConstructorsOrAll(classType)
-            for constructor in inferenceConstructors {
-                if !ConstructorAcceptsInlineOutArguments(constructor, argumentNames, inlineOutArgumentIndices) {
-                    continue
+            let originalArguments = inferenceBoundArguments.ToImmutable()
+            let declaredArguments = ByRefStorageMatching.WithDeclaredInStorage(originalArguments)
+            let passCount = if declaredArguments.Equals(originalArguments) { 1 } else { 2 }
+            for var pass = 0; pass < passCount && candidates.Count == 0; pass++ {
+                var argumentTypes = inferenceArgumentTypes
+                var arguments = inferenceBoundArguments
+                if pass == 1 {
+                    arguments = declaredArguments.ToBuilder()
+                    argumentTypes = cast[[]TypeSymbol?](inferenceArgumentTypes.Clone())
+                    for var i = 0; i < arguments.Count; i++ {
+                        if !object.ReferenceEquals(arguments[i], originalArguments[i]) {
+                            argumentTypes[i] = ByRefStorageMatching.TryGetStorageType(arguments[i])
+                        }
+                    }
                 }
-                let candidateSubstitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
-                SeedEnclosingTypeArguments(classType, candidateSubstitution)
-                InferExplicitConstructorTypeArguments(
-                    syntax,
-                    constructor,
-                    argumentNames,
-                    inferenceArgumentTypes,
-                    inferenceBoundArguments,
-                    candidateSubstitution
-                )
-                let candidateUnresolvedTypeParameter TypeParameterSymbol? = tps.FirstOrDefault(
-                    (tp TypeParameterSymbol) -> !candidateSubstitution.TryGetValue(tp, out var inferredType) ||
-                        inferredType == TypeSymbol.Error
-                )
-                if candidateUnresolvedTypeParameter != nil {
-                    if IsPartiallyApplicableExplicitConstructor(
+                for constructor in inferenceConstructors {
+                    if !ConstructorAcceptsInlineOutArguments(constructor, argumentNames, inlineOutArgumentIndices) {
+                        continue
+                    }
+                    let candidateSubstitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
+                    SeedEnclosingTypeArguments(classType, candidateSubstitution)
+                    InferExplicitConstructorTypeArguments(
                         syntax,
                         constructor,
                         argumentNames,
-                        inferenceArgumentTypes,
-                        candidateSubstitution
-                    ) {
-                        unresolvedTypeParameter ??= candidateUnresolvedTypeParameter
-                    }
-                    continue
-                }
-                inferredCandidateCount++
-                if !tps.All(
-                    (tp TypeParameterSymbol) -> satisfiesConstraint(
-                        candidateSubstitution[tp],
-                        tp,
+                        argumentTypes,
+                        arguments,
                         candidateSubstitution
                     )
-                ) {
-                    constraintFailureSubstitution ??= candidateSubstitution
-                    continue
-                }
-                let candidateType = ConstructExplicitConstructorType(classType, tps, candidateSubstitution)
-                let candidateFunction = CreateConstructedConstructorCandidate(constructor, candidateType)
-                if !IsApplicableUserCallable(candidateFunction, syntax.Arguments.Count, argumentNames) ||
-                    !IsRefKindApplicable(
-                        candidateFunction,
-                        syntax.Arguments.Count,
-                        argumentNames,
-                        inferenceBoundArguments,
-                        syntax
-                    ) ||
-                    !IsConvertibilityApplicable(
-                        candidateFunction,
-                        syntax.Arguments.Count,
-                        argumentNames,
-                        inferenceBoundArguments,
-                        callSyntax: syntax
-                    ) ||
-                    !ConstructorAcceptsTypedInlineOutArguments(
-                        syntax,
-                        candidateFunction,
-                        argumentNames,
-                        inlineOutArgumentIndices,
-                        inferenceArgumentTypes
+                    let candidateUnresolvedTypeParameter TypeParameterSymbol? = tps.FirstOrDefault(
+                        (tp TypeParameterSymbol) -> !candidateSubstitution.TryGetValue(tp, out var inferredType) ||
+                            inferredType == TypeSymbol.Error
+                    )
+                    if candidateUnresolvedTypeParameter != nil {
+                        if IsPartiallyApplicableExplicitConstructor(
+                            syntax,
+                            constructor,
+                            argumentNames,
+                            argumentTypes,
+                            candidateSubstitution
+                        ) {
+                            unresolvedTypeParameter ??= candidateUnresolvedTypeParameter
+                        }
+                        continue
+                    }
+                    inferredCandidateCount++
+                    if !tps.All(
+                        (tp TypeParameterSymbol) -> satisfiesConstraint(
+                            candidateSubstitution[tp],
+                            tp,
+                            candidateSubstitution
+                        )
                     ) {
-                    continue
+                        constraintFailureSubstitution ??= candidateSubstitution
+                        continue
+                    }
+                    let candidateType = ConstructExplicitConstructorType(classType, tps, candidateSubstitution)
+                    let candidateFunction = CreateConstructedConstructorCandidate(constructor, candidateType)
+                    if !IsApplicableUserCallable(candidateFunction, syntax.Arguments.Count, argumentNames) ||
+                        !IsRefKindApplicable(
+                            candidateFunction,
+                            syntax.Arguments.Count,
+                            argumentNames,
+                            arguments,
+                            syntax
+                        ) ||
+                        !IsConvertibilityApplicable(
+                            candidateFunction,
+                            syntax.Arguments.Count,
+                            argumentNames,
+                            arguments,
+                            callSyntax: syntax
+                        ) ||
+                        !ConstructorAcceptsTypedInlineOutArguments(
+                            syntax,
+                            candidateFunction,
+                            argumentNames,
+                            inlineOutArgumentIndices,
+                            argumentTypes
+                        ) {
+                        continue
+                    }
+                    candidates.Add((candidateFunction, candidateSubstitution))
                 }
-                candidates.Add((candidateFunction, candidateSubstitution))
+                if pass == 1 && candidates.Count > 0 {
+                    inferenceBoundArguments.Clear()
+                    inferenceBoundArguments.AddRange(arguments)
+                }
             }
             Diagnostics.TruncateTo(inferenceDiagMark)
             RestoreNarrowingBindSnapshot(inferenceNarrowing)
@@ -2393,6 +2414,7 @@ internal partial class OverloadResolver {
             // ADR-0060: when the parameter is ref-kind, the bound argument is
             // a BoundAddressOfExpression of type *T; bypass the standard
             // convertibility check so the address is forwarded as-is.
+            argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
             if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression addrInit {
                 let pointee TypeSymbol? = addrInit.Operand?.Type
                 if pointee == TypeSymbol.Error &&
@@ -2586,7 +2608,7 @@ internal partial class OverloadResolver {
             let name = named.NameToken.ValueText
             var matched = false
             for var p = 0; p < parameters.Length; p++ {
-                if parameters[p].Name == name {
+                if parameters[p].CallSiteName == name {
                     if (filled[p]) {
                         Diagnostics.ReportDuplicateNamedArgument(named.NameToken.Location, name)
                         permutedBound = ImmutableArray[BoundExpression].Empty
@@ -2798,7 +2820,7 @@ internal partial class OverloadResolver {
 
         private func FindParameterIndex(parameters ImmutableArray[ParameterSymbol], name string) int32 {
             for var i = 0; i < parameters.Length; i++ {
-                if parameters[i].Name == name {
+                if parameters[i].CallSiteName == name {
                     return i
                 }
             }

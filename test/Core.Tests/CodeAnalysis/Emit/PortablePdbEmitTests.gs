@@ -31,6 +31,46 @@ import System.Reflection
 /// `MethodDebugInformation` row per `MethodDef`, and at least one
 /// visible sequence point anchored at the expected source line.
 open class PortablePdbEmitTests {
+    @Fact
+    func ReorderedNamedArgumentsKeepVisibleSequencePoints() {
+        const source = `package main
+func Next() int32 -> 3
+func Take(x int32, y int32) {}
+func Run(value int32) {
+    Take(
+        y: Next(),
+        x: value
+    )
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "order.gs"))){
+            DebugInformation = DebugInformationOptions{Format: DebugInformationFormat.Portable}
+        }
+        using let peStream = MemoryStream()
+        using let pdbStream = MemoryStream()
+        let result = compilation.Emit(peStream, pdbStream, nil)
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.Message)))
+        peStream.Position = 0
+        using let pe = PEReader(peStream)
+        let metadata = pe.GetMetadataReader()
+        let method = Assert.Single(
+            metadata.MethodDefinitions,
+            (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name) == "Run"
+        )
+        pdbStream.Position = 0
+        using let provider = MetadataReaderProvider.FromPortablePdbStream(pdbStream)
+        let spans = provider
+            .GetMetadataReader()
+            .GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(MetadataTokens.GetRowNumber(method)))
+            .GetSequencePoints()
+            .Where((point MetadataSequencePoint) -> !point.IsHidden)
+            .Select(
+                (point MetadataSequencePoint) -> (point.StartLine, point.StartColumn, point.EndLine, point.EndColumn)
+            )
+            .ToArray()
+        Assert.Equal([](int32, int32, int32, int32){(5, 5, 8, 6), (7, 12, 7, 17)}, spans)
+    }
+
     @Theory
     @InlineData("let value = <-ch")
     @InlineData("let value = await Task.FromResult(20)")

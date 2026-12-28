@@ -754,6 +754,8 @@ class StructSymbol : TypeSymbol {
     /// bound later.
     internal prop DeclaresInstanceFieldInitializer bool
 
+    internal prop RequiresImportedZeroConstructor bool
+
     /// Gets the type parameters when this is a generic definition (Phase 4.3 / ADR-0020). Empty for
     /// non-generic types and for constructed instances.
     private var _typeParameters ImmutableArray[TypeParameterSymbol] = ImmutableArray[TypeParameterSymbol].Empty
@@ -1325,7 +1327,8 @@ class StructSymbol : TypeSymbol {
                 if IsData {
                     NeedsValueStructZeroHelper
                 } else {
-                    !InstanceFieldInitializers.IsEmpty &&
+                    HasExplicitParameterlessLiteralConstructor ||
+                        !InstanceFieldInitializers.IsEmpty &&
                         (
                             IsGenericDefinition ||
                                 HasPrimaryConstructor ||
@@ -1338,6 +1341,9 @@ class StructSymbol : TypeSymbol {
                 }
             )
     }
+
+    internal prop HasExplicitParameterlessLiteralConstructor bool -> !HasPrimaryConstructor &&
+        ExplicitConstructors.Any((constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty)
 
     /// Gets a value indicating whether a zero-initialization (`IsZeroInitialization`)
     /// value-struct literal routes through the synthesized owning constructor.

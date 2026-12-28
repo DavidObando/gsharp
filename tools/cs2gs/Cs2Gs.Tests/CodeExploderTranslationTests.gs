@@ -118,7 +118,7 @@ public static class Summaries
     }
 
     @Fact
-    func PrefixIncrementArgument_UsesAssignmentExpression() {
+    func PrefixIncrementArgument_StaysInline() {
         let printed = TranslateUnit(`namespace Demo;
 
 public static class Events
@@ -133,8 +133,7 @@ public static class Events
         Publish(++sequence);
     }
 }`)
-        Assert.True(printed.Contains(" += 1))", StringComparison.Ordinal), printed)
-        Assert.DoesNotContain("Publish(++sequence)", printed)
+        Assert.Contains("Publish(++sequence_)", printed)
     }
 
     @Fact
@@ -181,7 +180,7 @@ public static class Events
     }
 
     @Fact
-    func BlockLambdaSingleUnderscoreParameter_IsRenamed() {
+    func BlockLambdaSingleUnderscoreParameter_IsEscaped() {
         let printed = TranslateUnit(`using System;
 using System.Threading.Tasks;
 
@@ -197,10 +196,25 @@ public static class Events
             _ = RelayAsync();
         };
 }`)
-        Assert.Contains("underscore object", printed)
+        Assert.Contains(`$_ object`, printed)
         Assert.DoesNotContain("__underscore", printed)
-        Assert.Contains("RelayAsync()", printed)
-        Assert.DoesNotContain("_ = RelayAsync()", printed)
+        Assert.Contains(`$_ = RelayAsync()`, printed)
+        Assert.DoesNotContain("\n        _ = RelayAsync()", printed)
+    }
+
+    @Fact
+    func VoidArrowBodyWithDiscard_KeepsStatementBlock() {
+        let printed = TranslateUnit(`namespace Demo;
+public static class Actions
+{
+    private static int calls;
+    private static int Next() => ++calls;
+    public static void DiscardNext() => _ = Next();
+    public static void DiscardReference<T>(ref T value) => _ = value;
+}`)
+        Assert.Contains("func DiscardNext() {", printed)
+        Assert.Contains("\n        _ = Next()", printed)
+        Assert.Contains("\n        _ = value", printed)
     }
 
     @Fact

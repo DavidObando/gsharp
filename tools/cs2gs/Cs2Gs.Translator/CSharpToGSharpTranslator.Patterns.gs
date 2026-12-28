@@ -56,7 +56,10 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateLiteral(literal)
                 }
                 case identifier is IdentifierNameSyntax {
-                    return this.TranslateIdentifierName(identifier)
+                    return this.PreservePinnedObliviousPropertyRead(
+                        identifier,
+                        this.TranslateIdentifierName(identifier)
+                    )
                 }
                 case qualified is QualifiedNameSyntax when this.context.GetSymbolInfo(qualified).Symbol is
                 IFieldSymbol{IsConst: true} constantField {
@@ -122,7 +125,7 @@ partial class CSharpToGSharpTranslator {
                     return IdentifierExpression("base")
                 }
                 case member is MemberAccessExpressionSyntax {
-                    return this.TranslateMemberAccess(member)
+                    return this.PreservePinnedObliviousPropertyRead(member, this.TranslateMemberAccess(member))
                 }
                 case invocation is InvocationExpressionSyntax {
                     return this.TranslateInvocation(invocation)
@@ -131,7 +134,7 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateObjectCreation(creation)
                 }
                 case cast is CastExpressionSyntax {
-                    return this.TranslateCast(cast)
+                    return this.PreserveProjectCheckedOperator(this.TranslateCast(cast), cast)
                 }
                 case with is WithExpressionSyntax {
                     return this.TranslateWith(with)
@@ -190,25 +193,16 @@ partial class CSharpToGSharpTranslator {
                     // Issue #941: C# null-coalescing `a ?? b` now maps directly to
                     // G#'s `a ?? b` (the operator token text is identical), so it
                     // flows through the generic binary translation below.
-                    return this.TranslateBinaryExpression(binary)
+                    return this.PreserveProjectCheckedOperator(this.TranslateBinaryExpression(binary), binary)
                 }
                 case prefix is PrefixUnaryExpressionSyntax {
                     if prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
                         prefix.IsKind(SyntaxKind.PreDecrementExpression) {
-                        if this.TryTranslateCoordinatedElementIncDecExpression(
+                        return this.TranslateIncDecExpression(
+                            prefix,
                             prefix.Operand,
                             prefix.OperatorToken.Text,
-                            isPrefix: true,
-                            out var coordinatedPre
-                        ) {
-                            return coordinatedPre
-                        }
-                        // ADR-0126 defines compound assignments as value-producing,
-                        // so this preserves both the mutation and prefix result.
-                        return AssignmentExpression(
-                            this.TranslateExpression(prefix.Operand),
-                            LiteralExpression.Int("1"),
-                            if prefix.IsKind(SyntaxKind.PreIncrementExpression) { "+=" } else { "-=" }
+                            isPrefix: true
                         )
                     }
                     // ADR-0187: a C# from-end index `^n` is a first-class G#
@@ -218,10 +212,7 @@ partial class CSharpToGSharpTranslator {
                     if prefix.IsKind(SyntaxKind.IndexExpression) {
                         return FromEndIndexExpression(this.TranslateExpression(prefix.Operand))
                     }
-                    // C# `~x` (one's-complement) and every other prefix
-                    // operator token are spelled identically in G# (ADR-0187).
-                    let prefixOp = prefix.OperatorToken.Text
-                    return UnaryExpression(prefixOp, this.TranslateExpression(prefix.Operand))
+                    return this.PreserveProjectCheckedOperator(this.TranslatePromotedUnary(prefix), prefix)
                 }
                 case parenthesized is ParenthesizedExpressionSyntax {
                     return ParenthesizedExpression(this.TranslateExpression(parenthesized.Expression))
@@ -397,7 +388,8 @@ partial class CSharpToGSharpTranslator {
                             () -> this.TranslateConditionalAccessWithLocalAssignmentSeam(conditionalAccess)
                         )
                     }
-                    if this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) ||
+                    if this.ConditionalContinuationNeedsReceiverCopy(conditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(conditionalAccess.WhenNotNull) ||
                         (
                             this.context.GetRawCSharpExpressionType(
@@ -430,7 +422,7 @@ partial class CSharpToGSharpTranslator {
                             let indexed = this.TranslateNonNullableConditionalIndex(
                                 conditionalAccess.WhenNotNull,
                                 conditionalIndexBinding,
-                                this.TranslateExpression(conditionalAccess.Expression)
+                                this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
                             )
                             let conditionalType = this.context.GetRawCSharpExpressionType(
                                 conditionalAccess,
@@ -461,7 +453,7 @@ partial class CSharpToGSharpTranslator {
                             return this.TranslateNonNullableConditionalIndex(
                                 conditionalAccess.WhenNotNull,
                                 conditionalIndexBinding,
-                                this.TranslateExpression(conditionalAccess.Expression)
+                                this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
                             )
                         }
                     }
@@ -476,7 +468,7 @@ partial class CSharpToGSharpTranslator {
                         return this.TranslateConditionalIndexWithContinuation(conditionalAccess, chainedIndexBinding)
                     }
                     return ConditionalAccessExpression(
-                        this.TranslateExpression(conditionalAccess.Expression),
+                        this.TranslateConditionalStorageReceiver(conditionalAccess.Expression),
                         this.TranslateWithConditionalReceiver(conditionalAccess.WhenNotNull, nil)
                     )
                 }
@@ -686,27 +678,9 @@ partial class CSharpToGSharpTranslator {
                     SyntaxKind.PostIncrementExpression
                 ) ||
                     postfixValue.IsKind(SyntaxKind.PostDecrementExpression) {
-                    // A post-increment/decrement used in value position. When the
-                    // enclosing statement seam already hoisted the mutation into a
-                    // trailing statement, the node is suppressed here and reads as
-                    // its pre-increment value (ADR-0115 §B).
-                    if this.state.SuppressedPostfix.Contains(postfixValue) {
-                        return this.TranslateExpression(postfixValue.Operand)
-                    }
-                    if this.TryTranslateCoordinatedElementIncDecExpression(
+                    return this.TranslateIncDecExpression(
+                        postfixValue,
                         postfixValue.Operand,
-                        postfixValue.OperatorToken.Text,
-                        isPrefix: false,
-                        out var coordinatedPost
-                    ) {
-                        return coordinatedPost
-                    }
-                    // gsc issue #1027: G# now models inc/dec as value-producing
-                    // expressions, so a postfix in a position with no statement seam
-                    // (e.g. inside a short-circuit `&&` condition) emits the faithful
-                    // inline `x++` / `x--` form.
-                    return IncrementDecrementExpression(
-                        this.TranslateExpression(postfixValue.Operand),
                         postfixValue.OperatorToken.Text,
                         isPrefix: false
                     )
@@ -731,6 +705,29 @@ partial class CSharpToGSharpTranslator {
                     return IdentifierExpression("nil")
                 }
             }
+        }
+
+        private func TranslateIncDecExpression(
+            source ExpressionSyntax,
+            operand ExpressionSyntax,
+            operatorText string,
+            isPrefix bool
+        ) GExpression? {
+            if this.TranslatePromotedIncDec(source, operand, operatorText, isPostfix: !isPrefix) is {} lowered {
+                return NumericUpdateExpression(lowered)
+            }
+            if this.TryTranslateCoordinatedElementIncDecExpression(
+                operand,
+                operatorText,
+                isPrefix,
+                out var coordinated
+            ) {
+                return coordinated
+            }
+            return this.PreserveProjectCheckedOperator(
+                IncrementDecrementExpression(this.TranslateExpression(operand), operatorText, isPrefix: isPrefix),
+                source
+            )
         }
 
         private func ConditionalIndexReceiverIsFlowNarrowed(
@@ -868,7 +865,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let translatedReceiver = this.TranslateExpression(conditionalAccess.Expression)
+            let translatedReceiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             let staticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(
                 conditionalAccess.Expression,
                 translatedReceiver
@@ -878,11 +875,7 @@ partial class CSharpToGSharpTranslator {
                 conditionalAccess.Expression,
                 "a conditional-access expression here has no enclosing evaluation seam to capture its receiver once."
             )
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             let previousReceiver GExpression? = this.state.ConditionalReceiverReplacement
             this.state.ConditionalReceiverReplacement = guardedReceiver
             var whenNotNull GExpression
@@ -920,6 +913,39 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func ConditionalContinuationNeedsReceiverCopy(continuation ExpressionSyntax) bool {
+            var current = FindLeadingConditionalBinding(continuation)
+            while current != nil {
+                if this.ClassifyConstrainedReceiver(current).Copy ||
+                    current is ConditionalAccessExpressionSyntax nested &&
+                    this.ConditionalContinuationNeedsReceiverCopy(nested.WhenNotNull) {
+                    return true
+                }
+                if current == continuation {
+                    break
+                }
+                current = current.Parent as ExpressionSyntax
+            }
+            return false
+        }
+
+        private func ConditionalGuardedReceiver(
+            conditionalAccess ConditionalAccessExpressionSyntax,
+            receiver GExpression?,
+            staticallyNonNull bool
+        ) GExpression? {
+            if staticallyNonNull ||
+                receiver is IdentifierExpression &&
+                this.context.GetRawCSharpExpressionType(
+                    conditionalAccess.Expression,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+            is {IsReferenceType: true} && this.ConditionalContinuationNeedsReceiverCopy(conditionalAccess.WhenNotNull) {
+                return receiver
+            }
+            return NonNullAssertionExpression(receiver)
+        }
+
         private func TranslateNonNullableConditionalIndex(
             continuation ExpressionSyntax,
             elementBinding ElementBindingExpressionSyntax?,
@@ -946,7 +972,7 @@ partial class CSharpToGSharpTranslator {
             conditionalAccess ConditionalAccessExpressionSyntax,
             elementBinding ElementBindingExpressionSyntax?
         ) GExpression {
-            let receiver GExpression? = this.TranslateExpression(conditionalAccess.Expression)
+            let receiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             // Translate the index step first, while the binding still renders as
             // the index itself; it becomes the inner seam's target.
             let indexStep GExpression? = this.TranslateExpression(elementBinding)
@@ -5440,6 +5466,12 @@ partial class CSharpToGSharpTranslator {
         // A deconstruction assignment (`(a, b) = …`) has no single target and is
         // left to the existing tuple lowering.
         private func TranslateAssignmentAsExpression(assignment AssignmentExpressionSyntax) GExpression? {
+            if this.RejectRefReassignment(assignment) is {} rejection {
+                return ThrowExpression(rejection, this.ResolveExpressionType(assignment))
+            }
+            if this.TranslatePromotedCompound(assignment) is {} lowered {
+                return NumericUpdateExpression(lowered)
+            }
             if assignment.Left is TupleExpressionSyntax {
                 // Unchanged fallback: still better than nothing, and these shapes
                 // are handled by their own lowerings when a seam is available.
@@ -5570,7 +5602,7 @@ partial class CSharpToGSharpTranslator {
                 replacement is NonNullAssertionExpression {
                 result = EnsureNonNullAssertion(result)
             }
-            return result
+            return this.PreserveProjectCheckedOperator(result, assignment)
         }
 
         private func CanEmitNativeCoalesceAssignment(assignment AssignmentExpressionSyntax) bool {
@@ -5844,7 +5876,8 @@ partial class CSharpToGSharpTranslator {
                                     expressionElement.Expression,
                                     boundElementRef,
                                     boundElementType,
-                                    addParameter
+                                    addParameter,
+                                    isAddArgument: true
                                 )
                             )
                         )
@@ -5937,7 +5970,8 @@ partial class CSharpToGSharpTranslator {
             element ExpressionSyntax,
             elementType GTypeReference?,
             targetElementSymbol ITypeSymbol?,
-            targetParameterSymbol IParameterSymbol? = nil
+            targetParameterSymbol IParameterSymbol? = nil,
+            isAddArgument bool = false
         ) GExpression? {
             var targetElementSymbol = targetElementSymbol
             if elementType?.IsNullable == true &&
@@ -6015,6 +6049,15 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let numericTarget ITypeSymbol? = targetElementSymbol ?? convertedSymbol
+            if isAddArgument {
+                return this.CoerceCollectionAddValue(
+                    element,
+                    translated,
+                    numericTarget,
+                    explicitNumericTarget: elementType,
+                    addParameter: targetParameterSymbol as IParameterSymbol
+                )
+            }
             if elementSymbol != nil &&
                 numericTarget != nil &&
                 !SymbolEqualityComparer.Default.Equals(elementSymbol, numericTarget) &&
@@ -7514,18 +7557,38 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
-            private func FindLeadingElementBinding(
-                expression ExpressionSyntax
-            ) ElementBindingExpressionSyntax? -> switch expression {
-                case elementBinding is ElementBindingExpressionSyntax: elementBinding
-                case parenthesized is ParenthesizedExpressionSyntax: FindLeadingElementBinding(parenthesized.Expression)
-                case invocation is InvocationExpressionSyntax: FindLeadingElementBinding(invocation.Expression)
-                case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingElementBinding(
-                    conditionalAccess.Expression
+            private func FindLeadingElementBinding(expression ExpressionSyntax) ElementBindingExpressionSyntax? ->
+            FindLeadingConditionalBinding(expression, followSuppression: false) as ElementBindingExpressionSyntax
+
+            private func FindLeadingConditionalBinding(
+                expression ExpressionSyntax,
+                followSuppression bool = true
+            ) ExpressionSyntax? -> switch expression {
+                case ElementBindingExpressionSyntax or MemberBindingExpressionSyntax: expression
+                case parenthesized is ParenthesizedExpressionSyntax: FindLeadingConditionalBinding(
+                    parenthesized.Expression,
+                    followSuppression
                 )
-                case memberAccess is MemberAccessExpressionSyntax: FindLeadingElementBinding(memberAccess.Expression)
-                case elementAccess is ElementAccessExpressionSyntax: FindLeadingElementBinding(elementAccess.Expression)
-                default: default(ElementBindingExpressionSyntax?)
+                case invocation is InvocationExpressionSyntax: FindLeadingConditionalBinding(
+                    invocation.Expression,
+                    followSuppression
+                )
+                case postfix is PostfixUnaryExpressionSyntax when followSuppression &&
+                    postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                FindLeadingConditionalBinding(postfix.Operand, followSuppression)
+                case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingConditionalBinding(
+                    conditionalAccess.Expression,
+                    followSuppression
+                )
+                case memberAccess is MemberAccessExpressionSyntax: FindLeadingConditionalBinding(
+                    memberAccess.Expression,
+                    followSuppression
+                )
+                case elementAccess is ElementAccessExpressionSyntax: FindLeadingConditionalBinding(
+                    elementAccess.Expression,
+                    followSuppression
+                )
+                default: default(ExpressionSyntax?)
             }
 
             /// Issue #3700: matches a conditional-access continuation that is rooted

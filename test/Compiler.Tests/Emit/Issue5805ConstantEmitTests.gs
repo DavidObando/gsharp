@@ -317,7 +317,9 @@ Console.WriteLine(P.ClassNil == nil && P.DefaultNil == nil && P.InterfaceNil == 
             if !exited {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 process.WaitForExit()
             }
             let output = outputTask.GetAwaiter().GetResult()

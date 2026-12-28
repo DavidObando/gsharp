@@ -99,7 +99,9 @@ struct Point {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -143,7 +145,9 @@ struct LargeInteger {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -193,7 +197,9 @@ func AcceptPoint(p Point) int32;`
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -219,7 +225,9 @@ struct ExplicitSequentialEmpty {}
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -326,7 +334,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

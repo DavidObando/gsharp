@@ -18,6 +18,29 @@ import Xunit
 /// Issue #6190: the operand of a failed implicit conversion keeps its symbol and type in the
 /// semantic model without changing diagnostics or emitting an image.
 open class Issue6190FailedConversionOperandTests {
+    @Theory
+    @InlineData(`let f = () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`let f object = () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`let f () -> object = () -> () -> { Console.WriteLine(value)
+return nil }`)
+    @InlineData(`func T(f () -> object) {}
+T(() -> () -> { Console.WriteLine(value)
+return nil })`)
+    func NilLambdaDiagnosticKeepsTheBodyInTheSemanticModel(statement string) {
+        let source = "import System\nlet value = 1\n" + statement
+        let tree = SyntaxTree.Parse(SourceText.From(source, "open_nil_lambda.gs"))
+        using let compilation = Compilation(tree)
+        let error = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        Assert.Equal("GS0362", error.Id)
+        let reference = Assert.Single(Names(tree, "value"))
+        let symbol = Assert.IsAssignableFrom[VariableSymbol](
+            compilation.GetSemanticModel(tree).GetSymbolInfo(reference).Symbol
+        )
+        Assert.Equal("value", symbol.Name)
+    }
+
     @Fact
     func OriginalRepro_OperandsAnswerSymbolAndType_WithUnchangedDiagnosticsAndNoEmit() {
         let source = `package P
@@ -293,7 +316,7 @@ func F(s string, optObj object?, flag bool) {
     let te = flag ? 1 : throw s
     lock optObj { }
     try {
-    } catch (e Exception) when s {
+    } catch (e Exception) when s { /* This handler leaves the tested state unchanged. */
     }
 }
 `
@@ -342,16 +365,16 @@ import System
 
 func F(s string, flag bool) {
     try {
-    } catch (e Exception) when 1 {
-    } catch (e FormatException) {
+    } catch (e Exception) when 1 { /* This handler leaves the tested state unchanged. */
+    } catch (e FormatException) { /* This handler leaves the tested state unchanged. */
     }
     try {
-    } catch (e Exception) when s {
-    } catch (e Exception) {
+    } catch (e Exception) when s { /* This handler leaves the tested state unchanged. */
+    } catch (e Exception) { /* This handler leaves the tested state unchanged. */
     }
     try {
-    } catch (e Exception) when flag {
-    } catch (e FormatException) {
+    } catch (e Exception) when flag { /* This handler leaves the tested state unchanged. */
+    } catch (e FormatException) { /* This handler leaves the tested state unchanged. */
     }
 }
 `
@@ -401,7 +424,7 @@ async func F(arr []int32) Task[int32] {
     var s ReadOnlySpan[int32] = arr
     try {
         await Task.Yield()
-    } catch (e Exception) when 1 {
+    } catch (e Exception) when 1 { /* This handler leaves the tested state unchanged. */
     } catch (e FormatException) {
         return s.Length
     }
@@ -440,7 +463,7 @@ async func F(arr []int32, flag bool) Task[int32] {
     var s ReadOnlySpan[int32] = arr
     try {
         await Task.Yield()
-    } catch (e Exception) when flag {
+    } catch (e Exception) when flag { /* This handler leaves the tested state unchanged. */
     } catch (e FormatException) {
         return s.Length
     }

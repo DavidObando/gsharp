@@ -61,7 +61,9 @@ open class Issue3826CrossCompilationTypeIdentityTests : IDisposable {
             Directory.Delete(this.workDirectory, recursive: true)
         } catch (IOException) {
             // A best-effort cleanup; a locked file must not fail the test.
-        } catch (UnauthorizedAccessException) { }
+        } catch (UnauthorizedAccessException) {
+            /* Keep the test result if permissions prevent removing its files. */
+        }
         GC.SuppressFinalize(this)
     }
 

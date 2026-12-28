@@ -52,6 +52,35 @@ An ordinary declaration named `_` receives unique hidden storage and never
 enters name lookup. Repeated `let _ = ...` and `using let _ = ...` declarations
 therefore coexist while preserving initializer evaluation and disposal.
 
+### Reserved discard (issue #6792)
+
+The lexer reserves bare `_`. It never names a variable or member. Use `$_`
+to name or refer to an identifier whose semantic name is `_`. The
+[language specification](../../website/docs/ref/spec.md#discard) lists the
+positions that accept bare `_`.
+
+`_ = expr` evaluates its right-hand side once and discards the result. It uses
+the same initializer rules as `let _ = expr`. A type clause still supplies a
+target type, and `using let _` still owns a resource.
+
+Existing discard-only forms stay valid and introduce no name. These include
+`set(_)`, `func (_ C) M()`, `nameof(List[_])`, typed `catch (_ T)` with or
+without a filter, `if let _`, `guard let _`, `while let _`, and
+`case let _ = <-channel` or `case let _ = await task`. Both `out var _` and `out let _` are discards.
+
+This is a source break for bare `_` as a constant, fixed binding, tuple element,
+label or `goto` target, import or type alias, type parameter, enum member,
+property, event, object initializer member, named argument, type, function,
+field, primary-constructor parameter that introduces a member, or value
+reference. Use `$_` for a real name.
+A named call cannot select a discard parameter. cs2gs escapes `_` on a
+parameter when a body or named call refers to that parameter.
+
+The inferred declaration spelling remains valid without a warning for now.
+After a release supplies discard assignment and the repository pins it, migrate
+the repository source. Then warn on inferred `let _` and `var _` declarations
+and later make those warnings errors.
+
 ## Consequences
 
 - cs2gs emits source-owned names for all-fresh and mixed deconstructions.

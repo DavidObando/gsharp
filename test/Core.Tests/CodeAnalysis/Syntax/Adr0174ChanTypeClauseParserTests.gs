@@ -66,8 +66,7 @@ func both(ch chan[int32]) {
         // the body — the one genuinely confusable line D2 calls out.
         const source = `package P
 func drain(ch in chan[int32]) {
-    for v in ch {
-    }
+    for v in ch { /* Only the loop header is under test. */ }
 }`
         Assert.Empty(AllParserDiagnostics(source))
     }

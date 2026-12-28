@@ -168,10 +168,14 @@ func Main() {
             Directory.SetCurrentDirectory(originalCwd)
             try {
                 Directory.Delete(tempCwd, recursive: true)
-            } catch { }
+            } catch {
+                /* A failed cleanup can leave the test working directory in place. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -206,10 +210,14 @@ Console.WriteLine("hi from gsc")
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -256,10 +264,14 @@ Console.WriteLine("hi from gsc")
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -278,10 +290,14 @@ Console.WriteLine("hi from gsc")
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -312,13 +328,19 @@ Console.WriteLine("hi from gsc")
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
             try {
                 File.Delete(resource)
-            } catch { }
+            } catch {
+                /* A failed cleanup can leave only the test's input resource file. */
+            }
         }
     }
 
@@ -338,10 +360,14 @@ Console.WriteLine("hi from gsc")
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -415,10 +441,14 @@ Console.WriteLine("hi from gsc")
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -446,10 +476,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -474,10 +508,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -502,10 +540,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -530,10 +572,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -558,10 +604,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -592,10 +642,14 @@ func Broken(
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -627,13 +681,19 @@ func Main() {
             Console.SetOut(prevOut)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 Directory.Delete(refDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -667,10 +727,14 @@ func Main() {
             Console.SetOut(prevOut)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -693,7 +757,9 @@ var x = "unterminated
         } finally {
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -721,10 +787,14 @@ var x = "unterminated
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -746,10 +816,14 @@ var x = "unterminated
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -772,10 +846,14 @@ var x = "unterminated
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -796,10 +874,14 @@ var x = "unterminated
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -831,13 +913,19 @@ func Main() {
             Console.SetOut(prevOut)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 Directory.Delete(refDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -866,13 +954,19 @@ func Main() {
             Console.SetOut(prevOut)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 Directory.Delete(refDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -1022,10 +1116,14 @@ func Main() {
             Directory.SetCurrentDirectory(originalCwd)
             try {
                 Directory.Delete(tempCwd, recursive: true)
-            } catch { }
+            } catch {
+                /* A failed cleanup can leave the test working directory in place. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -1063,10 +1161,14 @@ func Main() {
             Console.SetError(prevErr)
             try {
                 File.Delete(blocker)
-            } catch { }
+            } catch {
+                /* A failed cleanup can leave the blocker used by the unwritable-path test. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 
@@ -1101,10 +1203,14 @@ func Main() {
             Console.SetError(prevErr)
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
             try {
                 File.Delete(sample)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing its source file. */
+            }
         }
     }
 

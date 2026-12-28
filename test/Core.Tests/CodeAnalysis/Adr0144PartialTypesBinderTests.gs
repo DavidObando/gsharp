@@ -712,6 +712,167 @@ partial class Foo : BaseB {
         AssertHasDiagnostic(source, "GS0481")
     }
 
+    @Theory
+    @InlineData(
+        "partial interface P : I[int32] { }\npartial interface P : I[string] { }\nclass D : P { }",
+        "D() is I[int32] && D() is I[string]"
+    )
+    @InlineData(
+        "partial interface P : I[int32] { }\npartial interface P : $$I[string] { }\nclass D : P { }",
+        "D() is I[int32] && D() is I[string]"
+    )
+    @InlineData(
+        "partial struct D : I[int32] { }\npartial struct D : $$I[string] { }",
+        "D{} is I[int32] && D{} is I[string]"
+    )
+    @InlineData(
+        "partial class D : I[int32] { }\npartial class D : I[string] { }",
+        "D() is I[int32] && D() is I[string]"
+    )
+    @InlineData("partial class D : IA { }\npartial class D : IB { }", "D() is IA && D() is IB")
+    @InlineData(
+        "partial class D : IA { }\npartial class D : B[int32], IB { }",
+        "D() is IA && D() is IB && D() is B[int32]"
+    )
+    @InlineData("partial class D : IA { }\npartial class D : N(7) { }", "D() is IA && D().X == 7")
+    @InlineData("partial class D : N { }\npartial class D : N(7) { }", "D().X == 7")
+    @InlineData("partial class D : IA { }\npartial class D : Exception { }", "D() is IA && D() is Exception")
+    @InlineData("partial class D : Exception { }\npartial class D : System.Exception { }", "D() is Exception")
+    @InlineData("partial class D : B[int32] { }\npartial class D : B[System.Int32] { }", "D() is B[int32]")
+    @InlineData(
+        "partial class D : B[List[Version]] { }\npartial class D : B[List[System.Version]] { }",
+        "D() is B[List[Version]]"
+    )
+    @InlineData("partial class D[T] : IA { }\npartial class D[T] : B[T] { }", "D[int32]() is B[int32]")
+    @InlineData(
+        "class Holder {\n    partial class D : IA { }\n    partial class D : B[int32] { }\n}",
+        "Holder.D() is IA && Holder.D() is B[int32]"
+    )
+    @InlineData(
+        "partial class D : B[map[string, Item]] { }\npartial class D : B[Dictionary[string, Item]] { }",
+        "D() is B[map[string, Item]]"
+    )
+    @InlineData(
+        "partial class D : B[(Item) -> void] { }\npartial class D : B[Action[Item]] { }",
+        "D() is B[(Item) -> void]"
+    )
+    @InlineData("partial class D : IA { }\npartial class D : Outer { }\nclass E : D.Inner { }", "E() is Outer.Inner")
+    @InlineData("partial class D : I[D.Inner] { }\npartial class D : Outer { }", "D() is I[Outer.Inner]")
+    @InlineData("@Attribute partial class D : IA { }\npartial class D : Attribute { }", "D() is IA && D() is Attribute")
+    func BasesOfEveryPart_AreKept(declarations string, condition string) {
+        let source = "${BaseTypes}${declarations}\nlet result object = ${condition}\nConsole.WriteLine(result)\n"
+        Assert.Equal("True", CompileLoadInvokeCaptureStdout(source, "Adr0144-Bases").Trim())
+    }
+
+    @Theory
+    @InlineData("partial class D : IA { }\npartial class D : IA { }", 1)
+    @InlineData("partial class D : I[int32] { }\npartial class D : I[System.Int32] { }", 1)
+    @InlineData("partial class D : I[int32] { }\npartial class D : I[string] { }", 2)
+    @InlineData("partial interface D : I[int32] { }\npartial interface D : I[System.Int32] { }", 1)
+    @InlineData("partial interface D : ICloneable { }\npartial interface D : System.ICloneable { }", 1)
+    @InlineData("class D : IA, IA { }", 1)
+    @InlineData(
+        "partial class D : ICloneable { func Clone() object -> this }\npartial class D : System.ICloneable { }",
+        1
+    )
+    @InlineData("partial class D : I[map[string, Item]] { }\npartial class D : I[Dictionary[string, Item]] { }", 1)
+    func RepeatedInterface_IsEmittedOnce(declarations string, expected int32) {
+        using let peStream = MemoryStream()
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(BaseTypes + declarations))){IsLibrary = true}
+        Assert.Empty(compilation.Emit(peStream).Diagnostics)
+        peStream.Position = 0
+        using let reader = PEReader(peStream)
+        let metadata = reader.GetMetadataReader()
+        let type = metadata
+            .TypeDefinitions
+            .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))
+            .Single((candidate TypeDefinition) -> metadata.GetString(candidate.Name) == "D")
+        Assert.Equal(expected, type.GetInterfaceImplementations().Count)
+    }
+
+    @Theory
+    @InlineData("partial class D : B[int32] { }\npartial class D : B[string] { }", "GS0481", "D", 2)
+    @InlineData("partial class D : B[int32] { }\npartial class D : $$B[string] { }", "GS0481", "D", 2)
+    @InlineData("partial class D : Exception { }\npartial class D : B[int32] { }", "GS0481", "D", 2)
+    @InlineData("partial class D : IA { }\npartial class D : IB, Exception { }", "GS0157", "Exception", 2)
+    @InlineData("partial class D : IA { }\npartial class D : IB, B[int32] { }", "GS0157", "B", 2)
+    @InlineData("partial class D : IA(1) { }\npartial class D : N { }", "GS0213", "(", 1)
+    @InlineData("partial class D : IA(1) { }\npartial class D : IB { }", "GS0213", "(", 1)
+    @InlineData("open partial class D : IA { }\nopen partial class D : E { }\nopen class E : D { }", "GS0381", "E", 2)
+    @InlineData("partial class D : IA(1) { }\npartial class D : B[int32] { }", "GS0213", "(", 1)
+    @InlineData("partial class D : IA(1) { }\npartial class D : Exception { }", "GS0213", "(", 1)
+    @InlineData("partial class D : N(1) { }\npartial class D : Exception(\"x\") { }", "GS0481", "D", 2)
+    @InlineData("partial class D : N { }\npartial class D : Exception(\"x\") { }", "GS0481", "D", 2)
+    @InlineData("partial class D : N(1) { }\npartial class D : Exception { }", "GS0481", "D", 2)
+    @InlineData(
+        "protocol Q { }\npartial class D : Q { }\npartial class D : N(1) { }\npartial class D : Q, Q { }",
+        "GS0629",
+        "Q",
+        4
+    )
+    @InlineData("partial class D : map[string, int32] { }\npartial class D : map[int32, string] { }", "GS0481", "D", 2)
+    // The use of a constructor is reported at the class that it belongs to.
+    @InlineData(
+        "open class O { @Obsolete(\"old\") init(x int32) { } }\npartial class D : IA { }\npartial class D : O(1) { }",
+        "GS0204",
+        "O",
+        3
+    )
+    @InlineData(
+        "open class O { @Obsolete(\"old\") init() { } }\npartial class D : IA { }\npartial class D : O { }",
+        "GS0204",
+        "O",
+        3
+    )
+    func BasesOfParts_GiveOneDiagnostic(declarations string, id string, text string, line int32) {
+        let source = BaseTypes + declarations
+        let diagnostic = Assert.Single(Compile(source))
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(text, source.Substring(diagnostic.Location.Span.Start, diagnostic.Location.Span.Length))
+        let before = source.Substring(BaseTypes.Length, diagnostic.Location.Span.Start - BaseTypes.Length)
+        Assert.Equal(line, before.Count((c char) -> c == '\n') + 1)
+    }
+
+    // The protocol of the part that has the arguments is reported, and not the one of another part.
+    @Theory
+    @InlineData("partial class D : Q(1) { }\npartial class D : IA { }", "GS0629,GS0213")
+    @InlineData("partial class D : Q { }\npartial class D : N(1) { }", "")
+    // A class that cannot be a base leaves the valid base of the other part, so its member X is found.
+    @InlineData("partial class D : N { func Read() int32 -> X }\npartial class D : Closed(1) { }", "GS0181,GS0213")
+    // To open the class would not help where no base class can stand.
+    @InlineData("class D : IA, Closed { }", "GS0157")
+    @InlineData("@Attribute class D : Closed { }", "GS0203")
+    func BaseClass_IsCheckedWhereItStands(declarations string, expected string) {
+        let source = BaseTypes + "protocol Q { }\nclass Closed(Y int32) { }\n" + declarations
+        Assert.Equal(expected, string.Join(",", Compile(source).Select((d Diagnostic) -> d.Id)))
+    }
+
+    @Fact
+    func ProtocolOnTwoParts_CountsOnce() {
+        Assert.Empty(Compile("package App\nprotocol Q { }\npartial struct D : Q { }\npartial struct D : Q { }"))
+    }
+
+    // Each clause is read in the file of its part, whose imports alone name the base class and its arguments.
+    @Fact
+    func CrossFile_BaseClassOnTheSecondPart_IsFoundInItsFile() {
+        let first = SyntaxTree.Parse(
+            SourceText.From("package App\ninterface IA { }\npartial class D : IA { }\n", "A.gs")
+        )
+        let second = SyntaxTree.Parse(
+            SourceText.From(
+                "package App\nimport System.IO\nimport System.Text\npartial class D : MemoryStream(Encoding.UTF8.GetBytes(\"abc\")) { }\n",
+                "B.gs"
+            )
+        )
+        let main = SyntaxTree.Parse(
+            SourceText.From("package App\nimport System\nConsole.WriteLine(D().Length == 3 && D() is IA)\n", "C.gs")
+        )
+        Assert.Equal(
+            "True",
+            CompileLoadInvokeCaptureStdout([]SyntaxTree{first, second, main}, "Adr0144-BaseOnSecondPart").Trim()
+        )
+    }
+
     @Fact
     func PrimaryConstructorOnTwoParts_ReportsGS0482() {
         let source = `package App
@@ -979,6 +1140,8 @@ class Outer {
         // ─────────────────────────────────────────────────────────────────────────
         // Helpers
         // ─────────────────────────────────────────────────────────────────────────
+        private const BaseTypes = "package App\nimport System\nimport System.Collections.Generic\ninterface I[T] { }\ninterface IA { }\ninterface IB { }\nopen class B[T] { }\nopen class N(X int32 = 0) { }\nclass Item { }\nopen class Outer { open class Inner { } }\n"
+
         private func AssertHasDiagnostic(source string, expectedId string) {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))

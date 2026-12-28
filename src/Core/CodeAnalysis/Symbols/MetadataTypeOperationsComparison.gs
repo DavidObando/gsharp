@@ -116,7 +116,9 @@ internal shared class MetadataTypeOperationsComparison {
                         }
                     }
                 }
-            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                /* Unavailable reflection interface data cannot supply assignability expectations. */
+            }
         }
 
         if !compareAssignability {
@@ -160,7 +162,9 @@ internal shared class MetadataTypeOperationsComparison {
                 if clrType.BaseType is {} baseClr {
                     CompareAssignabilityPair(set, subject + "->base", symbol, baseSymbol, clrType, baseClr, result)
                 }
-            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                /* An unavailable reflection base type supplies no assignability expectation. */
+            }
         }
     }
 
@@ -250,7 +254,9 @@ internal shared class MetadataTypeOperationsComparison {
             if expectedKey != actualKey && !AreSameCoreLibValueType(set, expectedBase, actualBase) {
                 result.Add(ModelDisagreement("Q14.substituted-base", subject, expectedKey, actualKey))
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* An unavailable reflection base type supplies no substituted base to compare. */
+        }
     }
 
     // NullableTypeSymbol canonicalizes System.Nullable<T> across all core libraries in the set, so its base resolves
@@ -281,7 +287,9 @@ internal shared class MetadataTypeOperationsComparison {
             if expectedKeys != actualKeys {
                 result.Add(ModelDisagreement("Q14.substituted-interfaces", subject, expectedKeys, actualKeys))
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* An unavailable reflection interface list supplies no substituted interfaces to compare. */
+        }
     }
 
     private func CompareSubstitutedFields(
@@ -320,7 +328,9 @@ internal shared class MetadataTypeOperationsComparison {
                     )
                 }
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* Unavailable reflection fields supply no substituted field signatures to compare. */
+        }
     }
 
     private func CompareSubstitutedMethods(
@@ -376,7 +386,9 @@ internal shared class MetadataTypeOperationsComparison {
             }
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) ||
             ex is ArgumentException ||
-            ex is NotSupportedException { }
+            ex is NotSupportedException {
+            /* Unavailable reflection methods supply no substituted method signatures to compare. */
+        }
     }
 
     private func CompareMethodSignaturePair(
@@ -400,7 +412,9 @@ internal shared class MetadataTypeOperationsComparison {
             if expected != actual {
                 result.Add(ModelDisagreement("Q14.method-substitution", subject, expected, actual))
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* An unavailable reflection signature supplies no expected parameter or result types. */
+        }
     }
 
     private func CompareBclAssignabilityMatrix(

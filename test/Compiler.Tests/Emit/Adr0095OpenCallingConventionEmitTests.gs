@@ -140,7 +140,9 @@ func suppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) void;`
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

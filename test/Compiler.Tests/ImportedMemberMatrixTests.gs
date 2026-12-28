@@ -3313,7 +3313,9 @@ stderr:
                 if Directory.Exists(path) {
                     Directory.Delete(path, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

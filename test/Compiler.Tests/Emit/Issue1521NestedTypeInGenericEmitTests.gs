@@ -250,7 +250,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
 
         const validSource = `package QualifiedNested4774
@@ -433,7 +435,9 @@ func Bad(x Outer[string?].IPlain) string -> Api.GetNullable(x).Get()`)
         } finally {
             try {
                 Directory.Delete(nullableDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 
@@ -496,7 +500,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

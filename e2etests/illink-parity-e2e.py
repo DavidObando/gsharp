@@ -11,7 +11,7 @@ expects with trailing comments on the reported line:
 
 Several IDs in one marker are comma-separated, and one comment can hold several
 markers (`// illink: IL2070 build-only: IL2067 #1234`). The harness compiles the corpus
-with `gsc` (dotnet build), runs ILLink over it (dotnet publish --no-build), and
+with `gsc` (dotnet build) for each target, runs ILLink (dotnet publish --no-build), and
 compares {file, ID, line} sets, never columns or timings:
 
 1. ILLink's set equals the `illink:` markers, so the expected set is recorded.
@@ -23,6 +23,8 @@ compares {file, ID, line} sets, never columns or timings:
 
 A later slice that enables a direct case adds its `build:` marker next to the
 `illink:` marker, so rules 1 to 3 then assert equality for that case.
+Add `-net10.0` or `-net11.0` to the marker when it applies only to that target.
+To keep a long marker out of the expression, use `// next: ...` on the preceding line.
 """
 
 import os
@@ -35,7 +37,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "e2etests" / "illink-parity"
-MARKER = re.compile(r"\b(illink|build-only|build):\s*(IL\d{4}(?:\s*,\s*IL\d{4})*)(?:\s+#(\d+))?")
+TARGETS = ("net10.0", "net11.0")
+MARKER = re.compile(r"\b(illink|build-only|build)(?:-(net\d+\.\d+))?:\s*(IL\d{4}(?:\s*,\s*IL\d{4})*)(?:\s+#(\d+))?")
 # gsc: `path.gs(line,col,endLine,endCol): warning IL2026: ...`
 # ILLink: `path.gs(line,col): Trim analysis warning IL2067: ...`
 DIAGNOSTIC = re.compile(
@@ -51,18 +54,23 @@ def runtime_identifier():
     return f"{prefix}-{arch}" if prefix and arch else None
 
 
-def expected_sets():
+def expected_sets(target):
     expected = {"illink": set(), "build": set(), "build-only": set()}
     for source in sorted(CORPUS.glob("*.gs")):
         for number, text in enumerate(source.read_text(encoding="utf-8").splitlines(), start=1):
             if "//" not in text:
                 continue
-            for match in MARKER.finditer(text[text.index("//"):]):
-                kind = match.group(1)
-                if (kind == "build-only") != (match.group(3) is not None):
+            comment = text[text.index("//"):]
+            line = number + 1 if comment.startswith("// next: ") else number
+            for match in MARKER.finditer(comment):
+                kind, framework, ids, issue = match.groups()
+                if framework is not None and framework not in TARGETS:
+                    sys.exit(f"FAIL: {source.name}:{number}: unknown target {framework}")
+                if (kind == "build-only") != (issue is not None):
                     sys.exit(f"FAIL: {source.name}:{number}: only `build-only:` markers name an issue, and they must")
-                for diagnostic_id in match.group(2).split(","):
-                    expected[kind].add((source.name, number, diagnostic_id.strip()))
+                if framework is None or framework == target:
+                    for diagnostic_id in ids.split(","):
+                        expected[kind].add((source.name, line, diagnostic_id.strip()))
     return expected
 
 
@@ -97,14 +105,10 @@ def compare(label, actual, expected):
     return False
 
 
-def main():
-    rid = runtime_identifier()
-    if rid is None:
-        print(f"SKIP: no trimming RID for {platform.system()}-{platform.machine()}")
-        return
-    package = pathlib.Path(os.environ["GSHARP_ILLINK_PARITY_SDK_PACKAGE"])
+def check_target(target, rid, package, scratch):
+    print(f"=== {target}", flush=True)
     version = package.name[len("Gsharp.NET.Sdk."):-len(".nupkg")]
-    scratch = pathlib.Path(os.environ["GSHARP_ILLINK_PARITY_SCRATCH"])
+    scratch.mkdir()
     corpus_names = {source.name for source in CORPUS.glob("*.gs")}
     for source in CORPUS.glob("*.gs"):
         shutil.copy2(source, scratch / source.name)
@@ -120,7 +124,7 @@ def main():
     # not depend on the SDK default (#6818).
     (scratch / "Parity.gsproj").write_text(
         f'<Project Sdk="Gsharp.NET.Sdk/{version}"><PropertyGroup>'
-        "<TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>"
+        f"<TargetFramework>{target}</TargetFramework><OutputType>Exe</OutputType>"
         "<PublishTrimmed>true</PublishTrimmed><ILLinkWarningLevel>5</ILLinkWarningLevel>"
         "</PropertyGroup><ItemGroup><TrimmerRootAssembly Include=\"Parity\" /></ItemGroup></Project>\n"
     )
@@ -130,7 +134,7 @@ def main():
         run(["dotnet", "publish", "Parity.gsproj", "--no-build", *common, "-o", str(scratch / "publish")], scratch),
         corpus_names,
     )
-    expected = expected_sets()
+    expected = expected_sets(target)
     ok = compare("ILLink set differs from the `illink:` markers", illink, expected["illink"])
     ok = compare(
         "build-time set differs from the `build:` and `build-only:` markers",
@@ -145,10 +149,22 @@ def main():
         ok = False
     print(f"ILLink ({len(illink)}):\n{describe(illink)}")
     print(f"build ({len(build)}):\n{describe(build)}")
-    if not ok:
+    if ok:
+        print(f"PASS: {len(corpus_names)} corpus files; the build-time set is a subset of ILLink's set "
+              f"apart from {len(expected['build-only'])} tracked divergence(s).")
+    return ok
+
+
+def main():
+    rid = runtime_identifier()
+    if rid is None:
+        print(f"SKIP: no trimming RID for {platform.system()}-{platform.machine()}")
+        return
+    package = pathlib.Path(os.environ["GSHARP_ILLINK_PARITY_SDK_PACKAGE"])
+    scratch = pathlib.Path(os.environ["GSHARP_ILLINK_PARITY_SCRATCH"])
+    results = [check_target(target, rid, package, scratch / target) for target in TARGETS]
+    if not all(results):
         sys.exit(1)
-    print(f"PASS: {len(corpus_names)} corpus files; the build-time set is a subset of ILLink's set "
-          f"apart from {len(expected['build-only'])} tracked divergence(s).")
 
 
 if __name__ == "__main__":

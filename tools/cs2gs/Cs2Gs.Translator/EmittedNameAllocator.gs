@@ -33,11 +33,11 @@ internal class EmittedNameAllocator {
         IReadOnlyCollection[string]
     ](SymbolEqualityComparer.Default)
     private let invocationSensitive HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
+    private var namedUnderscoreTargets HashSet[ISymbol]?
     private let referencedBindingNames Dictionary[SyntaxNode, Dictionary[ISymbol, HashSet[string]]] =
     Dictionary[SyntaxNode, Dictionary[ISymbol, HashSet[string]]]()
     private let deconstructionReservedNames Dictionary[IAssemblySymbol, IReadOnlyCollection[string]] =
     Dictionary[IAssemblySymbol, IReadOnlyCollection[string]](SymbolEqualityComparer.Default)
-    private var staticUsingMemberNames IReadOnlyCollection[string]? = nil
 
     func GetDeconstructionReservedNames(method IMethodSymbol) IReadOnlyCollection[string] {
         lock this.gate {
@@ -149,15 +149,36 @@ internal class EmittedNameAllocator {
             // neighbor. Locals and other body-scoped names without a CLR
             // metadata slot keep the #3461 rename below, where readability wins.
             let sourceName = SourceName(symbol)
+            if sourceName == "_" && symbol is IParameterSymbol {
+                // Preserve a positional member and any parameter used by a body or named call.
+                let emitted = if contract.Any(
+                    (member ISymbol) -> member is IPropertySymbol ||
+                        (
+                            member is IParameterSymbol parameter &&
+                                (
+                                    parameter.DeclaringSyntaxReferences.Any(
+                                        (reference SyntaxReference) ->
+                                        reference.GetSyntax().Parent?.Parent is TypeDeclarationSyntax
+                                    ) ||
+                                        this.GetReferencedBindingScopeNames(parameter) != nil ||
+                                        this.IsNamedUnderscoreTarget(parameter)
+                                )
+                        )
+                ) {
+                    "$$_"
+                } else {
+                    "_"
+                }
+                for member in contract {
+                    this.emittedNames[member] = emitted
+                }
+                return emitted
+            }
             if sourceName == "_" &&
-                (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
-                !contract.Any((member ISymbol) -> member is IPropertySymbol) &&
-                this.GetReferencedBindingScopeNames(symbol!!) is {} referencedNames {
+                symbol is ILocalSymbol &&
+                this.GetReferencedBindingScopeNames(symbol) is {} referencedNames {
                 let taken = HashSet[string](contract.SelectMany(this.GetScopeNames), StringComparer.Ordinal)
                 taken.UnionWith(referencedNames)
-                if symbol is IParameterSymbol parameter {
-                    taken.UnionWith(this.GetUnderscoreParameterScopeNames(parameter))
-                }
                 var renamed = "underscore"
                 for var suffix = 2; taken.Contains(renamed); suffix++ {
                     renamed = "underscore_" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -237,11 +258,7 @@ internal class EmittedNameAllocator {
                 }
                 return this.emittedNames[symbol!!]
             }
-            if contract.Any(IsMetadataVisible) &&
-                (
-                    GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) ||
-                        (sourceName == "_" && contract.Any((member ISymbol) -> member is IPropertySymbol))
-                ) {
+            if contract.Any(IsMetadataVisible) && GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) {
                 let escaped = "$$" + sourceName
                 for member in contract {
                     this.emittedNames[member] = escaped
@@ -265,6 +282,30 @@ internal class EmittedNameAllocator {
         context GSharpIdentifierNameContext = GSharpIdentifierNameContext.General,
         scopeNames IEnumerable[string]? = nil
     ) string -> GSharpSyntaxFacts.GetEmittedIdentifier(name!!, context, scopeNames)
+
+    private func IsNamedUnderscoreTarget(parameter IParameterSymbol) bool {
+        if parameter.ContainingSymbol is not IMethodSymbol method ||
+            method.MethodKind == MethodKind.AnonymousFunction ||
+            !SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, this.compilation.Assembly) {
+            return false
+        }
+        if this.namedUnderscoreTargets == nil {
+            let targets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            for tree in this.compilation.SyntaxTrees {
+                for name in tree.GetRoot().DescendantNodes().OfType[NameColonSyntax]() {
+                    if name.Name.Identifier.ValueText != "_" {
+                        continue
+                    }
+                    let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, tree)
+                    if Canonical(model.GetSymbolInfo(name.Name).Symbol) is IParameterSymbol target {
+                        targets.Add(target)
+                    }
+                }
+            }
+            this.namedUnderscoreTargets = targets
+        }
+        return this.namedUnderscoreTargets!!.Contains(parameter)
+    }
 
     private func GetReferencedBindingScopeNames(symbol ISymbol) IReadOnlyCollection[string]? {
         var names HashSet[string]? = nil
@@ -558,118 +599,6 @@ internal class EmittedNameAllocator {
         }
         let result = names.ToArray()
         this.methodScopeNames[method] = result
-        return result
-    }
-
-    private func GetUnderscoreParameterScopeNames(parameter IParameterSymbol) IReadOnlyCollection[string] {
-        let names = HashSet[string](StringComparer.Ordinal)
-        for var containingType INamedTypeSymbol? = parameter.ContainingType;
-            containingType != nil;
-            containingType = containingType!!.ContainingType {
-            names.UnionWith(this.GetVisibleTypeMemberNames(containingType))
-        }
-        names.UnionWith(this.GetStaticUsingMemberNames())
-        for var current ISymbol? = parameter.ContainingSymbol;
-            current != nil && current is not INamespaceSymbol && current is not INamedTypeSymbol;
-            current = current!!.ContainingSymbol {
-            let candidates = switch current {
-                case currentMethod is IMethodSymbol: currentMethod.Parameters.AsEnumerable()
-                case currentProperty is IPropertySymbol: currentProperty.Parameters.AsEnumerable()
-                default: Enumerable.Empty[IParameterSymbol]()
-            }
-            for candidate in candidates {
-                let canonicalCandidate = Canonical(candidate)!!
-                if !SymbolEqualityComparer.Default.Equals(canonicalCandidate, parameter) {
-                    names.Add(candidate.Name)
-                    if this.emittedNames.TryGetValue(canonicalCandidate, out var emittedCandidate) {
-                        names.Add(emittedCandidate)
-                    }
-                }
-            }
-            let references = switch current {
-                case currentMethod is IMethodSymbol: currentMethod
-                    .DeclaringSyntaxReferences
-                    .AsEnumerable()
-                    .Concat(
-                        currentMethod.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
-                            Enumerable.Empty[SyntaxReference]()
-                    )
-                    .Concat(
-                        currentMethod.AssociatedSymbol?.DeclaringSyntaxReferences.AsEnumerable() ??
-                            Enumerable.Empty[SyntaxReference]()
-                    )
-                case currentProperty is IPropertySymbol: currentProperty
-                    .DeclaringSyntaxReferences
-                    .AsEnumerable()
-                    .Concat(
-                        currentProperty.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
-                            Enumerable.Empty[SyntaxReference]()
-                    )
-                default: current.DeclaringSyntaxReferences.AsEnumerable()
-            }
-            for reference in references {
-                let root = TranslationContext.GetEffectiveDeclaration(reference.GetSyntax(), this.compilation)
-                let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, root.SyntaxTree)
-                for token in root.DescendantTokens() {
-                    if token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IdentifierToken) &&
-                        token.ValueText != "_" {
-                        names.Add(token.ValueText)
-                    }
-                }
-                for node in root.DescendantNodesAndSelf() {
-                    let declared ISymbol? = model.GetDeclaredSymbol(node)
-                    if declared == nil {
-                        continue
-                    }
-                    let canonicalDeclared = Canonical(declared)!!
-                    if SymbolEqualityComparer.Default.Equals(canonicalDeclared, parameter) {
-                        continue
-                    }
-                    if declared is ILocalSymbol ||
-                        declared is IParameterSymbol ||
-                        declared is IRangeVariableSymbol ||
-                        declared is ILabelSymbol ||
-                        (declared is IMethodSymbol{MethodKind: MethodKind.LocalFunction}) {
-                        names.Add(declared.Name)
-                        if this.emittedNames.TryGetValue(canonicalDeclared, out var emittedDeclared) {
-                            names.Add(emittedDeclared)
-                        }
-                    }
-                }
-            }
-        }
-        return names.ToArray()
-    }
-
-    private func GetStaticUsingMemberNames() IReadOnlyCollection[string] {
-        if this.staticUsingMemberNames != nil {
-            return this.staticUsingMemberNames!!
-        }
-        let names = HashSet[string](StringComparer.Ordinal)
-        for tree in this.compilation.SyntaxTrees {
-            if tree.GetRoot() is not Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax root {
-                continue
-            }
-            let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, tree)
-            let usings = root.Usings.Concat(
-                root
-                    .DescendantNodes()
-                    .OfType[BaseNamespaceDeclarationSyntax]()
-                    .SelectMany((declaration BaseNamespaceDeclarationSyntax) -> declaration.Usings.AsEnumerable())
-            )
-            for directive in usings {
-                if directive.StaticKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
-                    directive.Name == nil ||
-                    directive.Alias != nil {
-                    continue
-                }
-                if model.GetSymbolInfo(directive.Name!!).Symbol is INamedTypeSymbol staticType {
-                    names.UnionWith(this.GetVisibleTypeMemberNames(staticType.OriginalDefinition))
-                }
-            }
-        }
-        let result = names.ToArray()
-        this.staticUsingMemberNames = result
         return result
     }
 

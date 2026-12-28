@@ -1602,6 +1602,10 @@ internal partial class ExpressionBinder {
             targetFunctionType,
             isExpressionTreeTarget: isExpressionTreeTarget
         )
+        if Diagnostics.HasNilLambdaNoTargetSince(mark) {
+            bound = BoundErrorExpression.WithFailedOperands(candidate)
+            return true
+        }
         if targetType.IsStatedNullable &&
             (candidate is BoundErrorExpression || lambda.Parameters.Count != targetFunctionType.Arity) {
             Diagnostics.TruncateTo(mark)
@@ -1873,7 +1877,7 @@ internal partial class ExpressionBinder {
             case SyntaxKind.ConditionalExpression {
                 // ADR-0062: general two-arm conditional in value context.
                 // In ref-kind argument payloads and as the operand of `&`,
-                // the call sites short-circuit to BindConditionalAddress
+                // the call sites short-circuit to BindConditionalAddressFromGeneral
                 // before reaching this dispatch.
                 return BindConditionalExpression(cast[ConditionalExpressionSyntax](syntax))
             }
@@ -1969,6 +1973,11 @@ internal partial class ExpressionBinder {
         out isResolvedVariable bool
     ) BoundExpression {
         let name = syntax.IdentifierToken.ValueText
+        if syntax.IdentifierToken.Kind == SyntaxKind.UnderscoreKeyword {
+            Diagnostics.ReportReservedUnderscore(syntax.IdentifierToken.Location)
+            isResolvedVariable = false
+            return BoundErrorExpression(syntax)
+        }
         if syntax.IdentifierToken.IsMissing {
             // This means the token was inserted by the parser. We already
             // reported error so we can just return an error expression.
@@ -5736,7 +5745,7 @@ internal partial class ExpressionBinder {
             Binder.IsReferenceTypeForConstraint(receiver.Type) ||
             IsLvalue(receiver)
 
-        internal func ConditionalStorageTypesMatch(
+        private func ConditionalStorageTypesMatch(
             left TypeSymbol?,
             right TypeSymbol?,
             requireExactNullability bool = false
@@ -5783,7 +5792,7 @@ internal partial class ExpressionBinder {
             return false
         }
 
-        internal func MergeConditionalStorageType(left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
+        private func MergeConditionalStorageType(left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
             if left == nil {
                 return right
             }
@@ -6207,8 +6216,26 @@ internal partial class ExpressionBinder {
 
         /// Issue #6480: classifies a deferred branchy-argument placeholder
         /// against [`targetType`](paramref) by checking every already-bound
-        /// branch and returning the weakest required implicit conversion.
+        /// branch and returning the weakest required implicit conversion. A target
+        /// with a type parameter that inference can still fix takes every branch.
         internal func ClassifyDeferredBranchyArgumentForClr(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            return if TypeSymbol.ContainsTypeParameter(targetType) &&
+                IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) &&
+                CanTargetDependentBlockArgument(deferredSyntax, targetType) {
+                ClrOverloadResolution.ImplicitConversionKind.Reference
+            } else {
+                ClassifyDeferredBranches(argument, targetType, conversions)
+            }
+        }
+
+        /// Issue #6933: classifies a waiting argument against a type that inference does not change any more, such as
+        /// the parameter of a constructor. A type parameter in it belongs to the caller, and is a type like any other.
+        internal func ClassifyDeferredBranches(
             argument BoundExpression,
             targetType TypeSymbol,
             conversions ConversionClassifier? = nil,
@@ -6223,9 +6250,6 @@ internal partial class ExpressionBinder {
             }
             if !CanTargetDependentBlockArgument(deferredSyntax, targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.None
-            }
-            if TypeSymbol.ContainsTypeParameter(targetType) {
-                return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
             let errorExpr = argument as BoundErrorExpression
             if errorExpr == nil || errorExpr.DeferredBranches.IsDefaultOrEmpty {
@@ -6403,7 +6427,7 @@ internal partial class ExpressionBinder {
                 )
             }
             if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
-                return ClassifyDeferredBranchyArgumentForClr(
+                return ClassifyDeferredBranches(
                     branch,
                     targetType,
                     conversions,
@@ -6427,6 +6451,14 @@ internal partial class ExpressionBinder {
             }
             if conv.IsIdentity {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            // ADR-0148, section F: a projection is weaker than every other conversion, also a user-defined one.
+            if conv.IsStructuralProjection {
+                return if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
+                    ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                } else {
+                    ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
+                }
             }
             if conv.Exists && conv.IsImplicit {
                 return if branchType.IsValueType && !targetType.IsValueType {

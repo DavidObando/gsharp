@@ -1271,6 +1271,39 @@ public async func Main() int32 {
         Assert.Equal("22,7" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
+    @Fact
+    func StackOnlySignatureFallbackRejectsParametersButAllowsDirectReceiver() {
+        using let work = Workspace()
+        let (code, log) = work.TryCompile("StackOnlyParameter.dll", "StackOnlyParameter.gs", `import System
+import System.Threading.Tasks
+async func Read(input Span[int32]) int32 {
+    let length = input.Length
+    await Task.Yield()
+    return length
+}
+`, "/target:library", runtimeAsync: true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("StackOnlyParameter.gs(3,17,3,22): error GS0219:", log, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(work.Root, "StackOnlyParameter.dll")))
+
+        let app = work.CompileApp("StackOnlyReceiver.dll", "StackOnlyReceiver.gs", `import System
+import System.Threading.Tasks
+
+ref struct Box {
+    var Value int32
+    async func Read() int32 {
+        let value = this.Value
+        await Task.Yield()
+        return value
+    }
+}
+Console.WriteLine(Box{Value: 1}.Read().Result)
+`, runtimeAsync: true)
+        AssertHasRuntimeAsyncFlag(app, "Box", "Read", expected: true)
+        Assert.Empty(StateMachineTypeNames(app))
+        Assert.Equal("1" + Environment.NewLine, work.Run(app, expectedExitCode: 0))
+    }
+
     private class Workspace : IDisposable {
         internal let Root string = Directory.CreateTempSubdirectory("gs_adr0232_s2_").FullName
 
@@ -1384,7 +1417,11 @@ public async func Main() int32 {
             if !process.WaitForExit(60_000) {
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                } catch (InvalidOperationException) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                } catch (System.ComponentModel.Win32Exception) {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 Assert.Fail("dotnet exec timed out after 60s for $appPath")
             }
             let stdout = stdoutTask.GetAwaiter().GetResult()
@@ -1399,7 +1436,11 @@ public async func Main() int32 {
         func Dispose() {
             try {
                 Directory.Delete(this.Root, recursive: true)
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 

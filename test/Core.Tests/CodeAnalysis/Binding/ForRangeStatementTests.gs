@@ -121,7 +121,7 @@ for i, v in arr {
     func ForRange_OverNonIterable_Diagnoses() {
         let source = `
 var x = 42
-for v in x {
+for v in x { /* The loop header is under test. */
 }
 `
         let result = Evaluate(source)

@@ -91,6 +91,7 @@ Supported inside an expression-tree lambda:
 
 Explicitly rejected with GS0473:
 
+- nested lambdas that capture an enclosing expression-tree parameter
 - statement-bodied lambdas
 - async / `await`
 - assignment expressions
@@ -122,10 +123,34 @@ methods. The lowered shape is equivalent to:
    `Expression[TDelegate]`
 
 The lowerer runs after closure boxing so captured locals reuse the existing
-capture analysis. A captured variable is represented by building the runtime
-capture access first, then embedding that value into the tree through
-`Expression.Constant(...)` and normal member-access factories. This matches the
-existing closure representation instead of inventing a second capture model.
+capture analysis. The tree reads a captured local from its box field, and
+reads a mutable top-level variable from its static field. These reads observe
+the current value on each invocation. The tree can embed a read-only top-level
+variable as a constant.
+
+Each method call uses the bound method token, including its declaring type and
+method type arguments. Optional arguments and expanded variadic arrays use the
+arguments supplied by binding. When a call expects an expression tree, its
+nested lambda is quoted; a delegate constant uses the bound delegate type.
+Arguments retain representation-changing conversions such as boxing. A `nil`
+argument uses the parameter type of the selected method.
+Call and indexer argument types use the instantiated signature, not the open
+declaration or its reflection-time placeholders.
+
+The tree uses the current generic instantiation for `this`. A delegate that
+returns an expression tree binds its returned lambda to that tree type,
+including when the type uses a parameter of the enclosing function.
+This also applies through a nested delegate, tuple, or async result. A runtime
+delegate value does not substitute for a tree at any of these positions.
+The elements of a tuple literal use the selected parameter's element types.
+A void-returning tree can discard the result of a call.
+
+Field access uses the exact bound field, including its declaring type.
+A complete struct literal uses `New` and `MemberInit` without calling an
+authored parameterless constructor. A partial literal can use zero-initialized
+storage; the tree does not assign to a read-only field outside `MemberInit`.
+A positional data-class literal uses `New` when the constructor argument
+order matches source evaluation order and no argument needs staging for a quote.
 
 Compiler-generated copy/initializer captures use the existing
 `Expression.Parameter`, `Expression.Assign`, and `Expression.Block` factories.

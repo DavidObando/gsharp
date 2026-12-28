@@ -383,7 +383,7 @@ func Run(cond bool, ext () -> void) int32 {
         }
     )
     if text != nil {
-        if cond {
+        if cond { /* Only the condition affects the tested path. */
         }
         cb()
         return text.Length

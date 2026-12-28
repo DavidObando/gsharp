@@ -376,7 +376,7 @@ internal class LambdaBinder {
             // C# allows repeated `_` discard parameters (e.g. `(_, _) => ...`).
             // Skip the uniqueness check for `_` so a second discard is not a
             // duplicate; each `_` still occupies its positional slot below.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let refKind = conversions.BindAndValidateParameterRefKind(
@@ -559,7 +559,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1217,13 +1217,8 @@ internal class LambdaBinder {
         )
         let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
         let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
-            parameterType is FunctionTypeSymbol writtenFunctionType &&
-            !(targetParameterType is FunctionTypeSymbol) &&
-            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                targetParameterType,
-                out var targetDelegateFunctionType
-            ) &&
-            Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
+            refKind == RefKind.None &&
+            ConversionClassifier.HaveExactDelegateSignatures(targetParameterType, parameterType)
         let compatible = runtimeEquivalent ||
             structurallyCompatibleDelegate ||
             (
@@ -1245,7 +1240,7 @@ internal class LambdaBinder {
             Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, getOwningCall())
             return false
         }
-        requiresAdapter = !runtimeEquivalent && !structurallyCompatibleDelegate
+        requiresAdapter = !runtimeEquivalent
         return true
     }
 
@@ -1618,7 +1613,7 @@ internal class LambdaBinder {
             // Issue #1262: skip the uniqueness check for the discard `_` so a
             // second discard parameter is permitted (C# `(_, _) => ...`). Each
             // `_` still occupies its positional slot.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let retriedVariables = binderCtx.RetriedValueVariables
@@ -1718,7 +1713,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1744,7 +1739,7 @@ internal class LambdaBinder {
                     // "requires a tuple or data struct" diagnostic on top.
                     for element in pattern.Elements {
                         let elementIdentifier = element.Identifier!!
-                        if elementIdentifier.ValueText != "_" {
+                        if elementIdentifier.Kind != SyntaxKind.UnderscoreKeyword {
                             bindLocalVariable(elementIdentifier, true, TypeSymbol.Error)
                         }
                     }
@@ -1898,7 +1893,7 @@ internal class LambdaBinder {
                     placeholderReturnType
                 }
             }
-        } else if !isExpressionTreeTarget &&
+        } else if (!isExpressionTreeTarget || returnType == TypeSymbol.Null) &&
             placeholderReturnType != TypeSymbol.Error &&
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {
@@ -2032,7 +2027,12 @@ internal class LambdaBinder {
             inferReturnTypeFromBody
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
             DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
-            BodyBindingFunction = placeholder
+            BodyBindingFunction = placeholder,
+            HasTargetIndependentNilReturns = targetFunctionType == nil &&
+                returnType == TypeSymbol.Null &&
+                placeholder.Parameters.IsEmpty &&
+                Diagnostics.Count == startMark &&
+                HasOnlyBareNilReturns(bodyBlock, syntax.Body)
         }
         if !needsExplicitParameterAdapter {
             return literal
@@ -2053,6 +2053,11 @@ internal class LambdaBinder {
         return adapted
     }
 
+    internal func AdaptFunctionLiteralToSourceTarget(
+        literal BoundFunctionLiteralExpression,
+        target FunctionTypeSymbol
+    ) BoundFunctionLiteralExpression -> CreateErasedFunctionLiteralAdapter(literal, target, exactSourceSlots: true)
+
     /// Synthesizes an "erased" function-literal adapter: a wrapper
     /// (cref:BoundFunctionLiteralExpression) whose parameter
     /// types and return type are the erased-delegate slot shapes of
@@ -2071,6 +2076,7 @@ internal class LambdaBinder {
     /// their target type without generic-erasure preservation.
     /// @param exactTargetReturnType Whether the adapter must expose the
     /// target return type exactly instead of preserving symbolic erasure.
+    /// @param exactSourceSlots Whether resolved slots come from source, where `object` is not erased.
     /// @returns The adapter literal; its
     /// (cref:BoundFunctionLiteralExpression.CapturedVariables)
     /// match the original literal's captures.
@@ -2078,7 +2084,8 @@ internal class LambdaBinder {
         literal BoundFunctionLiteralExpression,
         targetFunctionType FunctionTypeSymbol,
         exactTargetParameterSlots ImmutableArray[bool] = default(ImmutableArray[bool]),
-        exactTargetReturnType bool = false
+        exactTargetReturnType bool = false,
+        exactSourceSlots bool = false
     ) BoundFunctionLiteralExpression {
         // ADR-0087 §3 R6: if the literal's declared signature already
         // matches the (possibly substituted) target, the adapter would
@@ -2091,6 +2098,18 @@ internal class LambdaBinder {
         }
         let hasClosedFirstArg = literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0
         let closedParamOffset = if hasClosedFirstArg { 1 } else { 0 }
+        let literalLocation = literal.Syntax?.Location ?? default(TextLocation)
+        if literal.Function.Parameters.Length - closedParamOffset != targetFunctionType.Arity {
+            Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
+            return literal
+        }
+        let targetReturnType = targetFunctionType.ReturnType
+        if literal.Function.Type == TypeSymbol.Void &&
+            targetReturnType != TypeSymbol.Void &&
+            !literal.Function.IsAsync {
+            Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
+            return literal
+        }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](literal.Function.Parameters.Length)
         let observableParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
             literal.Function.Parameters.Length - closedParamOffset
@@ -2117,15 +2136,18 @@ internal class LambdaBinder {
         }
         for var i = 0; i < literal.Function.Parameters.Length - closedParamOffset; i++ {
             let original = literal.Function.Parameters[i + closedParamOffset]
-            let targetSlot = if i < targetFunctionType.ParameterTypes.Length {
-                targetFunctionType.ParameterTypes[i]
-            } else {
-                TypeSymbol.Object
-            }
-            let useExactTargetParameterType = !exactTargetParameterSlots.IsDefault &&
-                i < exactTargetParameterSlots.Length &&
-                exactTargetParameterSlots[i]
-            let adapterParameterType = if original.RefKind != RefKind.None {
+            let targetSlot = targetFunctionType.ParameterTypes[i]
+            let useExactTargetParameterType = (exactSourceSlots && !TypeSymbol.ContainsTypeParameter(targetSlot)) ||
+                (
+                    !exactTargetParameterSlots.IsDefault &&
+                        i < exactTargetParameterSlots.Length &&
+                        exactTargetParameterSlots[i]
+                )
+            let adapterParameterType = if original.RefKind != RefKind.None ||
+                (
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(original.Type, targetSlot) &&
+                        !Conversion.Classify(targetSlot, original.Type).RequiresPlatformNilCheck
+                ) {
                 original.Type
             } else if useExactTargetParameterType {
                 targetSlot
@@ -2143,27 +2165,35 @@ internal class LambdaBinder {
             observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
             let paramConversion = Conversion.Classify(adapterParameterType, original.Type)
-            let bindConvertedLocal = (
-                useExactTargetParameterType &&
-                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(adapterParameterType, original.Type)
-            ) ||
+            let exactDelegateView = original.RefKind == RefKind.None &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(adapterParameterType, original.Type) &&
+                ConversionClassifier.HaveExactDelegateSignatures(adapterParameterType, original.Type)
+            let bindConvertedLocal = exactDelegateView ||
+                (
+                    useExactTargetParameterType &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            adapterParameterType,
+                            original.Type
+                        )
+                ) ||
                 paramConversion.RequiresPlatformNilCheck ||
                 conversions.HasUserDefinedImplicitConversion(adapterParameterType, original.Type) ||
                 (original.RefKind == RefKind.None && nestedCaptures.Contains(original))
+            let parameterLocation = original.DeclaringSyntax?.Location ??
+                literal.Syntax?.Location ??
+                default(TextLocation)
             if bindConvertedLocal {
-                let converted = conversions.BindConversion(
-                    original.DeclaringSyntax?.Location ??
-                        Invariant
-                            .Required(
-                                literal.Syntax,
-                                "an adapted function literal has syntax",
-                                expression: "literal.Syntax"
-                            )
-                            .Location,
-                    adapterRead,
-                    original.Type,
-                    allowExplicit: paramConversion.RequiresPlatformNilCheck && paramConversion.IsExplicit
-                )
+                let converted BoundExpression = if exactDelegateView {
+                    let checkedRead = if adapterParameterType.TryGetPlatformUnderlying(out var underlying) &&
+                        original.Type.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                        conversions.BindConversion(parameterLocation, adapterRead, underlying)
+                    } else {
+                        cast[BoundExpression](adapterRead)
+                    }
+                    BoundConversionExpression(nil, original.Type, checkedRead)
+                } else {
+                    conversions.BindConversion(parameterLocation, adapterRead, original.Type)
+                }
                 let declaringSyntax = original.DeclaringSyntax ??
                     Invariant.Required(
                         literal.Syntax,
@@ -2184,41 +2214,56 @@ internal class LambdaBinder {
             } else if original.RefKind != RefKind.None || object.ReferenceEquals(adapterParameterType, original.Type) {
                 replacementMap[original] = adapterRead
             } else {
-                replacementMap[original] = BoundConversionExpression(nil, original.Type, adapterRead)
+                replacementMap[original] = conversions.BindConversion(parameterLocation, adapterRead, original.Type)
             }
         }
         let adapterReturnType = if targetFunctionType.ReturnType == TypeSymbol.Void {
             TypeSymbol.Void
         } else {
             (
-                if exactTargetReturnType {
+                if exactTargetReturnType ||
+                    (
+                        (exactSourceSlots || targetFunctionType.ReturnType != TypeSymbol.Object) &&
+                            !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
+                    ) {
                     targetFunctionType.ReturnType
                 } else {
                     GetAdapterSlotType(literal.Function.Type, targetFunctionType.ReturnType)
                 }
             )
         }
-        // Issue #2180: an async literal carries a DUAL return shape — the
-        // FunctionSymbol's result type is the UNWRAPPED value (`T`), while its
-        // observable delegate return is the `Task[T]` wrapper. Treating the
-        // target's observable Task as the FunctionSymbol result would wrap it
-        // again as Task<Task> during async lowering. For a type-parameter
-        // result, erasure also produces an async state machine whose
-        // builder / SetResult are `AsyncTaskMethodBuilder[object]` and forces a
-        // bogus `(Task[T])(object)` reference-cast at the call site — correct
-        // for reference `T` but a silent miscompile for a value-type `T`
-        // (the boxed result is reinterpreted, not unboxed). A generic closure
-        // reifies per instantiation exactly like the SYNC generic-lambda path,
-        // so keep the async result symbolic: the FunctionSymbol result stays
-        // the unwrapped `T` (threaded into the SM as `Var(idx)`), while the
-        // delegate observable return keeps the target `Task`/`Task[T]` wrapper.
         var adapterResultType = adapterReturnType
         var adapterDelegateReturnType = adapterReturnType
-        if literal.Function.IsAsync &&
-            targetFunctionType.ReturnType != TypeSymbol.Void &&
-            literal.Function.Type != nil {
-            adapterResultType = literal.Function.Type
-            adapterDelegateReturnType = targetFunctionType.ReturnType
+        var asyncReturnsValueTask = literal.Function.AsyncReturnsValueTask
+        var logicalResultType = targetReturnType
+        if !exactSourceSlots &&
+            !literal.DeferredExpressionTreeReturnValidation &&
+            !literal.Function.IsAsync &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(literal.Function.Type, targetReturnType) {
+            // A finalized natural body keeps the return contract inferred after narrowing.
+            logicalResultType = literal.Function.Type
+            adapterResultType = logicalResultType
+        } else if literal.Function.IsAsync && targetReturnType != TypeSymbol.Void {
+            // Bind the value against the awaited result, not against the task wrapper.
+            if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
+                targetReturnType,
+                out var awaited,
+                out asyncReturnsValueTask,
+                preservePlatformResult: true
+            ) &&
+                ((awaited == TypeSymbol.Void) == (literal.Function.Type == TypeSymbol.Void)) {
+                logicalResultType = awaited
+                adapterResultType = awaited
+            } else if literal.FunctionType is FunctionTypeSymbol observable &&
+                Conversion.IsRepresentationPreservingImplicit(observable.ReturnType, targetReturnType) {
+                logicalResultType = literal.Function.Type
+                adapterResultType = logicalResultType
+                asyncReturnsValueTask = literal.Function.AsyncReturnsValueTask
+            } else {
+                Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
+                return literal
+            }
+            adapterDelegateReturnType = targetReturnType
         }
         // ADR-0102 follow-up / issue #818: preserve the target's variadic
         // flag shape through the erased adapter so call-site dispatch keeps
@@ -2238,8 +2283,9 @@ internal class LambdaBinder {
             $package: literal.Function.Package
         )
         adapterFunction.IsAsync = literal.Function.IsAsync
-        adapterFunction.IsAsyncVoid = literal.Function.IsAsyncVoid
-        adapterFunction.AsyncReturnsValueTask = literal.Function.AsyncReturnsValueTask
+        adapterFunction.IsAsyncVoid = literal.Function.IsAsync && targetReturnType == TypeSymbol.Void
+        adapterFunction.AsyncReturnsValueTask = asyncReturnsValueTask
+        adapterFunction.ReturnRefKind = literal.Function.ReturnRefKind
         // Issue #2381: propagate the original literal's lexical enclosing
         // type so a capturing adapter is nested inside the SAME user type as
         // the literal it replaces (see the closure-nesting rule in
@@ -2269,10 +2315,11 @@ internal class LambdaBinder {
             ErasedFunctionLiteralAdapterRewriter(
                 replacementMap,
                 nestedSubstitution,
+                logicalResultType,
                 adapterResultType,
                 conversions,
                 Diagnostics,
-                literal.Syntax?.Location ?? default(TextLocation),
+                literalLocation,
                 FindUnpackedCleanupResultLocal(literal.Body)
             ).RewriteStatement(literal.Body)
         )
@@ -3576,23 +3623,7 @@ internal class LambdaBinder {
             return
         }
         if returnType == TypeSymbol.Void || returnType == TypeSymbol.Error {
-            var discardedTrailing = trailing
-            if discardedTrailing.Type == TypeSymbol.Null ||
-                discardedTrailing.Type is TupleTypeSymbol{HasNilElement: true} {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    TupleTypeSymbol.ResolveNilElements(discardedTrailing.Type)
-                )
-            }
-            let materializedTrailingType = TypeSymbol.MaterializeNeverFunctionReturns(discardedTrailing.Type)
-            if !object.ReferenceEquals(materializedTrailingType, discardedTrailing.Type) {
-                discardedTrailing = conversions.BindConversion(
-                    syntax.Body.Location,
-                    discardedTrailing,
-                    materializedTrailingType
-                )
-            }
+            var discardedTrailing = conversions.MaterializeUntargetedValue(syntax.Body.Location, trailing)
             if discardedTrailing.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(discardedTrailing.Type) {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Body.Location)
                 discardedTrailing = BoundErrorExpression(syntax.Body)
@@ -4241,6 +4272,20 @@ internal class LambdaBinder {
         return if collector.ReturnTypes.Count == 0 { tail } else { rewriter.RewriteTail(tail) }
     }
 
+    private func HasOnlyBareNilReturns(body BoundBlockStatement, bodySyntax ExpressionSyntax) bool {
+        let collector = ReturnTypeCollector()
+        collector.VisitStatement(body)
+        let tail = if bodySyntax is BlockExpressionSyntax block { block.Expression } else { bodySyntax }
+        return collector.ReturnTypes.Count > 0 &&
+            collector.ReturnTypes.Count == collector.ReturnExpressions.Count &&
+            collector.ReturnExpressions.All(
+                (value BoundExpression) -> value is BoundLiteralExpression &&
+                    value.Type == TypeSymbol.Null &&
+                    value.Syntax is LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}} literal &&
+                    (literal.Parent is ReturnStatementSyntax || object.ReferenceEquals(literal, tail))
+            )
+    }
+
     private func CollectCapturedVariables(
         body BoundStatement,
         function FunctionSymbol,
@@ -4277,7 +4322,8 @@ internal class LambdaBinder {
             directCaptured,
             declaredFunctions,
             referencedFunctions,
-            localFunctionReferencedFunctions
+            localFunctionReferencedFunctions,
+            binderCtx.RecordNilCompoundClosureWrite
         )
         collector.VisitStatement(body)
         let result = captured.ToImmutable()
@@ -4425,6 +4471,30 @@ internal class LambdaBinder {
                 }
             }
             base.VisitPattern(node)
+        }
+    }
+
+    private sealed class NilLambdaReporter(diagnostics DiagnosticBag) : BoundTreeWalker {
+        private let reported HashSet[LambdaExpressionSyntax] = HashSet[LambdaExpressionSyntax](
+            ReferenceEqualityComparer.Instance
+        )
+
+        internal prop HasErrors bool -> reported.Count > 0
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.Function.Type == TypeSymbol.Null &&
+                    !literal
+                        .Function
+                        .Parameters
+                        .Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) &&
+                    literal.Syntax is LambdaExpressionSyntax syntax &&
+                    reported.Add(syntax) {
+                    diagnostics.ReportNilLambdaNoTargetType(syntax)
+                }
+                VisitStatement(literal.Body)
+            }
+            base.VisitExpression(node)
         }
     }
 
@@ -4803,6 +4873,7 @@ internal class LambdaBinder {
         private let replacementMap Dictionary[VariableSymbol, BoundExpression]
         private let nestedSubstitution Dictionary[VariableSymbol, VariableSymbol]
         private let adapterReturnType TypeSymbol
+        private let logicalReturnType TypeSymbol
         private let conversions ConversionClassifier
         private let diagnostics DiagnosticBag
         private let defaultLocation TextLocation
@@ -4811,6 +4882,7 @@ internal class LambdaBinder {
         init(
             replacementMap Dictionary[VariableSymbol, BoundExpression],
             nestedSubstitution Dictionary[VariableSymbol, VariableSymbol],
+            logicalReturnType TypeSymbol,
             adapterReturnType TypeSymbol,
             conversions ConversionClassifier,
             diagnostics DiagnosticBag,
@@ -4820,6 +4892,7 @@ internal class LambdaBinder {
             this.replacementMap = replacementMap
             this.nestedSubstitution = nestedSubstitution
             this.adapterReturnType = adapterReturnType
+            this.logicalReturnType = logicalReturnType
             this.conversions = conversions
             this.diagnostics = diagnostics
             this.defaultLocation = defaultLocation
@@ -4997,6 +5070,14 @@ internal class LambdaBinder {
             // evaluate the expression for its side effects, then `return;`. A
             // bare `return <value>;` against a void method is invalid IL.
             if this.adapterReturnType == TypeSymbol.Void {
+                if expression is BoundSwitchExpression && expression.Type == TypeSymbol.Null {
+                    // A switch result needs a local with a concrete type.
+                    this.diagnostics.ReportInvalidReturnExpression(
+                        expression.Syntax?.Location ?? this.defaultLocation,
+                        "lambda"
+                    )
+                    return rewritten
+                }
                 var discardedExpression = expression
                 let materializedType = TypeSymbol.MaterializeNeverFunctionReturns(discardedExpression.Type)
                 if !object.ReferenceEquals(materializedType, discardedExpression.Type) {
@@ -5020,20 +5101,34 @@ internal class LambdaBinder {
                 )
             }
             // A bottom-typed return never reaches the target slot.
-            if expression.Type == this.adapterReturnType || expression.Type == TypeSymbol.Never {
+            if expression.Type == TypeSymbol.Never {
                 return rewritten
             }
-            if TypeSymbol.ContainsNeverType(expression.Type) {
-                return BoundReturnStatement(
-                    nil,
-                    this.conversions.BindConversion(
-                        rewritten.Syntax?.Location ?? this.defaultLocation,
-                        expression,
-                        this.adapterReturnType
-                    )
-                )
+            let location = expression.Syntax?.Location ?? rewritten.Syntax?.Location ?? this.defaultLocation
+            if rewritten.IsRef {
+                let referred = if expression.Type is ByRefTypeSymbol reference {
+                    reference.PointeeType
+                } else {
+                    expression.Type
+                }
+                if referred != this.logicalReturnType || this.logicalReturnType != this.adapterReturnType {
+                    this.diagnostics.ReportCannotConvert(location, expression.Type, this.logicalReturnType)
+                }
+                return rewritten
             }
-            return BoundReturnStatement(nil, BoundConversionExpression(nil, this.adapterReturnType, expression))
+            if expression.Type == this.adapterReturnType && this.adapterReturnType == this.logicalReturnType {
+                return rewritten
+            }
+            let converted = this.conversions.BindConversion(location, expression, this.logicalReturnType)
+            let physical = if this.adapterReturnType == this.logicalReturnType || converted is BoundErrorExpression {
+                converted
+            } else if this.logicalReturnType == TypeSymbol.Object && expression.Type == this.adapterReturnType {
+                // The imported slot was erased to object, but the emitted signature retains the original type.
+                expression
+            } else {
+                this.conversions.BindConversion(location, converted, this.adapterReturnType)
+            }
+            return BoundReturnStatement(rewritten.Syntax, physical)
         }
     }
 
@@ -5050,6 +5145,7 @@ internal class LambdaBinder {
         private let seenFunctions HashSet[FunctionSymbol] = HashSet[FunctionSymbol]()
         private let referencedFunctions ImmutableArray[FunctionSymbol].Builder?
         private let calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]?
+        private let recordNilCompoundCapture((VariableSymbol) -> void)?
 
         init(
             parameters HashSet[VariableSymbol],
@@ -5062,7 +5158,8 @@ internal class LambdaBinder {
             directCaptured ImmutableArray[VariableSymbol].Builder? = nil,
             declaredFunctions HashSet[FunctionSymbol]? = nil,
             referencedFunctions ImmutableArray[FunctionSymbol].Builder? = nil,
-            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil
+            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil,
+            recordNilCompoundCapture((VariableSymbol) -> void)? = nil
         ) {
             this.parameters = parameters
             this.seen = seen
@@ -5079,6 +5176,7 @@ internal class LambdaBinder {
             this.declaredFunctions = declaredFunctions
             this.referencedFunctions = referencedFunctions
             this.calleeReferencedFunctions = calleeReferencedFunctions
+            this.recordNilCompoundCapture = recordNilCompoundCapture
         }
 
         private func RecordDirectFunctionReference(callee FunctionSymbol?) {
@@ -5291,6 +5389,9 @@ internal class LambdaBinder {
 
         protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
             this.RecordReference(node.Variable)
+            if node.MayClearNonNilCapture && this.directSeen?.Contains(node.Variable) == true {
+                recordNilCompoundCapture?(node.Variable)
+            }
             base.VisitAssignmentExpression(node)
         }
 
@@ -5523,6 +5624,38 @@ internal class LambdaBinder {
     shared {
         /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
         internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
+
+        internal func TryGetNilOnlyLambda(
+            expression BoundExpression,
+            @NotNullWhen(true) out syntax LambdaExpressionSyntax?
+        ) bool {
+            syntax = nil
+            if !TryGetFunctionLiteral(expression, out var literal) ||
+                literal.Function.Type != TypeSymbol.Null ||
+                literal.Function.Parameters.Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) ||
+                literal.Syntax is not LambdaExpressionSyntax lambda {
+                return false
+            }
+            syntax = lambda
+            return true
+        }
+
+        internal func ReportUntargetedNilLambdas(expression BoundExpression, diagnostics DiagnosticBag) bool {
+            if TryGetNilOnlyLambda(expression, out var literal) {
+                diagnostics.ReportNilLambdaNoTargetType(literal)
+                return true
+            }
+            if expression.Type == TypeSymbol.Null || !TypeSymbol.ContainsNullLiteralType(expression.Type) {
+                return false
+            }
+            return ReportUnmaterializedNilLambdas(expression, diagnostics)
+        }
+
+        internal func ReportUnmaterializedNilLambdas(root BoundNode, diagnostics DiagnosticBag) bool {
+            let reporter = NilLambdaReporter(diagnostics)
+            reporter.Visit(root)
+            return reporter.HasErrors
+        }
 
         /// Unwraps a bound expression to the underlying
         /// (cref:BoundFunctionLiteralExpression) if any. Handles
@@ -6517,10 +6650,42 @@ internal class LambdaBinder {
         // the literal can flow through unchanged, which is the path needed
         // for the reified Func/Action TypeSpec dispatch to bind correctly
         // at runtime.
+        internal func QuotedLambdaAdapterTarget(
+            literal BoundFunctionLiteralExpression,
+            target FunctionTypeSymbol
+        ) FunctionTypeSymbol {
+            let result = target.ReturnType
+            if result.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+                literal.FunctionType is FunctionTypeSymbol source &&
+                (
+                    source.ReturnType == TypeSymbol.Null ||
+                        source.ReturnType.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                ) {
+                return target.WithSignature(target.ParameterTypes, NullableTypeSymbol.Get(result))
+            }
+            return target
+        }
+
+        internal func IsUnadaptedAsyncVoidLiteral(
+            literal BoundFunctionLiteralExpression,
+            shape FunctionTypeSymbol
+        ) bool -> literal
+            .Function
+            .IsAsync &&
+            !literal.Function.IsAsyncVoid &&
+            literal.Function.Type == TypeSymbol.Void &&
+            shape.ReturnType == TypeSymbol.Void &&
+            HasIdentityAdapterInputs(literal, shape)
+
         private func IsIdentityAdapter(literal BoundFunctionLiteralExpression, target FunctionTypeSymbol?) bool {
             if target == nil {
                 return false
             }
+            let literalReturn = (literal.FunctionType as FunctionTypeSymbol)?.ReturnType ?? literal.Function.Type
+            return object.ReferenceEquals(literalReturn, target.ReturnType) && HasIdentityAdapterInputs(literal, target)
+        }
+
+        private func HasIdentityAdapterInputs(literal BoundFunctionLiteralExpression, target FunctionTypeSymbol) bool {
             let paramOffset = if literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0 {
                 1
             } else {
@@ -6537,9 +6702,7 @@ internal class LambdaBinder {
                     return false
                 }
             }
-            let literalReturn = literal.Function.Type ?? TypeSymbol.Void
-            let targetReturn = target.ReturnType ?? TypeSymbol.Void
-            return object.ReferenceEquals(literalReturn, targetReturn)
+            return true
         }
 
         /// Issue #2861: gathers every variable captured by a function literal (or

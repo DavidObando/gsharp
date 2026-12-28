@@ -118,7 +118,9 @@ internal shared class MetadataMemberLookupComparison {
             }
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) ||
             ex is ArgumentException ||
-            ex is InvalidOperationException { }
+            ex is InvalidOperationException {
+            /* Unreadable friend attributes add no assemblies to the reflection comparison. */
+        }
     }
 
     private func HasAssemblyExtensionAttribute(assembly Assembly) bool {
@@ -128,7 +130,9 @@ internal shared class MetadataMemberLookupComparison {
                     return true
                 }
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* An unreadable attribute cannot confirm the assembly is marked for extensions. */
+        }
         return false
     }
 
@@ -745,7 +749,9 @@ internal shared class MetadataMemberLookupComparison {
                 }
                 rows.Add(FormatReflectionExtensionMethodRow(extra))
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            /* Unreadable method rows do not supply reflection extension candidates. */
+        }
         return string.Join(",", rows)
     }
 

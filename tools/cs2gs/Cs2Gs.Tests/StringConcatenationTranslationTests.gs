@@ -14,9 +14,37 @@ import Xunit
 
 /// Translation tests for C# string concatenation (issue #914). C# `a + b`
 /// implicitly converts non-`string` operands through its predefined
-/// concatenation operators. G# handles `char` natively; remaining operand
-/// types are rewritten to explicit `ToString()` calls.
+/// concatenation operators. G# handles `char` natively.
 open class StringConcatenationTranslationTests {
+    @Fact
+    func GenericAndReferenceOperandsTreatNullAsEmpty() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using ConcatFixture;
+public static class Demo {
+    static int Calls;
+    static T Result<T>(T value) { Calls++; return value; }
+    static string Generic<T>(Func<T> f) => "G" + f() + $"I{f()}";
+    static string Nullable<T>(T? value) where T : class => value + $"N{value}";
+    public static string Run() {
+        var generic = Generic<string?>(() => Result<string?>(null));
+        var value = Generic(() => 42);
+        var platform = "P" + Imported.Missing<object>() + $"J{Imported.Missing<string>()}";
+        var boxed = "O" + Result<object?>(null) + $"B{Result<object?>(null)}";
+        var native = Nullable<string>(null);
+        return $"{generic}|{value}|{platform}|{boxed}|{native}|{Calls}";
+    }
+}
+`, library: `
+#nullable disable
+namespace ConcatFixture;
+public static class Imported {
+    public static T Missing<T>() => default;
+}
+`, strictIl: true, expectedOutput: "GI|G42I42|PJ|OB|N|4")
+    }
+
     @Fact
     func CompoundStringAssignment_PreservesConversionsAndEvaluation() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -157,7 +185,7 @@ public static class Demo {
     }
 
     @Fact
-    func UserObjectConcatenatedWithString_GetsToStringCall() {
+    func UserObjectConcatenatedWithString_UsesStringConcat() {
         let printed = TranslateUnit(`
 namespace Demo
 {
@@ -167,11 +195,11 @@ namespace Demo
         public string F(Indent ind, string s) => ind + s;
     }
 }`)
-        Assert.Contains("ind.ToString() + s", printed)
+        Assert.Contains("Concat(object?(ind)) + s", printed)
     }
 
     @Fact
-    func StringConcatenatedWithUserObject_GetsToStringCall() {
+    func StringConcatenatedWithUserObject_UsesStringConcat() {
         let printed = TranslateUnit(`
 namespace Demo
 {
@@ -181,7 +209,7 @@ namespace Demo
         public string F(Indent ind, string s) => s + ind;
     }
 }`)
-        Assert.Contains("s + ind.ToString()", printed)
+        Assert.Contains("s + string.Concat(object?(ind))", printed)
     }
 
     @Fact
@@ -230,16 +258,11 @@ namespace Demo
 }`)
         // Left-associative: only the leading non-string `ind` needs conversion;
         // the remaining `+ m + d` are string-to-string.
-        Assert.Contains("ind.ToString() + m + d", printed)
+        Assert.Contains("Concat(object?(ind)) + m + d", printed)
     }
 
     @Fact
-    func NilableReferenceOperand_GetsNullConditionalToStringCall() {
-        // Issue #4287: C# concatenates a null operand as the empty string, so a
-        // `T?` operand converts through `?.ToString()`. `o.ToString()` was an
-        // instance call on a stated `T?` receiver, which gsc now rejects
-        // (GS0159), and which threw on nil where C# did not. `TranslateUnit`
-        // binds the output, so this also witnesses that it compiles.
+    func NilableReferenceOperand_UsesStringConcat() {
         let printed = TranslateUnit(`
 #nullable enable
 namespace Demo
@@ -251,7 +274,10 @@ namespace Demo
             => "o=" + o + ind + plain;
     }
 }`)
-        Assert.Contains("\"o=\" + o?.ToString() + ind?.ToString() + plain.ToString()", printed)
+        Assert.Contains(
+            "\"o=\" + string.Concat(object?(o)) + string.Concat(object?(ind)) + string.Concat(object?(plain))",
+            printed
+        )
     }
 
     @Fact
@@ -271,7 +297,7 @@ namespace Demo
         public Expression<Func<object?, string>> F() => o => "p:" + o;
     }
 }`)
-        Assert.Contains("Concat(o)", printed)
+        Assert.Contains("Concat(object?(o))", printed)
         Assert.DoesNotContain("o?.ToString()", printed)
     }
 

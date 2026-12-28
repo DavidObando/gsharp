@@ -92,7 +92,7 @@ total
         let source = `
 var pairs = [2](int32, int32){(1, 2), (3, 4)}
 
-for (a, b, c) in pairs {
+for (a, b, c) in pairs { /* Only the loop header is under test. */
 }
 `
         let result = Evaluate(source)
@@ -104,7 +104,7 @@ for (a, b, c) in pairs {
         let source = `
 var xs = [3]int32{1, 2, 3}
 
-for (a, b) in xs {
+for (a, b) in xs { /* Only the loop header is under test. */
 }
 `
         let result = Evaluate(source)
@@ -135,7 +135,7 @@ seen
     func ForTupleIn_ParsesAsForTupleRangeStatement() {
         const source = `
 package p
-class C { func F(xs [](int32, int32)) { for (a, b) in xs { } } }
+class C { func F(xs [](int32, int32)) { for (a, b) in xs { /* Only the loop header is under test. */ } } }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)

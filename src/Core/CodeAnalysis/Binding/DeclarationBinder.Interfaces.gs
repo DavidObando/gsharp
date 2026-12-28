@@ -157,7 +157,7 @@ internal partial class DeclarationBinder {
         for var i = 0; i < syntax.BaseTypeClauses.Count; i++ {
             let baseTypeSyntax = syntax.BaseTypeClauses[i]
             let baseName = GetBaseClauseTypeDisplayName(baseTypeSyntax)
-            let baseLocation = baseTypeSyntax.Identifier?.Location ?? syntax.Identifier.Location
+            let baseLocation = baseTypeSyntax.Identifier?.Location ?? baseTypeSyntax.Location
             let resolved TypeSymbol? = bindTypeClause(baseTypeSyntax)
             if resolved == nil || resolved == TypeSymbol.Error {
                 continue
@@ -179,7 +179,7 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportWrongTypeArgumentCount(baseLocation, baseName, iface.TypeParameters.Length, 0)
                     continue
                 }
-                baseInterfaces.Add(iface)
+                AddInterface(baseInterfaces, iface)
                 continue
             }
             // An imported CLR interface (e.g. `: System.IDisposable`) is a valid
@@ -197,7 +197,7 @@ internal partial class DeclarationBinder {
                     )
                     continue
                 }
-                baseClrInterfaces.Add(resolved)
+                AddInterface(baseClrInterfaces, resolved)
                 continue
             }
             // Anything else (a user class/struct or a CLR class) is illegal —
@@ -330,7 +330,8 @@ internal partial class DeclarationBinder {
                     // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
                     // permitted on named functions/methods. Each `_` occupies a positional slot
                     // but is not added to the body scope, so non-`_` duplicates still error.
-                    if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                    if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                        !seenParameterNames.Add(parameterName) {
                         Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                     } else {
                         let ifaceMethodParam = ParameterSymbol(

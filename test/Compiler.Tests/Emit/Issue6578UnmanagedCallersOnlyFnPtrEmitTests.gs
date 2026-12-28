@@ -847,7 +847,9 @@ unsafe func Main() {
         Assert.True(compiled.Code == 0, compiled.Diagnostics)
         try {
             IlVerifier.Verify(compiled.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
-        } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) { }
+        } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) {
+            /* The invocation assertions still apply when ILVerify is unavailable. */
+        }
         Assert.Equal("6,8,9,10,5,5,6,8,9,10,5,6,9,9,9,6", Run(compiled.Path))
     }
 

@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Lowering.Async
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.Suspension
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Generic
 
@@ -18,6 +19,54 @@ import System.Collections.Generic
 /// while still letting each query short-circuit cheaply (see
 /// (cref:HasAwait(BoundStatement))).
 shared class AsyncBoundTreeQueries {
+    internal func HasSuspension(node BoundNode?, channelsSuspend bool) bool {
+        let probe = SuspensionDetector(channelsSuspend)
+        probe.Visit(node)
+        return probe.Found
+    }
+
+    private class SuspensionDetector(channelsSuspend bool) : BoundTreeWalker {
+        private var blockingDepth int32
+        internal prop Found bool {
+            get;
+            private set;
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundAwaitExpression ||
+                (channelsSuspend && blockingDepth == 0 && ChannelOperationRewriter.IsAwaitedOperation(node)) {
+                Found = true
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundAwaitForRangeStatement or BoundYieldStatement {
+                Found = true
+                return
+            }
+            let blocking = node is BoundFixedStatement ||
+                (node is BoundTryStatement try_ && LockRegions.IsLockRegion(try_))
+            if blocking {
+                blockingDepth++
+            }
+            try {
+                base.VisitStatement(node)
+            } finally {
+                if blocking {
+                    blockingDepth--
+                }
+            }
+        }
+    }
+
     /// Walks a subtree looking for an await, optionally memoizing per-node
     /// results (reference-keyed) so overlapping queries over the same tree
     /// reuse work instead of re-walking already-visited subtrees (issue #1625).

@@ -196,7 +196,6 @@ partial class Binder {
             } else {
                 returnType
             },
-            isLvalue: ExpressionBinder.IsLvalue,
             getRefKindFromModifier: GetRefKindFromModifier,
             refKindToString: RefKindToString,
             bindNativeProtocolConversion: (location TextLocation, source BoundExpression, target TypeSymbol) ->
@@ -296,7 +295,7 @@ partial class Binder {
             createErasedFunctionLiteralAdapter: (
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType),
+            ) -> Lambdas.AdaptFunctionLiteralToSourceTarget(literal, targetFunctionType),
             wrapAsTask: (t TypeSymbol, useValueTask bool) -> Lambdas.WrapAsTask(t, useValueTask),
             isAsyncIteratorReturnType: IsAsyncIteratorReturnType,
             completeSuspendingCall: (
@@ -742,11 +741,6 @@ partial class Binder {
             () -> expressions.EnterTupleConversion(),
             () -> expressions.LeaveTupleConversion(),
             (original BoundExpression, syntax ExpressionSyntax) -> expressions.RebindInSavedScope(original, syntax),
-            (
-                conditionSyntax ExpressionSyntax,
-                whenTrueSyntax ExpressionSyntax,
-                whenFalseSyntax ExpressionSyntax
-            ) -> expressions.BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax),
             (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path),
             (declaringType Type?, receiver BoundExpression?) ->
             expressions.IsFamilyAccessibleClrMember(declaringType, receiver)
@@ -771,14 +765,18 @@ partial class Binder {
             // instance-vs-parameter precedence — instance pseudo-vars win
             // today via TryDeclareVariable's silent-skip — is preserved
             // verbatim for backward compatibility).
-            let paramNames = HashSet[string](function.Parameters.Select((p ParameterSymbol) -> p.Name))
+            let paramNames = HashSet[string](
+                function.Parameters.Where((p ParameterSymbol) -> !p.IsDiscard).Select((p ParameterSymbol) -> p.Name)
+            )
             // `seenMembers` tracks names already consumed by an instance
             // field/property so we can refuse to expose a same-named static
             // member by bare name (instance wins). It is also reused as the
             // de-dup set within the instance-member inheritance walk below.
             let seenMembers = HashSet[string]()
             if function.ThisParameter is {} thisParameter {
-                $scope.TryDeclareVariable(thisParameter)
+                if !thisParameter.IsDiscard {
+                    $scope.TryDeclareVariable(thisParameter)
+                }
                 // ADR-0058 / ADR-0184 / issue #376: EVERY struct instance member's
                 // `this` is implicitly `scoped ref` in C#, not just a `ref struct`'s
                 // — its REF-safe-context is the method body, so a reference into the
@@ -1043,7 +1041,7 @@ partial class Binder {
                 // it occupies a positional slot in the signature but is not
                 // added to the body's lookup scope, so `_` does not resolve to
                 // a parameter and repeated `_` parameters never collide.
-                if p.Name == "_" {
+                if p.IsDiscard {
                     continue
                 }
                 $scope.TryDeclareVariable(p)
@@ -4873,9 +4871,7 @@ partial class Binder {
                         BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
                     }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
-                } else if !identifierToken.IsMissing {
-                    // The parser synthesized a missing type name token and
-                    // already reported GS0005 for it. GS0113 "Type ''" would repeat it.
+                } else {
                     Diagnostics.ReportUndefinedType(identifierToken.Location, identifierToken.ValueText)
                 }
                 return nil
@@ -5068,6 +5064,10 @@ partial class Binder {
 
     private func BindTypeClause(syntax TypeClauseSyntax?) TypeSymbol? {
         if syntax == nil {
+            return nil
+        }
+        if syntax.Identifier is {Kind: SyntaxKind.UnderscoreKeyword} placeholder {
+            Diagnostics.ReportReservedUnderscore(placeholder.Location)
             return nil
         }
         // Issue #3336: merged partial type clauses retain the declaring part's tree.
@@ -7212,7 +7212,8 @@ partial class Binder {
         location TextLocation,
         candidate object?,
         displayName string,
-        directCall bool
+        directCall bool,
+        call BoundCallOperationExpression? = nil
     ) {
         if candidate == nil {
             return
@@ -7292,7 +7293,8 @@ partial class Binder {
             "IL2026",
             options.EnableTrimAnalyzer,
             "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming.",
-            directCall: directCall
+            directCall: directCall,
+            call: call
         )
         ReportRequiresUseIfApplicable(
             location,
@@ -7356,7 +7358,8 @@ partial class Binder {
         diagnosticId string,
         enabled bool,
         messageFormat string,
-        directCall bool = false
+        directCall bool = false,
+        call BoundCallOperationExpression? = nil
     ) {
         if !enabled ||
             !TryGetUseSiteAttribute(target, kind, out var info) ||
@@ -7368,7 +7371,7 @@ partial class Binder {
         if directCall &&
             kind == UseSiteAttributeKind.RequiresUnreferencedCode &&
             target is MethodInfo method &&
-            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method) {
+            TrimIntrinsicUseSite.ReplacesRequiresUnreferencedCode(method, call) {
             return
         }
         ReportAttributeUse(
@@ -7663,7 +7666,8 @@ partial class Binder {
                     pending.Location,
                     pending.Target,
                     pending.DisplayName,
-                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true
+                    directCall: pending.DirectCall && pending.Context?.IsExpressionTreeBody != true,
+                    call: pending.Call
                 )
             }
             pendingUseSites.Clear()
@@ -7786,7 +7790,9 @@ partial class Binder {
         let location = UseLocation(syntax)
         let services = binderCtx.Services
         // Before discovery completes, retain selections for interceptors declared later.
-        if services.InterceptorsInitialized && services.AttributeUseSiteInterceptors.IsDefaultOrEmpty {
+        if services.InterceptorsInitialized &&
+            services.AttributeUseSiteInterceptors.IsDefaultOrEmpty &&
+            !services.AttributeUseSiteOptions.EnableTrimAnalyzer {
             expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
         } else {
             let previousCall = recordingUseSiteCall
@@ -9197,6 +9203,7 @@ partial class Binder {
             // snapshot is taken.
             let topLevelBlock = BoundBlockStatement(nil, statements.ToImmutable())
             MethodGroupDiagnostics.ReportUnresolved(topLevelBlock, binder.Diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(topLevelBlock, binder.Diagnostics)
             // Issue #4453: top-level statements do not pass through
             // AnalyzeFunctionBody either; check their member accesses too.
             ProtectedReceiverDiagnostics.Report(topLevelBlock, synthesizedEntryPoint, binder.Diagnostics)
@@ -11481,10 +11488,8 @@ partial class Binder {
             CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics, references)
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
-            if function.IsAsyncOrSuspending {
-                NativeSliceSuspensionAnalyzer(diagnostics).Visit(body)
-            }
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,
@@ -11582,6 +11587,7 @@ partial class Binder {
                     binder.Diagnostics
                 )
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
+                LambdaBinder.ReportUnmaterializedNilLambdas(combined, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())
                 if parentScope.GetBindingServices().BodyBindingOptions.IsFork &&
                     SymbolMemberOverlayContext.Active is {} activeOverlay {
@@ -13562,7 +13568,9 @@ partial class Binder {
                     if allClr {
                         try {
                             closed = definition.MakeGenericType(clrArguments)
-                        } catch (ArgumentException) { }
+                        } catch (ArgumentException) {
+                            /* Use the symbolic type if reflection cannot construct the closed type. */
+                        }
                     }
                 }
                 return ImportedTypeSymbol.GetConstructed(closed, definition, arguments)
@@ -13728,7 +13736,9 @@ partial class Binder {
                 } else {
                     ClrNullability.GetGenericParameterConstraintTypeSymbols(openParameter)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Use the CLR constraints when their nullable annotations cannot be read. */
+            }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawConstraints.Length)
             for var c = 0; c < rawConstraints.Length; c++ {
                 let constraint = rawConstraints[c]
@@ -14689,51 +14699,13 @@ partial class Binder {
             let syntaxBaseTypeClause TypeClauseSyntax? = syntax.BaseTypeClause
             if syntax.HasBaseType && syntaxBaseTypeClause != nil {
                 baseColon = syntax.BaseColonToken
-                baseTypeIdentifier = if syntaxBaseTypeClause.DottedName == nil {
-                    default(SyntaxToken?)
-                } else {
-                    SyntaxToken(
-                        tree,
-                        SyntaxKind.IdentifierToken,
-                        Invariant
-                            .Required(
-                                syntaxBaseTypeClause.Identifier,
-                                "a base-type clause with a non-empty DottedName has an Identifier",
-                                expression: "syntaxBaseTypeClause.Identifier"
-                            )
-                            .Position,
-                        syntaxBaseTypeClause.DottedName,
-                        nil
-                    )
-                }
+                baseTypeIdentifier = syntaxBaseTypeClause.ToNameToken()
                 let nodesAndSeparators = ImmutableArray.CreateBuilder[SyntaxNode]()
                 nodesAndSeparators.Add(syntaxBaseTypeClause)
+                nodesAndSeparators.AddRange(syntax.AdditionalBaseTypeClauses.GetWithSeparators())
                 let addlBuilder = ImmutableArray.CreateBuilder[SyntaxToken?]()
                 for addl in syntax.AdditionalBaseTypeClauses {
-                    nodesAndSeparators.Add(SyntaxToken(tree, SyntaxKind.CommaToken, position, ",", nil))
-                    nodesAndSeparators.Add(addl)
-                    // Entries of AnonymousClassExpressionSyntax.AdditionalBaseTypeClauses are
-                    // always parsed as named (simple or dotted) base-type references, never an
-                    // array/pointer/function clause, so the parser always sets Identifier here.
-                    addlBuilder.Add(
-                        if addl.DottedName == nil {
-                            default(SyntaxToken?)
-                        } else {
-                            SyntaxToken(
-                                tree,
-                                SyntaxKind.IdentifierToken,
-                                Invariant
-                                    .Required(
-                                        addl.Identifier,
-                                        "an additional base-type clause is always a named type reference with an identifier",
-                                        expression: "addl.Identifier"
-                                    )
-                                    .Position,
-                                addl.DottedName,
-                                nil
-                            )
-                        }
-                    )
+                    addlBuilder.Add(addl.ToNameToken())
                 }
                 additionalBaseIdentifiers = addlBuilder.ToImmutable()
                 baseTypeClauses = GSharp
@@ -16200,7 +16172,9 @@ partial class Binder {
             var parameterNullability = ReferenceNullabilityKind.Platform
             try {
                 parameterNullability = ClrNullability.GetGenericParameterTypeSymbol(typeParameter).ReferenceNullability
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Keep platform nullability when the nullable metadata cannot be read. */
+            }
             if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                 return "struct"
             }
@@ -16210,7 +16184,9 @@ partial class Binder {
             var hasNotNull = false
             try {
                 hasNotNull = ClrNullability.HasNotNullConstraint(typeParameter)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Omit the notnull annotation when its metadata cannot be read. */
+            }
             if hasNotNull {
                 return "notnull"
             }

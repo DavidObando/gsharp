@@ -68,7 +68,7 @@ internal shared class SharedClassNormalizer {
         diagnostics DiagnosticBag,
         activeCode ConditionalCompilationMap?
     ) {
-        let className = declaration.Identifier.Text
+        let className = declaration.Identifier.ValueText
         if declaration.HasBaseType {
             diagnostics.ReportSharedClassCannotHaveBaseTypes(
                 declaration.BaseColonToken?.Location ?? declaration.Identifier.Location,

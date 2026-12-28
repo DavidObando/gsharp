@@ -274,6 +274,7 @@ TypeParameterList
 TypePattern
 UnaryExpression
 UncheckedExpression
+UnderscoreKeyword
 UnsignedShiftRightEqualsToken
 UnsignedShiftRightToken
 UsingKeyword

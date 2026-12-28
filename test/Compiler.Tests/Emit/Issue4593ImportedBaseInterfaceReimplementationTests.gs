@@ -295,7 +295,11 @@ public class MismatchedShapes4613 : Collection[Shape4613], IList[OtherShape4613]
                 if Path.GetDirectoryName(assemblyPath) is {} directory {
                     Directory.Delete(directory, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* The test result does not depend on removing the fixture files. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
     }
 }

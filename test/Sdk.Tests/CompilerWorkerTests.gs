@@ -1246,7 +1246,9 @@ open class CompilerWorkerTests : IDisposable {
             if acceptTask != nil {
                 try {
                     let _ = acceptTask.Wait(1000)
-                } catch (Exception) { }
+                } catch (Exception) {
+                    /* The pending accept can fail when the test closes the pipe. */
+                }
             }
         }
     }

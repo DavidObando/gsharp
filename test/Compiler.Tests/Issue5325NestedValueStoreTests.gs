@@ -199,17 +199,7 @@ Console.WriteLine(frames[0].Left.Item)`).Replace(
     )
     @InlineData("func Make() Pair[int32] -> default\nMake().Left.Item = 1", "GS0499", "(8,18,8,19)")
     @InlineData("let items = List[Pair[int32]]{Pair[int32]{}}\nitems[0].Left.Item = 1", "GS0499", "(8,20,8,21)")
-    @InlineData(
-        "let frames = slice[Pair[int32]]{Pair[int32]{}}\nasync func Run() { frames[0].Left.Item = await Task.FromResult(1) }",
-        "GS0602",
-        "(8,42,8,66)"
-    )
-    @InlineData(
-        "struct Receiver { var Value int32\nfunc Update(value int32) { Value = value } }\nlet frames = slice[Receiver]{Receiver{}}\nasync func Run() { frames[0].Update(await Task.FromResult(1)) }",
-        "GS0604",
-        "(10,37,10,61)"
-    )
-    func NonwritableAndSuspendingNeighborsRemainRejected(statement string, diagnostic string, location string) {
+    func NonwritableNeighborsRemainRejected(statement string, diagnostic string, location string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `package StoreRejected
 import System.Collections.Generic
@@ -349,7 +339,7 @@ rows[0].Frames[ReplaceRows(ref rows, replacementRows), false].Left.Item = 43
 var badRowIdxCalls = 0
 try {
     rows[99].Frames[{ badRowIdxCalls++ 0 }, false].Left.Item = 47
-} catch (error IndexOutOfRangeException) {
+} catch (error IndexOutOfRangeException) { /* This handler leaves the tested state unchanged. */
 }
 let compoundOldBacking = []Pair{Pair{Left: Cell{Item: 5}}}
 let compoundNewBacking = []Pair{Pair{Left: Cell{Item: 10}}}

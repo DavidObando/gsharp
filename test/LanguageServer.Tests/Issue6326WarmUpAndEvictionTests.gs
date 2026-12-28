@@ -624,12 +624,16 @@ open class Issue6326WarmUpAndEvictionTests {
                 if trimTask != nil {
                     try {
                         let _ = trimTask.Wait(TimeSpan.FromSeconds(5))
-                    } catch { }
+                    } catch {
+                        /* The trim task runs during cleanup; the race assertion has already completed. */
+                    }
                 }
                 if openTask != nil {
                     try {
                         let _ = openTask.Wait(TimeSpan.FromSeconds(5))
-                    } catch { }
+                    } catch {
+                        /* The document-open task runs during cleanup; the race assertion has already completed. */
+                    }
                 }
             }
 
@@ -899,12 +903,16 @@ open class Issue6326WarmUpAndEvictionTests {
                 if trimTask != nil {
                     try {
                         let _ = trimTask.Wait(TimeSpan.FromSeconds(5))
-                    } catch { }
+                    } catch {
+                        /* The trim task runs during cleanup; the race assertion has already completed. */
+                    }
                 }
                 if watcherTask != nil {
                     try {
                         let _ = watcherTask.Wait(TimeSpan.FromSeconds(5))
-                    } catch { }
+                    } catch {
+                        /* The watcher task runs during cleanup; the race assertion has already completed. */
+                    }
                 }
             }
 
@@ -992,11 +1000,15 @@ open class Issue6326WarmUpAndEvictionTests {
             if overlappingTick != nil {
                 try {
                     let _ = overlappingTick.Wait(TimeSpan.FromSeconds(5))
-                } catch { }
+                } catch {
+                    /* The overlapping tick is joined only to finish cleanup of the race test. */
+                }
             }
             try {
                 let _ = firstTickDone.Task.Wait(TimeSpan.FromSeconds(5))
-            } catch { }
+            } catch {
+                /* The first tick is joined only to finish cleanup of the race test. */
+            }
         }
     }
 
@@ -1185,7 +1197,9 @@ open class Issue6326WarmUpAndEvictionTests {
                 if Directory.Exists(path) {
                     Directory.Delete(path, recursive: true)
                 }
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test caller can continue if the directory cannot be removed. */
+            }
         }
     }
 }

@@ -267,7 +267,8 @@ partial class DeclarationBinder {
                             (if methodSyntax.IsSuspend { "suspend" } else { default(string?) })
                         }
                     )
-                    if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+                    if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                        !seenParameterNames.Add(parameterName) {
                         Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
                     } else {
                         let methodParam = ParameterSymbol(

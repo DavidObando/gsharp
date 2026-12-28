@@ -636,60 +636,12 @@ internal partial class ExpressionBinder {
     }
 
     private func RequiresSuspensionFreeAddressCapture(argument BoundExpression) bool {
-        if argument is BoundVariableExpression{Variable: LocalVariableSymbol{ManagedReferenceOrigin: {} origin}} {
-            return RequiresSuspensionFreeAddressCapture(origin)
-        }
-        if argument is BoundConditionalAddressExpression condAddress {
-            return RefCapabilities.IsBorrowedLocation(condAddress) ||
-                !CanReconstructAddressAcrossSuspension(condAddress.WhenTrueOperand) ||
-                !CanReconstructAddressAcrossSuspension(condAddress.WhenFalseOperand)
-        }
-        if !(argument is BoundAddressOfExpression address) {
-            return argument.Type is ByRefTypeSymbol
-        }
-        if address.IsUnmanaged {
+        if argument is BoundAddressOfExpression address &&
+            OverloadResolver.TryGetImplicitInSpilledValue(address, out var spilledValue) &&
+            spilledValue != nil {
             return false
         }
-        var spilledValue BoundExpression? = nil
-        if OverloadResolver.TryGetImplicitInSpilledValue(address, out spilledValue) && spilledValue != nil {
-            return false
-        }
-        return RefCapabilities.IsBorrowedLocation(address) || !CanReconstructAddressAcrossSuspension(address.Operand)
-    }
-
-    private func CanReconstructAddressAcrossSuspension(operand BoundExpression) bool -> switch operand {
-        case BoundVariableExpression{Variable: var variable} when operand.Type is not ByRefTypeSymbol: variable is not(
-            LocalVariableSymbol and {RefKind: not RefKind.None}
-        ) &&
-            variable is not(ParameterSymbol and {RefKind: not RefKind.None})
-        case BoundFieldAccessExpression{Receiver: nil}: true
-        case BoundFieldAccessExpression{Receiver: {} receiver}: Binder.IsReferenceTypeForConstraint(receiver.Type) ||
-            CanReconstructAddressAcrossSuspension(receiver)
-        case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: nil}: true
-        case BoundClrPropertyAccessExpression{
-            Member: FieldInfo,
-            Receiver: {} receiver
-        }: Binder.IsReferenceTypeForConstraint(receiver.Type) || CanReconstructAddressAcrossSuspension(receiver)
-        case BoundIndexExpression{IsArrayBackedElementAccess: true}: true
-        case BoundTupleElementAccessExpression{Receiver: var receiver}: CanReconstructAddressAcrossSuspension(receiver)
-        case BoundBlockExpression{Expression: var inner}: CanReconstructAddressAcrossSuspension(inner)
-        case BoundConditionalExpression cond: CanReconstructAddressAcrossSuspension(cond.WhenTrue) &&
-            CanReconstructAddressAcrossSuspension(cond.WhenFalse)
-        case BoundDereferenceExpression{Operand: BoundAddressOfExpression inner}: CanReconstructAddressAcrossSuspension(
-            inner.Operand
-        )
-        case BoundDereferenceExpression{Operand: BoundBlockExpression block}: CanReconstructAddressAcrossSuspension(
-            BoundDereferenceExpression(block.Syntax, block.Expression)
-        )
-        case BoundDereferenceExpression{
-            Operand: BoundConditionalExpression cond
-        }: CanReconstructAddressAcrossSuspension(BoundDereferenceExpression(cond.WhenTrue.Syntax, cond.WhenTrue)) &&
-            CanReconstructAddressAcrossSuspension(BoundDereferenceExpression(cond.WhenFalse.Syntax, cond.WhenFalse))
-        case BoundDereferenceExpression{
-            Operand: BoundConditionalAddressExpression cond
-        }: CanReconstructAddressAcrossSuspension(cond.WhenTrueOperand) &&
-            CanReconstructAddressAcrossSuspension(cond.WhenFalseOperand)
-        default: false
+        return argument.Type is ByRefTypeSymbol && RefCapabilities.LocationNeedsBorrow(argument)
     }
 
     private func BindUserIndexerDefaultArgument(
@@ -1013,11 +965,7 @@ internal partial class ExpressionBinder {
         }
         target = ViewIndexerReceiver(originalTarget, finalView, location)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        var receiver = target
-        if !(target is BoundVariableExpression) {
-            let receiverLocal = DeclareRangeTemp("receiver", target.Type, target, statements)
-            receiver = BoundVariableExpression(nil, receiverLocal)
-        }
+        let receiver = CaptureCountedReceiver(target, statements, alreadyCaptured: false)
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](verifiedConvertedArguments.Length)
         var hasNonReconstructableAddress = false
         for converted in verifiedConvertedArguments {
@@ -1363,11 +1311,7 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        var receiver = target
-        if !(target is BoundVariableExpression) {
-            let receiverLocal = DeclareRangeTemp("receiver", target.Type, target, statements)
-            receiver = BoundVariableExpression(nil, receiverLocal)
-        }
+        let receiver = CaptureCountedReceiver(target, statements, alreadyCaptured: false)
         var finalClrIndexer PropertyInfo = indexer
         var converted = BindClrIndexerArguments(
             target.Type,

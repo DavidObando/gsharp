@@ -96,6 +96,7 @@ shared class SpillSequenceSpiller {
                         BoundNodeKind.ConditionalGotoStatement or
                         BoundNodeKind.ReturnStatement or
                         BoundNodeKind.ThrowStatement or
+                        BoundNodeKind.TryStatement or
                         BoundNodeKind.YieldStatement
                 ) {
                 Found = true
@@ -132,6 +133,25 @@ shared class SpillSequenceSpiller {
                 variable LocalVariableSymbol,
                 replacement BoundExpression
             ) BoundExpression -> PatternOperandSubstituter(variable, replacement).RewriteExpression(expression)
+        }
+    }
+
+    private class ConditionalReceiverSubstituter : BoundTreeRewriter {
+        private let capture VariableSymbol
+        private let receiver BoundExpression
+
+        init(capture VariableSymbol, receiver BoundExpression) {
+            this.capture = capture
+            this.receiver = receiver
+        }
+
+        func Replace(node BoundExpression) BoundExpression -> RewriteExpression(node)
+
+        protected override func RewriteExpression(node BoundExpression) BoundExpression {
+            if node is BoundVariableExpression read && object.ReferenceEquals(read.Variable, capture) {
+                return receiver
+            }
+            return base.RewriteExpression(node)
         }
     }
 
@@ -1644,7 +1664,8 @@ shared class SpillSequenceSpiller {
                     call.TypeParameter,
                     call.InterfaceMethod,
                     args.ToImmutable(),
-                    call.ReturnType
+                    call.ReturnType,
+                    call.ConstrainedInterfaceType
                 )
             } else {
                 BoundConstrainedStaticCallExpression(
@@ -1685,7 +1706,8 @@ shared class SpillSequenceSpiller {
         private func SpillReceiverAndArguments(
             receiver BoundExpression,
             arguments ImmutableArray[BoundExpression],
-            preserveReceiver bool = false
+            preserveReceiver bool = false,
+            isReadOnlyMember bool = false
         )(
             Locals ImmutableArray[LocalVariableSymbol],
             SideEffects ImmutableArray[BoundStatement],
@@ -1713,7 +1735,12 @@ shared class SpillSequenceSpiller {
                 receiver = spilledReceiver.Value
             }
             if argsHaveAwait && !preserveReceiver {
-                receiver = CaptureReceiverAcrossSuspension(receiver, preserveStorage: true, locals, sideEffects)
+                receiver = CaptureReceiverAcrossSuspension(
+                    receiver,
+                    preserveStorage: !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember),
+                    locals,
+                    sideEffects
+                )
             }
             let (argLocals, argSideEffects, args) = SpillArgumentList(arguments)
             locals.AddRange(argLocals)
@@ -1725,7 +1752,8 @@ shared class SpillSequenceSpiller {
             let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
                 call.Receiver,
                 call.Arguments,
-                preserveReceiver: call.IsNonVirtualBaseCall
+                preserveReceiver: call.IsNonVirtualBaseCall,
+                isReadOnlyMember: RefCapabilities.IsReadOnlyMethod(call.Method)
             )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
@@ -1831,10 +1859,18 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillFieldAssignment(assign BoundFieldAssignmentExpression) BoundSpillSequenceExpression {
-            if assign.ReceiverExpression != nil {
+            let receiver = assign.ReceiverExpression ??
+                (
+                    if includeControlFlowInBlockExpressions && assign.Receiver is {} variable {
+                        cast[BoundExpression](BoundVariableExpression(nil, variable))
+                    } else {
+                        default(BoundExpression?)
+                    }
+                )
+            if receiver != nil {
                 return SpillTwoOperand(
                     assign,
-                    assign.ReceiverExpression,
+                    receiver,
                     assign.Value,
                     func(recv BoundExpression, val BoundExpression) BoundExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
@@ -3119,8 +3155,17 @@ shared class SpillSequenceSpiller {
             let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
             let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
             var receiver = nc.Receiver
+            let preserveStorage = whenNotNullHasAwait &&
+                !isValueTypeNullableReceiver &&
+                nc.Capture.Type is TypeParameterSymbol parameter &&
+                !Binder.IsReferenceTypeForConstraint(parameter) &&
+                !RefCapabilities.IsReadOnlyCallReceiverStorage(receiver) &&
+                SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
+                !RefCapabilities.LocationNeedsBorrow(receiver)
             if receiverHasAwait {
-                let spilledReceiver = SpillExpression(nc.Receiver)
+                let spilledReceiver = SpillExpression(
+                    if preserveStorage { PreserveStorageReceiver(receiver) } else { receiver }
+                )
                 locals.AddRange(spilledReceiver.Locals)
                 sideEffects.AddRange(spilledReceiver.SideEffects)
                 receiver = spilledReceiver.Value
@@ -3140,12 +3185,20 @@ shared class SpillSequenceSpiller {
                 )
                 return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), rebuiltNc)
             }
+            var whenNotNull = nc.WhenNotNull
+            if preserveStorage {
+                // Save storage components, not a managed pointer. Reference instantiations use a snapshot.
+                receiver = CaptureReceiverAcrossSuspension(receiver, preserveStorage: true, locals, sideEffects)
+                whenNotNull = ConditionalReceiverSubstituter(nc.Capture, receiver).Replace(whenNotNull)
+            }
             // Issue #6248: a non-nullable value-type receiver cannot be nil,
             // so capture it once and spill WhenNotNull without a null branch.
             if isNonNullableValueTypeReceiver {
-                locals.Add(cast[LocalVariableSymbol](nc.Capture))
-                sideEffects.Add(BoundVariableDeclaration(nil, cast[LocalVariableSymbol](nc.Capture), receiver))
-                let spilledWhenNotNull = SpillExpression(nc.WhenNotNull)
+                if !preserveStorage {
+                    locals.Add(cast[LocalVariableSymbol](nc.Capture))
+                    sideEffects.Add(BoundVariableDeclaration(nil, cast[LocalVariableSymbol](nc.Capture), receiver))
+                }
+                let spilledWhenNotNull = SpillExpression(whenNotNull)
                 locals.AddRange(spilledWhenNotNull.Locals)
                 sideEffects.AddRange(spilledWhenNotNull.SideEffects)
                 if object.ReferenceEquals(nc.Type, TypeSymbol.Void) {
@@ -3211,6 +3264,8 @@ shared class SpillSequenceSpiller {
                     )
                 )
                 guardCondition = BoundVariableExpression(nil, wrapperLocal)
+            } else if preserveStorage {
+                guardCondition = receiver
             } else {
                 // Declare the capture with the real receiver value so the
                 // following null guard observes that value directly.
@@ -3244,7 +3299,7 @@ shared class SpillSequenceSpiller {
                 let unwrap = BoundUnaryExpression(nil, unwrapOp, BoundVariableExpression(nil, wrapperLocal))
                 sideEffects.Add(BoundExpressionStatement(nil, BoundAssignmentExpression(nil, nc.Capture, unwrap)))
             }
-            let spilledWhenNotNull = SpillExpression(nc.WhenNotNull)
+            let spilledWhenNotNull = SpillExpression(whenNotNull)
             locals.AddRange(spilledWhenNotNull.Locals)
             sideEffects.AddRange(spilledWhenNotNull.SideEffects)
             if resultLocal == nil {
@@ -3485,7 +3540,11 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillClrIndex(index BoundClrIndexExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, target, args) = SpillReceiverAndArguments(index.Target, index.Arguments)
+            let (locals, sideEffects, target, args) = SpillReceiverAndArguments(
+                index.Target,
+                index.Arguments,
+                isReadOnlyMember: index.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(index)
             }
@@ -3502,13 +3561,24 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillClrIndexAssignment(assign BoundClrIndexAssignmentExpression) BoundSpillSequenceExpression {
-            // Target is a stable VariableSymbol (not a BoundExpression) — only
-            // the indexer arguments and the assigned value can hold an await.
             let combined = ImmutableArray.CreateBuilder[BoundExpression](assign.Arguments.Length + 1)
             combined.AddRange(assign.Arguments)
             combined.Add(assign.Value)
-            let (locals, sideEffects, spilled) = SpillArgumentList(combined.ToImmutable())
-            if locals.Count == 0 && sideEffects.Count == 0 {
+            let target = assign.TargetExpression ??
+                (
+                    if includeControlFlowInBlockExpressions && assign.Target is {} variable {
+                        cast[BoundExpression](BoundVariableExpression(nil, variable))
+                    } else {
+                        default(BoundExpression?)
+                    }
+                )
+            let (locals, sideEffects, receiver, spilled) = if target != nil {
+                SpillReceiverAndArguments(target, combined.ToImmutable())
+            } else {
+                let (temps, effects, args) = SpillArgumentList(combined.ToImmutable())
+                (temps.ToImmutable(), effects.ToImmutable(), default(BoundExpression?), args.ToImmutable())
+            }
+            if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(assign)
             }
             let spilledArgs = ImmutableArray.CreateBuilder[BoundExpression](assign.Arguments.Length)
@@ -3516,10 +3586,10 @@ shared class SpillSequenceSpiller {
                 spilledArgs.Add(spilled[i])
             }
             let spilledValue = spilled[assign.Arguments.Length]
-            let value = if assign.TargetExpression != nil {
+            let value = if receiver != nil {
                 BoundClrIndexAssignmentExpression.WithExpressionTarget(
                     nil,
-                    assign.TargetExpression,
+                    receiver,
                     assign.Indexer,
                     spilledArgs.ToImmutable(),
                     spilledValue,
@@ -3539,7 +3609,7 @@ shared class SpillSequenceSpiller {
                     assign.ConstrainedInterfaceType
                 )
             }
-            return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
+            return BoundSpillSequenceExpression(nil, locals, sideEffects, value)
         }
 
         private func SpillClrPropertyAccess(access BoundClrPropertyAccessExpression) BoundSpillSequenceExpression {
@@ -3992,22 +4062,22 @@ shared class SpillSequenceSpiller {
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
-        /// Issue #6782: captures the receiver of an operation whose later
-        /// operands suspend. Addressable value-type storage (a local, a field
-        /// or array element chain) keeps its location: as Roslyn spills a
-        /// by-ref receiver, only the components that compute the address are
-        /// spilled and the address is probed before the suspension, so the
-        /// operation reaches the caller's storage, not a copy. Any other
-        /// receiver is stored by value.
+        /// Captures a receiver before a later operand is lifted. Keep reconstructable
+        /// storage as components; keep other borrowed storage as an address.
+        /// Liveness rejects an address that would cross a suspension.
         private func CaptureReceiverAcrossSuspension(
             receiver BoundExpression,
             preserveStorage bool,
             locals ImmutableArray[LocalVariableSymbol].Builder,
             sideEffects ImmutableArray[BoundStatement].Builder
         ) BoundExpression {
-            if preserveStorage &&
-                SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) &&
-                !HasOpaqueStorageRoot(receiver) {
+            if preserveStorage && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) {
+                if RefCapabilities.LocationNeedsBorrow(receiver) {
+                    let local = MakeSpillTemp(receiver.Type)
+                    local.IsSpilledBorrowedReceiver = true
+                    locals.Add(local)
+                    return SideEffectSpiller.CaptureOpaqueStorageReceiver(receiver, receiver.Syntax, sideEffects, local)
+                }
                 // This pass also lifts control-flow blocks before SideEffectSpiller runs.
                 let captured = propertyReceiverSpiller.CapturePropertyStorageReceiver(
                     receiver,
@@ -4018,37 +4088,6 @@ shared class SpillSequenceSpiller {
                 return captured
             }
             return if CanDeferAcrossLift(receiver) { receiver } else { StoreOperand(receiver, locals, sideEffects) }
-        }
-
-        // A ref-returning storage root needs a ref local, which cannot live across a suspension.
-        private func HasOpaqueStorageRoot(receiver BoundExpression?) bool {
-            var current = receiver
-            while current != nil {
-                if SideEffectSpiller.IsOpaqueStorageReceiver(current) {
-                    return true
-                }
-                switch current {
-                    case block is BoundBlockExpression {
-                        current = block.Expression
-                    }
-                    case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
-                        current = address.Operand
-                    }
-                    case tuple is BoundTupleElementAccessExpression {
-                        current = tuple.Receiver
-                    }
-                    case field is BoundFieldAccessExpression {
-                        current = field.Receiver
-                    }
-                    case conditional is BoundConditionalExpression {
-                        return HasOpaqueStorageRoot(conditional.WhenTrue) || HasOpaqueStorageRoot(conditional.WhenFalse)
-                    }
-                    default {
-                        return false
-                    }
-                }
-            }
-            return false
         }
 
         private func PreserveStorageReceiver(receiver BoundExpression) BoundExpression -> switch receiver {
@@ -4227,6 +4266,17 @@ shared class SpillSequenceSpiller {
             if value.Type == TypeSymbol.Never {
                 sideEffects.Add(BoundExpressionStatement(nil, value))
                 return BoundThrowExpression(nil, BoundLiteralExpression(nil, value: nil))
+            }
+            if value is BoundAddressOfExpression{IsUnmanaged: false} address &&
+                SideEffectSpiller.IsInPlaceStorageWriteReceiver(address.Operand) &&
+                !RefCapabilities.LocationNeedsBorrow(address.Operand) {
+                let location = CaptureReceiverAcrossSuspension(address.Operand, true, locals, sideEffects)
+                return address.Update(location)
+            }
+            if SideEffectSpiller.IsNativeSliceElementOperand(value) {
+                let location = BoundDereferenceExpression(value.Syntax, value)
+                let captured = CaptureReceiverAcrossSuspension(location, true, locals, sideEffects)
+                return BoundAddressOfExpression(value.Syntax, captured)
             }
             if value is BoundConversionExpression{Type: {} convType, Expression: {} inner} conv &&
                 (convType == TypeSymbol.NInt || convType == TypeSymbol.NUInt) &&

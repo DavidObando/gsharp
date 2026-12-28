@@ -35,7 +35,7 @@ public static class Probe
 }`)
         // The outer statement-level discard keeps its native lowering; the
         // in-lambda discard reduces to the RHS read.
-        Assert.Contains("let _ = task.ContinueWith(", rendered, StringComparison.Ordinal)
+        Assert.Contains("\n        _ = task.ContinueWith(", rendered, StringComparison.Ordinal)
         Assert.Contains("t.Exception", rendered, StringComparison.Ordinal)
         AssertNoBareUnderscoreReference(rendered)
         TranslationTestValidation.AssertBinds(rendered)
@@ -144,13 +144,9 @@ public sealed class Probe
     }
 
     shared {
-        // A bare `_` identifier is legal in G# only as a `let _ = …` discard
-        // declaration's target (and as a discard parameter). Any other standalone
-        // `_` token in the rendered output is a reference to a variable that does
-        // not exist (GS0125).
         private func AssertNoBareUnderscoreReference(rendered string) {
-            let withoutDiscardDeclarations = rendered.Replace("let _ =", "let __DISCARD__ =")
-            let bareUnderscore = Regex.Match(withoutDiscardDeclarations, "(?<![\\w$$])_(?![\\w])")
+            let withoutDiscardStatements = Regex.Replace(rendered, "(?m)^([ \t]*)(?:let )?_ =", "$$1__DISCARD__ =")
+            let bareUnderscore = Regex.Match(withoutDiscardStatements, "(?<![\\w$$])_(?![\\w])")
             Assert.False(
                 bareUnderscore.Success,
                 "Rendered G# contains a bare '_' identifier reference:" + Environment.NewLine + rendered

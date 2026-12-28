@@ -193,9 +193,35 @@ func F() {
         "GS0155",
         "Cannot convert type 'string' to 'int32'."
     )
+    @InlineData(
+        "import System\nfunc F() { var a = 0 var g = () -> 1 a, g = (1, () -> throw Exception(\"e\")) }",
+        "GS0155",
+        "Cannot convert type '() -> void' to '() -> int32'."
+    )
     func MultiAssignment_ReusesExactSingleAssignmentDiagnostics(source string, id string, message string) {
         let diagnostic = Assert.Single(Bind(source).Where((d Diagnostic) -> d.Id == id))
         Assert.Equal(message, diagnostic.Message)
+    }
+
+    /// A discard and a new variable reject the same values as `let _ = …`, once, also when the variable is used.
+    @Theory
+    @InlineData("a, _ = 1, default", "GS0362", "default")
+    @InlineData("a, _ = 1, throw Exception(\"e\")", "GS0124", "throw Exception(\"e\")")
+    @InlineData("a, _ = (1, throw Exception(\"e\"))", "GS0124", "(1, throw Exception(\"e\"))")
+    @InlineData("a, let c = (1, throw Exception(\"e\"))\n a = c", "GS0124", "(1, throw Exception(\"e\"))")
+    @InlineData("a, let c = default\n a = c", "GS0362", "default")
+    @InlineData("a, let c = missing\n a = c", "GS0125", "missing")
+    @InlineData("a, let c = (1, 2, 3)\n a = c", "GS0167", "a, let c = (1, 2, 3)")
+    @InlineData("a, let c = 5\n a = c", "GS0167", "a, let c = 5")
+    @InlineData("a, let c = 1, default\n a = c", "GS0362", "default")
+    @InlineData("a, let c = 1, throw Exception(\"e\")\n a = c", "GS0124", "throw Exception(\"e\")")
+    @InlineData("a, let c = 1, missing\n a = c", "GS0125", "missing")
+    @InlineData("var b = 0\n a, b = (1, throw Exception(\"e\"))", "GS0124", "(1, throw Exception(\"e\"))")
+    func MultiAssignment_ValueWithoutATarget_ReportsOnce(statement string, id string, text string) {
+        let source = "import System\nfunc F() {\n var a = 0\n $statement\n}"
+        let diagnostic = Assert.Single(Bind(source))
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(text, source.Substring(diagnostic.Location.Span.Start, diagnostic.Location.Span.Length))
     }
 
     @Fact

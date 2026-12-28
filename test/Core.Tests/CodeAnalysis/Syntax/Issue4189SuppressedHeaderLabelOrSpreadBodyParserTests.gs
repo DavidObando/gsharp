@@ -127,7 +127,7 @@ class C { func F(other Pt) { for v in Numbers{...other, X: 1} { var y = v } } }
         // untouched by this fix — it never reaches the new non-empty path.
         const source = `
 package p
-class C { func F(disposing bool) { if disposing { } } }
+class C { func F(disposing bool) { if disposing { /* Only the condition is under test. */ } } }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -160,7 +160,7 @@ class C { func F() { var p = Pt{X: 1} } }
         const source = `
 package p
 data struct Pt { let X int32 }
-class C { func F(p Pt) { if Pt{X: 1} == p { } var x = 1 } }
+class C { func F(p Pt) { if Pt{X: 1} == p { /* Only the condition is under test. */ } var x = 1 } }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -223,7 +223,7 @@ class C { func F(flag bool, other Counters) { for v in flag ? Counters{X: 1} : o
         const source = `
 package p
 data struct Pt { let X int32 }
-class C { func F(flag Pt?, b string?) { if let x = Pt{X: 1}, let y = b { } else { } } }
+class C { func F(flag Pt?, b string?) { if let x = Pt{X: 1}, let y = b { /* Only the bindings are under test. */ } else { /* Only the bindings are under test. */ } } }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
@@ -243,7 +243,7 @@ class C { func F(flag Pt?, b string?) { if let x = Pt{X: 1}, let y = b { } else 
         // regress into an attempted (and impossible) struct-literal reading.
         const source = `
 package p
-class C { func F(flag bool) { if flag { retry: break } else { } } }
+class C { func F(flag bool) { if flag { retry: break } else { /* Only the labeled break is under test. */ } } }
 `
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)

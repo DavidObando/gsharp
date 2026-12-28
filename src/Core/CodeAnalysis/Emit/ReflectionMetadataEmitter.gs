@@ -2514,20 +2514,23 @@ internal class ReflectionMetadataEmitter {
                 return
             }
             if c.ExplicitConstructor != nil {
-                let firstHandle = MetadataTokens.MethodDefinitionHandle(firstCtorRow)
                 for var i = 0; i < c.ExplicitConstructors.Length; i++ {
-                    this.cache.ExplicitCtorHandles[c.ExplicitConstructors[i]] = MetadataTokens.MethodDefinitionHandle(
-                        firstCtorRow + i
+                    this.cache.RegisterClassConstructor(
+                        c,
+                        c.ExplicitConstructors[i],
+                        MetadataTokens.MethodDefinitionHandle(firstCtorRow + i)
                     )
                 }
-                this.cache.ClassCtorHandles[c] = firstHandle
-                this.cache.ClassPrimaryCtorHandles[c] = firstHandle
             } else if c.BaseConstructorInitializer != nil {
                 let forwardingHandle = MetadataTokens.MethodDefinitionHandle(firstCtorRow)
-                this.cache.ClassCtorHandles[c] = forwardingHandle
+                if c.PrimaryConstructorParameters.IsEmpty {
+                    this.cache.ClassCtorHandles[c] = forwardingHandle
+                }
                 this.cache.ClassPrimaryCtorHandles[c] = forwardingHandle
             } else {
-                this.cache.ClassCtorHandles[c] = MetadataTokens.MethodDefinitionHandle(firstCtorRow)
+                if !c.IsData || !c.HasPrimaryConstructor || c.PrimaryConstructorParameters.IsEmpty {
+                    this.cache.ClassCtorHandles[c] = MetadataTokens.MethodDefinitionHandle(firstCtorRow)
+                }
                 if c.HasPrimaryConstructor && classPrimaryCtorRows.TryGetValue(c, out var primaryRow) {
                     this.cache.ClassPrimaryCtorHandles[c] = MetadataTokens.MethodDefinitionHandle(primaryRow)
                 }
@@ -3351,8 +3354,6 @@ internal class ReflectionMetadataEmitter {
                 // designated init whose body is the conventional primary-ctor
                 // field-assignment sequence — route it through
                 // EmitClassPrimaryConstructor instead of the user-body path.
-                var firstHandle = default(MethodDefinitionHandle)
-                var firstAssigned = false
                 for explicitCtor in c.ExplicitConstructors {
                     var ctorHandle MethodDefinitionHandle
                     if explicitCtor.IsSynthesizedFromPrimaryConstructor {
@@ -3374,14 +3375,8 @@ internal class ReflectionMetadataEmitter {
                     } else {
                         ctorHandle = this.typeDefEmitter.EmitClassConstructorWithBody(c, explicitCtor)
                     }
-                    this.cache.ExplicitCtorHandles[explicitCtor] = ctorHandle
-                    if !firstAssigned {
-                        firstHandle = ctorHandle
-                        firstAssigned = true
-                    }
+                    this.cache.RegisterClassConstructor(c, explicitCtor, ctorHandle)
                 }
-                this.cache.ClassCtorHandles[c] = firstHandle
-                this.cache.ClassPrimaryCtorHandles[c] = firstHandle
             } else if c.BaseConstructorInitializer != nil {
                 // Issue #306: emit a single constructor that forwards arguments
                 // to the resolved base ctor. When a primary constructor is
@@ -3395,7 +3390,9 @@ internal class ReflectionMetadataEmitter {
                     ImmutableArray[ParameterSymbol].Empty
                 }
                 let forwardingHandle = this.typeDefEmitter.EmitClassConstructorWithBaseInitializer(c, ctorParams)
-                this.cache.ClassCtorHandles[c] = forwardingHandle
+                if ctorParams.IsEmpty {
+                    this.cache.ClassCtorHandles[c] = forwardingHandle
+                }
                 this.cache.ClassPrimaryCtorHandles[c] = forwardingHandle
             } else {
                 if c.IsData && c.HasPrimaryConstructor {

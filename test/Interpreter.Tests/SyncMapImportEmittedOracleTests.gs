@@ -97,7 +97,9 @@ run()`
             if extPath != nil {
                 try {
                     Assembly.LoadFrom(extPath)
-                } catch { }
+                } catch {
+                    /* The emitted test can still resolve the fixture through its load context. */
+                }
             }
             // ADR-0082 / issue #722: `go` is gated behind this import.
             let fullSource = source

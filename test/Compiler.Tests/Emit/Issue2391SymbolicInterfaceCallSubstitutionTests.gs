@@ -113,7 +113,11 @@ func Bad(repo IRepo[Color], value Other?) Color? {
 }`
         let (exitCode, stdout, stderr) = CompileWithContracts(source, run: false)
         Assert.NotEqual(0, exitCode)
-        Assert.Contains("GS0155", stdout + stderr, StringComparison.Ordinal)
+        Assert.Contains(
+            "test.gs(13,22,13,27): error GS0154: Parameter 'value' requires a value of type 'Color?' but was given a value of type 'Other?'.",
+            stdout + stderr,
+            StringComparison.Ordinal
+        )
     }
 
     @Fact
@@ -215,7 +219,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
