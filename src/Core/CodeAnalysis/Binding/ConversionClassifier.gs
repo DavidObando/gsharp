@@ -134,6 +134,7 @@ internal class ConversionClassifier {
     private var isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)?
     private var bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol, bool) -> BoundExpression)?
     private var nilLambdaRebinds HashSet[LambdaExpressionSyntax]?
+    private var expressionTreeReturnRebinds HashSet[LambdaExpressionSyntax]?
 
     /// Issue #6747: sets the binder of a function literal against a delegate target, which the binder
     /// creates after this classifier.
@@ -1487,6 +1488,15 @@ internal class ConversionClassifier {
                 Diagnostics.ReportExpressionTreeTargetMustBeDelegate(diagnosticLocation, type!!)
                 return BoundErrorExpression(nil)
             }
+            if expressionTreeLiteral.FunctionType is FunctionTypeSymbol boundShape &&
+                !CallBindingHandleQueries.HasExactExpressionTreeInputs(
+                    expressionTreeLiteral,
+                    boundShape,
+                    expressionTreeTargetFunction
+                ) {
+                Diagnostics.ReportCannotConvert(diagnosticLocation, boundShape, type!!)
+                return BoundErrorExpression(expressionTreeLiteral.Syntax)
+            }
             // Issue #3518/#6764: expression-tree returns initially retain a lambda's
             // natural body shape. When the return needs an implicit conversion that
             // changes the value's representation (numeric, nullable, boxing or
@@ -1495,11 +1505,34 @@ internal class ConversionClassifier {
             // upcast keeps the natural body, as in C#.
             if expressionTreeLiteral.Syntax is LambdaExpressionSyntax lambdaSyntax &&
                 expressionTreeLiteral.FunctionType is FunctionTypeSymbol sourceFunction &&
-                RequiresExpressionTreeReturnConversion(
-                    sourceFunction.ReturnType,
-                    expressionTreeTargetFunction.ReturnType
+                sourceFunction.ReturnType != TypeSymbol.Error &&
+                (
+                    RequiresExpressionTreeReturnConversion(
+                        sourceFunction.ReturnType,
+                        expressionTreeTargetFunction.ReturnType
+                    ) ||
+                        (
+                            expressionTreeTargetFunction.ReturnType == TypeSymbol.Void &&
+                                sourceFunction.ReturnType != TypeSymbol.Void &&
+                                lambdaSyntax.Body is not ParenthesizedExpressionSyntax &&
+                                AssignmentTargetSyntaxFacts.IsCallResult(lambdaSyntax.Body)
+                        )
                 ) {
-                return bindExpressionWithTargetType(lambdaSyntax, type!!)
+                let active = expressionTreeReturnRebinds ?? HashSet[LambdaExpressionSyntax]()
+                expressionTreeReturnRebinds = active
+                if !active.Add(lambdaSyntax) {
+                    Diagnostics.ReportCannotConvert(
+                        lambdaSyntax.Body.Location,
+                        sourceFunction.ReturnType,
+                        expressionTreeTargetFunction.ReturnType
+                    )
+                    return BoundErrorExpression(lambdaSyntax)
+                }
+                try {
+                    return bindExpressionWithTargetType(lambdaSyntax, type!!)
+                } finally {
+                    active.Remove(lambdaSyntax)
+                }
             }
             if expressionTreeLiteral.FunctionType is FunctionTypeSymbol treeFunction &&
                 treeFunction.ReturnType != TypeSymbol.Error &&

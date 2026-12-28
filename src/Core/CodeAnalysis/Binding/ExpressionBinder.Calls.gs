@@ -3030,7 +3030,8 @@ internal partial class ExpressionBinder {
         slotOf([]ParameterInfo) -> int32,
         target FunctionTypeSymbol,
         inferReturnTypeFromBody bool,
-        convertToTarget(BoundExpression) -> BoundExpression
+        convertToTarget(BoundExpression) -> BoundExpression,
+        callArgumentCount int32 = -1
     ) BoundExpression -> BindLambdaWithCandidateTarget(
         lambdaSyntax,
         candidateParameterLists,
@@ -3038,7 +3039,8 @@ internal partial class ExpressionBinder {
         target,
         inferReturnTypeFromBody,
         convertToTarget,
-        out _
+        out _,
+        callArgumentCount
     )
 
     /// Issue #5569: (cref:BindLambdaWithCandidateTarget) that also tells whether the literal keeps its natural type.
@@ -3058,24 +3060,40 @@ internal partial class ExpressionBinder {
         target FunctionTypeSymbol,
         inferReturnTypeFromBody bool,
         convertToTarget(BoundExpression) -> BoundExpression,
-        out keepsNaturalType bool
+        out keepsNaturalType bool,
+        callArgumentCount int32 = -1
     ) BoundExpression {
         keepsNaturalType = false
         let alternatives = List[Type]()
         var isExpressionTreeTarget = false
         var hasRuntimeDelegateTarget = false
-        let AddAlternative = func(slotType Type) {
+        var treeCount = 0
+        var hasOtherLiteralTarget = false
+        let AddAlternative = func(slotType Type, matchesArity bool) {
             if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out _) {
                 isExpressionTreeTarget = true
+                if matchesArity {
+                    treeCount++
+                }
                 return
             }
             if MemberLookup.TryGetLambdaTargetFunctionType(slotType, out _) {
                 hasRuntimeDelegateTarget = true
+                hasOtherLiteralTarget |= matchesArity
                 return
             }
             // A bare type parameter can take the natural type by inference, if its constraints accept it.
             if !slotType.IsByRef && (slotType.IsGenericParameter || !slotType.ContainsGenericParameters) {
                 alternatives.Add(slotType)
+                hasOtherLiteralTarget |= matchesArity &&
+                    (
+                        slotType.IsGenericParameter ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(object)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(Delegate)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(MulticastDelegate)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(System.Linq.Expressions.Expression)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(System.Linq.Expressions.LambdaExpression))
+                    )
             }
         }
         for parameters in candidateParameterLists {
@@ -3085,15 +3103,34 @@ internal partial class ExpressionBinder {
             }
             // A trailing `params` array also takes the literal as an element of its expanded form.
             let last = parameters.Length - 1
-            if last >= 0 && index >= last && ClrOverloadResolution.IsParamsArrayParameter(parameters[last]) {
+            let hasParams = last >= 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[last])
+            let matchesArity = callArgumentCount < 0 ||
+                (
+                    (callArgumentCount <= parameters.Length || hasParams) &&
+                        !parameters
+                            .Skip(callArgumentCount)
+                            .Any(
+                                (parameter ParameterInfo) -> !parameter.IsOptional &&
+                                    !parameter.HasDefaultValue &&
+                                    !ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                            )
+                )
+            if hasParams && index >= last {
                 if ClrOverloadResolution.GetParamsElementClrType(parameters[last].ParameterType) is {} elementType {
-                    AddAlternative(elementType)
+                    AddAlternative(elementType, matchesArity)
                 }
             }
             if index < parameters.Length {
                 let slotParameterType = ConversionClassifier.GetPlainValueClrParameterType(parameters[index])
-                AddAlternative(slotParameterType)
+                AddAlternative(slotParameterType, matchesArity)
             }
+        }
+        if treeCount >= 2 &&
+            !hasOtherLiteralTarget &&
+            target.ReturnType == TypeSymbol.Void &&
+            lambdaSyntax.Body is not BlockExpressionSyntax {
+            // Keep the natural return type until the two tree conversions are ranked.
+            return lambdas.BindLambdaExpression(lambdaSyntax, target, inferReturnTypeFromBody: true)
         }
         let applyTargetConversion = !(isExpressionTreeTarget && hasRuntimeDelegateTarget)
         if alternatives.Count == 0 {

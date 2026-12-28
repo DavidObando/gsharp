@@ -1271,6 +1271,39 @@ public async func Main() int32 {
         Assert.Equal("22,7" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
+    @Fact
+    func StackOnlySignatureFallbackRejectsParametersButAllowsDirectReceiver() {
+        using let work = Workspace()
+        let (code, log) = work.TryCompile("StackOnlyParameter.dll", "StackOnlyParameter.gs", `import System
+import System.Threading.Tasks
+async func Read(input Span[int32]) int32 {
+    let length = input.Length
+    await Task.Yield()
+    return length
+}
+`, "/target:library", runtimeAsync: true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("StackOnlyParameter.gs(3,17,3,22): error GS0219:", log, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(work.Root, "StackOnlyParameter.dll")))
+
+        let app = work.CompileApp("StackOnlyReceiver.dll", "StackOnlyReceiver.gs", `import System
+import System.Threading.Tasks
+
+ref struct Box {
+    var Value int32
+    async func Read() int32 {
+        let value = this.Value
+        await Task.Yield()
+        return value
+    }
+}
+Console.WriteLine(Box{Value: 1}.Read().Result)
+`, runtimeAsync: true)
+        AssertHasRuntimeAsyncFlag(app, "Box", "Read", expected: true)
+        Assert.Empty(StateMachineTypeNames(app))
+        Assert.Equal("1" + Environment.NewLine, work.Run(app, expectedExitCode: 0))
+    }
+
     private class Workspace : IDisposable {
         internal let Root string = Directory.CreateTempSubdirectory("gs_adr0232_s2_").FullName
 

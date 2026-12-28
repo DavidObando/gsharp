@@ -3211,6 +3211,17 @@ open class Compilation : IDisposable {
             using let asyncIteratorPhase = CompilationMeasurements.BeginPhase("lowering.async-iterators")
             let asyncIteratorRewriteResult = AsyncIteratorRewriter.Rewrite(program, references)
             asyncIteratorPhase?.Dispose()
+            let signatureDiagnostics = DiagnosticBag()
+            for plan in asyncRewriteResult.StateMachines {
+                AsyncEmitPrecheck.CheckStateMachineSignature(plan.KickoffMethod, signatureDiagnostics)
+            }
+            for plan in iteratorRewriteResult.Plans {
+                AsyncEmitPrecheck.CheckStateMachineSignature(plan.Function, signatureDiagnostics)
+            }
+            for plan in asyncIteratorRewriteResult.Plans {
+                AsyncEmitPrecheck.CheckStateMachineSignature(plan.Function, signatureDiagnostics)
+            }
+            AsyncEmitPrecheck.CheckAsyncLiteralSignatures(program, signatureDiagnostics)
             // Gate: fail fast on unsupported async constructs after lowering.
             // This runs after the rewriters because it inspects StateMachineType
             // which is set during AsyncStateMachineRewriter.Rewrite.
@@ -3219,6 +3230,7 @@ open class Compilation : IDisposable {
                 .Diagnostics
                 .Where((d Diagnostic) -> d.IsError)
                 .Concat(AsyncEmitPrecheck.Check(program))
+                .Concat(signatureDiagnostics.ToImmutableArray())
                 .ToImmutableArray()
             let lowered = LoweredProgram(asyncRewriteResult, iteratorRewriteResult, asyncIteratorRewriteResult)
             return (lowered, program, diagnostics)

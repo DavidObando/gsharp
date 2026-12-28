@@ -5575,6 +5575,11 @@ internal partial class ExpressionBinder {
                 staticMethodGroup,
                 out var originalMethods
             )
+            if deferredStaticLambdaIndices != nil {
+                let prepared = arguments.ToBuilder()
+                overloads.BindDeferredExpressionTreeArguments(selectionGroup, prepared, ce, argumentNames, ownerType)
+                arguments = prepared.ToImmutable()
+            }
             var method FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
                 selectionGroup,
                 arguments,
@@ -5639,6 +5644,12 @@ internal partial class ExpressionBinder {
                         OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
                     } else {
                         cast[ExpressionSyntax](staticLambda)
+                    }
+                    if idx < method.Parameters.Length &&
+                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(method.Parameters[idx].Type, out _) &&
+                        TypeSymbol.ContainsTypeParameter(method.Parameters[idx].Type) {
+                        // Bind the tree after its method type arguments are known.
+                        continue
                     }
                     if idx < method.Parameters.Length &&
                         TryBindLambdaExpressionWithTargetType(
@@ -5867,6 +5878,13 @@ internal partial class ExpressionBinder {
                             }
                         }
                     }
+                    overloads.InferFromExpressionTreeArguments(
+                        method.TypeParameters,
+                        method.Parameters,
+                        0,
+                        arguments[.. inferenceLimit],
+                        substitution
+                    )
                     for tp in method.TypeParameters {
                         if !substitution.ContainsKey(tp) {
                             Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, method.Name, tp.Name)
