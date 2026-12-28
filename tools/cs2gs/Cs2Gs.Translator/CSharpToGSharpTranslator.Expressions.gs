@@ -28062,7 +28062,7 @@ partial class CSharpToGSharpTranslator {
             if this.state.HoistedHandlerArguments.TryGetValue(argument, out var hoistedHandlerArgument) {
                 return hoistedHandlerArgument
             }
-            let translated GExpression? = this.TranslateExpression(argument.Expression)
+            let translated = this.PreserveWideConstantArgument(argument, this.TranslateExpression(argument.Expression))
             // Issue #3564: a TUPLE-typed key whose G#-side elements are
             // promoted-nullable while the indexer's key tuple elements are not
             // (`store[key]` where `key` is `(ISymbol?, SyntaxNode)` against a

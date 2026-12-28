@@ -6051,7 +6051,8 @@ partial class CSharpToGSharpTranslator {
                     element,
                     translated,
                     numericTarget,
-                    explicitNumericTarget: elementType
+                    explicitNumericTarget: elementType,
+                    addParameter: targetParameterSymbol as IParameterSymbol
                 )
             }
             if elementSymbol != nil &&

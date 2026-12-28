@@ -148,12 +148,10 @@ open class Issue4612StoreBridgeInventoryTests {
         )
         // The pinned C# archive has an independent inventory. Do not mask changes to either source tree.
         if !isGSharp {
-            expected.Remove("ConditionalGuardedReceiver")
-            expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
-            expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
             expected.Remove("BuildBridgedTupleLeaf")
             expected.Remove("BuildBridgedTupleLiteral")
             expected.Remove("BuildCachedSwitchTypeConversion")
+            expected.Remove("ConditionalGuardedReceiver")
             expected.Remove("ForgiveInitializerElementValueCore")
             expected.Remove("RewriteRecordDeconstruction")
             expected.Remove("TranslateConversionCapturingAndPatternTest")
@@ -162,9 +160,11 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
             expected["BuildPatternNarrowingReplacement"] = 4
+            expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
+            expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TryBuildNestedNegatedGuardHoist"] = 1
         }
         if !expected.SequenceEqual(actual) {
@@ -206,7 +206,7 @@ open class Issue4612StoreBridgeInventoryTests {
             ["BuildNullConditionalStaticExtensionHelper"] = (1, "receiver of a ?. helper, guarded by its nil test"),
             ["BuildPatternNarrowingReplacement"] = (6, "pattern binding narrowed by the enclosing test"),
             ["BuildPositiveValueGuardHoist"] = (1, "value narrowed by the hoisted guard"),
-            ["ConditionalGuardedReceiver"] = (1, "receiver of a ?. access"),
+            ["ConditionalGuardedReceiver"] = (1, "conditional-access receiver after the nil guard, not a store"),
             ["EmitGuardedFieldLocalCaptures"] = (1, "field capture narrowed by its guard"),
             ["ForgiveInitializerElementValueCore"] = (
                 1,

@@ -1325,7 +1325,8 @@ internal partial class ExpressionBinder {
                                 ce.Arguments[slotIndex],
                                 literal,
                                 target.DelegateType
-                            )
+                            ),
+                            callArgumentCount: ce.Arguments.Count + probe.ReceiverParameterOffset
                         )
                     }
                 }
@@ -1669,7 +1670,8 @@ internal partial class ExpressionBinder {
                             ce.Arguments[slotIndex],
                             literal,
                             target.DelegateType
-                        )
+                        ),
+                        callArgumentCount: ce.Arguments.Count + offset
                     )
                 }
             }
@@ -3498,7 +3500,8 @@ internal partial class ExpressionBinder {
                                         argument,
                                         literal,
                                         nominalTarget
-                                    )
+                                    ),
+                                    callArgumentCount: ce.Arguments.Count
                                 )
                             )
                             lambdaHandled = true
