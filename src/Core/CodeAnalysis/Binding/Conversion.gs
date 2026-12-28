@@ -2834,6 +2834,7 @@ class Conversion {
         internal func ProvesNominalReference(source TypeSymbol, target TypeSymbol) bool {
             let sourceShape = source.StripToBareShape()
             let targetShape = target.StripToBareShape()
+            let needsSymbolicProof = NeedsSymbolicNominalProof(sourceShape) || NeedsSymbolicNominalProof(targetShape)
             if !IsReferenceLikeTarget(sourceShape) || !IsReferenceLikeTarget(targetShape) {
                 return false
             }
@@ -2844,8 +2845,8 @@ class Conversion {
             }
             // The caller classified the contracts, so one runtime type is the same reference (#5544).
             // Reference annotations have no runtime type, also inside a tuple argument. A `Nullable<V>` stays distinct.
-            if AreTypeArgumentsEquivalent(sourceShape, targetShape) ||
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceShape, targetShape) {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceShape, targetShape) ||
+                (!needsSymbolicProof && AreTypeArgumentsEquivalent(sourceShape, targetShape)) {
                 return true
             }
             if ConversionMetadataHelpers.IsObjectType(targetShape) {
@@ -3000,12 +3001,62 @@ class Conversion {
                 ConversionMetadataHelpers.IsHandleBackedType(targetShape) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceShape, targetShape)
             }
-            return if MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
+            return if !needsSymbolicProof &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(targetShape, out var targetClr) {
                 ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
             } else {
                 false
             }
+        }
+
+        private func NeedsSymbolicNominalProof(type TypeSymbol) bool ->
+        TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type)
+
+        internal func ShareImportedGenericDefinition(source TypeSymbol, target TypeSymbol) bool {
+            let source = source.StripToBareShape()
+            let target = target.StripToBareShape()
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(source, out var sourceMetadata, out _) {
+                if ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out var targetMetadata, out _) {
+                    return MetadataTypeSymbolQueries.AreSameDefinition(sourceMetadata, targetMetadata)
+                }
+                return TryGetConstructedGenericShape(target, out var targetOpen, out _) &&
+                    MetadataTypeSymbolQueries.AreSameDefinition(sourceMetadata, targetOpen)
+            }
+            if !TryGetConstructedGenericShape(source, out var sourceOpen, out _) {
+                return false
+            }
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(target, out var metadata, out _) {
+                return MetadataTypeSymbolQueries.AreSameDefinition(metadata, sourceOpen)
+            }
+            return TryGetConstructedGenericShape(target, out var legacyOpen, out _) &&
+                ClrTypeUtilities.AreSame(sourceOpen, legacyOpen)
+        }
+
+        internal func ProvesSymbolicTupleElementConversions(source TypeSymbol, target TypeSymbol) bool {
+            if !TupleTypeSymbol.TryGetTupleShape(source, out var sourceElements) ||
+                !TupleTypeSymbol.TryGetTupleShape(target, out var targetElements) {
+                return true
+            }
+            if sourceElements.Length != targetElements.Length {
+                return false
+            }
+            for var i = 0; i < sourceElements.Length; i++ {
+                let from = sourceElements[i]
+                let to = targetElements[i]
+                if !(NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) {
+                    continue
+                }
+                if IsReferenceLikeTarget(from.StripToBareShape()) &&
+                    IsReferenceLikeTarget(to.StripToBareShape()) &&
+                    !ProvesNominalReference(from, to) {
+                    return false
+                }
+                if !ProvesSymbolicTupleElementConversions(from, to) {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Relates one variant position. Classification checks the argument once; the nominal proof alone then

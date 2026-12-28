@@ -320,6 +320,23 @@ func Main() {
     }
 
     @Fact
+    func SubstitutedSlotsRejectErasedNestedArraysAndSameDefinitionProjections() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`package P
+import System
+import System.Collections.Generic
+class D {}
+func Nested[E](x IEqualityComparer[[][]IEnumerable[E]], a [][][]object) int32 -> x.GetHashCode(a)
+func DelegateElement[E](x IEqualityComparer[[]Func[IEnumerable[E]]], a []Func[[]object]) int32 -> x.GetHashCode(a)
+func NoCopy[E](x ICollection[List[E]]) { x.Add(List[int32]{42}) }
+func NoCopyClosed(x ICollection[List[D]]) { x.Add(List[int32]{42}) }
+func TupleElement[E](x ICollection[(Func[E], int32)], a (Func[object], int32)) { x.Add(a) }`, "nominal-substituted-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(5, output.Split("error GS0154:").Length - 1)
+        Assert.Contains("nominal-substituted-slots.gs(5,96,5,97): error GS0154:", output)
+    }
+
+    @Fact
     func ConstrainedComparersUseNominalArrayCovariance() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`package P

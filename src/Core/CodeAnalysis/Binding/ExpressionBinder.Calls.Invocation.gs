@@ -6878,7 +6878,8 @@ internal partial class ExpressionBinder {
             methodName,
             argumentNames,
             receiver?.Type ?? effectiveReceiverType,
-            requireSubstitutedParameter: effectiveReceiverClr.IsInterface
+            requireSubstitutedParameter: effectiveReceiverClr.IsInterface,
+            diagnosticTypeArguments: typeArgSymbols
         ) {
             return BoundErrorExpression(nil)
         }
@@ -6917,7 +6918,8 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string],
         receiverType TypeSymbol?,
         requireSubstitutedParameter bool = false,
-        getCandidateOwner((MethodInfo) -> TypeSymbol)? = nil
+        getCandidateOwner((MethodInfo) -> TypeSymbol)? = nil,
+        diagnosticTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) bool {
         let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
         var sole MethodInfo? = nil
@@ -6936,7 +6938,7 @@ internal partial class ExpressionBinder {
             ) {
                 hasGenericCandidate |= candidate.ContainsGenericParameters
                 matches++
-                sole = if isExpanded { default(MethodInfo?) } else { candidate }
+                sole = if isExpanded && !requireSubstitutedParameter { default(MethodInfo?) } else { candidate }
                 soleMapping = mapping
             }
         }
@@ -6963,7 +6965,11 @@ internal partial class ExpressionBinder {
                 return false
             }
         }
-        if hasGenericCandidate {
+        let canSubstituteMethod = requireSubstitutedParameter &&
+            sole != nil &&
+            !diagnosticTypeArguments.IsDefaultOrEmpty &&
+            sole.GetGenericArguments().Length == diagnosticTypeArguments.Length
+        if hasGenericCandidate && !canSubstituteMethod {
             if matches != 1 || sole == nil || ce.TypeArgumentList != nil {
                 return false
             }
@@ -7013,6 +7019,7 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: receiverType,
+                explicitMethodTypeArguments: diagnosticTypeArguments,
                 requireSubstitutedParameter: true
             )
         } else {
@@ -7021,10 +7028,13 @@ internal partial class ExpressionBinder {
         for var i = 0; i < arguments.Length; i++ {
             let paramIndex = soleMapping?[i] ?? i
             if paramIndex < 0 || paramIndex >= parameters.Length || i >= ce.Arguments.Count {
-                return false
+                return reported
             }
             let parameter = parameters[paramIndex]
             let argument = arguments[i]
+            if requireSubstitutedParameter && ClrOverloadResolution.IsParamsArrayParameter(parameter) {
+                continue
+            }
             if parameter.ParameterType.IsByRef {
                 if requireSubstitutedParameter {
                     continue
@@ -7032,7 +7042,12 @@ internal partial class ExpressionBinder {
                 return reported
             }
             let target = if receiverType != nil {
-                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, sole, paramIndex)
+                MemberLookup.GetClrMethodParameterTypeSymbol(
+                    receiverType,
+                    sole,
+                    paramIndex,
+                    AsNullableElements(diagnosticTypeArguments)
+                )
             } else {
                 ClrNullability.GetParameterTypeSymbol(parameter)
             }

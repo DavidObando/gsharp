@@ -93,9 +93,9 @@ public func Probe() int32 {
     }
 
     @Theory
-    @InlineData("object", "GS0156")
-    @InlineData("Other", "GS0155")
-    func ImportedExpandedParams_UnrelatedActualSourceIsRejected(sourceType string, diagnostic string) {
+    @InlineData("object")
+    @InlineData("Other")
+    func ImportedExpandedParams_UnrelatedActualSourceIsRejected(sourceType string) {
         using let fixture = Issue4731InheritedClrInterfaceConversionEmitTests.Fixture()
         let result = fixture.Compile((`package Issue4731.ConstrainedParamsNegative
 import Issue4731.Contracts
@@ -105,7 +105,11 @@ func Factory() Base -> Base()
 public func Bad(receiver IParamsReceiver, value ` + "$sourceType" + `) object ->
     receiver.Choose[Base](value, Factory)`))
         Assert.NotEqual(0, result.ExitCode)
-        Assert.True(result.Output.Contains("error " + diagnostic + ":", StringComparison.Ordinal), result.Output)
+        Assert.Contains(
+            "Consumer.gs(7,27,7,32): error GS0154: Parameter 'value' requires a value of type 'Base' but was given a value of type '$sourceType'.",
+            result.Output,
+            StringComparison.Ordinal
+        )
         Assert.False(File.Exists(result.AssemblyPath))
     }
 
