@@ -672,8 +672,8 @@ internal shared class StatementBinderHandleQueries {
     /// (cref:TypeParameterSymbol.Bound) leads to one. Such a bound proves that every type argument derives
     /// from `System.Exception`. A constraint on the chain that has an error
     /// (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the bound unknown, so the type is accepted.
-    /// So is an imported type whose hierarchy needs an assembly that was not supplied, which is only a warning
-    /// (GS9100).
+    /// So is a source class with an unknown base (cref:StructSymbol.HasUnknownBase), and an imported type whose
+    /// hierarchy needs an assembly that was not supplied, which is only a warning (GS9100).
     /// O(d) for a chain of d bounds, plus the base walk of the final type.
     internal func IsExceptionType(type TypeSymbol?, exceptionType TypeSymbol, references ReferenceResolver?) bool {
         var current TypeSymbol? = type
@@ -686,6 +686,7 @@ internal shared class StatementBinderHandleQueries {
             current = parameter.Bound
         }
         return IsAssignableToExceptionType(current, exceptionType, references) ||
+            (MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) as StructSymbol)?.HasUnknownBase == true ||
             DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(current, references, out _)
     }
 
