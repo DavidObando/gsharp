@@ -334,8 +334,20 @@ internal partial class OverloadResolver {
         parameter ParameterSymbol? = nil
     ) bool {
         result = nil
+        if expectedType != nil && conversions.RejectUntargetedLambdaResult(argument, expectedType) {
+            result = BoundErrorExpression.WithFailedOperands(argument)
+            return true
+        }
         let lambda LambdaExpressionSyntax? = lambdaSyntax ??
             GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if expectedType != nil &&
+            argument is BoundErrorExpression &&
+            lambda != nil &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
+            !TypeSymbol.ContainsTypeParameter(expectedType) {
+            result = bindExpressionWithTargetType(lambda, expectedType)
+            return true
+        }
         if expectedType == nil ||
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) ||
             (argument.Type != nil && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(argument.Type, out _)) ||

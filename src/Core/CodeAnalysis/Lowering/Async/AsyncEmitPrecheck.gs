@@ -6,9 +6,11 @@ package GSharp.Core.CodeAnalysis.Lowering.Async
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System.Collections.Generic
 import System.Collections.Immutable
 
 /// Safety-net gate that prevents the emitter from crashing on async
@@ -76,5 +78,59 @@ shared class AsyncEmitPrecheck {
         }
         let anchor = declaration.AsyncModifier ?? declaration.Identifier
         return anchor?.Location ?? declaration.Location
+    }
+
+    // Kickoff arguments become fields even when MoveNext never reads them.
+    internal func CheckStateMachineSignature(function FunctionSymbol, diagnostics DiagnosticBag) {
+        if function.ThisParameter is {} receiver && TypeSymbol.IsByRefLike(receiver.Type) {
+            ReportStateMachineParameter(receiver, function, diagnostics)
+        }
+        for parameter in function.EmittedParameters {
+            if !object.ReferenceEquals(parameter, function.ThisParameter) &&
+                (
+                    parameter.RefKind != RefKind.None ||
+                        parameter.Type is ByRefTypeSymbol ||
+                        TypeSymbol.IsByRefLike(parameter.Type)
+                ) {
+                ReportStateMachineParameter(parameter, function, diagnostics)
+            }
+        }
+    }
+
+    internal func CheckAsyncLiteralSignatures(program BoundProgram, diagnostics DiagnosticBag) {
+        let seen = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+        for literal in SlotPlanner.CollectFunctionLiterals(program) {
+            let function = literal.Function
+            if function.IsAsync &&
+                !AsyncIteratorDetection.IsAsyncIteratorFunction(function, literal.Body) &&
+                seen.Add(function) {
+                // Runtime Async falls back for a signature with stack-only arguments.
+                CheckStateMachineSignature(function, diagnostics)
+            }
+        }
+    }
+
+    private func ReportStateMachineParameter(
+        parameter ParameterSymbol,
+        function FunctionSymbol,
+        diagnostics DiagnosticBag
+    ) {
+        let anchor = parameter.DeclaringSyntax ??
+            function.Declaration?.Identifier ??
+            (function.AssociatedSymbol as PropertySymbol)?.Declaration?.Identifier
+        let subject = if parameter.IsReceiverParameter { "the receiver" } else { "parameter '${parameter.Name}'" }
+        let location = anchor?.Location ?? default(TextLocation)
+        if parameter.RefKind != RefKind.None || parameter.Type is ByRefTypeSymbol {
+            diagnostics.ReportByRefCannotEscape(
+                location,
+                "$subject cannot be stored in an async or iterator state machine"
+            )
+        } else {
+            diagnostics.ReportByRefLikeEscape(
+                location,
+                parameter.Type,
+                "be stored as $subject in an async or iterator state machine"
+            )
+        }
     }
 }

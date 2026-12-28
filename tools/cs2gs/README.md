@@ -42,6 +42,19 @@ Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
 
+Reassigned setter `value` parameters use a mutable local, like reassigned
+method parameters. A null literal stored by deconstruction into an oblivious
+reference property uses `default(T)` when its emitted setter requires `T`.
+This does not change the property's signature or metadata.
+Plain assignments to imported indexers in nullable-disabled code also use
+`default(T)` for null literals when the emitted setter requires `T`.
+Nullable setter values and dictionary initializers keep `nil`.
+
+LINQ query syntax uses anonymous scope objects when the selected operator
+quotes its selectors. A `let` reference member can infer its nullable type
+from the emitted expression. Operators that take delegates keep the tuple
+lowering even if the query is inside an expression tree.
+
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
 overload. Void delegates still discard the result.
@@ -112,11 +125,32 @@ Collection initializers and collection expressions lowered to `Add` calls use
 the selected parameter types to preserve constant numeric conversions and array
 covariance. An array cast keeps the original array instance.
 
+Object initializers keep the literal form when it runs the same construction.
+If a literal would skip the selected parameterless constructor, cs2gs emits
+`T() { Member = value }` so the constructor runs before the member writes.
+In control-flow heads and exception filters, parentheses separate exposed
+braces from the body. For implicit parameterless construction of a
+primary-constructor struct, the translator keeps equivalent literals. If a
+literal would run member initializers that C# skips, the translation starts
+from `default(T)` and applies the member writes. This also skips boxing,
+nullable wrapping, and user-defined conversions of primary parameters.
+
+Calls and initializers pin an integer constant to the C# parameter type
+when a narrower G# overload could change selection, including where a different
+argument makes the narrower overload competitive. If the other call arguments
+can match their parameter types with literal suffixes, those suffixes keep the
+wide constant unchanged. A reference conversion preserves the original integer
+type when the value is boxed, including when an expanded `params object[]`
+overload competes with an `object?` parameter.
+
 Coordinated interpolated-string handlers use the translated call or constructor
 type arguments for captured parameters and the handler. Where a forwarded
 class-constrained `T?[]` retains `?` but an unconstrained handler constructor
 slot erases it, the handler uses a nullable argument at that slot. Boxing an
 absent nullable value for an `object?` constructor parameter passes nil.
+Explicit handler construction keeps its selected constructor and arguments.
+The call adapts the resulting value when the coordinated parameter differs
+only in reference annotations that erase to the same CLR type.
 
 ## Build
 
@@ -570,6 +604,16 @@ must stay equal to the inventory's unsupported rows
 (`TranslatorExhaustivenessTests`), so an accidental fallthrough is minted
 `CS2GS-GAP` instead of hiding behind `CS2GS-UNSUPPORTED`.
 
+G# cannot declare CLR `ref` fields, even in `ref struct` types. cs2gs
+reports `CS2GS-GAP` at these declarations instead of emitting value fields.
+It also rejects reference reassignment (`alias = ref value`). For `ref` and
+`ref readonly` iteration it borrows each element from the original span or
+from a directly callable ref enumerator, and reports a gap for other enumerator
+patterns. An entry point with a ref loop keeps an explicit `Main`, so the
+reference remains local. An iterator can read array-backed spans by value
+when the loop body cannot observe a difference; other ref loops in iterators
+report a gap. A `scoped ref` local keeps its alias and scope.
+
 The `corpus/grid/G01…G14` apps are the per-construct differential fixtures:
 one construct per `Constructs/<SyntaxKind>.cs`, executable, stdout
 byte-compared C#-vs-G# in stage 4.
@@ -725,9 +769,15 @@ A constrained call or setter uses writable receiver storage when its type
 parameter can be a value type. A mutating call uses a separate copy when C#
 reads a value but the translated receiver could alias storage. The translator
 applies the same rule to a `?.` receiver, including fields of a readonly
-struct receiver. It does not insert copy blocks into expression trees, quoted
-query clauses, or bare conditional-access continuations. Definite reference
-receivers keep their argument evaluation order and deferred null check.
+struct receiver. It captures each enclosing conditional receiver before it
+copies readonly storage inside the continuation, including get-only and init-only auto-properties.
+Other by-value property results already hold a copy. During field initialization, it uses
+`Unsafe.AsRef` for a conditional call or property write that C# permits to
+mutate the readonly field. Expression trees and quoted query clauses keep
+their original form.
+Definite reference receivers keep their argument evaluation order and deferred
+null check. Property writes and promoted numeric updates use the same storage
+decision. Readonly async and iterator struct methods mutate their own copy of `this`.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

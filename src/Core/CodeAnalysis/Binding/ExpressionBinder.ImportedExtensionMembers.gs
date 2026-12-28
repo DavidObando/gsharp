@@ -6302,7 +6302,9 @@ internal partial class ExpressionBinder {
                 argumentOffset: argumentOffset,
                 nativeConversions: conversions,
                 receiverType: receiverType,
-                explicitMethodTypeArguments: explicitMethodTypeArguments
+                explicitMethodTypeArguments: explicitMethodTypeArguments,
+                // Reduced inference can withhold the lambda's CLR type. Do not admit a discard when a value target may be missing.
+                allowExpressionTreeValueDiscard: argumentOffset == 0
             )
         }
         return (

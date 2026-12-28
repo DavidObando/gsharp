@@ -479,6 +479,17 @@ When Roslyn selects a named runtime delegate for a lambda with an explicit C# re
 
 G# has **no query-comprehension syntax**, so a C# query expression (`from n in numbers orderby n select n`) is **lowered to the equivalent method-call chain** the C# compiler itself desugars it into: `numbers.OrderBy((n int32) -> n).Select((n int32) -> n)`. `where`/`orderby`/`select`/`from-continuation` map to `.Where`/`.OrderBy`(+`.ThenBy`)/`.Select`/nested calls. The lowering is faithful because it reproduces Roslyn's own query-to-method translation.
 
+An explicitly typed `from T x in source` uses the `Cast<T>` selected by
+Roslyn, including `Queryable.Cast<T>` for a quoted query. In a quoted null
+comparison, the compiler converts an open type parameter to `object` so the
+comparison also works when `T` closes over a value type. The named data classes
+that represent C# anonymous objects carry a generated-code marker; the
+compiler uses their primary properties, in constructor order, for
+`NewExpression.Members`. Ordinary named data classes do not get this list.
+String indexing quotes a call to `String.get_Chars`, not an array access.
+Quoted `Nullable<T>.Value` reads retain the CLR property; ordinary code still
+uses `!!` to read the value.
+
 #### B.22 `switch` expressions → G# `switch` expression (colon-arm form) — spec §Pattern matching
 
 A C# switch expression maps to the G# **`switch` expression** used in expression position (assignable / returnable): `switch subject { case <pattern>: <expr> … default: <expr> }` (`samples/SwitchExpression.gs`; the colon-arm form is the expression form, distinct from the brace form `samples/PatternSwitch.gs` uses for statements). C# arm patterns map as: constant `0` → `case 0:`; relational `< 10.0` → `case < 10.0:`; type `Circle c` → `case c is Circle:` (the designator is usable in the arm body, e.g. `c.Radius`); property `{ X: 0, Y: 0 }` → `case { X: 0, Y: 0 }:`; discard `_` → `default:`. A property sub-pattern that binds a variable (`Circle { Radius: var r }`) is rewritten to a member access on the arm's type-pattern designator (`r` → `circle.Radius`) because G# has no `var`-binding sub-pattern.
@@ -773,6 +784,10 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   If a quoted selector returns a wider type than the property, do not add a
   cast. The extra conversion would change the expression tree seen by callers.
   The same rule keeps the `Queryable` overload for non-null group keys.
+  A getter pinned by a fixed contract also forwards a nullable result when no
+  direct property write is visible. This includes `return null`, a
+  property-level `=> null`, and the result of a C# `as` cast. This does not
+  change the property's metadata or the rules for translating property writes.
 
   Two construct-specific rules take precedence. Event subscription accepts a
   nilable handler directly because `Delegate.Combine`/`Remove` define

@@ -265,8 +265,9 @@ partial class CSharpToGSharpTranslator {
             // is a `RefTypeSyntax`; every declarator in this statement is a ref
             // local aliasing storage, which maps to G#'s native ref-aliasing local
             // (see TranslateRefExpression / TranslateRefLocalDeclaration).
-            if declaration!!.Type is RefTypeSyntax {
-                return this.TranslateRefLocalDeclaration(declaration)
+            let isScopedRef = declaration!!.Type is ScopedTypeSyntax{Type: RefTypeSyntax}
+            if isScopedRef || declaration!!.Type is RefTypeSyntax {
+                return this.TranslateRefLocalDeclaration(declaration, isScopedRef)
             }
             let results = List[GStatement]()
             let hasExplicitType = !declaration!!.Type.IsVar
@@ -8265,7 +8266,9 @@ partial class CSharpToGSharpTranslator {
         /// ordinary identifier references; gsc routes them through the alias
         /// transparently, so — unlike a hand-rolled pointer lowering — no
         /// rewriting of later usages is needed here.
-        private func TranslateRefLocalDeclaration(declaration VariableDeclarationSyntax?) IEnumerable[GStatement] {
+        private func TranslateRefLocalDeclaration(declaration VariableDeclarationSyntax?, isScoped bool) IEnumerable[
+            GStatement
+        ] {
             let results = List[GStatement]()
             for declarator in declaration!!.Variables {
                 if this.context.GetDeclaredSymbol(declarator) is not ILocalSymbol localSymbol {
@@ -8305,7 +8308,7 @@ partial class CSharpToGSharpTranslator {
                         initializer,
                         isRefAlias: true,
                         isReadOnlyRefAlias: localSymbol.RefKind == RefKind.RefReadOnly
-                    )
+                    ){IsScoped = isScoped}
                 )
             }
             return results
@@ -8372,6 +8375,27 @@ partial class CSharpToGSharpTranslator {
                 // Preserve C#'s selected operator. An untyped G# nil comparison uses the built-in null test.
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
                 right = this.PreserveUserOperatorNullOperand(binary.Right, right)
+            }
+            if this
+                .context
+                .SemanticModel
+                .GetOperation(binary) is IBinaryOperation{OperatorMethod: {} selected} operation {
+                let lhs = this.PreserveWideOperatorOperand(binary.Left, binary.Right, left, selected, 0)
+                let rhs = this.PreserveWideOperatorOperand(binary.Right, binary.Left, right, selected, 1)
+                if !object.ReferenceEquals(lhs, left) || !object.ReferenceEquals(rhs, right) {
+                    if !operation.IsLifted {
+                        // An explicit static call resolves overloads. Operator syntax picks the first source operator.
+                        return if OperatorHasCallableOwner(selected) {
+                            this.BuildExactWideOperatorCall(binary, selected, lhs, rhs)
+                        } else {
+                            cast[GExpression](BinaryExpression(lhs, op, rhs))
+                        }
+                    }
+                    this.context.ReportUnsupported(
+                        binary,
+                        "a lifted operator needs exact wide constant overload selection (issue #6986)."
+                    )
+                }
             }
             if op == "&&" && (left is LiteralExpression && left.Kind == LiteralKind.Bool && left.Value == "true") {
                 return right
@@ -9995,8 +10019,10 @@ partial class CSharpToGSharpTranslator {
                 case SpecialType.System_Char: value >= decimal(char.MinValue) && value <= decimal(char.MaxValue)
                 case SpecialType.System_Int32: value >= decimal(int32.MinValue) && value <= decimal(int32.MaxValue)
                 case SpecialType.System_UInt32: value >= decimal(uint32.MinValue) && value <= decimal(uint32.MaxValue)
-                case SpecialType.System_Int64: value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
-                case SpecialType.System_UInt64: value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
+                case SpecialType.System_Int64 or SpecialType.System_IntPtr:
+                value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
+                case SpecialType.System_UInt64 or SpecialType.System_UIntPtr:
+                value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
                 default: false
             }
         }
@@ -10360,6 +10386,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateExpressionStatement(expression ExpressionSyntax?) GStatement? {
+            if expression is AssignmentExpressionSyntax refAssignment &&
+                this.RejectRefReassignment(refAssignment) is {} rejection {
+                return ThrowStatement(rejection)
+            }
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return nil
@@ -10377,7 +10407,8 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpExpressionType(voidConditionalAccess, RawRoslynTypeReason.SyntaxDispatch)
                     ?.SpecialType == SpecialType.System_Void &&
                 (
-                    this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
+                    this.ConditionalContinuationNeedsReceiverCopy(voidConditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsFunctionArgumentSpillSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(voidConditionalAccess.WhenNotNull) ||
                         this.ConditionalIndexNeedsRuntimeGuard(voidConditionalAccess)
@@ -10664,11 +10695,7 @@ partial class CSharpToGSharpTranslator {
             let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
             let statements = List[GStatement]()
             let replacements = List[ExpressionSyntax]()
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             this.state.ConditionalReceiverReplacement = guardedReceiver
             this.state.PendingSpillPrologue = statements
             let embedded = this.HoistAssignmentsInOrder(
@@ -10699,7 +10726,27 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func RejectRefReassignment(assignment AssignmentExpressionSyntax) GExpression? {
+            if assignment.Right is not RefExpressionSyntax reference {
+                return nil
+            }
+            return this.RejectRefOperation(reference, "G# cannot reassign a CLR reference to a different location.")
+        }
+
+        private func RejectRefOperation(node SyntaxNode, reason string) GExpression {
+            this.context.ReportUnsupported(node, reason)
+            return InvocationExpression(
+                TypeExpression(NamedTypeReference("System.NotSupportedException")),
+                []GExpression{LiteralExpression.String(reason)}
+            )
+        }
+
         private func TranslateAssignmentValue(assignment AssignmentExpressionSyntax) GExpression? {
+            if this.ImportedIndexerLiteralStoreType(assignment) is {} fixedType {
+                return DefaultValueExpression(
+                    this.typeMapper.Map(fixedType, this.context, assignment.Right.GetLocation())
+                )
+            }
             var value GExpression? = this.CoerceConstantToUnsigned(
                 assignment.Right,
                 this.TranslateExpression(assignment.Right)
@@ -10840,6 +10887,43 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func ImportedIndexerLiteralStoreType(assignment AssignmentExpressionSyntax) ITypeSymbol? {
+            if !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                !IsNullOrSuppressedNull(assignment.Right) ||
+                this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(assignment.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) ||
+                Unparenthesize(assignment.Left) is not ElementAccessExpressionSyntax access ||
+                this.context.GetSymbolInfo(access).Symbol is not IPropertySymbol indexer ||
+                !this.TargetContractIsFrozenInMetadata(indexer) {
+                return nil
+            }
+            return this.FixedReferenceIndexerStoreType(access, indexer, assignment.Right)
+        }
+
+        private func FixedReferenceIndexerStoreType(
+            access ElementAccessExpressionSyntax,
+            indexer IPropertySymbol,
+            written ExpressionSyntax? = nil
+        ) ITypeSymbol? {
+            if indexer.SetMethod == nil ||
+                this.ElementStoreSlotAcceptsNil(access) ||
+                this.StoreTargetIsObliviousContainerElement(access) ||
+                this.CallSlotIsNullable(
+                    access,
+                    TranslationContext.GetRawCSharpPropertyType(
+                        indexer.OriginalDefinition,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                ) {
+                return nil
+            }
+            let type = this.GetAssignmentTargetType(access, indexer)
+            return if this.TargetWillRemainNonNullableReference(type, indexer, written) { type } else { nil }
+        }
+
         // Expression nullability is absent when warnings are disabled, even
         // when the declared indexer or array element explicitly permits null.
         private func GetAssignmentTargetType(left ExpressionSyntax, target ISymbol?) ITypeSymbol? {
@@ -10938,6 +11022,9 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
+                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
                     (receiverSymbol.Kind == SymbolKind.Property || receiverSymbol.Kind == SymbolKind.Field) {
