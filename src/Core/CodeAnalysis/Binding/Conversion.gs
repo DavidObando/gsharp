@@ -3308,10 +3308,12 @@ class Conversion {
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return false
             }
-            if from != nil &&
-                to != nil &&
-                (HasCheckedArrayInterfaceOverlap(from, to) || HasCheckedArrayInterfaceOverlap(to, from)) {
-                return true
+            if from != nil && to != nil {
+                let arrayOverlap = ClassifyCheckedArrayInterfaceOverlap(from, to) ??
+                    ClassifyCheckedArrayInterfaceOverlap(to, from)
+                if arrayOverlap is {} overlap {
+                    return overlap
+                }
             }
             let removesReferenceNullability = from != nil &&
                 from.TryGetStatedNullableUnderlying(out var nullableFromUnderlying) &&
@@ -3410,7 +3412,8 @@ class Conversion {
         internal func HasErasedCheckedReferenceOverlap(from TypeSymbol, to TypeSymbol) bool {
             let source = from.StripReferenceNullability(deep: false)
             let target = to.StripReferenceNullability(deep: false)
-            if HasCheckedArrayInterfaceOverlap(from, to) || HasCheckedArrayInterfaceOverlap(to, from) {
+            if ClassifyCheckedArrayInterfaceOverlap(from, to) == true ||
+                ClassifyCheckedArrayInterfaceOverlap(to, from) == true {
                 return true
             }
             return source is not TypeParameterSymbol &&
@@ -3438,25 +3441,27 @@ class Conversion {
                 )
         }
 
-        private func HasCheckedArrayInterfaceOverlap(array TypeSymbol, iface TypeSymbol) bool {
+        private func ClassifyCheckedArrayInterfaceOverlap(array TypeSymbol, iface TypeSymbol) bool? {
             if OneDimensionalArrayElement(array.StripTopLevelReferenceNullability()) is not{} arrayElement {
-                return false
+                return nil
             }
             let bare = iface.StripTopLevelReferenceNullability()
             let positions = ConversionMetadataHelpers.GetElementPositions(bare)
             if positions.Length != 1 ||
                 !IsInterfaceLikeType(bare) ||
+                !(NeedsSymbolicNominalProof(iface) || NeedsSymbolicNominalProof(array)) ||
                 !ArrayElementConvertsToInterfaceSymbolically(positions[0], bare.StripToBareShape(), nominalOnly: true) {
-                return false
+                return nil
             }
             let interfaceElement = positions[0]
-            return (NeedsSymbolicNominalProof(iface) || NeedsSymbolicNominalProof(array)) &&
-                (
-                    arrayElement.StripToBareShape() is TypeParameterSymbol ||
-                        interfaceElement.StripToBareShape() is TypeParameterSymbol ||
-                        ProvesNominalReference(arrayElement, interfaceElement) ||
-                        ProvesNominalReference(interfaceElement, arrayElement)
-                )
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(arrayElement, interfaceElement) ||
+                ProvesNominalReference(arrayElement, interfaceElement) ||
+                ProvesNominalReference(interfaceElement, arrayElement) {
+                return true
+            }
+            let arrayParameter = arrayElement.StripToBareShape() is TypeParameterSymbol
+            let interfaceParameter = interfaceElement.StripToBareShape() is TypeParameterSymbol
+            return if arrayParameter || interfaceParameter { arrayParameter != interfaceParameter } else { nil }
         }
 
         private func IsDelegateToDelegatePair(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
