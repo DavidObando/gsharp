@@ -3230,6 +3230,11 @@ class Conversion {
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return false
             }
+            if from != nil &&
+                to != nil &&
+                (HasCheckedArrayInterfaceOverlap(from, to) || HasCheckedArrayInterfaceOverlap(to, from)) {
+                return true
+            }
             let removesReferenceNullability = from != nil &&
                 from.TryGetStatedNullableUnderlying(out var nullableFromUnderlying) &&
                 IsReferenceLikeTarget(nullableFromUnderlying) &&
@@ -3327,7 +3332,7 @@ class Conversion {
         internal func HasErasedCheckedReferenceOverlap(from TypeSymbol, to TypeSymbol) bool {
             let source = from.StripReferenceNullability(deep: false)
             let target = to.StripReferenceNullability(deep: false)
-            if HasCheckedArrayInterfaceOverlap(source, target) || HasCheckedArrayInterfaceOverlap(target, source) {
+            if HasCheckedArrayInterfaceOverlap(from, to) || HasCheckedArrayInterfaceOverlap(to, from) {
                 return true
             }
             return source is not TypeParameterSymbol &&
@@ -3343,6 +3348,12 @@ class Conversion {
                 IsReferenceLikeTarget(target) &&
                 MemberLookup.TryProjectErasedClrType(source, out var sourceClr) &&
                 MemberLookup.TryProjectErasedClrType(target, out var targetClr) &&
+                // An erased leaf is not a nominal type, even for a checked cast.
+            (!ClrTypeUtilities.AreSame(sourceClr, typeof(object)) || ConversionMetadataHelpers.IsObjectType(source)) &&
+                (
+                    !ClrTypeUtilities.AreSame(targetClr, typeof(object)) ||
+                        ConversionMetadataHelpers.IsObjectType(target)
+                ) &&
                 (
                     ClrTypeUtilities.IsAssignableByName(sourceClr, targetClr) ||
                         ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
@@ -3350,28 +3361,17 @@ class Conversion {
         }
 
         private func HasCheckedArrayInterfaceOverlap(array TypeSymbol, iface TypeSymbol) bool {
-            if OneDimensionalArrayElement(array) is not{} arrayElement {
+            if OneDimensionalArrayElement(array.StripTopLevelReferenceNullability()) is not{} arrayElement {
                 return false
             }
-            var interfaceElement TypeSymbol
-            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(iface, out var metaDef, out var args) {
-                if !ConversionMetadataHelpers.IsSzArrayGenericInterfaceDefinition(metaDef) || args.Length != 1 {
-                    return false
-                }
-                interfaceElement = args[0]
-            } else {
-                if !TryGetConstructedGenericShape(iface, out var generic, out var legacyArgs) ||
-                    legacyArgs.Length != 1 ||
-                    !ClrTypeUtilities
-                        .SafeGetInterfaces(typeof(int32[]))
-                        .Any(
-                            (view Type) -> view.IsGenericType &&
-                                ClrTypeUtilities.AreSame(view.GetGenericTypeDefinition(), generic)
-                        ) {
-                    return false
-                }
-                interfaceElement = legacyArgs[0]
+            let bare = iface.StripTopLevelReferenceNullability()
+            let positions = ConversionMetadataHelpers.GetElementPositions(bare)
+            if positions.Length != 1 ||
+                !IsInterfaceLikeType(bare) ||
+                !ArrayElementConvertsToInterfaceSymbolically(positions[0], bare.StripToBareShape(), nominalOnly: true) {
+                return false
             }
+            let interfaceElement = positions[0]
             return (
                 RequiresSymbolicTypeArgumentIdentity(iface) ||
                     TypeSymbol.ContainsSameCompilationUserType(iface) ||

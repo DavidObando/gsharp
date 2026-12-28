@@ -19,14 +19,18 @@ func SequenceReturn[E](value []object) IEnumerable[E] -> value
 func NestedReturn[E](value List[List[object]]) List[List[E]] -> value
 func InterfaceReturn[E](value IEnumerable[object]) IEnumerable[E] -> value
 func SetIndex[E](target IList[IEnumerable[E]], value []object) { target[0] = value }
-func Add[E](target List[IEnumerable[object]], value IEnumerable[E]) { target.Add(value) }`, "symbolic-type-arguments", executable: false)
+func Add[E](target List[IEnumerable[object]], value IEnumerable[E]) { target.Add(value) }
+func AddTuple[E](target ICollection[(IEnumerable[E], int32)], value []object) { target.Add((value, 1)) }
+func AddLambda[E](target ICollection[Func[IEnumerable[E]]], value []object) { target.Add(() -> value) }`, "symbolic-type-arguments", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0156:", output)
-        Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0156:", output)
-        Assert.Contains("symbolic-type-arguments.gs(7,78,7,83): error GS0155:", output)
+        Assert.Contains("symbolic-type-arguments.gs(7,78,7,83): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(8,82,8,87): error GS0154:", output)
+        Assert.Contains("symbolic-type-arguments.gs(9,92,9,102): error GS0154:", output)
+        Assert.Contains("symbolic-type-arguments.gs(10,96,10,101): error GS0156:", output)
     }
 
     @Fact
@@ -47,6 +51,32 @@ Console.WriteLine(AsShape[int64](source) == nil)
 Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "checked-symbolic-cast", executable: true)
         IlVerifier.Verify(dll)
         Assert.Equal("True\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func CheckedArrayInterfaceConversionsUseSubstitutedRuntimeTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+class D {}
+func CastArray[E class](a IEnumerable[E]) []object -> cast[[]object](a)
+func CastNullableArray(a IEnumerable[D]?) []object -> cast[[]object](a)
+func CastInterface[E class](a []object) IEnumerable[E] -> cast[IEnumerable[E]](a)
+func CastNullableInterface(a []object) IEnumerable[D]? -> cast[IEnumerable[D]?](a)
+func AsArray[E struct](a IEnumerable[E]) []?object -> a as []object
+func AsNullableArray(a IEnumerable[D]?) []?object -> a as []object
+func AsInterface[E struct](a []object) IEnumerable[E]? -> a as IEnumerable[E]
+let source = []D{D()}
+let view = CastArray[D](source)
+Console.WriteLine(object.ReferenceEquals(source, CastNullableArray(source)))
+Console.WriteLine(object.ReferenceEquals(source, CastInterface[D](view)))
+Console.WriteLine(object.ReferenceEquals(source, CastNullableInterface(view)))
+Console.WriteLine(object.ReferenceEquals(source, AsNullableArray(source)))
+Console.WriteLine(AsArray[int64]([]int64{1}) == nil)
+Console.WriteLine(AsInterface[int64]([]object{"x"}) == nil)
+try { let bad = CastInterface[D]([]object{"x"}) } catch (ex InvalidCastException) { Console.WriteLine("checked") }`, "checked-array-interface", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\nTrue\nchecked\n", fixture.Run(dll))
     }
 
     @Fact
