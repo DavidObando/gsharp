@@ -104,7 +104,7 @@ value lowering of ordinary source `[N]T`.
 | --- | --- | --- | --- |
 | GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
 | GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
-| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
+| GS0602 | Retired | Selected native slice elements can be reconstructed across suspension. | Use GS0604 and reference-liveness diagnostics for borrows that cannot cross suspension. |
 | GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
 
 <span id="persistent-managed-references-adr-0188"></span>
@@ -2465,6 +2465,7 @@ above retain their longer explanations and examples.
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
 | GS0703 | Error | Bare `_` is used as a name or a value outside a discard position. | Use `$_` for an identifier named `_`. |
+| GS0704 | Error | An imported struct has a collection field that needs a compiler-generated zero constructor. | Use `var x = T{}` when `T` has no `init()` of its own, or initialize the value explicitly. If the library was built with an older compiler, rebuild it. |
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |

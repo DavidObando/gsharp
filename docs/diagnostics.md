@@ -87,7 +87,7 @@ value lowering of ordinary source `[N]T`.
 | --- | --- | --- | --- |
 | GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
 | GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
-| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
+| GS0602 | Retired | Selected native slice elements can be reconstructed across suspension. | Use GS0604 and reference-liveness diagnostics for borrows that cannot cross suspension. |
 | GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
 
 ## Persistent managed references (ADR-0188)
@@ -1617,6 +1617,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
+| GS0704 | Error | An imported struct has a collection field that needs a compiler-generated zero constructor. | Use `var x = T{}` when `T` has no `init()` of its own, or initialize the value explicitly. If the library was built with an older compiler, rebuild it. |
 | GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

@@ -2485,6 +2485,7 @@ internal partial class OverloadResolver {
             if substitution != nil &&
                 !needsNilResultTarget &&
                 tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {
+                let literal = functionLiteralArgument!!
                 if paramType is FunctionTypeSymbol openFunctionParameter {
                     // ADR-0087 §3 R6: substitute the open target so the
                     // identity-check inside the adapter drops the
@@ -2493,20 +2494,55 @@ internal partial class OverloadResolver {
                         substituteType(openFunctionParameter, substitution) as FunctionTypeSymbol
                     ) ??
                         openFunctionParameter
-                    convertedArgs.Add(
-                        createErasedFunctionLiteralAdapter(functionLiteralArgument!!, substitutedOpenTarget)
-                    )
+                    convertedArgs.Add(createErasedFunctionLiteralAdapter(literal, substitutedOpenTarget))
                     continue
                 }
                 if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
                     expectedType,
                     out var targetDelegateFunctionType
                 ) &&
-                    functionLiteralArgument!!.FunctionType != targetDelegateFunctionType {
-                    permutedArguments = permutedArguments.SetItem(
-                        i,
-                        createErasedFunctionLiteralAdapter(functionLiteralArgument!!, targetDelegateFunctionType)
-                    )
+                    literal.FunctionType != targetDelegateFunctionType {
+                    var targetShape FunctionTypeSymbol = targetDelegateFunctionType
+                    let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _)
+                    if isTree &&
+                        literal.FunctionType is FunctionTypeSymbol sourceShape &&
+                        (
+                            sourceShape.Arity != targetShape.Arity ||
+                                Enumerable
+                                    .Range(0, sourceShape.Arity)
+                                    .Any(
+                                        (slot int32) ->
+                                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            sourceShape.ParameterTypes[slot],
+                                            targetShape.ParameterTypes[slot]
+                                        )
+                                    )
+                        ) {
+                        Diagnostics.ReportCannotConvert(
+                            literal.Syntax?.Location ?? ce.Location,
+                            sourceShape,
+                            expectedType
+                        )
+                        return BoundErrorExpression(ce)
+                    }
+                    if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetShape) {
+                        Diagnostics.ReportWrongArgumentType(
+                            literal.Syntax?.Location ?? ce.Location,
+                            parameter.Name,
+                            expectedType,
+                            literal.FunctionType
+                        )
+                        return BoundErrorExpression(ce)
+                    }
+                    if isTree {
+                        targetShape = LambdaBinder.QuotedLambdaAdapterTarget(literal, targetShape)
+                    }
+                    let mark = Diagnostics.Count
+                    let adapted = createErasedFunctionLiteralAdapter(literal, targetShape)
+                    if Diagnostics.HasErrorSince(mark) {
+                        return BoundErrorExpression(ce)
+                    }
+                    permutedArguments = permutedArguments.SetItem(i, adapted)
                 }
             }
             let argSyntaxForLocation ExpressionSyntax? = if i < permutedSyntax.Length {

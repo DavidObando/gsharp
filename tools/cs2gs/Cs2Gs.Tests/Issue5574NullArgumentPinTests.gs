@@ -1875,7 +1875,7 @@ namespace Demo
 }`, "QuotedQuery", NullableContextOptions.Disable, Array.Empty[MetadataReference]())
         let printed = Translate(compilation, []CSharpCompilation{compilation})
         let query = printed[printed.IndexOf("func Run()", StringComparison.Ordinal) ..]
-        Assert.Contains("-> r.P == ", query, StringComparison.Ordinal)
+        Assert.Matches(`-> \w+\.r\.P == `, query)
         Assert.DoesNotContain("??", query, StringComparison.Ordinal)
         Assert.DoesNotContain(
             "cast[string]",

@@ -1784,7 +1784,7 @@ internal shared class CallBindingHandleQueries {
         references ReferenceResolver? = nil
     ) bool {
         element = nil
-        if type == nil {
+        if type == nil || type.IsValueTypeNullable {
             return false
         }
         // Handle-backed metadata awaitable (`Task<T>`, `ValueTask<T>`, custom & interface-inherited awaitables).

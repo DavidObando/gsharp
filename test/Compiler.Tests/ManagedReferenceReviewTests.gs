@@ -18,6 +18,42 @@ import Xunit
 
 class ManagedReferenceReviewTests {
     @Fact
+    func AsyncReadOnlyReceiversSnapshotBeforeAwaitInCallsAndIndexers() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let imported = fixture.CompileCSharp(`namespace ReadOnly7054;
+public struct Cell {
+    public int Value;
+    public int Bump(int by) => Value += by;
+    public int this[int by] => Value += by;
+}
+public class Holder {
+    public Cell Cell = new() { Value = 8 };
+    public ref readonly Cell View => ref Cell;
+}`, "ReadOnly7054")
+        let program = fixture.Compile(`import ReadOnly7054
+import System
+import System.Threading.Tasks
+
+async func Next(h Holder) int32 {
+    await Task.Yield()
+    h.Cell.Value = 9
+    return 3
+}
+
+async func Run() {
+    let h = Holder()
+    Console.WriteLine(h.View.Bump(await Next(h)))
+    h.Cell.Value = 8
+    Console.WriteLine(h.View[await Next(h)])
+    Console.WriteLine(h.Cell.Value)
+}
+await Run()
+`, "ReadOnlyReceivers7054", executable: true, "/r:" + imported)
+        IlVerifier.Verify(program, []string{imported})
+        Assert.Equal("11\n11\n9\n", fixture.Run(program))
+    }
+
+    @Fact
     func EmitTreeAndLoweredTreesPrintPersistentLocations() {
         const source = `package ManagedPrinting
 func Make() managed[int32] {

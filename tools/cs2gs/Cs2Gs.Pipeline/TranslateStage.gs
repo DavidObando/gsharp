@@ -617,7 +617,17 @@ class TranslateStage : IMigrationStage {
                         }
                         primaryGsRelativePath = gsRelativePath
                         if context.Options.OutputLayout == MigrationOutputLayout.Repository {
-                            RegisterRepositoryTranslation(context.Options, document.FilePath, printed)
+                            let projectPath = currentProject.ProjectPath ?? context.App.ProjectPath
+                            if RegisterRepositoryTranslation(
+                                context.Options,
+                                document.FilePath,
+                                printed,
+                                projectPath,
+                                currentProject.Compilation.Options.NullableContextOptions.ToString()
+                            ) is {} conflict {
+                                artifacts.Add(context.Triage.TranslationUnsupported(conflict))
+                                return StageOutcome.Failed(artifacts)
+                            }
                         }
                     } else {
                         gsRelativePath = NamespaceSplitOutputPath(
@@ -1414,12 +1424,21 @@ class TranslateStage : IMigrationStage {
             return splitPath
         }
 
-        private func RegisterRepositoryTranslation(options PipelineOptions, sourcePath string, generated string) {
+        private func RegisterRepositoryTranslation(
+            options PipelineOptions,
+            sourcePath string,
+            generated string,
+            projectPath string,
+            nullableContext string
+        ) TranslationDiagnostic? {
             let canonicalSourcePath = Path.GetFullPath(sourcePath)
-            options.RepositoryTranslations ??= Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
-            if options.RepositoryTranslations!!.TryGetValue(canonicalSourcePath, out var priorGenerated) {
-                if !string.Equals(priorGenerated, generated, StringComparison.Ordinal) {
-                    let priorLines = priorGenerated.Split('\n')
+            options.RepositoryTranslations ??= Dictionary[
+                string,
+                (Text string, Project string, NullableContext string)
+            ](StringComparer.OrdinalIgnoreCase)
+            if options.RepositoryTranslations!!.TryGetValue(canonicalSourcePath, out var prior) {
+                if !string.Equals(prior.Text, generated, StringComparison.Ordinal) {
+                    let priorLines = prior.Text.Split('\n')
                     let currentLines = generated.Split('\n')
                     var line = 0
                     while line < priorLines.Length &&
@@ -1432,19 +1451,68 @@ class TranslateStage : IMigrationStage {
                     // BROKEN ACROSS lines, so the first differing line can be a
                     // bare prefix that says nothing about what actually changed.
                     // Print a short window of both.
-                    throw InvalidOperationException(
-                        "Linked source '$sourcePath' translates differently in multiple projects. " +
+                    let location = FindLinkedCompileItemLocation(projectPath, canonicalSourcePath) ??
+                        FindLinkedCompileItemLocation(prior.Project, canonicalSourcePath) ??
+                        ProjectFileLocation(projectPath, Microsoft.CodeAnalysis.Text.LinePosition(0, 0))
+                    let diagnostic = TranslationDiagnostic(
+                        "LinkedCompileItem",
+                        "Linked source '$sourcePath' translates differently in '${prior.Project}' " +
+                            "(Nullable=${prior.NullableContext}) and '$projectPath' (Nullable=$nullableContext). " +
                             (`First divergence at line ` + "${line + 1}" + `.
 `) +
                             (`  prior (as translated by the first project to reach it):
 ` + "${Window(priorLines, line)}") +
                             (`  current (as translated by this app):
-` + "${Window(currentLines, line)}")
+` + "${Window(currentLines, line)}"),
+                        location
                     )
+                    diagnostic.DiagnosticId = "CS2GS-LINKED-SOURCE"
+                    return diagnostic
                 }
-                return
+                return nil
             }
-            options.RepositoryTranslations!![canonicalSourcePath] = generated
+            options.RepositoryTranslations!![canonicalSourcePath] = (generated, projectPath, nullableContext)
+            return nil
+        }
+
+        private func FindLinkedCompileItemLocation(projectPath string, sourcePath string) Microsoft
+            .CodeAnalysis
+            .Location? {
+            try {
+                for item in XDocument.Load(projectPath, LoadOptions.SetLineInfo).Descendants() {
+                    if item.Name.LocalName == "Compile" &&
+                        item.Attribute("Include") is {} include &&
+                        string.Equals(
+                            Path.GetFullPath(
+                                include.Value.Replace('\\', Path.DirectorySeparatorChar),
+                                Path.GetDirectoryName(projectPath)!!
+                            ),
+                            sourcePath,
+                            StringComparison.OrdinalIgnoreCase
+                        ) &&
+                        item is IXmlLineInfo line &&
+                        line.HasLineInfo() {
+                        return ProjectFileLocation(
+                            projectPath,
+                            Microsoft.CodeAnalysis.Text.LinePosition(line.LineNumber - 1, line.LinePosition - 1)
+                        )
+                    }
+                }
+            } catch (IOException) { } catch (XmlException) { }
+            return nil
+        }
+
+        private func ProjectFileLocation(path string, position Microsoft.CodeAnalysis.Text.LinePosition) Microsoft
+            .CodeAnalysis
+            .Location {
+            return Microsoft
+                .CodeAnalysis
+                .Location
+                .Create(
+                    path,
+                    Microsoft.CodeAnalysis.Text.TextSpan(0, 0),
+                    Microsoft.CodeAnalysis.Text.LinePositionSpan(position, position)
+                )
         }
 
         /// Renders a few lines of [`lines`](paramref) around
