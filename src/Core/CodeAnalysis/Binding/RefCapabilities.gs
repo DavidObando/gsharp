@@ -61,6 +61,17 @@ internal shared class RefCapabilities {
             default: false
         }
 
+    // A class receiver has a fixed identity. In a constructor its original
+    // argument also identifies the object whose readonly fields can be written.
+    internal func IsFixedClassReceiver(
+        expression BoundExpression
+    ) bool -> expression is BoundVariableExpression receiver &&
+        IsImplicitThisParameter(receiver.Variable) &&
+        Binder.IsReferenceTypeForConstraint(receiver.Variable.Type)
+
+    internal func IsImplicitThisParameter(variable VariableSymbol?) bool ->
+    variable is ParameterSymbol{IsReceiverParameter: true, Name: "this", DeclaringSyntax: nil, RefKind: RefKind.None}
+
     // Heap owners and native slice values can be captured without keeping a managed address.
     internal func LocationNeedsBorrow(
         location BoundExpression,

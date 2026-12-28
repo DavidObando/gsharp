@@ -7,6 +7,49 @@ import System.Text
 import Xunit
 
 class Issue7084VariadicDefaultEmitTests {
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func BranchyDefaultsUseTheExpandedElementType(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+
+func N(xs ...int32?) int32? -> xs[0]
+func O(xs ...object?) object? -> xs[0]
+func D(xs ...DateTime) DateTime -> xs[0]
+func L(xs ...List[decimal?]) decimal? -> xs[0]
+func S(xs ...ReadOnlySpan[int32?]) int32? -> xs[0]
+class Box {
+    var Value int32?
+    init(xs ...int32?) { Value = xs[0] }
+}
+delegate Take(xs ...int32?) int32?;
+let take Take = (xs) -> xs[0]
+var c = true
+var v int32? = 7
+let day = DateTime(2000, 1, 1)
+
+Console.WriteLine(N(if c { 7 } else { default }) == 7)
+Console.WriteLine(N(if c { default } else { 7 }) == nil)
+Console.WriteLine(O(if c { "yes" } else { default }) == "yes")
+Console.WriteLine(D(if c { day } else { default }) == day)
+Console.WriteLine(L(if c { 7m } else { default }) == 7m)
+Console.WriteLine(S(switch c { case true: 7 default: default }) == 7)
+Console.WriteLine(Box((if let n = v { n } else { default })).Value == 7)
+Console.WriteLine(take(({
+    let n = 7
+    if c { n } else { (default) }
+})) == 7)
+`, "ExpandedBranchyDefaults", true)
+        IlVerifier.Verify(program)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(string.Concat(System.Linq.Enumerable.Repeat("True" + Environment.NewLine, 8))),
+            fixture.RunBytes(program)
+        )
+    }
+
     @Fact
     func ConstructorExtensionAndDelegatePackBareDefault() {
         using let fixture = NativeSliceLanguageTests.Fixture()

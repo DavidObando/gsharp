@@ -12,6 +12,95 @@ import Xunit
 import GSharp.Compiler.Tests
 
 class Issue4734ConstructorThisMultiAssignmentTests {
+    @Fact
+    func LiftedReadonlyStoresKeepTheOriginalConstructorReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ReadonlyBlockStores
+import System
+import System.Threading.Tasks
+
+struct Inner { var Value int32 }
+struct Outer { var Inner Inner }
+open class Base {
+    let Seed int32
+    init(seed int32) {
+        Seed = if seed > 0 { seed } else { throw ArgumentOutOfRangeException("seed") }
+    }
+}
+class Cell : Base {
+    let Value int32
+    let Nested Outer = Outer{Inner: Inner{Value: 1}}
+    let Items []int32 = []int32{1}
+    var Read () -> int32
+    init(seed int32) : base(seed) {
+        Read = () -> this.Value
+        this.Value = {
+            var z = 0
+            if seed > 0 {
+                Console.Write("value:")
+                z = seed
+            }
+            z
+        }
+        Value += {
+            var z = 1
+            if seed > 0 { z = 2 }
+            z
+        }
+        Value++
+        this.Nested.Inner.Value = {
+            var z = 0
+            if seed > 0 { z = 9 }
+            z
+        }
+        Items[0] = if seed > 0 { 5 } else { throw ArgumentOutOfRangeException("seed") }
+    }
+    convenience init() { init(3) }
+    async func After() int32 {
+        await Task.Yield()
+        return Value
+    }
+    func Values() sequence[int32] {
+        yield Seed
+        yield Items[0]
+    }
+}
+struct WithValue {
+    let Value int32
+    init(seed int32) {
+        this.Value = if seed > 0 { seed } else { throw ArgumentOutOfRangeException("seed") }
+        Value++
+    }
+}
+class Primary(seed int32) {
+    let Value int32 = {
+        var z = 0
+        if seed > 0 { z = seed }
+        z
+    }
+}
+class Initializer {
+    var Raw int32
+    prop Value int32 {
+        get { return Raw }
+        init { Raw = if value > 0 { value } else { throw ArgumentOutOfRangeException("value") } }
+    }
+    shared {
+        let StaticValue int32
+        init { StaticValue = if DateTime.UnixEpoch.Year > 0 { 11 } else { throw Exception() } }
+    }
+}
+func Main() {
+    let cell = Cell()
+    let initializer = Initializer{Value: 10}
+    Console.Write("${cell.Seed}:${cell.Value}:${cell.Read()}:${cell.Nested.Inner.Value}:${WithValue(4).Value}:${Primary(7).Value}:${initializer.Value}:${Initializer.StaticValue}:${cell.After().Result}:")
+    for v in cell.Values() { Console.Write("$v:") }
+}
+`, "ReadonlyBlockStores", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("value:3:6:6:9:5:7:10:11:6:3:5:", fixture.Run(dll))
+    }
+
     @Theory
     @InlineData("class", "this.", "(3, 7)")
     @InlineData("class", "", "(3, 7)")

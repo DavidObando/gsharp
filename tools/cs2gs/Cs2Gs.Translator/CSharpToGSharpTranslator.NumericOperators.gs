@@ -342,23 +342,79 @@ partial class CSharpToGSharpTranslator {
             if this
                 .context
                 .SemanticModel
-                .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation ||
-                (NarrowEnumUnderlying(target) == nil && (!operation.IsChecked || !IsNarrowInteger(kind))) {
+                .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation {
                 return nil
             }
-            if kind == SpecialType.System_Char && !operation.IsLifted && !this.HasImplicitCheckedContext(source) {
+            let unstableGenericReceiver = this.UnstableMixedNumericReceiver(operation.Target) is {} instance &&
+                !IsSimpleNumericMutationReceiver(instance)
+            let narrow = IsNarrowInteger(kind) || NarrowEnumUnderlying(target) != nil
+            let enumWidth = EnumUnderlying(target)
+            let nativeInt = kind is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+            if NarrowEnumUnderlying(target) == nil &&
+                (
+                    !(narrow && operation.IsChecked) &&
+                        !(
+                            unstableGenericReceiver &&
+                                (enumWidth != nil || nativeInt || TryGetNumericKind(target, out _))
+                        )
+                ) {
                 return nil
+            }
+            if kind == SpecialType.System_Char &&
+                !operation.IsLifted &&
+                !this.HasImplicitCheckedContext(source) &&
+                !unstableGenericReceiver {
+                return nil
+            }
+            let computation = if narrow {
+                this.Int32OperatorType(operation.IsLifted)
+            } else if enumWidth != nil && operation.IsLifted {
+                this.NullableOperatorType(enumWidth)
+            } else {
+                enumWidth ?? target
             }
             return this.LowerNumericUpdate(
                 source,
                 operand,
                 operation.Target,
                 target,
-                this.Int32OperatorType(operation.IsLifted),
+                computation,
                 if operatorText == "++" { "+" } else { "-" },
-                () -> LiteralExpression.Int("1"),
+                () -> if narrow || UnwrapNullable(computation)?.SpecialType == SpecialType.System_Int32 {
+                    LiteralExpression.Int("1")
+                } else {
+                    this.CoerceOperandTo(LiteralExpression.Int("1"), UnwrapNullable(computation), source.GetLocation())
+                },
                 isPostfix
             )
+        }
+
+        private func IsSimpleNumericMutationReceiver(instance IOperation) bool -> switch instance {
+            case ILocalReferenceOperation, IParameterReferenceOperation, IInstanceReferenceOperation: true
+            case field is IFieldReferenceOperation: field.Instance is not{} owner ||
+                IsSimpleNumericMutationReceiver(owner)
+            case array is IArrayElementReferenceOperation: IsSimpleNumericMutationReceiver(array.ArrayReference) &&
+                array.Indices.All((index IOperation) -> index.ConstantValue.HasValue || IsSimpleNumericIndex(index))
+            default: false
+        }
+
+        private func IsSimpleNumericIndex(index IOperation) bool -> switch index {
+            case ILocalReferenceOperation, IParameterReferenceOperation: true
+            case conversion is IConversionOperation: conversion.IsImplicit &&
+                !conversion.Conversion.IsUserDefined &&
+                IsSimpleNumericIndex(conversion.Operand)
+            default: false
+        }
+
+        private func UnstableMixedNumericReceiver(storage IOperation) IOperation? {
+            if storage is IPropertyReferenceOperation property &&
+                property.Instance is {} instance &&
+                !this.IsStableNumericReceiver(instance) &&
+                this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch) is
+            ITypeParameterSymbol{IsReferenceType: false, IsValueType: false} {
+                return instance
+            }
+            return nil
         }
 
         private func LowerNumericUpdate(
@@ -376,11 +432,10 @@ partial class CSharpToGSharpTranslator {
             let translated = this.TranslateAssignmentTarget(operand)!!
             if storage is IPropertyReferenceOperation property &&
                 !property.Property.ReturnsByRef &&
-                property.Instance is {} instance &&
+                this.UnstableMixedNumericReceiver(storage) is {} instance &&
                 this.NumericReceiverHasWritableStorage(instance) &&
-                !this.IsStableNumericReceiver(instance) &&
                 this.context.GetRawCSharpOperationType(instance, RawRoslynTypeReason.SyntaxDispatch) is
-            ITypeParameterSymbol{IsReferenceType: false, IsValueType: false} parameter {
+            ITypeParameterSymbol parameter {
                 return this.LowerMixedGenericNumericUpdate(
                     source,
                     translated,
@@ -675,7 +730,8 @@ partial class CSharpToGSharpTranslator {
             var resultValue = value
             let location = source.GetLocation()
             var intermediate ITypeSymbol? = nil
-            if NarrowEnumUnderlying(result) is {} underlying {
+            let underlying = NarrowEnumUnderlying(result)
+            if underlying != nil {
                 // Truncate to the CLR enum width before restoring the enum type.
                 let storage = if SymbolEqualityComparer.Default.Equals(result, UnwrapNullable(result)) {
                     underlying
@@ -684,6 +740,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 resultValue = this.CoerceOperandTo(resultValue, storage, location)
                 intermediate = storage
+            } else if EnumUnderlying(result) is {} width {
+                intermediate = if SymbolEqualityComparer.Default.Equals(result, UnwrapNullable(result)) {
+                    width
+                } else {
+                    this.NullableOperatorType(width)
+                }
             }
             resultValue = this.ConvertNumericWidth(resultValue, intermediate, result, location)
             return this.PreserveProjectChecked(resultValue, source)
@@ -724,8 +786,7 @@ partial class CSharpToGSharpTranslator {
         ) GExpression {
             let scalarSource = UnwrapNullable(source)
             let scalarDestination = UnwrapNullable(destination)
-            if scalarSource == nil ||
-                (NarrowEnumUnderlying(source) == nil && NarrowEnumUnderlying(destination) == nil) {
+            if scalarSource == nil || (EnumUnderlying(source) == nil && EnumUnderlying(destination) == nil) {
                 return this.CoerceOperandTo(value, destination, location)
             }
             let liftedDestination = !SymbolEqualityComparer.Default.Equals(destination, scalarDestination)
@@ -794,6 +855,9 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
+            private func EnumUnderlying(type ITypeSymbol?) ITypeSymbol? ->
+            (UnwrapNullable(type) as INamedTypeSymbol)?.EnumUnderlyingType
+
             private func ProbeNumericReceiverStorage(
                 receiver GExpression,
                 instance IOperation,
