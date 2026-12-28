@@ -68,6 +68,7 @@ preserve the target and convert the result back to the storage type. If
 the right side awaits, the update keeps the receiver and indices, not a
 managed reference, across suspension. A value-type receiver keeps its
 storage; a reference-type receiver keeps the object selected before the update.
+Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 
@@ -766,14 +767,18 @@ an initializer, conversion, or trailing function literal. The same rule applies
 to source blocks and generated spill blocks.
 
 A constrained call or setter uses writable receiver storage when its type
-parameter can be a value type. A mutating call uses a separate copy when C#
-reads a value but the translated receiver could alias storage. The translator
+parameter can be a value type. Mutating calls and getters use a separate copy
+when C# reads a value but the translated receiver could alias storage. The translator
 applies the same rule to a `?.` receiver, including fields of a readonly
 struct receiver. It captures each enclosing conditional receiver before it
 copies readonly storage inside the continuation, including get-only and init-only auto-properties.
 Other by-value property results already hold a copy. During field initialization, it uses
 `Unsafe.AsRef` for a conditional call or property write that C# permits to
-mutate the readonly field. Expression trees and quoted query clauses keep
+mutate the readonly field. A generic static field or property initializer
+also uses `Unsafe.AsRef` when available. Without it (for example, on
+netstandard2.0), the translator emits a direct access: a mutating struct
+used as the type argument can then mutate a copy rather than the field.
+Expression trees and quoted query clauses keep
 their original form.
 Definite reference receivers keep their argument evaluation order and deferred
 null check. Property writes and promoted numeric updates use the same storage
