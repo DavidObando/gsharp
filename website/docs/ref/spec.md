@@ -1313,9 +1313,11 @@ indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared
 `this[System.Index]` indexer. Writes and compound assignments through an
 indexer evaluate the receiver and each argument once, then store through the
-setter, or through a writable `ref` getter when there is no setter. A
-writable struct field is updated in place whether the field name is
-qualified or unqualified.
+setter, or through a writable `ref` getter when there is no setter. On a
+writable struct receiver, a compound assignment reads through the getter
+after it evaluates the index arguments. The getter and setter use the same
+receiver storage. A writable struct field is updated in place whether the
+field name is qualified or unqualified.
 
 A property declared on a **generic** type whose type mentions a class type
 parameter (`prop Value T`, or a constructed form such as `prop Items []T`) is
