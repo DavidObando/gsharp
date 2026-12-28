@@ -46,7 +46,9 @@ class Issue3794AnalyzerSnippetPackageSplitTests : IDisposable {
     func Dispose() {
         try {
             workDirectory.Delete(recursive: true)
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        }
     }
 
     /// The producer and the consumer of the unit boundary must spell it

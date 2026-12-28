@@ -505,7 +505,9 @@ internal sealed class PrefixCut {
                 if next is FunctionLiteralExpressionSyntax {
                     return true
                 }
-                if next is LambdaExpressionSyntax { } else if node is LambdaExpressionSyntax &&
+                if next is LambdaExpressionSyntax {
+                    /* A nested lambda starts a separate region. */
+                } else if node is LambdaExpressionSyntax &&
                     (next is BlockExpressionSyntax || next is BlockStatementSyntax) {
                     if inSiblingLambdaBlock && !inSiblingReturn {
                         return true
@@ -3326,11 +3328,11 @@ internal shared class PrefixBindingContext {
         }
         if context.Function is {} function {
             for parameter in function.Parameters {
-                if parameter.Identifier?.ValueText == name {
+                if SyntaxFacts.BindingName(parameter.Identifier) == name {
                     return true
                 }
             }
-            if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
+            if function.Receiver is {} receiver && SyntaxFacts.BindingName(receiver.Identifier) == name {
                 return true
             }
         }
@@ -3371,7 +3373,7 @@ internal shared class PrefixBindingContext {
         }
         if part.PrimaryConstructorParameters is {} ctorParams {
             for param in ctorParams {
-                if activeCode.IsActive(param) && param.Identifier?.ValueText == name {
+                if activeCode.IsActive(param) && SyntaxFacts.BindingName(param.Identifier) == name {
                     return true
                 }
             }
@@ -3426,7 +3428,7 @@ internal shared class PrefixBindingContext {
         }
         if part.PrimaryConstructorParameters is {} ctorParams {
             for param in ctorParams {
-                if activeCode.IsActive(param) && param.Identifier?.ValueText == name {
+                if activeCode.IsActive(param) && SyntaxFacts.BindingName(param.Identifier) == name {
                     return true
                 }
             }
@@ -4355,6 +4357,7 @@ internal shared class PrefixBindingContext {
         }
         return target is ExpressionStatementSyntax exprStmt &&
             exprStmt.Expression is AssignmentExpressionSyntax assign &&
+            assign.IdentifierToken.Kind != SyntaxKind.UnderscoreKeyword &&
             assign.IdentifierToken.ValueText == name
     }
 
@@ -4421,11 +4424,8 @@ internal shared class PrefixBindingContext {
     }
 
     private func AddDeclaredBindingToken(token SyntaxToken?, names HashSet[string]) {
-        if token is {} tok && !tok.IsMissing {
-            let text = tok.ValueText
-            if !string.IsNullOrEmpty(text) && text != "_" {
-                names.Add(text)
-            }
+        if SyntaxFacts.BindingName(token) is {} name {
+            names.Add(name)
         }
     }
 
@@ -4508,13 +4508,13 @@ internal shared class PrefixBindingContext {
         name string,
         activeCode ConditionalCompilationMap
     ) bool {
-        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier?.ValueText == name {
+        if node is RefArgumentExpressionSyntax refArg && SyntaxFacts.BindingName(refArg.DeclarationIdentifier) == name {
             return true
         }
-        if node is PatternSyntax pat && pat.BindingIdentifier?.ValueText == name {
+        if node is PatternSyntax pat && SyntaxFacts.BindingName(pat.BindingIdentifier) == name {
             return true
         }
-        if node is SlicePatternSyntax slicePat && slicePat.CaptureIdentifier?.ValueText == name {
+        if node is SlicePatternSyntax slicePat && SyntaxFacts.BindingName(slicePat.CaptureIdentifier) == name {
             return true
         }
         for child in node.GetChildren() {
@@ -4664,7 +4664,7 @@ internal shared class PrefixBindingContext {
         }
         if context.Function is {} function {
             for parameter in function.Parameters {
-                if parameter.Identifier?.ValueText == name {
+                if SyntaxFacts.BindingName(parameter.Identifier) == name {
                     if !AnnotationsAreIndependent(
                         parameter.Annotations,
                         context.TypeParameters,
@@ -4690,7 +4690,7 @@ internal shared class PrefixBindingContext {
                     )
                 }
             }
-            if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
+            if function.Receiver is {} receiver && SyntaxFacts.BindingName(receiver.Identifier) == name {
                 if !AnnotationsAreIndependent(
                     receiver.Annotations,
                     context.TypeParameters,
@@ -4775,7 +4775,7 @@ internal shared class PrefixBindingContext {
         } else if target is AwaitUsingStatementSyntax awaitUsingStmt {
             target = awaitUsingStmt.Declaration
         }
-        if target is VariableDeclarationSyntax varDecl && varDecl.Identifier.ValueText == name {
+        if target is VariableDeclarationSyntax varDecl && SyntaxFacts.BindingName(varDecl.Identifier) == name {
             if !AnnotationsAreIndependent(
                 varDecl.Annotations,
                 context.TypeParameters,
@@ -4818,27 +4818,27 @@ internal shared class PrefixBindingContext {
         }
         if target is GuardLetStatementSyntax guardLet {
             for binding in guardLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if SyntaxFacts.BindingName(binding.Identifier) == name {
                     return InferIfLetBindingShape(binding, guardLet, context, depth, visited)
                 }
             }
         }
         if target is IfLetStatementSyntax ifLet {
             for binding in ifLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if SyntaxFacts.BindingName(binding.Identifier) == name {
                     return InferIfLetBindingShape(binding, ifLet, context, depth, visited)
                 }
             }
         }
         if target is WhileLetStatementSyntax whileLet {
             for binding in whileLet.Bindings {
-                if binding.Identifier.ValueText == name {
+                if SyntaxFacts.BindingName(binding.Identifier) == name {
                     return InferIfLetBindingShape(binding, whileLet, context, depth, visited)
                 }
             }
         }
         if target is ForRangeStatementSyntax forRange {
-            if forRange.TypeClause is {} clause && forRange.FirstIdentifier.ValueText == name {
+            if forRange.TypeClause is {} clause && SyntaxFacts.BindingName(forRange.FirstIdentifier) == name {
                 return ResolveTypeClause(
                     clause,
                     context.TypeParameters,
@@ -4880,10 +4880,10 @@ internal shared class PrefixBindingContext {
         name string,
         activeCode ConditionalCompilationMap
     ) TypeClauseSyntax? {
-        if node is TypePatternSyntax typePat && typePat.Identifier?.ValueText == name {
+        if node is TypePatternSyntax typePat && SyntaxFacts.BindingName(typePat.Identifier) == name {
             return typePat.Type
         }
-        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier?.ValueText == name {
+        if node is RefArgumentExpressionSyntax refArg && SyntaxFacts.BindingName(refArg.DeclarationIdentifier) == name {
             return refArg.DeclaredType
         }
         for child in node.GetChildren() {
@@ -5033,7 +5033,9 @@ internal shared class PrefixBindingContext {
         }
         // Any write, declaration, type/null test, switch discriminant, `!!`, condition, or call mentioning
         // `name` can narrow or mutate `name`.
-        if node is AssignmentExpressionSyntax assign && assign.IdentifierToken.ValueText == name {
+        if node is AssignmentExpressionSyntax assign &&
+            assign.IdentifierToken.Kind != SyntaxKind.UnderscoreKeyword &&
+            assign.IdentifierToken.ValueText == name {
             return true
         }
         if node is NullCoalescingAssignmentExpressionSyntax nullAssign &&
@@ -5112,18 +5114,21 @@ internal shared class PrefixBindingContext {
                 return true
             }
         }
-        if node is VariableDeclarationSyntax varDecl && varDecl.Identifier.ValueText == name {
+        if node is VariableDeclarationSyntax varDecl && SyntaxFacts.BindingName(varDecl.Identifier) == name {
             return true
         }
         if node is ForRangeStatementSyntax forRange &&
-            (forRange.FirstIdentifier.ValueText == name || forRange.SecondIdentifier?.ValueText == name) {
+            (
+                SyntaxFacts.BindingName(forRange.FirstIdentifier) == name ||
+                    SyntaxFacts.BindingName(forRange.SecondIdentifier) == name
+            ) {
             return true
         }
         let nextInCall = inCall || node is CallExpressionSyntax
         if (inCondition || nextInCall) &&
             node is NameExpressionSyntax nameExpr &&
             !IsMemberOfQualifier(nameExpr) &&
-            nameExpr.IdentifierToken.ValueText == name {
+            SyntaxFacts.BindingName(nameExpr.IdentifierToken) == name {
             return true
         }
         for child in node.GetChildren() {

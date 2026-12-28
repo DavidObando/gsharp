@@ -130,7 +130,7 @@ func F(x E) int32 {
             case E.A { return 1 }
             case E.B { return 2 }
         }
-    } finally {
+    } finally { /* This finally leaves the tested state unchanged. */
     }
 }`)
             yield Case("TryInsideArms", `enum E { A, B }
@@ -139,13 +139,13 @@ func F(x E) int32 {
         case E.A {
             try {
                 return 1
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
         case E.B {
             try {
                 return 2
-            } finally {
+            } finally { /* This finally leaves the tested state unchanged. */
             }
         }
     }

@@ -289,7 +289,13 @@ shared class Program {
                     return true
                 }
             }
-        } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        } catch (IOException) {
+            /* An unreadable image cannot be classified as a reference or core assembly. */
+        } catch (BadImageFormatException) {
+            /* An unreadable image cannot be classified as a reference or core assembly. */
+        } catch (UnauthorizedAccessException) {
+            /* An unreadable image cannot be classified as a reference or core assembly. */
+        }
         return false
     }
 
@@ -349,7 +355,13 @@ shared class Program {
                         }
                     }
                 }
-            } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* An unreadable sibling cannot contribute transitive assembly references. */
+            } catch (BadImageFormatException) {
+                /* An unreadable sibling cannot contribute transitive assembly references. */
+            } catch (UnauthorizedAccessException) {
+                /* An unreadable sibling cannot contribute transitive assembly references. */
+            }
         }
         return siblings
     }

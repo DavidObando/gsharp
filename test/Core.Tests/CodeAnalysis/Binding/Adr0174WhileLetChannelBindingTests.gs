@@ -178,6 +178,7 @@ sum`)
 func main() {
     let ch = chan[int32](1)
     while let v = ch {
+        // Only the channel binding is under test.
     }
 }`)
         let diagnostic = Assert.Single(diagnostics)
@@ -191,6 +192,7 @@ func main() {
 func main() {
     let n = 3
     while let v = n {
+        // Only the channel binding is under test.
     }
 }`)
         let diagnostic = Assert.Single(diagnostics)
@@ -202,6 +204,7 @@ func main() {
         let (diagnostics, _) = Bind(`package P
 func f(w out chan[int32]) {
     while let v = <-w {
+        // Only the channel binding is under test.
     }
 }`)
         let diagnostic = Assert.Single(diagnostics)

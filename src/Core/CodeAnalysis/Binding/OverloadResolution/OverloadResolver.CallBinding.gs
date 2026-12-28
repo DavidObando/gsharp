@@ -95,9 +95,22 @@ internal partial class OverloadResolver {
     private func InferFromUserLambdaArgument(
         parameterType TypeSymbol,
         argument BoundExpression,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        keepBodyDiagnostics bool = false
     ) {
         let lambdaSyntax = GetLambdaArgumentSyntax(argument.Syntax as ExpressionSyntax)
+        if lambdaSyntax != nil &&
+            argument is BoundFunctionLiteralExpression literal &&
+            argument.Type is FunctionTypeSymbol typed &&
+            !TypeSymbol.ContainsTypeParameter(typed) &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(treeDelegate, out var treeTarget) {
+            let closed = substituteType(treeTarget, substitution) as FunctionTypeSymbol
+            if closed != nil && CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, typed, closed) {
+                inferTypeArguments(treeTarget.ReturnType, typed.ReturnType, substitution)
+            }
+            return
+        }
         if bindLambdaInferringReturn == nil ||
             argument.Type != TypeSymbol.Error ||
             lambdaSyntax == nil ||
@@ -127,7 +140,9 @@ internal partial class OverloadResolver {
                 inferTypeArguments(target.ReturnType, inferredReturn, substitution)
             }
         } finally {
-            Diagnostics.TruncateTo(diagnosticMark)
+            if !keepBodyDiagnostics {
+                Diagnostics.TruncateTo(diagnosticMark)
+            }
         }
     }
 
@@ -153,6 +168,7 @@ internal partial class OverloadResolver {
                     InferFromUserMethodGroupArgument(parameterTypeAt(i), argument, substitution)
                 }
             }
+
             if HasUnboundTypeParameter(typeParameters, substitution) {
                 for var i = 0; i < argumentCount; i++ {
                     if argumentAt(i) is {} argument {
@@ -162,6 +178,38 @@ internal partial class OverloadResolver {
             }
             if CountBound(typeParameters, substitution) == boundBefore {
                 return
+            }
+        }
+    }
+
+    internal func InferFromExpressionTreeArguments(
+        typeParameters ImmutableArray[TypeParameterSymbol],
+        parameters ImmutableArray[ParameterSymbol],
+        parameterOffset int32,
+        arguments ImmutableArray[BoundExpression],
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+    ) {
+        InferFromOutputArguments(
+            typeParameters,
+            Math.Min(arguments.Length, parameters.Length - parameterOffset),
+            (i int32) -> parameters[i + parameterOffset].Type,
+            (i int32) -> if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                parameters[i + parameterOffset].Type,
+                out _
+            ) {
+                arguments[i]
+            } else {
+                nil
+            },
+            substitution
+        )
+        if HasUnboundTypeParameter(typeParameters, substitution) {
+            for var i = 0; i < arguments.Length && i + parameterOffset < parameters.Length; i++ {
+                let parameter = parameters[i + parameterOffset].Type
+                if arguments[i] is BoundErrorExpression &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter, out _) {
+                    InferFromUserLambdaArgument(parameter, arguments[i], substitution, keepBodyDiagnostics: true)
+                }
             }
         }
     }
@@ -870,7 +918,7 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string]
     ) BoundExpression {
         let parameterCount = method.Parameters.Length
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].Name
+        let parameterNameAt(int32) -> string = (parameterIndex int32) -> method.Parameters[parameterIndex].CallSiteName
         if boundArguments.Length != parameterCount {
             Diagnostics.ReportWrongArgumentCount(syntax.Location, method.Name, parameterCount, boundArguments.Length)
             return BoundErrorExpression(nil)
@@ -2614,6 +2662,7 @@ internal partial class OverloadResolver {
                 ) {
                 return BoundErrorExpression(nil)
             }
+            BindDeferredExpressionTreeArguments(overloadSet, boundArguments, syntax, argumentNames)
             let selected FunctionSymbol? = SelectBestUserOverload(
                 overloadSet,
                 syntax.Arguments.Count,
@@ -2693,6 +2742,13 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
             function = selected
+        } else if function.IsGeneric {
+            boundArguments = RetrySingleUserCallArguments(
+                function,
+                boundArguments.ToImmutable(),
+                syntax,
+                argumentNames
+            ).ToBuilder()
         }
         using let _ = Diagnostics.PushCallDiagnosticContext(
             DiagnosticBag.CallDiagnosticContext(
@@ -2726,7 +2782,7 @@ internal partial class OverloadResolver {
         }
         let functionParameterNameAt(int32) -> string = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
-            .Name
+            .CallSiteName
         let functionParameterIsOptional(int32) -> bool = (parameterIndex int32) -> function!!
             .Parameters[parameterIndex]
             .HasExplicitDefaultValue
@@ -2938,6 +2994,17 @@ internal partial class OverloadResolver {
                     (i int32) -> boundArguments[i],
                     substitution
                 )
+                var hasUntargetedLambda = false
+                for var i = 0; i < Math.Min(outputParameters.Length, boundArguments.Count); i++ {
+                    if outputParameters[i].Type is TypeParameterSymbol unbound &&
+                        !substitution.ContainsKey(unbound) &&
+                        LambdaBinder.ReportUntargetedNilLambdas(boundArguments[i], Diagnostics) {
+                        hasUntargetedLambda = true
+                    }
+                }
+                if hasUntargetedLambda {
+                    return BoundErrorExpression(nil)
+                }
                 for tp in function.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(
@@ -3010,6 +3077,15 @@ internal partial class OverloadResolver {
                     expectedType
                 )
             )
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(argument, expectedType, out var targetedTuple) {
+                boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                    conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                } else {
+                    targetedTuple
+                }
+                continue
+            }
             // bound against the resolved parameter's delegate target so its
             // omitted parameter type(s) and inferred return type are filled in
             // from the parameter shape (e.g. `func F(f Func[int32, int32])`
@@ -3019,7 +3095,8 @@ internal partial class OverloadResolver {
             // If the parameter is not a delegate type, fall back to binding the
             // lambda with no target, which surfaces the established GS0304
             // diagnostic through the regular conversion checks below.
-            if deferredArrowLambdas != nil &&
+            if argument is BoundErrorExpression &&
+                deferredArrowLambdas != nil &&
                 i < parameterSyntax.Length &&
                 parameterSyntax[i] is {} deferredArgument &&
                 GetLambdaArgumentSyntax(deferredArgument) is {} deferredLambda &&
@@ -3028,10 +3105,14 @@ internal partial class OverloadResolver {
                 if bindLambdaWithTarget != nil &&
                     expectedType != nil &&
                     expectedType != TypeSymbol.Error &&
-                    !TypeSymbol.ContainsTypeParameter(expectedType) &&
                     MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var deferredTarget) &&
-                    deferredTarget != nil {
-                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) {
+                    deferredTarget != nil &&
+                    (
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                            MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType)
+                    ) {
+                    if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) ||
+                        MemberLookup.ContainsExpressionTree(deferredTarget.ReturnType) {
                         let targetedTree = bindExpressionWithTargetType(deferredLambda, expectedType)
                         boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                             conversions.BindImplicitInArgument(lambdaLoc, targetedTree, expectedType, parameter)
@@ -3227,13 +3308,19 @@ internal partial class OverloadResolver {
                         "a bound parameter has a target type",
                         expression: "expectedType"
                     )
+                    let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                        addr,
+                        refParameterType,
+                        parameter.RefKind
+                    )
+                    boundArguments[i] = reference
                     if operandType != TypeSymbol.Error &&
                         !conversions.CheckByRefArgumentStorage(
                             refArgumentLocation,
                             parameter,
                             operandType,
                             refParameterType,
-                            addr
+                            reference
                         ) {
                         conversions.ReportByRefStorageMismatch(
                             refArgumentLocation,

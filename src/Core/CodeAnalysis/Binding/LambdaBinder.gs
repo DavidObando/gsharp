@@ -376,7 +376,7 @@ internal class LambdaBinder {
             // C# allows repeated `_` discard parameters (e.g. `(_, _) => ...`).
             // Skip the uniqueness check for `_` so a second discard is not a
             // duplicate; each `_` still occupies its positional slot below.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let refKind = conversions.BindAndValidateParameterRefKind(
@@ -559,7 +559,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1618,7 +1618,7 @@ internal class LambdaBinder {
             // Issue #1262: skip the uniqueness check for the discard `_` so a
             // second discard parameter is permitted (C# `(_, _) => ...`). Each
             // `_` still occupies its positional slot.
-            if pname != "_" && !seen.Add(pname) {
+            if p.Identifier?.Kind != SyntaxKind.UnderscoreKeyword && !seen.Add(pname) {
                 Diagnostics.ReportParameterAlreadyDeclared(p.Location, pname)
             }
             let retriedVariables = binderCtx.RetriedValueVariables
@@ -1718,7 +1718,7 @@ internal class LambdaBinder {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
             // do not add them to the lookup scope so `_` in the body does not
             // resolve to a parameter (and repeated `_` slots never collide).
-            if ps.Name == "_" {
+            if ps.IsDiscard {
                 continue
             }
             Scope.TryDeclareVariable(ps)
@@ -1744,7 +1744,7 @@ internal class LambdaBinder {
                     // "requires a tuple or data struct" diagnostic on top.
                     for element in pattern.Elements {
                         let elementIdentifier = element.Identifier!!
-                        if elementIdentifier.ValueText != "_" {
+                        if elementIdentifier.Kind != SyntaxKind.UnderscoreKeyword {
                             bindLocalVariable(elementIdentifier, true, TypeSymbol.Error)
                         }
                     }
@@ -2032,7 +2032,12 @@ internal class LambdaBinder {
             inferReturnTypeFromBody
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
             DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
-            BodyBindingFunction = placeholder
+            BodyBindingFunction = placeholder,
+            HasTargetIndependentNilReturns = targetFunctionType == nil &&
+                returnType == TypeSymbol.Null &&
+                placeholder.Parameters.IsEmpty &&
+                Diagnostics.Count == startMark &&
+                HasOnlyBareNilReturns(bodyBlock, syntax.Body)
         }
         if !needsExplicitParameterAdapter {
             return literal
@@ -4225,6 +4230,20 @@ internal class LambdaBinder {
         return if collector.ReturnTypes.Count == 0 { tail } else { rewriter.RewriteTail(tail) }
     }
 
+    private func HasOnlyBareNilReturns(body BoundBlockStatement, bodySyntax ExpressionSyntax) bool {
+        let collector = ReturnTypeCollector()
+        collector.VisitStatement(body)
+        let tail = if bodySyntax is BlockExpressionSyntax block { block.Expression } else { bodySyntax }
+        return collector.ReturnTypes.Count > 0 &&
+            collector.ReturnTypes.Count == collector.ReturnExpressions.Count &&
+            collector.ReturnExpressions.All(
+                (value BoundExpression) -> value is BoundLiteralExpression &&
+                    value.Type == TypeSymbol.Null &&
+                    value.Syntax is LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}} literal &&
+                    (literal.Parent is ReturnStatementSyntax || object.ReferenceEquals(literal, tail))
+            )
+    }
+
     private func CollectCapturedVariables(
         body BoundStatement,
         function FunctionSymbol,
@@ -4261,7 +4280,8 @@ internal class LambdaBinder {
             directCaptured,
             declaredFunctions,
             referencedFunctions,
-            localFunctionReferencedFunctions
+            localFunctionReferencedFunctions,
+            binderCtx.RecordNilCompoundClosureWrite
         )
         collector.VisitStatement(body)
         let result = captured.ToImmutable()
@@ -4409,6 +4429,30 @@ internal class LambdaBinder {
                 }
             }
             base.VisitPattern(node)
+        }
+    }
+
+    private sealed class NilLambdaReporter(diagnostics DiagnosticBag) : BoundTreeWalker {
+        private let reported HashSet[LambdaExpressionSyntax] = HashSet[LambdaExpressionSyntax](
+            ReferenceEqualityComparer.Instance
+        )
+
+        internal prop HasErrors bool -> reported.Count > 0
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.Function.Type == TypeSymbol.Null &&
+                    !literal
+                        .Function
+                        .Parameters
+                        .Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) &&
+                    literal.Syntax is LambdaExpressionSyntax syntax &&
+                    reported.Add(syntax) {
+                    diagnostics.ReportNilLambdaNoTargetType(syntax)
+                }
+                VisitStatement(literal.Body)
+            }
+            base.VisitExpression(node)
         }
     }
 
@@ -5042,6 +5086,7 @@ internal class LambdaBinder {
         private let seenFunctions HashSet[FunctionSymbol] = HashSet[FunctionSymbol]()
         private let referencedFunctions ImmutableArray[FunctionSymbol].Builder?
         private let calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]?
+        private let recordNilCompoundCapture((VariableSymbol) -> void)?
 
         init(
             parameters HashSet[VariableSymbol],
@@ -5054,7 +5099,8 @@ internal class LambdaBinder {
             directCaptured ImmutableArray[VariableSymbol].Builder? = nil,
             declaredFunctions HashSet[FunctionSymbol]? = nil,
             referencedFunctions ImmutableArray[FunctionSymbol].Builder? = nil,
-            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil
+            calleeReferencedFunctions IReadOnlyDictionary[FunctionSymbol, ImmutableArray[FunctionSymbol]]? = nil,
+            recordNilCompoundCapture((VariableSymbol) -> void)? = nil
         ) {
             this.parameters = parameters
             this.seen = seen
@@ -5071,6 +5117,7 @@ internal class LambdaBinder {
             this.declaredFunctions = declaredFunctions
             this.referencedFunctions = referencedFunctions
             this.calleeReferencedFunctions = calleeReferencedFunctions
+            this.recordNilCompoundCapture = recordNilCompoundCapture
         }
 
         private func RecordDirectFunctionReference(callee FunctionSymbol?) {
@@ -5283,6 +5330,9 @@ internal class LambdaBinder {
 
         protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
             this.RecordReference(node.Variable)
+            if node.MayClearNonNilCapture && this.directSeen?.Contains(node.Variable) == true {
+                recordNilCompoundCapture?(node.Variable)
+            }
             base.VisitAssignmentExpression(node)
         }
 
@@ -5515,6 +5565,38 @@ internal class LambdaBinder {
     shared {
         /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
         internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
+
+        internal func TryGetNilOnlyLambda(
+            expression BoundExpression,
+            @NotNullWhen(true) out syntax LambdaExpressionSyntax?
+        ) bool {
+            syntax = nil
+            if !TryGetFunctionLiteral(expression, out var literal) ||
+                literal.Function.Type != TypeSymbol.Null ||
+                literal.Function.Parameters.Any((parameter ParameterSymbol) -> parameter.Type == TypeSymbol.Error) ||
+                literal.Syntax is not LambdaExpressionSyntax lambda {
+                return false
+            }
+            syntax = lambda
+            return true
+        }
+
+        internal func ReportUntargetedNilLambdas(expression BoundExpression, diagnostics DiagnosticBag) bool {
+            if TryGetNilOnlyLambda(expression, out var literal) {
+                diagnostics.ReportNilLambdaNoTargetType(literal)
+                return true
+            }
+            if expression.Type == TypeSymbol.Null || !TypeSymbol.ContainsNullLiteralType(expression.Type) {
+                return false
+            }
+            return ReportUnmaterializedNilLambdas(expression, diagnostics)
+        }
+
+        internal func ReportUnmaterializedNilLambdas(root BoundNode, diagnostics DiagnosticBag) bool {
+            let reporter = NilLambdaReporter(diagnostics)
+            reporter.Visit(root)
+            return reporter.HasErrors
+        }
 
         /// Unwraps a bound expression to the underlying
         /// (cref:BoundFunctionLiteralExpression) if any. Handles

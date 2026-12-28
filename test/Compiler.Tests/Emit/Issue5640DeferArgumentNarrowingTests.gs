@@ -285,7 +285,7 @@ func Run(callback () -> void) int32 {
     defer Consume(func() {
         try {
             action = clear
-        } catch (Exception) when true {
+        } catch (Exception) when true { /* This handler leaves the tested state unchanged. */
         }
     })
     action()
@@ -644,7 +644,7 @@ func Run(stop bool, callback () -> void) int32 {
                 return 1
             }
             return 1
-        } finally {
+        } finally { /* This finally leaves the tested state unchanged. */
         }
     })())
     if x == nil { return 0 }

@@ -1211,6 +1211,115 @@ Console.WriteLine("${ternary(7)} ${expression(7)} ${statement(7)} ${ternary(nil)
     }
 
     @Fact
+    func BoxedValueKeepsItsRefExtensionReceiver() {
+        using let fixture = CSharpFixture(`namespace Fixture4986 {
+    public static class Extensions {
+        public static string ReceiverType<T>(this ref T value) where T : struct => typeof(T).Name;
+    }
+}`)
+        let result = CompileAndRun(`package i6972BoxedExtension
+import System
+import Fixture4986
+func Check() {
+    var boxed object = 5
+    if boxed is int32 { Console.WriteLine(boxed.ReceiverType()) }
+}
+Check()`, fixture.AssemblyPath, boxedReceiverScope: "<Program>\\.Check$$")
+        Assert.Equal("Int32${Environment.NewLine}", result.Output)
+    }
+
+    @Fact
+    func CapturedNullableOperatorResultEndsNonNilProof() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Fixture4986 {
+    public sealed class Payload {
+        public int Count => 3;
+        public static Payload? operator +(Payload? left, Payload right) => null;
+    }
+}`)
+        let result = Compile(`package i6997NullableOperator
+import Fixture4986
+func Check(input Payload?) int32 {
+    var item = input
+    let update = () -> { item += Payload() }
+    if item != nil {
+        update()
+        return item.Count
+    }
+    return 0
+}`, fixture.AssemblyPath)
+        Assert.NotEqual(0, result.ExitCode)
+        Assert.Contains("(8,21,8,26): error GS0158:", result.Output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CapturedObliviousOperatorKeepsExistingNarrowing() {
+        using let fixture = CSharpFixture(`#nullable disable
+namespace Fixture4986 {
+    public sealed class On {
+        public int Payload { get; }
+        public On(int payload) => Payload = payload;
+        public static On operator +(On left, On right) => new On(left.Payload + right.Payload);
+    }
+}`)
+        let result = CompileAndRun(`package i6972ObliviousCapture
+import System
+import Fixture4986
+func Read(value On) int32 -> value.Payload
+func Check() {
+    var x On? = On(3)
+    let update = () -> { x += On(5) }
+    if x != nil {
+        update()
+        Console.WriteLine(Read(x))
+    }
+}
+Check()`, fixture.AssemblyPath)
+        Assert.Equal("8${Environment.NewLine}", result.Output)
+    }
+
+    @Fact
+    func CompoundWriteUsesTheImportedOperatorResultContract() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Fixture4986 {
+    public sealed class Certain {
+        public static Certain operator -(Certain left, Certain right) => new Certain();
+        public int this[int index] => 8;
+    }
+#nullable disable
+    public sealed class Oblivious {
+        public static Oblivious operator -(Oblivious left, Oblivious right) => null;
+        public int Payload => 9;
+    }
+}`)
+        const template = `import System
+import Fixture4986
+func CertainResult(input Certain?) int32 {
+    var item = input
+    if item == nil { return 0 }
+    CERTAIN_WRITE
+    return item[0]
+}
+func ObliviousResult(input Oblivious?) int32 {
+    var item = input
+    OBLIVIOUS_WRITE
+    return item?.Payload ?? 0
+}
+Console.WriteLine(CertainResult(Certain()))
+Console.WriteLine(ObliviousResult(Oblivious()))`
+        let plain = template
+            .Replace("CERTAIN_WRITE", "item = (item - Certain())")
+            .Replace("OBLIVIOUS_WRITE", "item = item - Oblivious()")
+        let compound = template
+            .Replace("CERTAIN_WRITE", "item = (item -= Certain())")
+            .Replace("OBLIVIOUS_WRITE", "item -= Oblivious()")
+        let plainResult = CompileAndRun(plain, fixture.AssemblyPath)
+        let compoundResult = CompileAndRun(compound, fixture.AssemblyPath)
+        Assert.Equal("8${Environment.NewLine}0${Environment.NewLine}", plainResult.Output)
+        Assert.Equal(plainResult.Output, compoundResult.Output)
+    }
+
+    @Fact
     func Tuple_Receiver_Array_Elements_Remain_Invariant() {
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public static class Extensions {
@@ -2876,15 +2985,19 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
 
         /// Compiles through the real driver, verifies IL, and executes.
-        private func CompileAndRun(source string, reference string? = nil, compileInSeparateProcess bool = false)(
-            Output string,
-            CompilerOutput string
-        ) {
+        private func CompileAndRun(
+            source string,
+            reference string? = nil,
+            compileInSeparateProcess bool = false,
+            boxedReceiverScope string? = nil
+        )(Output string, CompilerOutput string) {
             let outputDirectory = Path.Combine(
                 AppContext.BaseDirectory,
                 "Issue4986NarrowedNullableMemberTests",
@@ -2948,7 +3061,9 @@ stderr:
 ` + "$standardError"))
                 IlVerifier.Verify(
                     outputPath,
-                    if reference != nil { []string{reference} } else { Array.Empty[string]() }
+                    if reference != nil { []string{reference} } else { Array.Empty[string]() },
+                    ignoredErrorCodes: if boxedReceiverScope != nil { []string{"StackUnexpected"} } else { nil },
+                    ignoredErrorScope: boxedReceiverScope
                 )
                 let startInfo = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
@@ -2973,7 +3088,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(outputDirectory, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on removing its build output. */
+                }
             }
         }
     }

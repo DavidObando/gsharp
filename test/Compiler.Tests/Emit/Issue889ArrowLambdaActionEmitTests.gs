@@ -118,7 +118,9 @@ Console.WriteLine(called)`
         } finally {
             try {
                 Directory.Delete(helperDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 
@@ -209,7 +211,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
     }

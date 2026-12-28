@@ -22,6 +22,83 @@ import Xunit
 /// syntax→bound-node, syntax→type queries), (cref:Symbol.DeclaringSyntaxNodes),
 /// and (cref:GSharpSyntaxWalker).
 open class Adr0169SemanticModelTests {
+    @Theory
+    @InlineData("ByValue(a, b)", "a")
+    @InlineData("ByValue(x: a, y: b)", "a")
+    @InlineData("ByValue(y: b, x: a)", "a")
+    @InlineData("ByValue(y: b, x: a)", "b")
+    @InlineData("ByValue(y: F(), x: Top)", "Top")
+    @InlineData("ByIn(y: F(), x: Top)", "Top")
+    @InlineData("ByIn(y: b, x: a)", "a")
+    func NamedArgumentOrderDoesNotChangeReferencedSymbol(call string, name string) {
+        let source = `package Query
+const Top int32 = 3
+func F() int32 -> 4
+func ByValue(x int32, y int32) {}
+func ByIn(in x int32, y int32) {}
+func Run(a int32, b int32) {
+    CALL
+}
+`.Replace("CALL", call)
+        let (_, model, tree) = CreateQualifierModel(source)
+        let read = tree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == name)
+        let symbol = if name == "Top" {
+            model.GetDeclaredSymbol(tree.Root.DescendantNodes().OfType[VariableDeclarationSyntax]().Single())
+        } else {
+            let parameter = tree
+                .Root
+                .DescendantNodes()
+                .OfType[ParameterSyntax]()
+                .Single((p ParameterSyntax) -> p.Identifier?.Text == name)
+            model.GetDeclaredSymbol(parameter)
+        }
+        Assert.NotNull(symbol)
+        Assert.Same(symbol, model.GetSymbolInfo(read).Symbol)
+        Assert.Same(symbol, model.GetSymbolInfo(read.IdentifierToken).Symbol)
+    }
+
+    @Theory
+    @InlineData("N(y: F(), x: arr[a])", "arr", true)
+    @InlineData("Rf(y: F(), x: ref arr[a])", "arr", true)
+    @InlineData("Rf(x: ref arr[a], y: F())", "arr", true)
+    @InlineData("ByIn(y: F(), x: in c.F)", "c", false)
+    @InlineData("Rf(y: F(), x: ref c.F)", "c", false)
+    @InlineData("Rf(x: ref c.F, y: F())", "c", false)
+    func ReorderedArgumentsKeepTheirSourceReceiver(call string, name string, isIndex bool) {
+        let source = `package Query
+class C { var F int32 }
+func F() int32 -> 4
+func N(x int32, y int32) {}
+func ByIn(in x int32, y int32) {}
+func Rf(ref x int32, y int32) {}
+func Run(arr []int32, a int32, c C) {
+    CALL
+}
+`.Replace("CALL", call)
+        let (_, model, tree) = CreateQualifierModel(source)
+        let parameter = tree
+            .Root
+            .DescendantNodes()
+            .OfType[ParameterSyntax]()
+            .Single((p ParameterSyntax) -> p.Identifier?.Text == name)
+        let symbol = model.GetDeclaredSymbol(parameter)
+        Assert.NotNull(symbol)
+        let read = tree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == name)
+        Assert.Same(symbol, model.GetSymbolInfo(read.IdentifierToken).Symbol)
+        if isIndex {
+            let access = tree.Root.DescendantNodes().OfType[IndexExpressionSyntax]().Single()
+            Assert.Null(model.GetSymbolInfo(access).Symbol)
+        }
+    }
+
     @Fact
     func DeferCompletion_PublishesSelectedCallUnderFinallyInInferredCaller() {
         const source = `package Query
@@ -60,6 +137,72 @@ func Run() {
         )
         Assert.Null(authored.LogicalCompletionOperand)
         Assert.IsType[BoundVariableExpression](authored.Arguments[0])
+    }
+
+    /// A constant at an `in` parameter is copied to a temporary of the binder. The
+    /// queries answer with the constant that the source names, not with the copy.
+    /// @param argument The argument of the call.
+    /// @param name The constant that the argument names.
+    @Theory
+    @InlineData("in c ? a : Top", "Top")
+    @InlineData("in c ? Local : a", "Local")
+    @InlineData("in c ? a : Limits.Max", "Max")
+    @InlineData("in c ? a : (d ? Top : a)", "Top")
+    @InlineData("in Top", "Top")
+    @InlineData("in Limits.Max", "Max")
+    @InlineData("Top", "Top")
+    @InlineData("Local", "Local")
+    func InArgument_CopiedConstant_AnswersTheConstant(argument string, name string) {
+        let (model, tree) = CreateModel(`package Query
+class Limits {
+    shared {
+        const Max = 5
+    }
+}
+const Top = 1
+func Show(in x int32) {}
+func Run(c bool, d bool, a int32) {
+    const Local = 2
+    Show(ARGUMENT)
+}
+`.Replace("ARGUMENT", argument))
+        let read = NodesOfType[NameExpressionSyntax](tree).Single(
+            (node NameExpressionSyntax) -> node.IdentifierToken.Text == name
+        )
+        let symbol = model.GetSymbolInfo(read).Symbol
+        Assert.Equal(name, symbol?.Name)
+        Assert.Same(symbol, model.GetSymbolInfo(read.IdentifierToken).Symbol)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(read).Type)
+    }
+
+    /// Every value that an `in` parameter gets through a temporary answers itself:
+    /// a call its function, a narrowed local its variable, a lambda its literal.
+    @Fact
+    func InArgument_CopiedValue_AnswersTheValue() {
+        let (model, tree) = CreateModel(`package Query
+func Number() int32 -> 3
+func Show(in x int32) {}
+func Apply(in f (int32) -> int32) {}
+func Run(n int32?) {
+    Show(Number())
+    if n != nil {
+        Show(n)
+    }
+    Apply((v int32) -> v + 1)
+}
+`)
+        let call = NodesOfType[CallExpressionSyntax](tree).Single(
+            (node CallExpressionSyntax) -> node.Identifier.Text == "Number"
+        )
+        Assert.Equal("Number", model.GetSymbolInfo(call).Symbol?.Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(call).Type)
+        let local = NodesOfType[NameExpressionSyntax](tree).Last(
+            (node NameExpressionSyntax) -> node.IdentifierToken.Text == "n"
+        )
+        Assert.Equal("n", model.GetSymbolInfo(local).Symbol?.Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(local).Type)
+        let lambda = NodesOfType[LambdaExpressionSyntax](tree).Single()
+        Assert.IsType[BoundFunctionLiteralExpression](model.GetBoundNode(lambda))
     }
 
     @Theory

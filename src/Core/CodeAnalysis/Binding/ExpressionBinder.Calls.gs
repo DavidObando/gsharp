@@ -340,7 +340,7 @@ internal partial class ExpressionBinder {
         let resultType = target.Type
         let tempName = "$$objinit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
-        let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, resultType)
+        let tempVar = LocalVariableSymbol(tempName, isReadOnly: ReceiverTypeIsReference(resultType), resultType)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, target))
@@ -628,12 +628,10 @@ internal partial class ExpressionBinder {
         let sourceLocal = LocalVariableSymbol(sourceName, isReadOnly: true, source.Type)
         $scope.TryDeclareVariable(sourceLocal)
         let _ = TryGetCollectionSpreadElementType(collectionLocal.Type, out var targetElementType)
-        if function?.IsStaticInitializer == true && function!!.StaticOwnerType is InterfaceSymbol {
-            // BindInterfaceStaticSpreadStatements branches on
-            // `targetElementType != null` itself, so null is a shape it handles.
-            // Asserting here would make that branch dead code and turn a handled
-            // case into GS9998.
-            return BindInterfaceStaticSpreadStatements(
+        if collectionLocal.RefKind != RefKind.None ||
+            (function?.IsStaticInitializer == true && function!!.StaticOwnerType is InterfaceSymbol) {
+            // Keep writes through a ref alias in the same body as its declaration.
+            return BindInlineCollectionSpreadStatements(
                 collectionLocal,
                 spread,
                 sourceLocal,
@@ -718,7 +716,7 @@ internal partial class ExpressionBinder {
         )
     }
 
-    private func BindInterfaceStaticSpreadStatements(
+    private func BindInlineCollectionSpreadStatements(
         collectionLocal LocalVariableSymbol,
         spread SpreadElementExpressionSyntax,
         sourceLocal LocalVariableSymbol,
@@ -887,11 +885,9 @@ internal partial class ExpressionBinder {
     /// (`Member: { a, b }` / `Member = { a, b }`) that populates a
     /// get-only (or settable) collection property of a just-constructed
     /// [`receiver`](paramref). Reads `receiver.Member` — a get-only
-    /// property is readable even though it cannot be assigned — into a synthetic
-    /// local and reuses the standalone collection-initializer element lowering to
-    /// emit an `Add(...)` call / indexer set per element. Because the
-    /// collection is a reference type the local aliases the property's collection
-    /// in place, mirroring the C# `receiver.Member.Add(x)` lowering.
+    /// property is readable even though it cannot be assigned — once. For a
+    /// reference type, the local holds the object. For a value type, the local
+    /// aliases writable storage. Both use the same element binding.
     /// Returns `false` when the member is not a collection (its
     /// type exposes no accessible `Add` for non-indexed elements), so the
     /// caller falls back to its normal assignment / GS0127 handling.
@@ -907,6 +903,10 @@ internal partial class ExpressionBinder {
         let nameToken = SyntaxToken(tree, SyntaxKind.IdentifierToken, position, memberName, nil)
         let nameSyntax = NameExpressionSyntax(tree, nameToken)
         let propRead = BindAccessorStep(receiver, classSymbol: nil, nameSyntax)
+        if propRead is BoundMethodGroupExpression or BoundClrMethodGroupExpression {
+            let _ = MethodGroupDiagnostics.ReportRequiresTarget(Diagnostics, propRead, anchor.Location)
+            return true
+        }
         if propRead is BoundErrorExpression || propRead.Type == nil || propRead.Type == TypeSymbol.Error {
             return false
         }
@@ -941,11 +941,26 @@ internal partial class ExpressionBinder {
             ) {
             return false
         }
+        let needsAddress = braced.Elements.Count != 0 && !ReceiverTypeIsReference(memberLocalType)
+        let lacksStorage = needsAddress && !IsWritableStructFieldReceiver(propRead)
+        let diagnosticStart = Diagnostics.Count
+        // Bind entries before reporting a storage error. Invalid entries keep their own diagnostics.
+        let body = if lacksStorage { ImmutableArray.CreateBuilder[BoundStatement]() } else { statements }
         let tempName = "$$collinit" +
             Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let memberLocal = LocalVariableSymbol(tempName, isReadOnly: false, memberLocalType)
+        var capture = propRead
+        if needsAddress && !lacksStorage {
+            memberLocal.RefKind = RefKind.Ref
+            while capture is BoundBlockExpression block {
+                body.AddRange(block.Statements)
+                capture = block.Expression
+            }
+            memberLocal.ManagedReferenceOrigin = capture
+            capture = BoundAddressOfExpression(braced, capture)
+        }
         $scope.TryDeclareVariable(memberLocal)
-        statements.Add(BoundVariableDeclaration(braced, memberLocal, propRead))
+        body.Add(BoundVariableDeclaration(braced, memberLocal, capture))
         if isNestedObjectInitializer {
             for assignment in nestedObjectAssignments {
                 let nonNullAssignment = Invariant.Required(
@@ -966,12 +981,15 @@ internal partial class ExpressionBinder {
                 )
                 if boundAssignment != nil {
                     ApplySubExpressionNarrowingEffects(initializer, boundAssignment)
-                    statements.Add(BoundExpressionStatement(initializer, boundAssignment))
+                    body.Add(BoundExpressionStatement(initializer, boundAssignment))
                 }
             }
-            return true
+        } else {
+            EmitCollectionElementAddStatements(memberLocal, braced.Elements, body)
         }
-        EmitCollectionElementAddStatements(memberLocal, braced.Elements, statements)
+        if lacksStorage && !Diagnostics.HasErrorSince(diagnosticStart) {
+            Diagnostics.ReportFieldAssignmentThroughStructTemporary(anchor.Location, memberName, memberLocalType)
+        }
         return true
     }
 
@@ -2245,7 +2263,8 @@ internal partial class ExpressionBinder {
                         method,
                         index
                     ),
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments),
+                boundArguments: boundArguments
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3090,7 +3109,8 @@ internal partial class ExpressionBinder {
         slotOf([]ParameterInfo) -> int32,
         target FunctionTypeSymbol,
         inferReturnTypeFromBody bool,
-        convertToTarget(BoundExpression) -> BoundExpression
+        convertToTarget(BoundExpression) -> BoundExpression,
+        callArgumentCount int32 = -1
     ) BoundExpression -> BindLambdaWithCandidateTarget(
         lambdaSyntax,
         candidateParameterLists,
@@ -3098,7 +3118,8 @@ internal partial class ExpressionBinder {
         target,
         inferReturnTypeFromBody,
         convertToTarget,
-        out _
+        out _,
+        callArgumentCount
     )
 
     /// Issue #5569: (cref:BindLambdaWithCandidateTarget) that also tells whether the literal keeps its natural type.
@@ -3118,24 +3139,40 @@ internal partial class ExpressionBinder {
         target FunctionTypeSymbol,
         inferReturnTypeFromBody bool,
         convertToTarget(BoundExpression) -> BoundExpression,
-        out keepsNaturalType bool
+        out keepsNaturalType bool,
+        callArgumentCount int32 = -1
     ) BoundExpression {
         keepsNaturalType = false
         let alternatives = List[Type]()
         var isExpressionTreeTarget = false
         var hasRuntimeDelegateTarget = false
-        let AddAlternative = func(slotType Type) {
+        var treeCount = 0
+        var hasOtherLiteralTarget = false
+        let AddAlternative = func(slotType Type, matchesArity bool) {
             if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out _) {
                 isExpressionTreeTarget = true
+                if matchesArity {
+                    treeCount++
+                }
                 return
             }
             if MemberLookup.TryGetLambdaTargetFunctionType(slotType, out _) {
                 hasRuntimeDelegateTarget = true
+                hasOtherLiteralTarget |= matchesArity
                 return
             }
             // A bare type parameter can take the natural type by inference, if its constraints accept it.
             if !slotType.IsByRef && (slotType.IsGenericParameter || !slotType.ContainsGenericParameters) {
                 alternatives.Add(slotType)
+                hasOtherLiteralTarget |= matchesArity &&
+                    (
+                        slotType.IsGenericParameter ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(object)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(Delegate)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(MulticastDelegate)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(System.Linq.Expressions.Expression)) ||
+                            ClrTypeUtilities.AreSame(slotType, typeof(System.Linq.Expressions.LambdaExpression))
+                    )
             }
         }
         for parameters in candidateParameterLists {
@@ -3145,15 +3182,34 @@ internal partial class ExpressionBinder {
             }
             // A trailing `params` array also takes the literal as an element of its expanded form.
             let last = parameters.Length - 1
-            if last >= 0 && index >= last && ClrOverloadResolution.IsParamsArrayParameter(parameters[last]) {
+            let hasParams = last >= 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[last])
+            let matchesArity = callArgumentCount < 0 ||
+                (
+                    (callArgumentCount <= parameters.Length || hasParams) &&
+                        !parameters
+                            .Skip(callArgumentCount)
+                            .Any(
+                                (parameter ParameterInfo) -> !parameter.IsOptional &&
+                                    !parameter.HasDefaultValue &&
+                                    !ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                            )
+                )
+            if hasParams && index >= last {
                 if ClrOverloadResolution.GetParamsElementClrType(parameters[last].ParameterType) is {} elementType {
-                    AddAlternative(elementType)
+                    AddAlternative(elementType, matchesArity)
                 }
             }
             if index < parameters.Length {
                 let slotParameterType = ConversionClassifier.GetPlainValueClrParameterType(parameters[index])
-                AddAlternative(slotParameterType)
+                AddAlternative(slotParameterType, matchesArity)
             }
+        }
+        if treeCount >= 2 &&
+            !hasOtherLiteralTarget &&
+            target.ReturnType == TypeSymbol.Void &&
+            lambdaSyntax.Body is not BlockExpressionSyntax {
+            // Keep the natural return type until the two tree conversions are ranked.
+            return lambdas.BindLambdaExpression(lambdaSyntax, target, inferReturnTypeFromBody: true)
         }
         let applyTargetConversion = !(isExpressionTreeTarget && hasRuntimeDelegateTarget)
         if alternatives.Count == 0 {
@@ -3239,11 +3295,21 @@ internal partial class ExpressionBinder {
         argumentSyntax ExpressionSyntax,
         literal BoundExpression,
         nominalTarget TypeSymbol?
-    ) BoundExpression -> if nominalTarget != nil &&
-        ShouldConvertToNominalDelegate(nominalTarget) {
-        conversions.BindConversion(argumentSyntax.Location, literal, nominalTarget)
-    } else {
-        literal
+    ) BoundExpression {
+        if nominalTarget != nil {
+            if MemberLookup.HasExpressionTreeRepresentationMismatch(literal.Type, nominalTarget) &&
+                !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nominalTarget, out _) &&
+                OverloadResolver.GetLambdaArgumentSyntax(argumentSyntax) is {} lambda {
+                return Diagnostics.ReplaceDiagnosticsIn(
+                    lambda.Location,
+                    () -> BindExpressionWithTargetTypeCore(lambda, nominalTarget)
+                )
+            }
+            if ShouldConvertToNominalDelegate(nominalTarget) {
+                return conversions.BindConversion(argumentSyntax.Location, literal, nominalTarget)
+            }
+        }
+        return literal
     }
 
     /// Issue #569: resolves a nested type constructor call when the call

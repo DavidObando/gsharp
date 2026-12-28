@@ -71,13 +71,9 @@ internal partial class DeclarationBinder {
         baseClassClause TypeClauseSyntax?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
-        let hasPrimaryOnlyDataBase = baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor
-        let hasImplicitBaseConstructorToResolve = importedBaseType != nil ||
-            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-            hasPrimaryOnlyDataBase
         if !syntax.HasBaseConstructorArguments &&
             (
-                (!hasImplicitBaseConstructorToResolve) ||
+                !MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType) ||
                     (
                         !$scope.ConditionalCompilation.Filter(syntax.Constructors).IsDefaultOrEmpty &&
                             !structSymbol.HasPrimaryConstructor
@@ -127,6 +123,30 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func MayNeedImplicitBaseConstructorResolution(baseClass StructSymbol?, importedBase TypeSymbol?) bool ->
+    importedBase != nil ||
+        (
+            baseClass != nil &&
+                (
+                    NeedsImplicitSourceBaseConstructorResolution(baseClass) ||
+                        (baseClass.Definition ?? baseClass).HasPrimaryConstructor
+                )
+        )
+
+    // Check after base initializers bind. Forwarding optional arguments can remove the synthesized default constructor.
+    private func NeedsImplicitSourceBaseConstructorResolution(baseClass StructSymbol) bool {
+        let definition = baseClass.Definition ?? baseClass
+        return !definition.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
+            (definition.IsData && definition.HasDeclaredPrimaryConstructor) ||
+            (
+                definition.HasPrimaryConstructor &&
+                    (
+                        definition.Declaration?.HasBaseConstructorArguments == true ||
+                            definition.BaseConstructorInitializer != nil
+                    )
+            )
+    }
+
     private func BindImplicitBaseConstructorInitializer(
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol,
@@ -151,11 +171,7 @@ internal partial class DeclarationBinder {
                 location,
                 substituteCallerInfo: false
             )
-        } else if baseClassSymbol != nil &&
-            (
-                baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                    (baseClassSymbol.IsData && baseClassSymbol.HasDeclaredPrimaryConstructor)
-            ) {
+        } else if baseClassSymbol != nil && NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol) {
             initializer = ResolveGSharpBaseConstructor(
                 (_ int32) -> location,
                 structSymbol.Name,
@@ -377,7 +393,8 @@ internal partial class DeclarationBinder {
                 } else {
                     ClrNullability.GetParameterTypeSymbol(method.GetParameters()[index])
                 },
-                anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments)
+                anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments),
+                boundArguments: boundArguments
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -397,6 +414,21 @@ internal partial class DeclarationBinder {
             }
         }
         if bestCtor == nil {
+            if boundArguments.Count == 1 && TypeSymbol.ContainsNullLiteralType(boundArguments[0].Type) {
+                let matching = ctors.Where((ctor ConstructorInfo) -> AcceptsArgumentCount(ctor, 1)).Take(2).ToArray()
+                if matching.Length == 1 &&
+                    matching[0].GetParameters().Length == 1 &&
+                    conversions.RejectUntargetedLambdaResult(
+                        boundArguments[0],
+                        if importedBaseType is {} receiverType {
+                            MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, matching[0], 0)
+                        } else {
+                            ClrNullability.GetParameterTypeSymbol(matching[0].GetParameters()[0])
+                        }
+                    ) {
+                    return nil
+                }
+            }
             if argsAllTyped {
                 for var pass = 0; pass < 2; pass++ {
                     for var index = 0; index < boundArguments.Count; index++ {
@@ -516,7 +548,13 @@ internal partial class DeclarationBinder {
                 if argSyntax(i) is InterpolatedStringExpressionSyntax interpolated &&
                     target != nil &&
                     ClrOverloadResolution.IsFormattableStringTarget(target) {
-                    boundArguments[i] = bindInterpolatedStringAsFormattable!!(interpolated, nil)
+                    let rebound = bindInterpolatedStringAsFormattable!!(interpolated, nil)
+                    if isExpanded &&
+                        i >= bestCtorParams.Length - 1 &&
+                        VariadicCarriers.IsAddCollection(bestCtorParams[^1].ParameterType) {
+                        rebound.ImplicitConversionOperand = boundArguments[i]
+                    }
+                    boundArguments[i] = rebound
                 }
             }
         }
@@ -603,7 +641,7 @@ internal partial class DeclarationBinder {
                     ctorParams[paramsIndex],
                     elementTypeSymbol
                 )
-                packed.Add(element)
+                packed.Add(VariadicCarriers.KeepOriginalAddElement(paramArrayType, boundArguments[srcIndex], element))
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
             let baseCtorCallerInfo = if substituteCallerInfo {
@@ -796,13 +834,18 @@ internal partial class DeclarationBinder {
                         baseByRefPointee,
                         refKind: refKind
                     )
+                    let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                        orderedArgs[i],
+                        baseByRefPointee,
+                        refKind
+                    )
                     if baseByRefPointee != TypeSymbol.Error &&
                         !conversions.CheckByRefArgumentStorage(
                             argLoc,
                             syntheticParameter,
                             baseByRefStorage,
                             baseByRefPointee,
-                            orderedArgs[i]
+                            reference
                         ) {
                         conversions.ReportByRefStorageMismatch(
                             argLoc,
@@ -813,6 +856,8 @@ internal partial class DeclarationBinder {
                         convertedArgs.Add(BoundErrorExpression(orderedArgs[i].Syntax))
                         continue
                     }
+                    convertedArgs.Add(reference)
+                    continue
                 }
                 convertedArgs.Add(orderedArgs[i])
                 continue
@@ -916,6 +961,7 @@ internal partial class DeclarationBinder {
         for argument in initializer.Arguments {
             ProtectedReceiverDiagnostics.Report(argument, getCurrentFunction(), Diagnostics)
             MethodGroupDiagnostics.ReportUnresolved(argument, Diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(argument, Diagnostics)
         }
     }
 
@@ -1551,7 +1597,8 @@ internal partial class DeclarationBinder {
             // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
             // permitted on named functions/methods. Each `_` occupies a positional slot
             // but is not added to the body scope, so non-`_` duplicates still error.
-            if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+            if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                !seenParameterNames.Add(parameterName) {
                 Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
             } else {
                 let ctorParam = ParameterSymbol(
@@ -1610,18 +1657,16 @@ internal partial class DeclarationBinder {
         // later). Defer the argument binding and base-constructor resolution to
         // a post-pass that runs after every declared type's constructors exist.
         if ctorSyntax.HasBaseInitializer ||
-            (
-                !ctorSyntax.IsConvenience &&
-                    (
-                        importedBaseType != nil ||
-                            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                            (baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor)
-                    )
-            ) {
+            (!ctorSyntax.IsConvenience && MayNeedImplicitBaseConstructorResolution(baseClassSymbol, importedBaseType)) {
             let capturedScope = $scope
             let capturedUnsafeContext = binderCtx.InUnsafeContext
             pendingBaseInitializerBindings.Add(
                 () -> {
+                    if !ctorSyntax.HasBaseInitializer &&
+                        importedBaseType == nil &&
+                        (baseClassSymbol == nil || !NeedsImplicitSourceBaseConstructorResolution(baseClassSymbol)) {
+                        return
+                    }
                     using let unsafeContext = binderCtx.PushUnsafeContext(capturedUnsafeContext)
                     let outerScope = $scope
                     $scope = capturedScope

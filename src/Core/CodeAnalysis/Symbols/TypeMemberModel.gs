@@ -1455,30 +1455,32 @@ shared class TypeMemberModel {
                 }
             }
         } else if type is InterfaceSymbol interfaceSymbol {
-            // Issue #1006: walk base interfaces too.
-            //
-            // ADR-0149 follow-up (issue #2370): like Properties (see
-            // InterfaceSymbol.TryResolveMembers's remarks — only
-            // Methods/StaticMethods/PrivateMethods/StaticPrivateMethods are
-            // substituted onto a CONSTRUCTED generic interface instance),
-            // Events is never populated on a constructed instance either —
-            // only the open Definition carries it. Resolve against
-            // `iface.Definition ?? iface` (a no-op for a non-generic
-            // interface) so a constructed generic interface receiver (e.g.
-            // `IWatchable[int32]`) still finds its own event instead of
-            // silently reporting "not found".
-            for iface in interfaceSymbol.SelfAndAllBaseInterfaces() {
-                let def = iface.Definition ?? iface
-                def.EnsureMembersResolved()
-                for e in def.Events {
-                    if e.Name == name {
-                        event = e
-                        return true
-                    }
+            return TryGetEvent(interfaceSymbol, name, out event, out _)
+        }
+        event = nil
+        return false
+    }
+
+    internal func TryGetEvent(
+        type InterfaceSymbol,
+        name string,
+        @NotNullWhen(true) out event EventSymbol?,
+        @NotNullWhen(true) out declaringType InterfaceSymbol?
+    ) bool {
+        for iface in type.SelfAndAllBaseInterfaces() {
+            // Only the open interface declaration owns event symbols.
+            let definition = iface.Definition ?? iface
+            definition.EnsureMembersResolved()
+            for candidate in definition.Events {
+                if candidate.Name == name {
+                    event = candidate
+                    declaringType = iface
+                    return true
                 }
             }
         }
         event = nil
+        declaringType = nil
         return false
     }
 

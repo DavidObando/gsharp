@@ -559,7 +559,9 @@ internal shared class ExternalClrOverrideResolver {
                     return candidate
                 }
             }
-        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            /* Keep the original method when its open definition cannot be located. */
+        }
         return method
     }
 

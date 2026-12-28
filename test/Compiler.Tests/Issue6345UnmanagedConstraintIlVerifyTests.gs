@@ -417,7 +417,11 @@ public class Runner {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            } catch (IOException) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing its files. */
+            }
         }
 
         private func WriteTwoUnmanagedTypeSpecsAssembly(outputPath string) {

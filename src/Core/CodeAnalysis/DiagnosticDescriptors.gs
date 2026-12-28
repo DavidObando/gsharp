@@ -1410,10 +1410,10 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Type parameter '{0}' carries the mutually exclusive constraints '{1}' and '{2}'."
     )
-    internal let BareDefaultNoTargetType DiagnosticDescriptor = DiagnosticDescriptor(
+    internal let ContextualTypeRequired DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0362",
         DiagnosticSeverity.Error,
-        "Bare 'default' has no target type in this context. Write 'default(T)' with an explicit type clause, or use the bare form in a target-typed position (let/var initializer with explicit type, 'return' when the return type is known, an argument to a typed parameter, or a branch of '?:' typed by the sibling branch)."
+        "{0}"
     )
     internal let ParamsKeywordNotSupported DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0363",
@@ -1899,7 +1899,7 @@ internal shared class DiagnosticDescriptors {
     internal let FieldAssignmentThroughStructTemporary DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0499",
         DiagnosticSeverity.Error,
-        "Cannot modify field '{0}' of struct type '{1}' because the receiver is not writable storage. Store the receiver in a mutable variable first."
+        "Cannot modify '{0}' through a struct value of type '{1}' because it is not writable storage."
     )
     internal let InvalidCompoundAssignmentOperatorShape DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0500",
@@ -2739,6 +2739,16 @@ internal shared class DiagnosticDescriptors {
         "GS0701",
         DiagnosticSeverity.Error,
         "'stackalloc' cannot be used in a 'catch' filter, a 'catch' body or a 'finally' body. Move the allocation out of the handler."
+    )
+    internal let ReservedUnderscore DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0703",
+        DiagnosticSeverity.Error,
+        "'_' is reserved for discards. Use '$$_' to spell the identifier."
+    )
+    internal let EmptyStatementBlock DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0702",
+        DiagnosticSeverity.Warning,
+        "Empty '{0}' block. Add the missing code, or a comment that says why nothing is done."
     )
     internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0699",

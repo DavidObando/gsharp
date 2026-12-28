@@ -8320,6 +8320,18 @@ partial class CSharpToGSharpTranslator {
         /// literal, retype the literal to the other operand's G# type; otherwise
         /// convert each C#-promoted operand to the common (promoted) type.
         private func TranslateBinaryExpression(binary BinaryExpressionSyntax) GExpression? {
+            if this
+                .context
+                .GetSymbolInfo(binary)
+                .Symbol is IMethodSymbol{IsStatic: true, ContainingType: {TypeKind: TypeKind.Interface}} selected &&
+                (selected.IsAbstract || selected.IsVirtual) &&
+                selected.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                this.context.ReportUnsupported(
+                    binary,
+                    "static interface 'operator ${binary.OperatorToken.Text}' has no G# constraint dispatch (issue #6926).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+            }
             if this.TryGetInterpolatedStringHandlerCreation(binary, out var handlerOp) {
                 return this.TranslateInterpolatedStringHandlerCreation(handlerOp!!)
             }
@@ -8361,15 +8373,30 @@ partial class CSharpToGSharpTranslator {
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
                 right = this.PreserveUserOperatorNullOperand(binary.Right, right)
             }
+            if this
+                .context
+                .SemanticModel
+                .GetOperation(binary) is IBinaryOperation{OperatorMethod: {} selected} operation {
+                let lhs = this.PreserveWideOperatorOperand(binary.Left, binary.Right, left, selected, 0)
+                let rhs = this.PreserveWideOperatorOperand(binary.Right, binary.Left, right, selected, 1)
+                if !object.ReferenceEquals(lhs, left) || !object.ReferenceEquals(rhs, right) {
+                    if !operation.IsLifted {
+                        // An explicit static call resolves overloads. Operator syntax picks the first source operator.
+                        return this.BuildExactWideOperatorCall(binary, selected, lhs, rhs)
+                    }
+                    this.context.ReportUnsupported(
+                        binary,
+                        "a lifted operator needs exact wide constant overload selection (issue #6986)."
+                    )
+                }
+            }
             if op == "&&" && (left is LiteralExpression && left.Kind == LiteralKind.Bool && left.Value == "true") {
                 return right
             }
             if op == "||" && (left is LiteralExpression && left.Kind == LiteralKind.Bool && left.Value == "false") {
                 return right
             }
-            // C# string concatenation `a + b`: gsc handles char operands
-            // natively. Other non-string operands still need an explicit
-            // `ToString()` because G# does not expose C#'s string + object arms.
+            // G# handles string and char directly, but has no string + object operator.
             if this.IsBuiltInStringConcatenation(binary) {
                 left = this.CoerceConcatOperand(binary.Left, left)
                 right = this.CoerceConcatOperand(binary.Right, right)
@@ -8383,46 +8410,17 @@ partial class CSharpToGSharpTranslator {
             if op == "??" {
                 return this.TranslateNullCoalescing(binary, left, right)
             }
-            // Issue #1232: G# now matches C#'s shift-count ergonomics — gsc
-            // implicitly widens a narrower-order integer shift count to int32 —
-            // so `<<` / `>>` translate straight through with no count coercion.
-            // (`<<` / `>>` are not numeric-promotion operators, so they fall
-            // through to the plain binary form below.)
-            //
-            // Issue #4116: that reasoning covers the shift COUNT (the right
-            // operand) but not the shifted VALUE (the left operand). C# binary
-            // numeric promotion (§12.4.7) ALSO promotes a `sbyte`/`byte`/
-            // `short`/`ushort`/`char` left operand of `<<`/`>>`/`>>>` to `int`,
-            // unconditionally — independent of, and unrelated to, the right
-            // operand's own (separate) conversion to `int`. G#'s own shift
-            // operators deliberately do NOT do this for non-`char` integral
-            // types (gsc issue #2227 special-cased only `char`): `uint8 << n`
-            // stays `uint8`-typed, so a narrower left operand silently drops
-            // every bit shifted past its own width instead of promoting first.
-            // Left un-widened, a translated `byteValue << 24` collapses to 0
-            // instead of the C# value, corrupting anything built by OR-ing
-            // shifted bytes back together (issue #4116's metadata-token-decode
-            // failures). Widen ONLY the left operand here to the type Roslyn
-            // says C# actually promoted it to; the right operand is handled by
-            // #1232 above and must not be coerced to the (unrelated) left type.
-            if binary.IsKind(SyntaxKind.LeftShiftExpression) ||
-                binary.IsKind(SyntaxKind.RightShiftExpression) ||
-                binary.IsKind(SyntaxKind.UnsignedRightShiftExpression) {
-                let shiftLeftType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
-                    binary.Left,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                let shiftLeftConverted ITypeSymbol? = this.context.GetRawCSharpConvertedType(
-                    binary.Left,
-                    RawRoslynTypeReason.CSharpConversionClassification
-                )
-                if TryGetNumericKind(shiftLeftType, out var shiftLeftUnderlying) &&
-                    TryGetNumericKind(shiftLeftConverted, out var shiftLeftConvUnderlying) &&
-                    shiftLeftUnderlying != shiftLeftConvUnderlying {
-                    left = this.CoerceOperandTo(left, shiftLeftConverted, binary.Left.GetLocation())
-                }
-                return BinaryExpression(left, op, right)
+            if !equality &&
+                (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil} lifted &&
+                lifted.IsLifted {
+                left = this.TypeLiftedNullOperand(binary.Left, left, lifted.LeftOperand)
+                right = this.TypeLiftedNullOperand(binary.Right, right, lifted.RightOperand)
             }
+            if this.TranslatePromotedBinary(binary, left, right) is {} promoted {
+                return promoted
+            }
+            // Nonconstant shifts already accept narrow counts. The literal case is handled above.
             if !IsNumericPromotionOperator(op) {
                 return BinaryExpression(left, op, right)
             }
@@ -8474,13 +8472,7 @@ partial class CSharpToGSharpTranslator {
             // multiplication that overflows. Those operators take the
             // converted-type path below, which widens the non-constant side.
             let isComparison = IsComparisonOperator(op)
-            // Issue #4350 (review): a shift is typed by its LEFT operand alone and
-            // its count is always `int`, so neither side's constant is retyped to
-            // the other's type — `2L << count` stays a `long` shift. Roslyn's
-            // converted types below already describe the shift faithfully.
-            let isShift = op == "<<" || op == ">>" || op == ">>>"
-            if !isShift &&
-                rightConst &&
+            if rightConst &&
                 !leftConst &&
                 leftIsIntegral &&
                 rightIsIntegral &&
@@ -8489,8 +8481,7 @@ partial class CSharpToGSharpTranslator {
                 right = this.CoerceOperandTo(right, leftType, binary.Right.GetLocation())
                 return BinaryExpression(left, op, right)
             }
-            if !isShift &&
-                leftConst &&
+            if leftConst &&
                 !rightConst &&
                 leftIsIntegral &&
                 rightIsIntegral &&
@@ -8650,10 +8641,7 @@ partial class CSharpToGSharpTranslator {
             default: false
         }
 
-        // For a string-concatenation `+` operand: if the operand's C# type is not
-        // already `string` or `char`, wrap the translated operand in an explicit
-        // `operand.ToString()` call. G# handles char concatenation natively. A
-        // bare `null` literal is also unchanged (`null.ToString()` would throw).
+        // Use the CLR object concatenation rule when an operand can be null.
         private func CoerceConcatOperand(operandSyntax ExpressionSyntax, translated GExpression?) GExpression? {
             let operandType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
                 operandSyntax,
@@ -8666,9 +8654,18 @@ partial class CSharpToGSharpTranslator {
             if IsNullOrSuppressedNull(operandSyntax) {
                 return translated
             }
-            if this.HasConcatOperandSuppression(operandSyntax) &&
-                !this.context.SemanticModel.GetConversion(operandSyntax).IsUserDefined {
-                // Roslyn's non-null flow fact belongs to the erased `!`, not the emitted value.
+            if this
+                .context
+                .SemanticModel
+                .GetConversion(operandSyntax) is {IsUserDefined: true, MethodSymbol: {} conversion} {
+                let convertedType = this.MapDelegateLikeReturnType(
+                    conversion,
+                    isAsync: false,
+                    operandSyntax.GetLocation()
+                )
+                return ConversionExpression(convertedType, translated, isCheckedReferenceCast: true)
+            }
+            if !IsNonNullableValueType(operandType) || this.IsGSharpNullableAnalyzerExpression(operandSyntax) {
                 return this.ConcatObjectOperand(translated)
             }
             let receiver GExpression? = if translated is BinaryExpression ||
@@ -8678,74 +8675,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 translated
             }
-            // Issue #4287: a NILABLE reference operand concatenates as the empty
-            // string in C# (`"p:" + null` is "p:"), so the conversion is the
-            // null-conditional `x?.ToString()`, whose `string?` result G#
-            // concatenates the same way. `x.ToString()` was a call on a `T?`
-            // receiver: gsc now reports it (GS0159), and it threw on nil
-            // where C# did not. `?.` on a value that turns out non-null is
-            // legal and costs one branch.
-            if this.ConcatOperandMayBeNilInEmittedGSharp(operandSyntax, operandType) {
-                // Inside an expression-tree lambda `?.` is not available (gsc
-                // rejects a null-conditional access there, GS0473), so use the
-                // static `string.Concat(object?)`: null-as-empty like C#,
-                // evaluates its operand once, and a plain static call is
-                // representable in a tree (Copilot review).
-                if this.IsWithinExpressionTreeLambda(operandSyntax) {
-                    let stringType ITypeSymbol = this.context.Compilation.GetSpecialType(SpecialType.System_String)
-                    return InvocationExpression(
-                        MemberAccessExpression(
-                            TypeExpression(this.typeMapper.Map(stringType, this.context, operandSyntax.GetLocation())),
-                            "Concat"
-                        ),
-                        List[GExpression]{translated!!}
-                    )
-                }
-                return ConditionalAccessExpression(
-                    receiver,
-                    InvocationExpression(MemberAccessExpression(ConditionalReceiverExpression(), "ToString"))
-                )
-            }
             return InvocationExpression(MemberAccessExpression(receiver, "ToString"))
         }
-
-        private func HasConcatOperandSuppression(value ExpressionSyntax) bool {
-            let operand = Unparenthesize(value) ?? value
-            return IsNullForgiven(operand) ||
-                operand is CastExpressionSyntax cast &&
-                this.IsNullPreservingReferenceCast(cast) &&
-                this.HasConcatOperandSuppression(cast.Expression) ||
-                this.ComposedValueOperands(operand)?.Any(this.HasConcatOperandSuppression) == true
-        }
-
-        // Issue #4287: whether a string-concatenation operand may be `T?` in
-        // the EMITTED G#, so its `ToString()` conversion must be null-safe.
-        // Composed only from predicates cs2gs already uses for receivers and
-        // values, so it cannot drift from what gsc imports as nilable:
-        // - a C# `T?` reference declaration;
-        // - a Roslyn member that is `T?` only on the G# analyzer API, whatever
-        //   its C# shape (Roslyn's `SyntaxToken` is a struct, G#'s is a nilable
-        //   class);
-        // - anything the shared value and receiver predicates say gsc imports
-        //   as nilable, such as `Array.GetValue` (annotated `object?`) called
-        //   from an oblivious C# file, where Roslyn erases the annotation at
-        //   the call site.
-        // Plain equality rather than a property pattern over the Roslyn enum:
-        // cs2gs translates its own source, and a pattern test against a Roslyn
-        // enum constant does not survive that (issue #4167).
-        private func ConcatOperandMayBeNilInEmittedGSharp(
-            operandSyntax ExpressionSyntax,
-            operandType ITypeSymbol?
-        ) bool -> (
-            operandType != nil &&
-                operandType.IsReferenceType &&
-                NullabilityImportAdapter.IsDeclaredNullable(operandType)
-        ) ||
-            this.IsGSharpNullableAnalyzerExpression(operandSyntax) ||
-            this.NullableReferenceValueMayBeNull(operandSyntax) ||
-            this.ReceiverValueIsObliviouslyReadAnnotatedResult(operandSyntax) ||
-            this.ReceiverValueIsPromotedNullable(operandSyntax) ||
-            this.ComposedReceiverMayBeNull(operandSyntax)
 
         // Issue #1960 item 2: true when `assignment` is a `+=`/`-=` whose LEFT
         // side is delegate-typed (TypeKind.Delegate covers both a named delegate
@@ -9626,6 +9557,23 @@ partial class CSharpToGSharpTranslator {
                 conditional.WhenFalse,
                 RawRoslynTypeReason.SyntaxDispatch
             )
+            let bothNumeric = TryGetNumericKind(trueType, out var trueNumeric) &&
+                TryGetNumericKind(falseType, out var falseNumeric)
+            if bothNumeric &&
+                trueNumeric != falseNumeric &&
+                (IsNarrowInteger(trueNumeric) || IsNarrowInteger(falseNumeric)) {
+                if conditionalTypeInfoType == nil && resultType?.IsReferenceType == true {
+                    // Box each arm before G# can unify their numeric types.
+                    let mapped = this.typeMapper.Map(resultType, this.context, conditional.GetLocation())
+                    return (ConversionExpression(mapped, whenTrue), ConversionExpression(mapped, whenFalse))
+                }
+                if TryGetNumericKind(resultType, out _) && !IsNonNullableValueType(resultType) {
+                    return (
+                        this.CoerceOperandTo(whenTrue, resultType, conditional.WhenTrue.GetLocation()),
+                        this.CoerceOperandTo(whenFalse, resultType, conditional.WhenFalse.GetLocation())
+                    )
+                }
+            }
             // When C# computed a single numeric conditional type but an arm has a
             // different numeric type (e.g. `cond ? 1u : 0`, whose `0` is `int32`
             // while the result is `uint32`), coerce each mismatched arm to the
@@ -10064,8 +10012,10 @@ partial class CSharpToGSharpTranslator {
                 case SpecialType.System_Char: value >= decimal(char.MinValue) && value <= decimal(char.MaxValue)
                 case SpecialType.System_Int32: value >= decimal(int32.MinValue) && value <= decimal(int32.MaxValue)
                 case SpecialType.System_UInt32: value >= decimal(uint32.MinValue) && value <= decimal(uint32.MaxValue)
-                case SpecialType.System_Int64: value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
-                case SpecialType.System_UInt64: value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
+                case SpecialType.System_Int64 or SpecialType.System_IntPtr:
+                value >= decimal(int64.MinValue) && value <= decimal(int64.MaxValue)
+                case SpecialType.System_UInt64 or SpecialType.System_UIntPtr:
+                value >= decimal(uint64.MinValue) && value <= decimal(uint64.MaxValue)
                 default: false
             }
         }
@@ -10446,7 +10396,8 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpExpressionType(voidConditionalAccess, RawRoslynTypeReason.SyntaxDispatch)
                     ?.SpecialType == SpecialType.System_Void &&
                 (
-                    this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
+                    this.ConditionalContinuationNeedsReceiverCopy(voidConditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsFunctionArgumentSpillSeam(voidConditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(voidConditionalAccess.WhenNotNull) ||
                         this.ConditionalIndexNeedsRuntimeGuard(voidConditionalAccess)
@@ -10477,6 +10428,9 @@ partial class CSharpToGSharpTranslator {
                     return RawStatement("// unsupported: delegate multicast '$combineOp'")
                 }
                 case assignment is AssignmentExpressionSyntax {
+                    if this.TranslatePromotedCompound(assignment) is {} lowered {
+                        return NumericUpdateStatement(lowered, assignment)
+                    }
                     let isEventSubscription = (
                         assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
                             assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
@@ -10608,15 +10562,26 @@ partial class CSharpToGSharpTranslator {
                         )
                         return BlockStatement(storeStatements)
                     }
-                    return AssignmentStatement(
-                        this.TranslateAssignmentTarget(assignment.Left),
-                        this.TranslateAssignmentValue(assignment),
-                        assignment.OperatorToken.Text,
-                        isVoid: isVoidAssignment
+                    let target = this.TranslateAssignmentTarget(assignment.Left)
+                    let value = this.TranslateAssignmentValue(assignment)
+                    let op = assignment.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        assignment,
+                        AssignmentStatement(target, value, op, isVoid: isVoidAssignment),
+                        () -> AssignmentExpression(target, value, op)
                     )
                 }
                 case postfix is PostfixUnaryExpressionSyntax when postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
                     postfix.IsKind(SyntaxKind.PostDecrementExpression) {
+                    if this.TranslatePromotedIncDec(
+                        postfix,
+                        postfix.Operand,
+                        postfix.OperatorToken.Text,
+                        isPostfix: false
+                    ) is
+                    {} lowered {
+                        return NumericUpdateStatement(lowered, postfix)
+                    }
                     if this.TryTranslateCoordinatedElementIncDecStatement(
                         postfix.Operand,
                         postfix.OperatorToken.Text,
@@ -10624,13 +10589,25 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return coordinatedPostfix
                     }
-                    return IncrementDecrementStatement(
-                        this.TranslateExpression(postfix.Operand),
-                        postfix.OperatorToken.Text
+                    let target = this.TranslateExpression(postfix.Operand)
+                    let op = postfix.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        postfix,
+                        IncrementDecrementStatement(target, op),
+                        () -> IncrementDecrementExpression(target, op, isPrefix: false)
                     )
                 }
                 case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
                     prefix.IsKind(SyntaxKind.PreDecrementExpression) {
+                    if this.TranslatePromotedIncDec(
+                        prefix,
+                        prefix.Operand,
+                        prefix.OperatorToken.Text,
+                        isPostfix: false
+                    ) is
+                    {} lowered {
+                        return NumericUpdateStatement(lowered, prefix)
+                    }
                     if this.TryTranslateCoordinatedElementIncDecStatement(
                         prefix.Operand,
                         prefix.OperatorToken.Text,
@@ -10638,11 +10615,13 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return coordinatedPrefix
                     }
-                    // G# has no prefix ++/--; both forms are statements with the
-                    // same effect, so emit the canonical postfix increment.
-                    return IncrementDecrementStatement(
-                        this.TranslateExpression(prefix.Operand),
-                        prefix.OperatorToken.Text
+                    // Use the postfix form when the value is not used.
+                    let target = this.TranslateExpression(prefix.Operand)
+                    let op = prefix.OperatorToken.Text
+                    return this.PreserveProjectCheckedStatement(
+                        prefix,
+                        IncrementDecrementStatement(target, op),
+                        () -> IncrementDecrementExpression(target, op, isPrefix: false)
                     )
                 }
                 case switchExpression is SwitchExpressionSyntax {
@@ -10691,7 +10670,7 @@ partial class CSharpToGSharpTranslator {
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(
             conditionalAccess ConditionalAccessExpressionSyntax
         ) GStatement {
-            let translatedReceiver = this.TranslateExpression(conditionalAccess.Expression)
+            let translatedReceiver = this.TranslateConditionalStorageReceiver(conditionalAccess.Expression)
             let staticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(
                 conditionalAccess.Expression,
                 translatedReceiver
@@ -10705,11 +10684,7 @@ partial class CSharpToGSharpTranslator {
             let outerSpillPrologue List[GStatement]? = this.state.PendingSpillPrologue
             let statements = List[GStatement]()
             let replacements = List[ExpressionSyntax]()
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             this.state.ConditionalReceiverReplacement = guardedReceiver
             this.state.PendingSpillPrologue = statements
             let embedded = this.HoistAssignmentsInOrder(
@@ -10979,6 +10954,9 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
+                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
                     (receiverSymbol.Kind == SymbolKind.Property || receiverSymbol.Kind == SymbolKind.Field) {
@@ -11067,9 +11045,7 @@ partial class CSharpToGSharpTranslator {
         /// Translates an expression-statement that may expand into several G#
         /// statements: tuple declaration/deconstruction forms may expand, while
         /// ordinary chained assignments remain native nested expressions.
-        private func TranslateExpressionStatements(expression ExpressionSyntax?, hoistPostfix bool = true) IEnumerable[
-            GStatement
-        ]? {
+        private func TranslateExpressionStatements(expression ExpressionSyntax?) IEnumerable[GStatement]? {
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return Array.Empty[GStatement]()
@@ -11078,11 +11054,7 @@ partial class CSharpToGSharpTranslator {
                 assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                 if assignment.Left is IdentifierNameSyntax{Identifier: {ValueText: "_"}} discardCandidate &&
                     this.IsTrueDiscard(discardCandidate) {
-                    // C# statement-level discard `_ = e` (Roslyn parses the `_`
-                    // target as an IdentifierNameSyntax). G# has no discard target
-                    // (`_ = e` → GS0125). Drop only reads that cannot run code or
-                    // throw; otherwise G#'s native discard declaration evaluates
-                    // the RHS exactly once while keeping its value unbound.
+                    // Drop only reads that cannot run code or throw.
                     if this.CanDropDiscardedExpression(assignment.Right) {
                         return Array.Empty[GStatement]()
                     }
@@ -11108,11 +11080,7 @@ partial class CSharpToGSharpTranslator {
                         assignment.Right,
                         includeSelf: true,
                         () -> List[GStatement]{
-                            LocalDeclarationStatement(
-                                BindingKind.Let,
-                                "_",
-                                initializer: this.TranslateExpression(assignment.Right)
-                            )
+                            AssignmentStatement(IdentifierExpression("_"), this.TranslateExpression(assignment.Right))
                         }
                     )
                 }
@@ -11212,105 +11180,10 @@ partial class CSharpToGSharpTranslator {
                         )
                     )
                     statements
-                } else if hoistPostfix {
-                    this
-                        .WithHoistedPostfix(
-                            expression,
-                            func() IEnumerable[GStatement] {
-                                return []GStatement{this.TranslateExpressionStatement(expression)!!}
-                            }
-                        )
-                        .ToList()
                 } else {
                     List[GStatement]{this.TranslateExpressionStatement(expression)!!}
                 }
             )
-        }
-
-        /// Translates an expression in statement position, hoisting any embedded
-        /// post-increment/decrement (`a[i++] = x`, `M(i--)`, `x = y++`) into
-        /// trailing `i++` / `i--` statements. G# models inc/dec as statements, so
-        /// the sub-expression is suppressed (read as its pre-increment value) and
-        /// the mutation is appended after the main statement (ADR-0115 §B).
-        /// @remarks Issue #4114: this hoist-to-trailing-statement strategy is only sound
-        /// when a target is mutated at most ONCE in the statement. C# sequences
-        /// repeated postfix operators on the SAME target left-to-right — each
-        /// occurrence of `x++` in `H(x++), H(x++)` observes a DIFFERENT value
-        /// (the first reads the original, the second reads it already
-        /// incremented). Suppressing every occurrence and deferring every
-        /// mutation to AFTER the whole statement collapses that sequencing:
-        /// none of the mutations has run when either suppressed read happens,
-        /// so both read the same (original) value, and the compiler's own
-        /// metadata row planner discovered this the hard way — two inherited
-        /// event-bridge MethodDef rows were planned as `H(nextMethodRow++),
-        /// H(nextMethodRow++))` and came out numerically identical, so the
-        /// second emitted row landed one past its plan and tripped the
-        /// self-hosted compiler's "not emitted in planned order" guard
-        /// (GS9998). A target with more than one embedded occurrence is left
-        /// un-hoisted here; those occurrences fall through to G#'s native
-        /// inline inc/dec expression (gsc issue #1027), which evaluates each
-        /// occurrence in true left-to-right order without needing a statement
-        /// seam. Single-occurrence targets keep the existing hoisted form.
-        private func WithHoistedPostfix(
-            expression ExpressionSyntax?,
-            buildMain() -> IEnumerable[GStatement]
-        ) IEnumerable[GStatement] {
-            let embedded = CollectEmbeddedPostfix(expression)
-            if embedded.Count == 0 {
-                return buildMain()
-            }
-            let targetOccurrences = Dictionary[ISymbol, int32](SymbolEqualityComparer.Default)
-            for node in embedded {
-                let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
-                if target != nil {
-                    targetOccurrences[target] = if targetOccurrences.TryGetValue(target, out var count) {
-                        count + 1
-                    } else {
-                        1
-                    }
-                }
-            }
-            // A node whose operand's symbol could not be resolved (e.g. an
-            // array-element access like `a[0]++` — a built-in indexer
-            // operation with no target symbol via GetSymbolInfo) has no
-            // reliable way to detect aliasing with another occurrence, so it
-            // must stay inline rather than be hoisted: hoisting is only safe
-            // once a repeat is ruled out, and an unresolved target can never
-            // rule one out. `Record(a[0]++, a[0]++)` therefore falls through
-            // to G#'s native inline postfix, which evaluates each occurrence
-            // in true left-to-right order regardless of aliasing.
-            let hoistable = embedded
-                .Where(
-                    (node PostfixUnaryExpressionSyntax) -> {
-                        if this.IsInCoordinatedHandlerCallOrHole(node, expression) ||
-                            this.IsCoordinatedElementAccessOperand(node.Operand) {
-                            return false
-                        }
-                        let target ISymbol? = this.context.GetSymbolInfo(node.Operand).Symbol
-                        return target != nil && targetOccurrences[target] == 1
-                    }
-                )
-                .ToList()
-            if hoistable.Count == 0 {
-                return buildMain()
-            }
-            for node in hoistable {
-                this.state.SuppressedPostfix.Add(node)
-            }
-            var statements List[GStatement]
-            try {
-                statements = buildMain().ToList()
-            } finally {
-                for node in hoistable {
-                    this.state.SuppressedPostfix.Remove(node)
-                }
-            }
-            for node in hoistable {
-                statements.Add(
-                    IncrementDecrementStatement(this.TranslateExpression(node.Operand), node.OperatorToken.Text)
-                )
-            }
-            return statements
         }
 
         shared {

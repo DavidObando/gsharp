@@ -2526,6 +2526,10 @@ partial class CSharpToGSharpTranslator {
             if this.state.HoistedHandlerArguments.TryGetValue(argument, out var hoistedHandlerArgument) {
                 return hoistedHandlerArgument
             }
+            if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.None &&
+                this.TryTranslateExplicitCoordinatedHandlerArgument(argument) is {} coordinated {
+                return coordinated
+            }
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword {
                 if argument.Expression is DeclarationExpressionSyntax declaration {
                     return switch declaration.Designation {
@@ -2567,6 +2571,12 @@ partial class CSharpToGSharpTranslator {
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword ||
                 this.TargetsSourceDeclaredInParameter(argument) {
                 let translatedValue GExpression? = this.TranslateExpression(argument.Expression)
+                if refKind != Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword {
+                    let pinned = this.PreserveWideConstantArgument(argument, translatedValue)
+                    if !object.ReferenceEquals(pinned, translatedValue) {
+                        return pinned
+                    }
+                }
                 let translatedIn GExpression? = WithoutNonNullAssertion(translatedValue)
                 if translatedIn is IdentifierExpression inIdentifier &&
                     (
@@ -2768,7 +2778,7 @@ partial class CSharpToGSharpTranslator {
                 argument.Expression,
                 this.CoercePointerConversion(
                     argument.Expression,
-                    this.CoerceNumericArgumentToConverted(
+                    this.TranslateNumericCallArgument(
                         argument,
                         exactCallable ?? this.TranslateExpression(argument.Expression)
                     )
@@ -3771,9 +3781,40 @@ partial class CSharpToGSharpTranslator {
         // (type-parameter) parameter.
         private func CoerceNumericArgumentToConverted(argument ArgumentSyntax, translated GExpression?) GExpression? {
             let expression = argument.Expression
-            // gsc performs this implicit numeric conversion at the call site
-            // itself — the explicit conversion would be redundant.
-            if this.GSharpAcceptsImplicitNumericArgument(argument) {
+            let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let convertedType = this.context.GetRawCSharpConvertedType(
+                expression,
+                RawRoslynTypeReason.OverloadResolution
+            )
+            if NarrowEnumUnderlying(sourceType) != nil &&
+                convertedType?.SpecialType == SpecialType.System_Object &&
+                argument.Parent?.Parent is InvocationExpressionSyntax call &&
+                this.context.SemanticModel.GetMemberGroup(call.Expression).Length > 1 {
+                // G# may prefer a numeric overload of a narrow C# enum argument.
+                return ConversionExpression(
+                    this.typeMapper.Map(convertedType, this.context, expression.GetLocation()),
+                    translated
+                )
+            }
+            return this.CoerceNumericArgumentToConverted(
+                expression,
+                translated,
+                convertedType,
+                this.TargetsConcreteNumericParameter(argument)
+            )
+        }
+
+        private func CoerceNumericArgumentToConverted(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            convertedType ITypeSymbol?,
+            targetsConcrete bool
+        ) GExpression? {
+            let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
+            let changesNumericType = TryGetNumericKind(sourceType, out var source) &&
+                TryGetNumericKind(convertedType, out var target) &&
+                source != target
+            if changesNumericType && GSharpAcceptsImplicitNumericArgument(expression, source, target, targetsConcrete) {
                 return translated
             }
             // A numeric literal is already retyped to its C# converted type by the
@@ -3783,31 +3824,13 @@ partial class CSharpToGSharpTranslator {
             // applied below for integer targets.
             if expression is Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax literal &&
                 literal.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NumericLiteralExpression) {
-                let literalInfoType = this.context.GetRawCSharpExpressionType(
-                    expression,
-                    RawRoslynTypeReason.OverloadResolution
-                )
-                let literalInfoConvertedType = this.context.GetRawCSharpConvertedType(
-                    expression,
-                    RawRoslynTypeReason.OverloadResolution
-                )
-                if TryGetNumericKind(literalInfoType, out var literalSource) &&
-                    TryGetNumericKind(literalInfoConvertedType, out var literalTarget) &&
-                    literalSource != literalTarget &&
-                    !this.TargetsConcreteNumericParameter(argument) {
-                    return this.CoerceOperandTo(translated, literalInfoConvertedType, expression.GetLocation())
+                if changesNumericType && !targetsConcrete {
+                    return this.CoerceOperandTo(translated, convertedType, expression.GetLocation())
                 }
                 return this.CoerceConstantToUnsigned(expression, translated)
             }
-            let infoType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.OverloadResolution)
-            let infoConvertedType = this.context.GetRawCSharpConvertedType(
-                expression,
-                RawRoslynTypeReason.OverloadResolution
-            )
-            if TryGetNumericKind(infoType, out var sourceUnderlying) &&
-                TryGetNumericKind(infoConvertedType, out var convertedUnderlying) &&
-                sourceUnderlying != convertedUnderlying {
-                return this.CoerceOperandTo(translated, infoConvertedType, expression.GetLocation())
+            if changesNumericType {
+                return this.CoerceOperandTo(translated, convertedType, expression.GetLocation())
             }
             return translated
         }
@@ -3833,17 +3856,21 @@ partial class CSharpToGSharpTranslator {
                 source == converted {
                 return false
             }
-            if !this.TargetsConcreteNumericParameter(argument) {
-                return false
-            }
-            if IsGSharpImplicitNumericWidening(source, converted) {
-                return true
-            }
-            // A non-widening (narrowing / cross-sign) conversion is implicit in gsc
-            // only for a constant integer literal (or unary +/- over one); C# already
-            // proved the value is in range by compiling the implicit conversion.
-            return IsFoldableIntegerLiteral(expression)
+            return GSharpAcceptsImplicitNumericArgument(
+                expression,
+                source,
+                converted,
+                this.TargetsConcreteNumericParameter(argument)
+            )
         }
+
+        private func GSharpAcceptsImplicitNumericArgument(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            source SpecialType,
+            target SpecialType,
+            targetsConcrete bool
+        ) bool -> targetsConcrete &&
+            (IsGSharpImplicitNumericWidening(source, target) || IsFoldableIntegerLiteral(expression))
 
         // Reports whether the argument binds to a parameter whose ORIGINAL-definition
         // type is a concrete numeric primitive. For a generic method the constructed
@@ -3991,6 +4018,15 @@ partial class CSharpToGSharpTranslator {
                     initializer == nil ||
                         initializer.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.ObjectInitializerExpression)
                 ) {
+                if valueType != nil &&
+                    GetPrimaryConstructorParameterList(valueType) != nil &&
+                    this
+                        .context
+                        .GetSymbolInfo(creationNode)
+                        .Symbol is IMethodSymbol{Parameters: {Length: 0}, DeclaringSyntaxReferences: {IsEmpty: true}} &&
+                    this.LiteralWouldRunStructMemberInitializer(valueType, initializer) {
+                    return this.BuildZeroedPrimaryStructInitializer(initializer, valueType, type)
+                }
                 let builtStructFields = this.TryBuildSourceStructConstructorFields(
                     creationNode,
                     valueType,
@@ -4028,19 +4064,12 @@ partial class CSharpToGSharpTranslator {
                 if typeSymbol?.SpecialType == SpecialType.System_Object && initializer.Expressions.Count == 0 {
                     return BuildConstruction(type, arguments)
                 }
-                // An object initializer `new T { Field = value, ... }` with NO
-                // constructor argument list maps to the canonical G# struct
-                // literal `T{Field: value, ...}` (spec §Struct literals; ADR-0115
-                // §B.11).
+                // Use a literal only when it preserves the selected construction.
                 if !hasCtorArgs &&
                     !this.InitializerAssignsImportedBaseField(initializer, typeSymbol as INamedTypeSymbol) &&
                     (
                         typeSymbol is ITypeParameterSymbol ||
-                            (
-                                typeSymbol is INamedTypeSymbol &&
-                                    typeSymbol.SpecialType != SpecialType.System_Object &&
-                                    this.InvokesParameterlessConstructor(creationNode)
-                            )
+                            this.CanUseParameterlessObjectInitializerLiteral(creationNode)
                     ) {
                     return this.BuildObjectInitializerLiteral(initializer, typeSymbol as INamedTypeSymbol, type)
                 }
@@ -4082,8 +4111,179 @@ partial class CSharpToGSharpTranslator {
             return BuildConstruction(type, arguments)
         }
 
-        private func InvokesParameterlessConstructor(creationNode BaseObjectCreationExpressionSyntax) bool {
-            return (this.context.GetSymbolInfo(creationNode).Symbol is IMethodSymbol and {Parameters: {Length: 0}})
+        private func CanUseParameterlessObjectInitializerLiteral(creationNode BaseObjectCreationExpressionSyntax) bool {
+            if this.context.GetSymbolInfo(creationNode).Symbol is not IMethodSymbol{Parameters: {Length: 0}} ctor ||
+                ctor.ContainingType.SpecialType == SpecialType.System_Object {
+                return false
+            }
+            // Imported literals already call the CLR constructor. Source literals can bypass an explicit init.
+            if ctor.DeclaringSyntaxReferences.IsEmpty ||
+                ctor.DeclaringSyntaxReferences[0].GetSyntax() is not Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConstructorDeclarationSyntax {
+                return true
+            }
+            return ctor.ContainingType.TypeKind != TypeKind.Struct &&
+                GetPrimaryConstructorParameterList(ctor.ContainingType) == nil
+        }
+
+        private func LiteralWouldRunStructMemberInitializer(
+            type INamedTypeSymbol,
+            initializer InitializerExpressionSyntax?
+        ) bool {
+            let assigned = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if initializer != nil {
+                for element in initializer.Expressions {
+                    if element is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AssignmentExpressionSyntax{Right: not InitializerExpressionSyntax} assignment &&
+                        this.context.GetSymbolInfo(assignment.Left).Symbol is {} member {
+                        assigned.Add(member.OriginalDefinition)
+                    }
+                }
+            }
+            return type.GetMembers().Any(
+                (member ISymbol) ->
+                !member.IsStatic &&
+                    member.DeclaringSyntaxReferences.Any(
+                        (reference SyntaxReference) -> {
+                            let value = switch reference.GetSyntax() {
+                                case field is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax:
+                                field.Initializer?.Value
+                                case property is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax:
+                                property.Initializer?.Value
+                                default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                            }
+                            if value == nil {
+                                return false
+                            }
+                            let compilation = this.context.Compilation
+                            if !compilation.ContainsSyntaxTree(value.SyntaxTree) {
+                                return true
+                            }
+                            let model = TranslationContext.GetSemanticModel(compilation, value.SyntaxTree)
+                            if model.GetSymbolInfo(value).Symbol is IParameterSymbol parameter {
+                                let conversion = model.GetConversion(value)
+                                let preservesZero = conversion.IsIdentity ||
+                                    conversion.IsNumeric ||
+                                    conversion.IsReference
+                                return !preservesZero ||
+                                    (
+                                        !assigned.Contains(member.OriginalDefinition) &&
+                                            PrimaryParameterHasNonzeroDefault(parameter)
+                                    )
+                            }
+                            // An overwritten initializer can still run user code before the write.
+                            return !assigned.Contains(member.OriginalDefinition) ||
+                                !model.GetConstantValue(value).HasValue
+                        }
+                    )
+            )
+        }
+
+        private func PrimaryParameterHasNonzeroDefault(parameter IParameterSymbol) bool {
+            if !parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not{} value {
+                return false
+            }
+            let type = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+            if !type.IsValueType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
+                return true
+            }
+            return switch value {
+                case f is float32: BitConverter.SingleToInt32Bits(f) != 0
+                case d is float64: BitConverter.DoubleToInt64Bits(d) != 0L
+                default: !value.Equals(Activator.CreateInstance(value.GetType()))
+            }
+        }
+
+        private func BuildZeroedPrimaryStructInitializer(
+            initializer InitializerExpressionSyntax?,
+            constructedType INamedTypeSymbol?,
+            type GTypeReference?
+        ) GExpression? {
+            let zero = DefaultValueExpression(type)
+            if initializer == nil || initializer.Expressions.Count == 0 {
+                return zero
+            }
+            let record = constructedType?.IsRecord == true
+            if this.IsWithinExpressionTreeLambda(initializer) {
+                this.context.ReportUnsupported(
+                    initializer,
+                    "this expression tree requires zero-initialized struct storage and member writes (issue #6991)."
+                )
+                return zero
+            }
+            let name = this.NewSpillName()
+            let local = IdentifierExpression(name)
+            let statements = List[GStatement]{LocalDeclarationStatement(BindingKind.Var, name, nil, zero)}
+            let fields = this.TranslateObjectInitializerFields(initializer, constructedType)
+            if fields.Count != initializer.Expressions.Count {
+                return zero
+            }
+            for var i = 0; i < fields.Count; i++ {
+                let field = fields[i]
+                let assignment = cast[Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax](
+                    initializer.Expressions[i]
+                )
+                let member = this.GetProjectedInitializerMember(assignment, constructedType)
+                if field.Value is CollectionInitializerExpression{Target: nil} nested {
+                    this.AppendZeroedInitializerMembers(statements, MemberAccessExpression(local, field.Name), nested)
+                } else if member is IPropertySymbol property &&
+                    (
+                        property.SetMethod?.IsInitOnly == true ||
+                            record &&
+                            GetPrimaryConstructorParameterList(constructedType)?.Parameters.Any(
+                                (parameter Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax) ->
+                                parameter.Identifier.ValueText == property.Name
+                            ) == true
+                    ) {
+                    if !record {
+                        this.context.ReportUnsupported(
+                            assignment,
+                            "this init-only property cannot be assigned after zero-initialization (issue #6991)."
+                        )
+                        return zero
+                    }
+                    statements.Add(AssignmentStatement(local, WithExpression(local, []FieldInitializer{field})))
+                } else {
+                    statements.Add(AssignmentStatement(MemberAccessExpression(local, field.Name), field.Value))
+                }
+            }
+            return BlockExpression(statements, local)
+        }
+
+        private func AppendZeroedInitializerMembers(
+            statements List[GStatement],
+            receiver GExpression,
+            nested CollectionInitializerExpression
+        ) {
+            for element in nested.Elements {
+                if element.Kind == CollectionInitializerElementKind.Assignment {
+                    let target = MemberAccessExpression(receiver, element.MemberName)
+                    if element.Value is CollectionInitializerExpression{Target: nil} child {
+                        this.AppendZeroedInitializerMembers(statements, target, child)
+                    } else {
+                        statements.Add(AssignmentStatement(target, element.Value))
+                    }
+                } else if element.Kind == CollectionInitializerElementKind.Indexed {
+                    statements.Add(
+                        AssignmentStatement(IndexExpression(receiver, []GExpression{element.Key}), element.Value)
+                    )
+                } else {
+                    let arguments = if element.Kind == CollectionInitializerElementKind.Keyed {
+                        []GExpression{element.Key, element.Value}
+                    } else {
+                        []GExpression{element.Value}
+                    }
+                    statements.Add(
+                        ExpressionStatement(InvocationExpression(MemberAccessExpression(receiver, "Add"), arguments))
+                    )
+                }
+            }
         }
 
         private func InitializerAssignsImportedBaseField(
@@ -4817,24 +5017,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 let addArguments = List[GExpression]()
                 for var i = 0; i < valueSyntaxes.Count; i++ {
-                    var value GExpression? = this.TranslateExpression(valueSyntaxes[i])
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            valueSyntaxes[i],
-                            i,
-                            addMethod,
-                            boundAddMethod,
-                            out var targetType,
-                            out var targetParameter
-                        ) {
-                        value = this.ForgiveInitializerElementValue(
-                            valueSyntaxes[i],
-                            value,
-                            targetType,
-                            targetParameter
-                        )
-                    }
-                    addArguments.Add(value!!)
+                    addArguments.Add(
+                        this.TranslateCollectionAddArgument(valueSyntaxes[i], i, addMethod, boundAddMethod)!!
+                    )
                 }
                 statements.Add(
                     ExpressionStatement(
@@ -4979,39 +5164,13 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         this.GetProjectedMember(namedType, addMethod) as IMethodSymbol ?? addMethod
                     }
-                    var keyValue GExpression? = this.TranslateExpression(complex.Expressions[0])
-                    var pairValue GExpression? = this.TranslateExpression(complex.Expressions[1])
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            complex.Expressions[0],
-                            0,
-                            addMethod,
-                            boundAddMethod,
-                            out var keyTargetType,
-                            out var keyTargetParameter
-                        ) &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            complex.Expressions[1],
-                            1,
-                            addMethod,
-                            boundAddMethod,
-                            out var valueTargetType,
-                            out var valueTargetParameter
-                        ) {
-                        keyValue = this.ForgiveInitializerElementValue(
-                            complex.Expressions[0],
-                            keyValue,
-                            keyTargetType,
-                            keyTargetParameter
+                    elements.Add(
+                        CollectionInitializerElement(
+                            this.TranslateCollectionAddArgument(complex.Expressions[0], 0, addMethod, boundAddMethod),
+                            this.TranslateCollectionAddArgument(complex.Expressions[1], 1, addMethod, boundAddMethod),
+                            indexed: false
                         )
-                        pairValue = this.ForgiveInitializerElementValue(
-                            complex.Expressions[1],
-                            pairValue,
-                            valueTargetType,
-                            valueTargetParameter
-                        )
-                    }
-                    elements.Add(CollectionInitializerElement(keyValue, pairValue, indexed: false))
+                    )
                 } else {
                     // Bare element `e` → `Add(e)`. Same `Add`-overload resolution
                     // as the keyed shape above, keyed to the single value
@@ -5027,22 +5186,70 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         this.GetProjectedMember(namedType, addMethod) as IMethodSymbol ?? addMethod
                     }
-                    var bareValue GExpression? = this.TranslateExpression(element)
-                    if addMethod != nil &&
-                        this.TryGetCollectionInitializerArgumentTarget(
-                            element,
-                            0,
-                            addMethod,
-                            boundAddMethod,
-                            out var targetType,
-                            out var targetParameter
-                        ) {
-                        bareValue = this.ForgiveInitializerElementValue(element, bareValue, targetType, targetParameter)
-                    }
-                    elements.Add(CollectionInitializerElement(bareValue))
+                    elements.Add(
+                        CollectionInitializerElement(
+                            this.TranslateCollectionAddArgument(element, 0, addMethod, boundAddMethod)
+                        )
+                    )
                 }
             }
             return elements
+        }
+
+        private func TranslateCollectionAddArgument(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            index int32,
+            projectedAdd IMethodSymbol?,
+            boundAdd IMethodSymbol?
+        ) GExpression? {
+            let translated = this.TranslateExpression(expression)
+            if projectedAdd == nil ||
+                !this.TryGetCollectionInitializerArgumentTarget(
+                    expression,
+                    index,
+                    projectedAdd,
+                    boundAdd,
+                    out var targetType,
+                    out var targetParameter
+                ) {
+                return translated
+            }
+            let value = this.CoerceCollectionAddValue(expression, translated, targetType, addParameter: targetParameter)
+            return this.ForgiveInitializerElementValue(expression, value, targetType, targetParameter)
+        }
+
+        private func CoerceCollectionAddValue(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            targetType ITypeSymbol?,
+            explicitNumericTarget GTypeReference? = nil,
+            addParameter IParameterSymbol? = nil
+        ) GExpression? {
+            if addParameter != nil {
+                let pinned = this.PreserveWideCollectionAddArgument(expression, translated, targetType, addParameter)
+                if !object.ReferenceEquals(pinned, translated) {
+                    return pinned
+                }
+            }
+            if targetType?.TypeKind == TypeKind.Enum &&
+                this.context.SemanticModel.GetConversion(expression).IsEnumeration {
+                return this.CoerceOperandTo(translated, targetType, expression.GetLocation())
+            }
+            if explicitNumericTarget != nil {
+                let sourceType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+                if sourceType != nil &&
+                    targetType != nil &&
+                    IsPrimitiveNumeric(sourceType) &&
+                    IsPrimitiveNumeric(targetType) &&
+                    !SymbolEqualityComparer.Default.Equals(sourceType, targetType) {
+                    return ConversionExpression(explicitNumericTarget, translated)
+                }
+            }
+            return this.CoerceCovariantArrayConversion(
+                expression,
+                this.CoerceNumericArgumentToConverted(expression, translated, targetType, targetsConcrete: true),
+                targetType
+            )
         }
 
         private func TryAnalyzeStructConstructor(
@@ -5454,6 +5661,9 @@ partial class CSharpToGSharpTranslator {
                 return DefaultValueExpression(effectiveCastTargetType)
             }
             var operand GExpression? = this.TranslateExpression(cast.Expression)
+            if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
+                return narrowEnum
+            }
             let conversion = if sourceSymbol == nil || targetSymbol == nil {
                 default(Conversion)
             } else {
@@ -12818,12 +13028,6 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        private func IsCoordinatedElementAccessOperand(
-            operand Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
-        ) bool -> Unparenthesize(operand) is ElementAccessExpressionSyntax elementAccess &&
-            this.context.SemanticModel.GetOperation(elementAccess) is IPropertyReferenceOperation propOp &&
-            this.CallRequiresHandlerBlock(elementAccess, propOp.Arguments)
-
         private func GetCoordinatedElementAssignmentRhsType(
             leftElement ElementAccessExpressionSyntax,
             assignment Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax,
@@ -14709,8 +14913,78 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        // Issue #6750: a handler type argument that is the call's method type parameter
-        // (`Handler2<T>` for `Touch2<T>`) takes the type argument the call emits.
+        private func TryTranslateExplicitCoordinatedHandlerArgument(argument ArgumentSyntax) GExpression? {
+            if StripParentheses(argument.Expression) is not BaseObjectCreationExpressionSyntax creation ||
+                this.context.SemanticModel.GetOperation(argument) is not IArgumentOperation operation ||
+                operation.Parameter is not IParameterSymbol parameter ||
+                parameter.RefKind != RefKind.None ||
+                !operation.InConversion.IsIdentity ||
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            is not INamedTypeSymbol target || target.TypeArguments.Length == 0 {
+                return nil
+            }
+            let call = operation.Parent
+            if call == nil {
+                return nil
+            }
+            let definition = parameter.OriginalDefinition
+            let declared = this.typeMapper.Map(
+                TranslationContext.GetRawCSharpParameterType(definition, RawRoslynTypeReason.OverloadResolution),
+                this.context,
+                argument.GetLocation()
+            )
+            if object.ReferenceEquals(declared, this.ProjectHandlerParameterDeclaration(definition, declared)) {
+                return nil
+            }
+            let (source, mapped) = this.MapConstructionType(creation)
+            if source is not INamedTypeSymbol named ||
+                !SymbolEqualityComparer.Default.Equals(named, target) ||
+                mapped is not NamedTypeReference original ||
+                this.ProjectThroughCallTypeArguments(original, parameter, call) is not NamedTypeReference projected ||
+                EffectiveType.GTypeReferenceEquals(original, projected) {
+                return nil
+            }
+            if original.Name != projected.Name ||
+                original.IsNullable != projected.IsNullable ||
+                !EffectiveType.GTypeReferenceEquals(original.ContainingType, projected.ContainingType) ||
+                original.TypeArguments.Count != projected.TypeArguments.Count ||
+                original.TypeArguments.Count != named.TypeArguments.Length {
+                return nil
+            }
+            for var i = 0; i < original.TypeArguments.Count; i++ {
+                let from = original.TypeArguments[i]
+                let to = projected.TypeArguments[i]
+                if !EffectiveType.GTypeReferenceEquals(from, to) &&
+                    (
+                        !named.TypeArguments[i].IsReferenceType ||
+                            !EffectiveType.GTypeReferenceEquals(MakeNullable(from), to)
+                    ) {
+                    return nil
+                }
+            }
+            if this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is not{} unsafeType {
+                return nil
+            }
+            // Both types erase to the same CLR type. Keep the C# constructor and its arguments unchanged.
+            let name = this.NewHandlerTempName()
+            let temp = LocalDeclarationStatement(
+                BindingKind.Var,
+                name,
+                original,
+                this.TranslateExpression(argument.Expression)
+            )
+            let bridge = InvocationExpression(
+                MemberAccessExpression(this.StaticQualifierReceiver(unsafeType, argument.GetLocation()), "As"),
+                []GExpression{AddressOf(IdentifierExpression(name))},
+                []GTypeReference{original, projected}
+            )
+            return BlockExpression([]GStatement{temp}, bridge)
+        }
+
+        // Use the emitted call type arguments for the handler's type arguments.
         private func ProjectHandlerTypeThroughCall(
             handlerOp IInterpolatedStringHandlerCreationOperation,
             mapped GTypeReference?

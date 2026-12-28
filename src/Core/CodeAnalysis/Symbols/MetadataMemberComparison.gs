@@ -810,7 +810,9 @@ internal shared class MetadataMemberComparison {
             if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
                 result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection attribute result to compare for this method. */
+        }
         try {
             let reflectionParams = method.GetParameters()
             let symbolParams = symbol.Signature.Parameters
@@ -818,7 +820,9 @@ internal shared class MetadataMemberComparison {
             for var i = 0; i < count; i++ {
                 CompareParameterMetadata(result, memberSubject, reflectionParams[i], symbolParams[i])
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection parameter list to compare for this method. */
+        }
     }
 
     private func CompareFieldMetadata(
@@ -869,7 +873,9 @@ internal shared class MetadataMemberComparison {
                     )
                 )
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection attribute result to compare for this field. */
+        }
         let expectedHasDefault = (field.Attributes & FieldAttributes.HasDefault) != 0
         let actualHasDefault = symbol.HasDefault
         if expectedHasDefault != actualHasDefault {
@@ -895,7 +901,9 @@ internal shared class MetadataMemberComparison {
             } catch (ex Exception) when IsLoadFailure(ex) ||
                 ex is InvalidOperationException ||
                 ex is FormatException ||
-                ex is ArgumentException { }
+                ex is ArgumentException {
+                /* There is no reflection constant value to compare for this field. */
+            }
         }
     }
 
@@ -922,7 +930,9 @@ internal shared class MetadataMemberComparison {
             if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
                 result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection attribute result to compare for this property. */
+        }
         try {
             let declaredCount = MetadataMembers.DeclaredParameterCount(module.Reader, symbol.Handle)
             let reflectionParams = IndexParameters(property, declaredCount)
@@ -931,7 +941,9 @@ internal shared class MetadataMemberComparison {
             for var i = 0; i < count; i++ {
                 CompareParameterMetadata(result, memberSubject, reflectionParams[i], symbolParams[i])
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection index-parameter list to compare for this property. */
+        }
     }
 
     private func CompareEventMetadata(
@@ -956,7 +968,9 @@ internal shared class MetadataMemberComparison {
             if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
                 result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection attribute result to compare for this event. */
+        }
     }
 
     private func CompareParameterMetadata(
@@ -1016,7 +1030,9 @@ internal shared class MetadataMemberComparison {
             if expected != actual {
                 result.Add(ModelDisagreement("Q9.parameter", subject, expected, actual))
             }
-        } catch (ex Exception) when IsLoadFailure(ex) { }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            /* There is no reflection parameter metadata to compare for this method. */
+        }
     }
 
     internal func HasAttribute(attrs IList[CustomAttributeData], fullName string) bool {

@@ -3531,7 +3531,7 @@ internal partial class ExpressionBinder {
         // Capture a value-type lvalue address once when a `ref`/`in` extension indexer or mutable
         // value-type struct / ref-struct indexer may bind (#6335, #6388).
         if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) && IsLvalue(boundReceiver) {
-            let receiverStorageReadOnly = RefCapabilities.IsReadOnlyStorage(boundReceiver)
+            let receiverStorageReadOnly = IsReadOnlyIndexerReceiverStorage(boundReceiver)
             var shouldCaptureRef = false
             var isReadOnlyCapture = false
             if !receiverStorageReadOnly {
@@ -5203,7 +5203,9 @@ internal partial class ExpressionBinder {
                     } else {
                         conversions.BindConversion(argLoc, arguments[pi], paramsElemType)
                     }
-                    packedBuilder.Add(rawArg)
+                    packedBuilder.Add(
+                        VariadicCarriers.KeepOriginalAddElement(paramsParamInfo.ParameterType, arguments[pi], rawArg)
+                    )
                 }
                 let packedArray = BoundArrayCreationExpression(
                     nil,
@@ -5379,8 +5381,13 @@ internal partial class ExpressionBinder {
                     converted.Add(conversions.BindImplicitInArgument(location, implicitArg, inPointee, parameter: nil))
                     continue
                 }
-                if orderedArguments[i].Type is ByRefTypeSymbol &&
-                    ByRefStorageMatching.TryGetStorageType(orderedArguments[i]) is {} storageType {
+                let reference = ByRefStorageMatching.ResolveExplicitInArgument(
+                    orderedArguments[i],
+                    inPointee,
+                    expectedRefKind
+                )
+                if reference.Type is ByRefTypeSymbol &&
+                    ByRefStorageMatching.TryGetStorageType(reference) is {} storageType {
                     let parameter = RefCapabilities.CreateParameterSymbol(
                         indexParameters[i],
                         inPointee,
@@ -5388,14 +5395,8 @@ internal partial class ExpressionBinder {
                     )
                     if storageType == TypeSymbol.Error ||
                         inPointee == TypeSymbol.Error ||
-                        conversions.CheckByRefArgumentStorage(
-                            location,
-                            parameter,
-                            storageType,
-                            inPointee,
-                            orderedArguments[i]
-                        ) {
-                        converted.Add(orderedArguments[i])
+                        conversions.CheckByRefArgumentStorage(location, parameter, storageType, inPointee, reference) {
+                        converted.Add(reference)
                     } else {
                         let accessor MethodBase? = indexer.GetMethod ?? indexer.SetMethod
                         using let _ = Diagnostics.PushCallDiagnosticContext(
@@ -7578,8 +7579,7 @@ internal partial class ExpressionBinder {
         // Readonly references (`in T`, `ref readonly` locals, readonly fields/ref-returns): make a
         // defensive copy so constrained reads/slices on mutable structs cannot mutate caller storage,
         // while ordinary `let`/`var` struct locals keep live storage matching G# receiver semantics (#6388).
-        if RefCapabilities.IsReadOnlyReference(receiver) ||
-            receiver is BoundVariableExpression{Variable: ParameterSymbol{RefKind: RefKind.In or RefKind.RefReadOnly}} {
+        if IsReadOnlyIndexerReceiverStorage(receiver, forReceiverCall: true) {
             let copyLocal = DeclareRangeTemp("idxRoCopy", receiver.Type, receiver, statements)
             return BoundVariableExpression(nil, copyLocal)
         }
@@ -7611,8 +7611,7 @@ internal partial class ExpressionBinder {
         if IsLvalue(receiver) &&
             !(receiver is BoundVariableExpression) &&
             !(receiver is BoundDereferenceExpression{Operand: BoundVariableExpression}) {
-            let isReadOnly = RefCapabilities.IsReadOnlyStorage(receiver)
-            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: isReadOnly)
+            let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: false)
             let refLocalName = "<idxRecvAddr${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
             let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
             $scope.TryDeclareVariable(refLocal)
@@ -7620,6 +7619,26 @@ internal partial class ExpressionBinder {
             return BoundDereferenceExpression(nil, BoundVariableExpression(nil, refLocal))
         }
         return receiver
+    }
+
+    private func IsReadOnlyIndexerReceiverStorage(receiver BoundExpression, forReceiverCall bool = false) bool {
+        if receiver is BoundFieldAccessExpression field {
+            if !IsReadOnlyFieldAssignmentAllowed(
+                field.Field,
+                field.StructType,
+                ReceiverExpressionIsThis(field.Receiver)
+            ) {
+                return true
+            }
+            return field.Receiver is {} owner &&
+                !Binder.IsReferenceTypeForConstraint(owner.Type) &&
+                IsReadOnlyIndexerReceiverStorage(owner, forReceiverCall)
+        }
+        return if forReceiverCall {
+            RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
+        } else {
+            RefCapabilities.IsReadOnlyStorage(receiver)
+        }
     }
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
@@ -11139,7 +11158,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             if ByRefStorageMatching.TryGetStorageType(indexArg) is {} storageType {
-                return ByRefStorageMatching.IsExactStorageMatch(storageType, paramType) != nil
+                return ByRefStorageMatching.IsApplicableStorage(indexArg, storageType, paramType, param.RefKind)
             }
             return true
         }
@@ -12830,36 +12849,9 @@ internal partial class ExpressionBinder {
                     // property's getter accessor (a static-virtual slot),
                     // emitted as `constrained. !!T  call I::get_Prop()`.
                     let propName = ne.IdentifierToken.ValueText
-                    var slotProp PropertySymbol? = nil
-                    var slotIface InterfaceSymbol? = nil
-                    for iface in tpSym.InterfaceConstraint?.SelfAndAllBaseInterfaces() ??
-                        Enumerable.Empty[InterfaceSymbol]() {
-                        // Issue #1268: a constructed generic interface
-                        // constraint (e.g. `T : IData[int32]` or the
-                        // self-referential `T : IData[T]`) does not surface
-                        // its declared static-virtual *properties* on the
-                        // constructed instance — only methods are
-                        // substituted onto it. Walk the open definition's
-                        // property table so the slot is found regardless of
-                        // whether the constraint is open or constructed; the
-                        // getter resolved here is the open definition's
-                        // static-virtual accessor (keyed in the emitter's
-                        // MethodHandles), and the constructed interface is
-                        // retained for type-argument substitution / emit.
-                        let defIface = iface.Definition ?? iface
-                        defIface.EnsureMembersResolved()
-                        for candidate in defIface.Properties {
-                            if candidate.IsStatic && candidate.Name == propName {
-                                slotProp = candidate
-                                slotIface = iface
-                                break
-                            }
-                        }
-                        if slotProp != nil {
-                            break
-                        }
-                    }
-                    if slotProp == nil || slotProp.GetterSymbol == nil || slotIface == nil {
+                    let (slotProp, slotIface) = FindTypeParameterStaticProperty(tpSym, propName)
+                    let getter = slotProp?.GetterSymbol
+                    if slotProp == nil || getter == nil || slotIface == nil {
                         Diagnostics.ReportStaticVirtualMemberNotFoundOnTypeParameter(
                             leftName.Location,
                             tpSym.Name,
@@ -12867,15 +12859,14 @@ internal partial class ExpressionBinder {
                         )
                         return BoundErrorExpression(nil)
                     }
-                    let typeParameterMap = DeclarationBinder.BuildInterfaceTypeParameterMap(slotIface) ??
-                        Dictionary[TypeParameterSymbol, TypeSymbol]()
-                    let propType = DeclarationBinder.GetInterfacePropertyExpectedType(slotProp.Type, typeParameterMap)
+                    let propType = GetConstrainedStaticPropertyType(slotProp, slotIface)
                     return BoundConstrainedStaticCallExpression(
                         ne,
                         tpSym,
-                        slotProp.GetterSymbol!!,
+                        getter,
                         ImmutableArray[BoundExpression].Empty,
-                        propType
+                        propType,
+                        slotIface
                     )
                 }
             }
@@ -12885,6 +12876,23 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
         }
+    }
+
+    private func FindTypeParameterStaticProperty(parameter TypeParameterSymbol, name string)(
+        Property PropertySymbol?,
+        Owner InterfaceSymbol?
+    ) {
+        for iface in parameter.InterfaceConstraint?.SelfAndAllBaseInterfaces() ?? Enumerable.Empty[InterfaceSymbol]() {
+            // The definition owns the accessor slots. The construction supplies their type arguments.
+            let definition = iface.Definition ?? iface
+            definition.EnsureMembersResolved()
+            for candidate in definition.Properties {
+                if candidate.IsStatic && candidate.Name == name {
+                    return (candidate, iface)
+                }
+            }
+        }
+        return (nil, nil)
     }
 
     /// Issue #3525: resolves `T.Method(args)` against the static
@@ -13040,7 +13048,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: constraintType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -14145,7 +14154,9 @@ internal partial class ExpressionBinder {
                         }
                     }
                     return nil
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException { }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException {
+                    /* Continue method resolution without the interface map. */
+                }
             }
             if TryFindExplicitMethodImplInterfaceTarget(
                 receiverClrType,
@@ -14235,7 +14246,9 @@ internal partial class ExpressionBinder {
                         return nil
                     }
                 }
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                /* An unreadable MethodImpl row cannot identify the interface target. */
+            }
             return nil
         }
 

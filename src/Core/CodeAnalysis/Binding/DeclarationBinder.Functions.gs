@@ -613,7 +613,9 @@ internal partial class DeclarationBinder {
                 receiverType = TypeSymbol.Error
             }
             explicitReceiverParameter = ParameterSymbol(recvName, receiverType, declaringSyntax: receiverSyntax)
-            seenParameterNames.Add(recvName)
+            if !explicitReceiverParameter.IsDiscard {
+                seenParameterNames.Add(recvName)
+            }
             parameters.Add(explicitReceiverParameter)
             // ADR-0187 / issue #4350: a nullable receiver (`left Box[T]?`, the
             // C# `Box<T>?` operand of a reference-type operator) still names the
@@ -656,7 +658,8 @@ internal partial class DeclarationBinder {
             // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
             // permitted on named functions/methods. Each `_` occupies a positional slot
             // but is not added to the body scope, so non-`_` duplicates still error.
-            if parameterName != "_" && !seenParameterNames.Add(parameterName) {
+            if parameterSyntax.Identifier?.Kind != SyntaxKind.UnderscoreKeyword &&
+                !seenParameterNames.Add(parameterName) {
                 Diagnostics.ReportParameterAlreadyDeclared(parameterSyntax.Location, parameterName)
             } else {
                 // Phase 4.8: a `...T` parameter has type `[]T` for the body
@@ -2086,7 +2089,7 @@ internal partial class DeclarationBinder {
         accessibility Accessibility
     ) VariableSymbol {
         var name = identifier.ValueText ?? "?"
-        if name == "_" {
+        if identifier.Kind == SyntaxKind.UnderscoreKeyword {
             // `_` is a discard declaration, not a lookup-visible binding.
             // Give every occurrence private storage so repeated `let _` and
             // `using let _` declarations can coexist in one scope.

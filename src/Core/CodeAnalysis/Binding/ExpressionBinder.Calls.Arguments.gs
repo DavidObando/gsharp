@@ -775,7 +775,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: delegateType
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
     }
@@ -2457,7 +2458,8 @@ internal partial class ExpressionBinder {
                 receiverType: symbolicReceiverType,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3221,7 +3223,9 @@ internal partial class ExpressionBinder {
                     argumentOffset: 1,
                     explicitMethodTypeArguments: typeArgSymbols
                 ),
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver),
+                boundArguments: arguments,
+                boundArgumentOffset: 1
             )
         }
         let resolution = ResolveExtensionCandidates()
@@ -3794,6 +3798,24 @@ internal partial class ExpressionBinder {
             } else if paramIndex < parameters.Length &&
                 LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
                 hasTargetFunctionType &&
+                !(
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterTargetSymbol, out _) &&
+                        targetFunctionType is {} treeTarget &&
+                        (
+                            treeTarget.ReturnType == TypeSymbol.Void ||
+                                literal.FunctionType is FunctionTypeSymbol natural &&
+                                natural.Arity == treeTarget.Arity &&
+                                !NeedsImportedTreeReferenceReturnAdapter(natural.ReturnType, treeTarget.ReturnType) &&
+                                Enumerable
+                                    .Range(0, natural.Arity)
+                                    .All(
+                                        (p int32) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            natural.ParameterTypes[p],
+                                            treeTarget.ParameterTypes[p]
+                                        )
+                                    )
+                        )
+                ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
                 literal.FunctionType != targetFunctionType {
                 targetFunctionType = Invariant.Required(
@@ -3872,6 +3894,12 @@ internal partial class ExpressionBinder {
         }
         return builder.ToImmutable()
     }
+
+    // Keep the CLR reference upcast on imported delegate returns even when the annotations differ.
+    private func NeedsImportedTreeReferenceReturnAdapter(source TypeSymbol, target TypeSymbol) bool ->
+    source.TryGetStatedNullableUnderlying(out var underlying) &&
+        !Conversion.IsRepresentationPreservingImplicit(source, target) &&
+        Conversion.IsRepresentationPreservingImplicit(underlying, target)
 
     // Issue #1150: reshape only those func/arrow literal arguments whose natural
     // numeric return type implicitly, losslessly widens to the corresponding
@@ -5670,7 +5698,8 @@ internal partial class ExpressionBinder {
                 receiverType: constraintType,
                 explicitMethodTypeArguments: typeArgSymbols
             ),
-            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+            boundArguments: arguments
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(

@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -1169,6 +1170,32 @@ internal shared class CallBindingHandleQueries {
             return nil
         }
         return CompareFunctionArgumentShapes(sourceFn, sourceIsAnonymousFunction, fnA, fnB)
+    }
+
+    internal func HasExactExpressionTreeInputs(
+        literal BoundFunctionLiteralExpression,
+        source FunctionTypeSymbol,
+        target FunctionTypeSymbol
+    ) bool {
+        if source.Arity != target.Arity {
+            return false
+        }
+        let written = literal.BodyBindingFunction?.Parameters ?? literal.Function.Parameters
+        let lambda = literal.Syntax as LambdaExpressionSyntax
+        for var i = 0; i < source.Arity; i++ {
+            let parameter = target.ParameterTypes[i]
+            if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source.ParameterTypes[i], parameter) {
+                return false
+            }
+            if lambda != nil &&
+                i < lambda.Parameters.Count &&
+                lambda.Parameters[i].Type != nil &&
+                i < written.Length &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(written[i].Type, parameter) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Issue #6705: [`CompareFunctionArgumentTargets`](xref) on resolved function shapes, for callers that start

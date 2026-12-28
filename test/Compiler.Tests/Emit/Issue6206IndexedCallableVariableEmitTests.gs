@@ -264,7 +264,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -317,7 +319,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch { }
+            } catch {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -450,7 +454,9 @@ func Main() {
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -466,7 +472,9 @@ func Main() {
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 
@@ -487,7 +495,9 @@ func Main() {
             if !proc.WaitForExit(30_000) {
                 try {
                     proc.Kill(entireProcessTree: true)
-                } catch { }
+                } catch {
+                    /* The timed-out child may exit before cleanup can terminate it. */
+                }
                 Assert.Fail("dotnet exec timed out after 30s")
             }
             let stdout = stdoutTask.GetAwaiter().GetResult()
@@ -526,7 +536,9 @@ stderr:
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)
-                } catch { }
+                } catch {
+                    /* The test result does not depend on deleting its temporary directory. */
+                }
             }
         }
 

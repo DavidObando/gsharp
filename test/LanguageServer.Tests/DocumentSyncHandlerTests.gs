@@ -113,7 +113,9 @@ func Sample() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -316,7 +318,9 @@ func Sample() {
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 }

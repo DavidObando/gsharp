@@ -35,7 +35,7 @@ partial class VarPatternSyntax : PatternSyntax {
     /// <inheritdoc />
     /// ```
     @SyntaxChildIgnore
-    override prop BindingIdentifier SyntaxToken? -> if Designation.Text == "_" {
+    override prop BindingIdentifier SyntaxToken? -> if Designation.Kind == SyntaxKind.UnderscoreKeyword {
         default(SyntaxToken?)
     } else {
         Designation

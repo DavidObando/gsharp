@@ -1224,7 +1224,9 @@ func Check() {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            }
         }
     }
 
@@ -1414,7 +1416,9 @@ func Main() {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            }
         }
     }
 
@@ -1571,7 +1575,9 @@ func Main() {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            }
         }
     }
 
@@ -1834,7 +1840,9 @@ func Main() {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            }
         }
     }
 
@@ -1927,7 +1935,9 @@ func Main() {
                 if Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* Failure to remove the scratch directory must not replace the test result. */
+            }
         }
     }
 
@@ -2272,7 +2282,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2448,7 +2460,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2544,7 +2558,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2803,7 +2819,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2904,7 +2922,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -2965,7 +2985,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3061,7 +3083,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3132,7 +3156,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3183,7 +3209,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3277,7 +3305,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3371,7 +3401,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -3420,7 +3452,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(dir, true)
-            } catch (Exception) { }
+            } catch (Exception) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

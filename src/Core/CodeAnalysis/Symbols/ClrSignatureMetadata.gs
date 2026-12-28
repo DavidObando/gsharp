@@ -1279,7 +1279,9 @@ internal shared class ClrSignatureMetadata {
                     return true
                 }
             }
-        } catch (Exception) { }
+        } catch (Exception) {
+            /* The adjacent-file probe is optional; the assembly can have another metadata source. */
+        }
         metadata = nil
         return false
     }

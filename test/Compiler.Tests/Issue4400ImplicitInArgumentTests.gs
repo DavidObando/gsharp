@@ -41,6 +41,58 @@ import Xunit
 /// (cref:Aliasing_MatchesCSharp) compiles the C# twin with Roslyn and
 /// requires the G# program to print exactly what it prints.
 open class Issue4400ImplicitInArgumentTests {
+    /// A constant has no address, so a branch of a conditional `in` argument
+    /// that names one passes a temporary, as the plain `in` form does. Every
+    /// other branch keeps its own storage.
+    /// @param name The case name.
+    /// @param source The G# program.
+    /// @param expectedLines The expected stdout lines.
+    @Theory
+    @MemberData("ConditionalBranches")
+    func ConditionalInArgument_BranchStorage_CompilesVerifiesAndRuns(
+        name string,
+        source string,
+        expectedLines []string
+    ) {
+        AssertVerifiesAndPrints(name, source, expectedLines)
+    }
+
+    /// A branch that keeps its own storage can be returned by reference, also
+    /// when it is narrowed, and the reference sees a later write; the row
+    /// `conditional-constant-escapes` shows that a temporary cannot be
+    /// returned. ILVerify cannot prove that a reference which came in as a
+    /// parameter outlives the call, so that error is ignored.
+    @Fact
+    func ConditionalInArgument_BranchStorage_CanBeReturned() {
+        AssertVerifiesAndPrints("returned-branch", `package Returned
+
+import System
+
+func Same[T](in x T) ref readonly T {
+    return ref x
+}
+func Narrowed(c bool, in a object, in o object) ref readonly object {
+    if o is string {
+        return ref Same[object](in c ? a : o)
+    }
+    return ref a
+}
+func Number(c bool, in a int32, in b int32) ref readonly int32 {
+    return ref Same[int32](in c ? a : b)
+}
+func Show[T](in x T, ref y T, value T) {
+    y = value
+    Console.WriteLine(x)
+}
+func Run() {
+    var text object = "old"
+    Show[object](in Narrowed(false, "a", text), ref text, "new")
+    var number = 2
+    Show[int32](in Number(false, 1, number), ref number, 5)
+}
+Run()`, []string{"new", "5"}, []string{"ReturnPtrToStack"})
+    }
+
     /// Each G#-declared call form binds an omitted-`in` argument, IL-verifies
     /// and prints the C#-equivalent result.
     /// @param name The case name.
@@ -53,20 +105,7 @@ open class Issue4400ImplicitInArgumentTests {
         source string,
         expectedLines []string
     ) {
-        let tempDir = Directory.CreateTempSubdirectory("gs_4400_").FullName
-        try {
-            let appPath = Path.Combine(tempDir, name + ".dll")
-            let log = Compile(tempDir, source, appPath)
-            Assert.True(File.Exists(appPath), (`'` + "$name" + `' must compile. Log:
-` + "$log"))
-            IlVerifier.Verify(appPath)
-            let (exit, output) = RunDotnet(appPath)
-            Assert.True(exit == 0, (`'` + "$name" + `' must run. Exit ` + "$exit" + `:
-` + "$output"))
-            Assert.Equal(expectedLines, SplitLines(output))
-        } finally {
-            Directory.Delete(tempDir, recursive: true)
-        }
+        AssertVerifiesAndPrints(name, source, expectedLines)
     }
 
     /// Imported C# methods, constructors, a base constructor, an indexer, an
@@ -287,6 +326,300 @@ Console.WriteLine(StaticCaller[StaticIn]())`
         }
     }
 
+    @Fact
+    func ExplicitInOfNarrowedValue_PrefersLiveStorageAndKeepsNarrowedCopy() {
+        const source = `package P
+import System
+
+func Observe(in value object?, ref alias object?) string {
+    alias = "changed"
+    return "${value}"
+}
+func Select(in value object?) string -> "object"
+func Select(in value string) string -> "string"
+func WithOther(in value object?, second object) string -> "object"
+func WithOther(in value string, second string) string -> "string"
+func DeclaredOnly(in left object?, in right object?) string -> "${left}:${right}"
+func DeclaredOnly(in left int32, in right int32) string -> "wrong"
+func Copy(ref alias object?, in value string) string {
+    alias = 42
+    return value
+}
+func Generic[T](in value T) string -> "${typeof(T).Name}:${value}"
+func Read(in value object?) string -> "${value}"
+func Neighbors(n object?, other object?) {
+    if n is string {
+        Console.WriteLine(Read(n))
+        Console.WriteLine(Read(in true ? n : other))
+    }
+}
+func Run(first object?, boxed object?) {
+    var n = first
+    Console.WriteLine(Observe(in n, ref n))
+    n = first
+    if n is string {
+        Console.WriteLine(Select(in n))
+        Console.WriteLine(WithOther(in n, "q"))
+        Console.WriteLine(Generic(in n))
+        Console.WriteLine(DeclaredOnly(in n, in n))
+        Console.WriteLine(Observe(in n, ref n))
+    }
+    n = first
+    if n is string {
+        Console.WriteLine(Copy(value: in n, alias: ref n))
+    }
+    if boxed is int32 {
+        Console.WriteLine(Read(in boxed))
+    }
+}
+Run("original", 42)
+Neighbors("original", nil)
+`
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_").FullName
+        try {
+            let appPath = Path.Combine(tempDir, "NarrowedIn.dll")
+            let log = Compile(tempDir, source, appPath)
+            Assert.True(File.Exists(appPath), log)
+            IlVerifier.Verify(appPath)
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, output)
+            Assert.Equal(
+                string.Join(
+                    Environment.NewLine,
+                    []string{
+                        "changed",
+                        "string",
+                        "string",
+                        "String:original",
+                        "original:original",
+                        "changed",
+                        "original",
+                        "42",
+                        "original",
+                        "original",
+                        ""
+                    }
+                ),
+                output
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExplicitInPreservesNarrowedInferenceAndImportedOverloads() {
+        const library = `using System;
+namespace InRetry;
+public static class Imported {
+    public static string Pick(in string x, string other) => "string";
+    public static string Pick(in object x, object other) => "object";
+    public static string Generic<T>(in T x) where T : IComparable => typeof(T).Name;
+    public static string Storage(in object x) => $"{x}";
+    public static string Storage(in int x) => "wrong";
+    public static string Mix(in string first, in object second) => $"{first}:{second}";
+    public static int Apply(in object x, Func<int, int> f) => f(5);
+    public static string Same<T>(in T x, System.Collections.Generic.List<T> values) => typeof(T).Name;
+}
+
+public class ImportedSlots {
+    public string Value;
+    public ImportedSlots(in string x, string y) => Value = "string";
+    public ImportedSlots(in object x, object y) => Value = "object";
+    public string this[in string x, string y] => "string";
+    public string this[in object x, object y] => "object";
+    public string ExtensionFirst(in object x) => "instance";
+    public string MemberStorage(in object x) => $"{x}";
+    public string MemberMix(in string first, in object second) => $"{first}:{second}";
+}`
+        const source = `package P
+import System
+import System.Collections.Generic
+import InRetry
+
+func Id[T](in x T) T -> x
+class RetryOwner {
+    shared {
+        func Same[T](in first T, second T) string -> typeof(T).Name
+        func Reference[T class](in x T) string -> typeof(T).Name
+    }
+    func Mixed(in first string, in second object?, f (int32) -> int32) int32 -> f(5)
+}
+func (receiver RetryOwner) Same[T](in first T, second T) string -> typeof(T).Name
+func (receiver RetryOwner) Reference[T class](in x T) string -> typeof(T).Name
+func (receiver RetryOwner) MixedExtension(in first string, in second object?, f (int32) -> int32) int32 -> f(5)
+func MoreRetryShapes(value object, other object?, boxed object) {
+    let receiver = RetryOwner()
+    if value is string && other is string {
+        Console.WriteLine(RetryOwner.Same(in value, boxed))
+        Console.WriteLine(receiver.Same(second: boxed, first: in value))
+        Console.WriteLine(receiver.Mixed(in value, in other, (q) -> q + 1))
+        Console.WriteLine(receiver.MixedExtension(in value, in other, (q) -> q + 1))
+    }
+    if boxed is int32 {
+        Console.WriteLine(RetryOwner.Reference(in boxed))
+        Console.WriteLine(receiver.Reference(in boxed))
+    }
+}
+func Pick[T](in x T) string -> "generic"
+func Pick(in x string) string -> "nongeneric"
+func Optional(in x object, second int32 = 0) string -> "optional"
+func Optional(in x string) string -> "string"
+func Variadic(in x object, second ...int32) string -> "variadic"
+func Variadic(in x string) string -> "string"
+func Constrained[T IComparable](in x T) string -> typeof(T).Name
+func Count[T](in x List[T]) int32 -> x.Count
+func Two[T](in x List[T], other List[T]) int32 -> x.Count + other.Count
+class Slots {
+    let Value string
+    init(in x string, y string) { Value = "string" }
+    init(in x object, y object) { Value = "object" }
+    func Pick(in x string, y string) string -> "string"
+    func Pick(in x object, y object) string -> "object"
+    func Apply(in x object, f (int32) -> int32) int32 -> f(5)
+    prop this[in x string, y string] string { get { return "string" } }
+    prop this[in x object, y object] string { get { return "object" } }
+}
+func (r Slots) Extension(in x string, y string) string -> "string"
+func (r Slots) Extension(in x object, y object) string -> "object"
+func (r ImportedSlots) ExtensionFirst(in x string) string -> "extension"
+open class A {}
+class D : A {}
+func Derived(in x D, y int32) string -> "derived"
+func Derived(in x A, y object) string -> "base"
+func TryDerived(value A) {
+    if value is D { Console.WriteLine(Derived(in value, 1)) }
+}
+func Same[T](in x T, second T) string -> typeof(T).Name
+func Reference[T class](in x T) string -> typeof(T).Name
+func Mix(in first string, in second object) string -> "${first}:${second}"
+class Bx[T] {
+    let Value string
+    init(in first T, second T) { Value = typeof(T).Name }
+}
+func RetryShapes(value object, other object, boxed object) {
+    if value is string && other is string {
+        Console.WriteLine(Mix(in value, in other))
+        Console.WriteLine(Imported.Mix(in value, in other))
+        Console.WriteLine(ImportedSlots(value, other).MemberMix(in value, in other))
+        Console.WriteLine(Imported.Apply(in value, (q) -> q + 1))
+        Console.WriteLine(Slots(value, other).Apply(in value, (q) -> q + 1))
+        Console.WriteLine(Same(in value, boxed))
+        Console.WriteLine(Imported.Same(in value, List[object]()))
+        Console.WriteLine(Bx(in value, boxed).Value)
+    }
+    if boxed is int32 {
+        Console.WriteLine(Reference(in boxed))
+    }
+}
+func Run(value object, listValue object, stringsValue object) {
+    if value is string {
+        let s string = Id(in value)
+        Console.WriteLine(s)
+        Console.WriteLine(Pick(in value))
+        Console.WriteLine(Optional(in value))
+        Console.WriteLine(Variadic(in value))
+        Console.WriteLine(Constrained(in value))
+        Console.WriteLine(Imported.Generic(in value))
+        Console.WriteLine(Imported.Pick(in value, "q"))
+        Console.WriteLine(Imported.Storage(in value))
+        let slots = Slots(in value, "q")
+        Console.WriteLine(slots.Value)
+        Console.WriteLine(slots.Pick(in value, "q"))
+        Console.WriteLine(slots[in value, "q"])
+        Console.WriteLine(slots.Extension(in value, "q"))
+        let imported = ImportedSlots(in value, "q")
+        Console.WriteLine(imported.Value)
+        Console.WriteLine(imported[in value, "q"])
+        Console.WriteLine(imported.ExtensionFirst(in value))
+        Console.WriteLine(imported.MemberStorage(in value))
+    }
+    if listValue is List[int32] {
+        Console.WriteLine(Count(in listValue))
+    }
+    if stringsValue is List[string] {
+        Console.WriteLine(Two(in stringsValue, List[string]()))
+    }
+}
+Run("s", List[int32](), List[string]())
+TryDerived(D())
+RetryShapes("a", "b", 42)
+MoreRetryShapes("a", "b", 42)
+`
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_retry_").FullName
+        try {
+            let reference = CompileCSharp(tempDir, "InRetry", library)
+            let appPath = Path.Combine(tempDir, "Retry.dll")
+            let log = Compile(tempDir, source, appPath, "/reference:" + reference)
+            Assert.True(File.Exists(appPath), log)
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, output)
+            Assert.Equal(
+                []string{
+                    "s",
+                    "nongeneric",
+                    "string",
+                    "string",
+                    "String",
+                    "String",
+                    "string",
+                    "s",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "string",
+                    "extension",
+                    "s",
+                    "0",
+                    "0",
+                    "derived",
+                    "a:b",
+                    "a:b",
+                    "a:b",
+                    "6",
+                    "6",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "Object",
+                    "6",
+                    "6",
+                    "Object",
+                    "Object"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Theory
+    @InlineData("5", "(5,17,5,18): error GS0154")
+    @InlineData("undefinedName", "(5,17,5,30): error GS0125")
+    func ExplicitInRetryReportsOnlyTheInvalidArgument(argument string, expected string) {
+        let source = `package P
+func O(in first object, second string) {}
+func Run(n object) {
+    if n is string {
+        O(in n, ARGUMENT)
+    }
+}
+`.Replace("ARGUMENT", argument)
+        let tempDir = Directory.CreateTempSubdirectory("gs_6979_diagnostic_").FullName
+        try {
+            let log = Compile(tempDir, source, Path.Combine(tempDir, "Invalid.dll"), "/target:library")
+            let errorLine = Assert.Single(SplitLines(log).Where((line string) -> line.Contains(": error GS")))
+            Assert.Contains(expected, errorLine)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     /// Reordered named arguments select an `in` argument's storage in SOURCE
     /// order, as C# does, even when a later argument reassigns the field
     /// receiver or the array/index that selects it; a `ref` local keeps
@@ -366,7 +699,7 @@ Console.WriteLine(StaticCaller[StaticIn]())`
     /// and never an internal error).
     /// @param name The case name.
     /// @param body The G# declarations and statements.
-    /// @param expectedId The expected diagnostic id.
+    /// @param expectedId The expected id of the only error, which can follow its position.
     @Theory
     @MemberData("RejectedArguments")
     func UnconvertibleOrRefArgument_StillReportsDiagnostic(name string, body string, expectedId string) {
@@ -375,6 +708,7 @@ Console.WriteLine(StaticCaller[StaticIn]())`
             let appPath = Path.Combine(tempDir, name + ".dll")
             let log = Compile(tempDir, "package P\n" + body + "\n", appPath, "/target:library")
             Assert.Contains(expectedId, log, StringComparison.Ordinal)
+            Assert.Equal(2, log.Split("error GS").Length)
             Assert.DoesNotContain("GS0242", log, StringComparison.Ordinal)
             Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
             Assert.False(File.Exists(appPath), (`'` + "$name" + `' must not compile. Log:
@@ -1074,6 +1408,501 @@ let d = h.ReadLongAfter(w, () -> { w = 5 })
 let e = h.ReadAfter(w + 0, () -> { w = 6 })
 Console.WriteLine("${a} ${b} ${c} ${d} ${e}")`
 
+        /// Compiles the program, verifies its IL, runs it and compares its output.
+        private func AssertVerifiesAndPrints(
+            name string,
+            source string,
+            expectedLines []string,
+            ignoredErrorCodes IEnumerable[string]? = nil
+        ) {
+            let tempDir = Directory.CreateTempSubdirectory("gs_4400_").FullName
+            try {
+                let appPath = Path.Combine(tempDir, name + ".dll")
+                let log = Compile(tempDir, source, appPath)
+                Assert.True(File.Exists(appPath), (`'` + "$name" + `' must compile. Log:
+` + "$log"))
+                IlVerifier.Verify(appPath, ignoredErrorCodes: ignoredErrorCodes)
+                let (exit, output) = RunDotnet(appPath)
+                Assert.True(exit == 0, (`'` + "$name" + `' must run. Exit ` + "$exit" + `:
+` + "$output"))
+                Assert.Equal(expectedLines, SplitLines(output))
+            } finally {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
+
+        /// Gets programs for the storage that each kind of branch of a
+        /// conditional `in` argument passes, each with its expected stdout.
+        func ConditionalBranches() sequence[[]object] {
+            yield []object{"constant-places", `package Places
+
+import System
+
+class Limits {
+    shared {
+        const Max = 5
+    }
+}
+func Show(in x int32) {
+    Console.WriteLine(x)
+}
+func Run(c bool, d bool, a int32, b int32) {
+    const Local = 2
+    Show(in c ? a : Top)
+    Show(in c ? Local : a)
+    Show(in c ? Limits.Max : Top)
+    Show(in c ? in a : in Limits.Max)
+    Show(in (c ? a : d ? b : Local))
+}
+const Top = 1
+Run(true, true, 8, 9)
+Run(false, true, 8, 9)
+Run(false, false, 8, 9)`, []string{"8", "2", "5", "8", "8", "1", "8", "1", "5", "9", "1", "8", "1", "5", "2"}}
+            yield []object{"constructor-method-lambda", `package Calls
+
+import System
+
+class Reader {
+    init(in x string) {
+        Console.WriteLine(x)
+    }
+    func Read(in x string) {
+        Console.WriteLine(x)
+    }
+}
+func Run(c bool, a string) {
+    let reader = Reader(in c ? a : Name)
+    reader.Read(in c ? a : Name)
+    let action = () -> reader.Read(in c ? Name : a)
+    action()
+}
+const Name = "constant"
+Run(false, "variable")`, []string{"constant", "constant", "variable"}}
+            yield []object{"await-in-condition", `package Awaits
+
+import System
+import System.Threading.Tasks
+
+func Show(in x int32, y int32) {
+    Console.WriteLine(x + y)
+}
+async func Yes(value bool) bool {
+    await Task.Yield()
+    return value
+}
+async func Ten() int32 {
+    await Task.Yield()
+    return 10
+}
+async func Run(c bool) {
+    var a = 5
+    Show(in (await Yes(c)) ? a : Top, await Ten())
+}
+const Top = 1
+Run(true).Wait()
+Run(false).Wait()`, []string{"15", "11"}}
+            yield []object{"variable-is-not-copied", `package Alias
+
+import System
+
+class Counter {
+    shared {
+        var A int32 = 1
+        var B int32 = 2
+    }
+}
+func Show(in x int32) {
+    Counter.A = 10
+    Counter.B = 20
+    Console.WriteLine(x)
+}
+Show(in true ? Counter.A : Counter.B)
+Show(in false ? Counter.A : Counter.B)`, []string{"10", "20"}}
+            yield []object{"narrowed-object-is-not-copied", `package AliasNarrowedText
+
+import System
+
+func Show(in x object, ref y object) {
+    y = "new"
+    Console.WriteLine(x)
+}
+func Run(c bool, a object, start object) {
+    var o = start
+    if o is string {
+        Show(in c ? a : o, ref o)
+    }
+}
+Run(false, "a", "old")`, []string{"new"}}
+            yield []object{"narrowed-class-is-not-copied", `package AliasClass
+
+import System
+
+open class Animal(Name string) {
+}
+class Dog(Name string) : Animal(Name) {
+}
+func Show(in x Animal, ref y Animal) {
+    y = Animal("new")
+    Console.WriteLine(x.Name)
+}
+func Run(c bool, a Animal, start Animal) {
+    var b = start
+    if b is Dog {
+        Show(in c ? a : b, ref b)
+    }
+}
+Run(false, Animal("a"), Dog("old"))`, []string{"new"}}
+            yield []object{"places-are-not-copied", `package AliasPlaces
+
+import System
+
+struct Pair {
+    var X int32
+    var Y int32
+}
+func Show[T](in x T, ref y T, value T) {
+    y = value
+    Console.WriteLine(x)
+}
+func Run(c bool) {
+    var a = 1
+    let items = []int32{2, 3}
+    var pair = Pair{X: 4, Y: 5}
+    Show(in c ? a : items[1], ref items[1], 13)
+    Show(in c ? a : pair.Y, ref pair.Y, 15)
+    var tuple = (6, 7)
+    Show(in c ? a : tuple.Item2, ref tuple.Item2, 17)
+    var span = Span[int32](items)
+    Show(in c ? a : span[0], ref span[0], 12)
+    Show(in c ? items[0] : (c ? items[1] : a), ref a, 21)
+}
+Run(false)`, []string{"13", "15", "17", "12", "21"}}
+            yield []object{"narrowed-type-parameter-is-not-copied", `package NarrowedTypeParameter
+
+import System
+
+func Show[T](in x T, ref y T, value T) {
+    y = value
+    Console.WriteLine(x)
+}
+func Run[T](c bool, a T, start T, value T) {
+    var b = start
+    if b is string {
+        Show[T](in c ? a : b, ref b, value)
+    }
+}
+Run(false, "a", "old", "new")`, []string{"new"}}
+            yield []object{"narrowed-field", `package NarrowedField
+
+import System
+
+class Holder {
+    let Value object = 5
+}
+func Show(in x object) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a object, h Holder) {
+    if h.Value is int32 {
+        Show(in c ? a : h.Value)
+    }
+}
+Run(false, "a", Holder())`, []string{"5"}}
+            yield []object{"narrowed-to-interface", `package NarrowedInterface
+
+import System
+
+interface IPet {
+    func Name() string;
+}
+open class Animal {
+}
+class Dog : Animal, IPet {
+    func Name() string -> "dog"
+}
+func Show(in x Animal) {
+    Console.WriteLine(x is Dog)
+}
+func Run(c bool, b Animal, a Animal) {
+    if a is IPet {
+        Show(in c ? b : a)
+    }
+}
+Run(false, Animal(), Dog())`, []string{"True"}}
+            yield []object{"constant-forms", `package ConstantForms
+
+import System
+
+class Limits {
+    const Max = 5
+    const Name string? = "limit"
+    shared {
+        const Min = 1
+    }
+    func Run(c bool, a int32, text string?) {
+        Show(in c ? a : Max)
+        Show(in c ? a : (Min))
+        Show(in c ? a : Day)
+        ShowText(in c ? text : Name)
+    }
+}
+func Show(in x int32) {
+    Console.WriteLine(x)
+}
+func ShowText(in x string?) {
+    Console.WriteLine(x)
+}
+const Day = 7
+Limits().Run(false, 2, "text")`, []string{"5", "1", "7", "limit"}}
+            yield []object{"iterator", `package Iterates
+
+import System
+
+func Twice(in x int32) int32 -> x * 2
+func Values(c bool, a int32) sequence[int32] {
+    yield Twice(in c ? a : Top)
+    yield Twice(in c ? Top : a)
+}
+const Top = 5
+for value in Values(false, 3) {
+    Console.WriteLine(value)
+}`, []string{"10", "6"}}
+            yield []object{"constant-ends-block", `package BlockBranches
+
+import System
+
+func Show(in x int32) {
+    Console.WriteLine(x)
+}
+func Number() int32 -> 3
+func Run(c bool, d bool, a int32) {
+    Show(in c ? a : (if d {
+        Console.WriteLine("block")
+        Top
+    } else {
+        a
+    }))
+    Show(in c ? a : (if var n = Number(); n > 2 {
+        Top
+    } else {
+        a
+    }))
+}
+const Top = 1
+Run(false, true, 8)
+Run(false, false, 8)
+Run(true, true, 8)`, []string{"block", "1", "1", "8", "1", "8", "8"}}
+            yield []object{"narrowed-variable-ends-block", `package BlockKeepsStorage
+
+import System
+
+func Show(in x object, ref y object) {
+    y = "new"
+    Console.WriteLine(x)
+}
+func Run(c bool, d bool, a object, start object) {
+    var o = start
+    if o is string && a is string {
+        Show(in c ? a : (if d {
+            Console.WriteLine("block")
+            o
+        } else {
+            a
+        }), ref o)
+    }
+}
+Run(false, true, "a", "old")`, []string{"block", "new"}}
+            yield []object{"nullable-constant", `package NullableConstant
+
+import System
+
+func Show(in x int32?) {
+    Console.WriteLine(x!!)
+}
+func Text(in x string?) {
+    Console.WriteLine(x!!)
+}
+func Run(c bool, a int32?, t string?) {
+    const N int32? = 5
+    const S string? = "s"
+    if N != nil {
+        Show(in c ? a : N)
+    }
+    if S != nil {
+        Text(in c ? t : S)
+    }
+}
+Run(false, 1, "t")`, []string{"5", "s"}}
+            // The constant is nil, so the narrowed calls never run; they must still compile.
+            yield []object{"narrowed-constant", `package NarrowedConstant
+
+import System
+
+func Show(in x object?) {
+    Console.WriteLine(x ?? "nil")
+}
+func ShowNumber(in x int32) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a object?, i int32) {
+    const N object? = nil
+    Show(in c ? a : N)
+    if N is string {
+        Show(in c ? a : N)
+        Show(in c ? N : N)
+        Show(in c ? a : (c ? N : a))
+    }
+    if N is int32 {
+        ShowNumber(in c ? i : N)
+    }
+}
+Run(true, "a", 1)
+Run(false, "a", 1)`, []string{"a", "nil"}}
+            yield []object{"named-arguments-await-and-base-initializer", `package NamedArguments
+
+import System
+import System.Threading.Tasks
+
+open class Base {
+    init(in x int32, y int32) {
+        Console.WriteLine(x + y)
+    }
+}
+class Derived : Base {
+    shared {
+        const Low = 1
+    }
+    init(c bool, a int32) : base(in c ? a : Low, 100) {
+    }
+}
+func Show(in x int32, y int32) {
+    Console.WriteLine(x + y)
+}
+func Trace(value int32) int32 {
+    Console.WriteLine(value)
+    return value
+}
+async func Ten() int32 {
+    await Task.Yield()
+    return 10
+}
+async func Run(c bool, a int32) {
+    var b = a
+    Show(y: Trace(20), x: in c ? b : Top)
+    Show(y: await Ten(), x: in c ? b : Top)
+    Show(in c ? b : Top, y: await Ten())
+}
+const Top = 1
+Run(false, 5).Wait()
+Run(true, 5).Wait()
+Derived(false, 5)
+Derived(true, 5)`, []string{"20", "21", "11", "11", "20", "25", "15", "15", "101", "105"}}
+            yield []object{"narrowed-fields-are-not-copied", `package AliasStructFields
+
+import System
+
+struct Slots {
+    var Any object
+    var Text string?
+    var Number int32?
+}
+func ShowAny(in x object, ref y object) {
+    y = "new"
+    Console.WriteLine(x)
+}
+func ShowText(in x string, ref y string?) {
+    y = "new"
+    Console.WriteLine(x)
+}
+func ShowNumber(in x int32?, ref y int32?) {
+    y = 7
+    Console.WriteLine(x!!)
+}
+func Run(c bool, any object, text string, number int32?) {
+    var s = Slots{Any: "old", Text: "old", Number: 2}
+    if s.Any is string {
+        ShowAny(in c ? any : s.Any, ref s.Any)
+    }
+    if s.Text != nil {
+        ShowText(in c ? text : s.Text, ref s.Text)
+    }
+    if s.Number != nil {
+        ShowNumber(in c ? number : s.Number, ref s.Number)
+    }
+}
+Run(false, "a", "a", 1)`, []string{"new", "new", "7"}}
+            yield []object{"narrowed-nullable-number", `package NarrowedNumber
+
+import System
+
+func Show(in x int32?) {
+    Console.WriteLine(x!!)
+}
+func Run(c bool, a int32?, b int32?) {
+    if b != nil {
+        Show(in c ? a : b)
+    }
+}
+Run(true, 1, 2)
+Run(false, 1, 2)`, []string{"1", "2"}}
+            yield []object{"narrowed-object-to-number", `package UnboxedNumber
+
+import System
+
+func Show(in x int32) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a int32, o object) {
+    if o is int32 {
+        Show(in c ? a : o)
+    }
+}
+Run(true, 1, 2)
+Run(false, 1, 2)`, []string{"1", "2"}}
+            yield []object{"narrowed-object-to-string", `package NarrowedText
+
+import System
+
+func Show(in x object) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a object, o object) {
+    if o is string {
+        Show(in c ? a : o)
+    }
+}
+Run(true, "a", "o")
+Run(false, "a", "o")`, []string{"a", "o"}}
+            yield []object{"narrowed-nullable-string", `package NarrowedString
+
+import System
+
+func Show(in x string) {
+    Console.WriteLine(x)
+}
+func Run(c bool, a string, b string?) {
+    if b != nil {
+        Show(in c ? a : b)
+    }
+}
+Run(true, "a", "b")
+Run(false, "a", "b")`, []string{"a", "b"}}
+            yield []object{"class-receiver", `package Receiver
+
+import System
+
+class Node(Name string) {
+    func Print(c bool, other Node) {
+        PrintName(in c ? this : other)
+    }
+}
+func PrintName(in node Node) {
+    Console.WriteLine(node.Name)
+}
+Node("one").Print(true, Node("two"))
+Node("one").Print(false, Node("two"))`, []string{"one", "two"}}
+        }
+
         /// Gets the G#-to-G# call forms, each with its expected stdout.
         func SourceCallForms() sequence[[]object] {
             // The issue's own shape, plus base., lambda, field, readonly field,
@@ -1420,11 +2249,23 @@ Console.WriteLine(l7.Text)`, []string{
     func In(in x int32) int32 -> x
     func Go() int32 -> this.In("s")
 }`, "GS0154"}
-            yield []object{"function-no-conversion", "func Top(in x int32) int32 -> x\nlet r = Top(\"s\")", "GS0154"}
+            // The temporary of a constant branch must not leave the function.
+            yield []object{"conditional-constant-escapes", `func Same(in x int32) ref readonly int32 {
+    return ref x
+}
+func Run(c bool, in a int32) ref readonly int32 {
+    const Top = 1
+    return ref Same(in c ? a : Top)
+}`, "(7,16,7,36): error GS0254"}
+            yield []object{
+                "function-no-conversion",
+                "func Top(in x int32) int32 -> x\nfunc Use() { let r = Top(\"s\") }",
+                "GS0154"
+            }
             yield []object{"constructor-no-conversion", `class C {
     init(in x int32) { }
 }
-let c = C("s")`, "GS0154"}
+func Use() { let c = C("s") }`, "GS0154"}
             // A `ref` parameter still requires the modifier; before the fix the
             // member path emitted the value unverifiably instead.
             yield []object{"member-ref-without-modifier", `class C {
@@ -1462,7 +2303,7 @@ func G[U](q Q, u U) {
             yield []object{"generic-function-literal-ref-without-modifier", `class C {
     func F[T](ref f (T) -> T, v T) T -> f(v)
 }
-let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
+func Use() { let r = C().F((x int32) -> x + 1, 2) }`, "GS0235"}
         }
 
         private func SplitLines(output string) []string -> output

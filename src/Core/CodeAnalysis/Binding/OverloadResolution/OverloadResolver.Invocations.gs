@@ -414,7 +414,7 @@ internal partial class OverloadResolver {
         var parameterSyntax []ExpressionSyntax?
         var permutedArgs = boundArguments
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if !parameters.IsDefaultOrEmpty {
-            parameters[parameterIndex].Name
+            parameters[parameterIndex].CallSiteName
         } else {
             parameterNames[parameterIndex]
         }
@@ -642,7 +642,7 @@ internal partial class OverloadResolver {
         } else if delegateType.Declaration == nil {
             string.Empty
         } else {
-            parameters[parameterIndex].Name
+            parameters[parameterIndex].CallSiteName
         }
         let parameterIsOptional(int32) -> bool = (parameterIndex int32) -> parameters[
             parameterIndex
@@ -824,6 +824,7 @@ internal partial class OverloadResolver {
                     converted.Add(argument)
                     continue
                 }
+                argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
                 if argument is BoundAddressOfExpression address {
                     if address.Operand.Type == TypeSymbol.Error &&
                         argumentSyntax is RefArgumentExpressionSyntax inlineOut &&
@@ -1544,6 +1545,13 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(
+            extension,
+            arguments,
+            ce,
+            argumentNames,
+            extensionReceiver: receiver
+        )
         // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
         if !extension.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
             ReportTypeArgumentsOnNonGenericFunction(
@@ -1595,7 +1603,7 @@ internal partial class OverloadResolver {
         var permutedArguments ImmutableArray[BoundExpression]
         let extensionParameterNameAt(int32) -> string = (parameterIndex int32) -> extension
             .Parameters[parameterIndex + 1]
-            .Name
+            .CallSiteName
         let extensionParameterIsOptional(int32) -> bool = (parameterIndex int32) -> extension
             .Parameters[parameterIndex + 1]
             .HasExplicitDefaultValue
@@ -1734,6 +1742,13 @@ internal partial class OverloadResolver {
                         )
                     }
                 }
+                InferFromExpressionTreeArguments(
+                    extension.TypeParameters,
+                    extension.Parameters,
+                    1,
+                    permutedArguments,
+                    substitution
+                )
                 for tp in extension.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, extension.Name, tp.Name)
@@ -1827,6 +1842,11 @@ internal partial class OverloadResolver {
                 )
             }
             let permutedArgument = conversions.ResolveReboundSibling(permutedArguments[i])
+            if extension.Parameters[i + 1].RefKind == RefKind.None &&
+                conversions.TryBindExpressionTreeTupleArgument(permutedArgument, expectedType, out var targetedTuple) {
+                convertedArgs.Add(targetedTuple)
+                continue
+            }
             if substitution != nil && TypeSymbol.ContainsTypeParameter(paramType) {
                 if paramType is FunctionTypeSymbol openFunctionParameter &&
                     tryGetFunctionLiteral(permutedArgument, out var functionLiteralArgument) {
@@ -2038,6 +2058,7 @@ internal partial class OverloadResolver {
         explicitOwnerType TypeSymbol? = nil,
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        let arguments = RetrySingleUserCallArguments(method, arguments, ce, argumentNames, receiver.Type)
         // Issue #950 / #2044 / #2058: enforce `protected`/`private` method
         // access — a `protected` method is only callable from the declaring
         // type and its derived types, and a `private` method is only
@@ -2078,7 +2099,7 @@ internal partial class OverloadResolver {
         }
         let callableParameterNameAt(int32) -> string = (parameterIndex int32) -> method
             .Parameters[parameterIndex + parameterOffset]
-            .Name
+            .CallSiteName
         let callableParameterIsOptional(int32) -> bool = (parameterIndex int32) -> method
             .Parameters[parameterIndex + parameterOffset]
             .HasExplicitDefaultValue
@@ -2278,6 +2299,13 @@ internal partial class OverloadResolver {
                         )
                     }
                 }
+                InferFromExpressionTreeArguments(
+                    method.TypeParameters,
+                    method.Parameters,
+                    parameterOffset,
+                    permutedArguments,
+                    substitution
+                )
                 for tp in method.TypeParameters {
                     if !substitution.ContainsKey(tp) {
                         Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, method.Name, tp.Name)
@@ -2426,6 +2454,21 @@ internal partial class OverloadResolver {
                     convertedArgs.Add(reboundOutVar)
                     continue
                 }
+            }
+            if (parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)) &&
+                conversions.TryBindExpressionTreeTupleArgument(
+                    permutedArguments[i],
+                    expectedType,
+                    out var targetedTuple
+                ) {
+                convertedArgs.Add(
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
+                        conversions.CreateImplicitInReference(targetedTuple, targetedTuple.Type)
+                    } else {
+                        targetedTuple
+                    }
+                )
+                continue
             }
             // An argument bound to an open type parameter is left untouched —
             // the emitter boxes value types at the call boundary (the parameter

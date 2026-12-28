@@ -134,6 +134,7 @@ values.Add(42)
 var caught = false
 try {
     for value string in values {
+        // The element conversion is under test.
     }
 } catch (InvalidCastException) {
     caught = true
@@ -149,7 +150,7 @@ caught
     func TypedForIn_ImpossibleElementConversion_Diagnoses() {
         let source = `
 var values = []int32{1}
-for value string in values {
+for value string in values { /* The loop header is under test. */
 }
 `
         let result = Evaluate(source)
@@ -254,7 +255,7 @@ total
     @Fact
     func ForIn_OverNonIterable_Diagnoses() {
         let source = `
-for v in 42 {
+for v in 42 { /* The loop header is under test. */
 }
 `
         let result = Evaluate(source)

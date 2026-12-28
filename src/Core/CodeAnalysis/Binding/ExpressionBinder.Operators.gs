@@ -1268,6 +1268,13 @@ internal partial class ExpressionBinder {
             whenFalse = UnwrapSynthesizedRefDelegateBranch(whenFalse)
         }
         var resultType TypeSymbol? = ComputeConditionalResultType(whenTrue.Type, whenFalse.Type, targetType)
+        if resultType == nil && targetType == nil && !deferOnFailure {
+            if conversions.TryGetOpenNilLambda(whenTrue, whenFalse.Type, out _, out _) {
+                resultType = whenFalse.Type
+            } else if conversions.TryGetOpenNilLambda(whenFalse, whenTrue.Type, out _, out _) {
+                resultType = whenTrue.Type
+            }
+        }
         if !binderCtx.ValidateSourceNullableResult(
             resultType,
             syntax.QuestionToken.Location,
@@ -2510,7 +2517,10 @@ internal partial class ExpressionBinder {
             } finally {
                 this.binderCtx.DeferTargetlessConditional = prevRightDefer
             }
-            if rightIsBranchy && coalesceTargetType != nil {
+            let nilLambdaTarget = coalesceTargetType ?? boundLeft.Type.StripTopLevelReferenceNullability()
+            let rebindTarget = if conversions.TryGetOpenNilLambda(boundRight, nilLambdaTarget, out _, out _) {
+                nilLambdaTarget
+            } else if rightIsBranchy && coalesceTargetType != nil {
                 let isDeferredRight = IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
                 let shouldRebindRight = isDeferredRight ||
                     (
@@ -2523,12 +2533,19 @@ internal partial class ExpressionBinder {
                             CanRebindUnifiedBranchyArgumentTo(boundRight, coalesceTargetType, conversions)
                     )
                 if shouldRebindRight {
-                    Diagnostics.TruncateTo(rightDiagMark)
-                    Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
-                    RestoreExpressionNarrowingFrames(beforeRight)
-                    RestoreNarrowingBindSnapshot(preRightSnapshot)
-                    boundRight = BindExpression(syntax.Right, coalesceTargetType)
+                    coalesceTargetType
+                } else {
+                    default(TypeSymbol?)
                 }
+            } else {
+                default(TypeSymbol?)
+            }
+            if rebindTarget != nil {
+                Diagnostics.TruncateTo(rightDiagMark)
+                Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
+                RestoreExpressionNarrowingFrames(beforeRight)
+                RestoreNarrowingBindSnapshot(preRightSnapshot)
+                boundRight = BindExpression(syntax.Right, rebindTarget)
             }
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
@@ -3017,7 +3034,14 @@ internal partial class ExpressionBinder {
                 )
                 return BoundBinaryExpression(nil, boundLeft, referenceOperator, boundRight, binderCtx.IsCheckedContext)
             }
-            Diagnostics.ReportUndefinedBinaryOperator(operatorLocation, operatorText, boundLeft.Type, boundRight.Type)
+            if boundLeft is not BoundErrorExpression && boundRight is not BoundErrorExpression {
+                Diagnostics.ReportUndefinedBinaryOperator(
+                    operatorLocation,
+                    operatorText,
+                    boundLeft.Type,
+                    boundRight.Type
+                )
+            }
             return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         // Issue #1239 / C# §12.15: when `??` computes a best common type that
@@ -4921,7 +4945,8 @@ internal partial class ExpressionBinder {
             receiverType TypeSymbol? = nil,
             openGenericDefinition Type? = nil,
             symbolicTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+            explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+            allowExpressionTreeValueDiscard bool = true
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func(type TypeSymbol) bool {
                 let unwrapped = type.UnwrapAnyNullability()
@@ -5098,6 +5123,19 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
+                if allowExpressionTreeValueDiscard &&
+                    !clrParameterType.IsByRef &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax treeLambda
+                    } &&
+                    treeLambda.Body is not ParenthesizedExpressionSyntax &&
+                    AssignmentTargetSyntaxFacts.IsCallResult(treeLambda.Body) &&
+                    MemberLookup.TryGetExpressionTreeDelegateType(clrParameterType, out var treeDelegate) &&
+                    MemberLookup.TryProjectErasedClrType(sourceType, out var sourceDelegate) &&
+                    ClrOverloadResolution.ClassifyImplicit(treeDelegate, sourceDelegate) ==
+                ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate {
+                    return ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate
+                }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
                 // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
                 // candidate whenever that return differs from the natural one.
@@ -5115,7 +5153,12 @@ internal partial class ExpressionBinder {
                         asyncTarget.ReturnType
                     ) &&
                     nativeConversions != nil {
-                    return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(
+                        asyncLambda,
+                        asyncTarget,
+                        nativeTarget,
+                        boundArguments[argIndex]
+                    ) {
                         ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None
@@ -5129,7 +5172,12 @@ internal partial class ExpressionBinder {
                         out var nilLambda,
                         out var nilTarget
                     ) {
-                    return if nativeConversions.IsLambdaApplicableToTarget(nilLambda, nilTarget, nativeTarget) {
+                    return if nativeConversions.IsLambdaApplicableToTarget(
+                        nilLambda,
+                        nilTarget,
+                        nativeTarget,
+                        boundArguments[argIndex]
+                    ) {
                         ClrOverloadResolution.ImplicitConversionKind.ContextualLambdaApplicability
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None

@@ -1198,12 +1198,12 @@ variadic COLLECTION carrier (`...List[T]`, `...ReadOnlySpan[T]`) packs its
 expanded call-site arguments via the carrier's CLR construction form
 (`new List<T>(T[])`, the span's `T[]` constructor). Source-declared elements
 and generic type parameters use symbolic constructor emission.
-GS0544 reports an unavailable carrier representation or supported constructor.
-Use the array carrier (`...T`) instead, or pass an existing collection directly.
+GS0544 reports an unavailable carrier representation, constructor, or collection builder.
+For a source variadic declaration, use an array carrier (`...T`). For an imported API, pass an existing collection directly.
 
 | ID | Severity | Message | Example |
 |---|---|---|---|
-| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded List/span carrier without a supported constructor |
+| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded carrier without a supported constructor, or an inaccessible imported collection builder |
 
 ## Interpolated-string handler missing from the target framework (GS0545)
 
@@ -2092,25 +2092,27 @@ Cause/fix:
   constructor at the CLR level. The emitter sets both flag bits
   whenever it sees `struct`, so the explicit `init()` adds nothing.
 
-## Target-typed bare `default` literal diagnostic (GS0362)
+## Value requires a target type (GS0362)
 
 The bare `default` literal (without an
 accompanying `(T)` type clause) takes its type from the surrounding
 target-typed position: the initializer of `let`/`var` with an explicit
 type clause, the value of `return` when the enclosing function has a
 known return type, an argument to a parameter of known type, and a
-conditional branch typed by its sibling. When no target type is
-available, GS0362 fires.
+conditional branch typed by its sibling. A lambda that returns only
+`nil` likewise needs a function or delegate signature that fixes its
+return type. When no suitable type is available, GS0362 fires.
 
 | Code | Severity | Message |
 |----|----------|-------------|
-| GS0362 | Error | The bare `default` literal can only be used where its type is known from context. Use `default(T)` to spell the default value of an explicit type. |
+| GS0362 | Error | A value needs a type from context. For a bare `default` literal, write `default(T)` or supply a target type. For a lambda that returns only `nil`, supply a function or delegate type, or give a result an explicit type. |
 
 Cause/fix:
 
 - **`var x = default` with no type clause and no initializer-typed sibling.** Either add a type clause (`var x int32 = default`) or use the typed form (`var x = default(int32)`).
 - **`Console.WriteLine(default)` against an overloaded method.** Pick the overload by writing `default(T)`, where `T` matches the parameter type you want, or assign the value to a typed local first.
 - **`return default` from a function whose return type cannot be inferred.** Annotate the function's return type, or use `return default(T)` directly.
+- **`let f = () -> nil`.** Supply a signature (`let f () -> string? = () -> nil`) or type the result (`let f = () -> default(string?)`). `object` and `Delegate` alone do not specify a return type.
 
 ## Variadic-parameter diagnostics (GS0363, GS0364, GS0365)
 
@@ -2461,10 +2463,12 @@ above retain their longer explanations and examples.
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
+| GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
+| GS0703 | Error | Bare `_` is used as a name or a value outside a discard position. | Use `$_` for an identifier named `_`. |
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
-| GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
+| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 | GS0505 | Error | Historical nullable-iterator specialization diagnostic. Unsupported source annotations now report GS0641. | |

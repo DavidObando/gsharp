@@ -82,7 +82,9 @@ class Issue3645ReferencedExeEntryTypeTests {
         } finally {
             try {
                 Directory.Delete(root, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 

@@ -553,6 +553,19 @@ open partial class Parser {
 
     private func ParsePrimaryExpression() ExpressionSyntax {
         switch Current.Kind {
+            case SyntaxKind.UnderscoreKeyword when !(
+                Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0
+            ) {
+                let token = NextToken()
+                if !parsingMultiAssignmentTarget {
+                    Diagnostics.ReportReservedUnderscore(token.Location)
+                    return NameExpressionSyntax(
+                        syntaxTree,
+                        SyntaxToken.Missing(syntaxTree, SyntaxKind.IdentifierToken, token.Position)
+                    )
+                }
+                return NameExpressionSyntax(syntaxTree, token)
+            }
             case SyntaxKind.AtToken {
                 let atToken = NextToken()
                 let identifier = MatchToken(SyntaxKind.IdentifierToken)
@@ -631,7 +644,8 @@ open partial class Parser {
                 // tokens match a lambda shape.
                 return ParseLambdaExpression()
             }
-            case SyntaxKind.IdentifierToken when Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0 {
+            case SyntaxKind.IdentifierToken, SyntaxKind.UnderscoreKeyword
+            when Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0 {
                 // Issue #932: a single-identifier arrow lambda `x -> body` is
                 // accepted as shorthand for the parenthesised single-parameter
                 // form `(x) -> body`. Disambiguation is unconditional here: in

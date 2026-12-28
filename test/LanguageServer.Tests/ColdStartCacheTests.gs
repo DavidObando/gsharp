@@ -43,7 +43,9 @@ class ColdStartCacheTests : IDisposable {
             if Directory.Exists(root) {
                 Directory.Delete(root, recursive: true)
             }
-        } catch (IOException) { }
+        } catch (IOException) {
+            /* The test result does not depend on deleting its temporary directory. */
+        }
     }
 
     private func DescriptorPath() string -> ColdStartCache.DescriptorPath(projectFilePath, assemblyName)

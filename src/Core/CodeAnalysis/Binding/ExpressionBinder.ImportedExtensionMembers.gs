@@ -4757,7 +4757,9 @@ internal partial class ExpressionBinder {
                 },
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: receiverAndArgClassifier,
-                trailingParameterCountToIgnore: trailingIgnored
+                trailingParameterCountToIgnore: trailingIgnored,
+                boundArguments: boundIndices,
+                boundArgumentOffset: 1
             )
         }
         var resolution = ResolvePool()
@@ -6149,7 +6151,13 @@ internal partial class ExpressionBinder {
                         continue
                     }
                 }
-                packed.Add(conversions.BindConversion(argLoc, rawArg, elemType))
+                packed.Add(
+                    VariadicCarriers.KeepOriginalAddElement(
+                        paramsInfo.ParameterType,
+                        rawArg,
+                        conversions.BindConversion(argLoc, rawArg, elemType)
+                    )
+                )
             }
             let packedArray = BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable())
             argsBuilder.Add(
@@ -6294,7 +6302,9 @@ internal partial class ExpressionBinder {
                 argumentOffset: argumentOffset,
                 nativeConversions: conversions,
                 receiverType: receiverType,
-                explicitMethodTypeArguments: explicitMethodTypeArguments
+                explicitMethodTypeArguments: explicitMethodTypeArguments,
+                // Reduced inference can withhold the lambda's CLR type. Do not admit a discard when a value target may be missing.
+                allowExpressionTreeValueDiscard: argumentOffset == 0
             )
         }
         return (
@@ -7209,7 +7219,8 @@ internal partial class ExpressionBinder {
                     }
                     return MemberLookup.GetClrMethodParameterTypeSymbol(targetTypeSym, method, index, typeArgs)
                 },
-                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
+                boundArguments: arguments
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.

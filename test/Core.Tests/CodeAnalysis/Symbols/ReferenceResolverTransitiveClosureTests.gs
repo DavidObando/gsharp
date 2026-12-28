@@ -49,7 +49,11 @@ open class ReferenceResolverTransitiveClosureTests : IDisposable {
             if Directory.Exists(scratchDir) {
                 Directory.Delete(scratchDir, recursive: true)
             }
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        } catch (IOException) {
+            /* Failure to remove the scratch directory must not replace the test result. */
+        } catch (UnauthorizedAccessException) {
+            /* Keep the test result if permissions prevent removing its files. */
+        }
         GC.SuppressFinalize(this)
     }
 

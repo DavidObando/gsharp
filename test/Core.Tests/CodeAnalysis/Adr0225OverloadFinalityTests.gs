@@ -1177,7 +1177,7 @@ func G(o object) int32 {
 }
 
 func Main() {
-    if G(1) is [1] {
+    if G(1) is [1] { /* Only the condition affects the tested path. */
     }
     let done = 0
 `
@@ -1779,7 +1779,7 @@ class Math {
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nfunc M(x object) {\n    {\n        if x is not StringBuilder {\n            return\n        }\n    }\n    if x.Length {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nfunc M(x object) {\n    {\n        if x is not StringBuilder {\n            return\n        }\n    }\n    if x.Length { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
     )
@@ -1940,7 +1940,7 @@ class Math {
         "    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
     @InlineData(
-        "package P\n\nfunc Use(x string) {\n    if var x = 1; true {\n    }\n    let ok bool = x.Length\n    let done = 0\n",
+        "package P\n\nfunc Use(x string) {\n    if var x = 1; true { /* Only the condition affects the tested path. */\n    }\n    let ok bool = x.Length\n    let done = 0\n",
         "}\n",
         "}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
@@ -1955,7 +1955,7 @@ class Math {
         "}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"hi\"; x.Length {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"hi\"; x.Length { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
     )
@@ -2086,13 +2086,13 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    if var x = Make(); x.Length {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    if var x = Make(); x.Length { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    for var x = Make(); x.Length; {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    for var x = Make(); x.Length; { /* The loop header is under test. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -2236,7 +2236,7 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker, x string) {\n    if var x = m.Get(); x.Sb.Length {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker, x string) {\n    if var x = m.Get(); x.Sb.Length { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -2278,7 +2278,7 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base?) {\n    if let b = v && (b is Derived ? b.Sb.Length : false) {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base?) {\n    if let b = v && (b is Derived ? b.Sb.Length : false) { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -2314,7 +2314,7 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"\"; true {\n    }\n    let ok bool = x.Sb.Length\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"\"; true { /* Only the condition affects the tested path. */\n    }\n    let ok bool = x.Sb.Length\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -2356,7 +2356,7 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x bool = x.Sb.Length; true {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x bool = x.Sb.Length; true { /* Only the condition affects the tested path. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -2368,7 +2368,7 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    for var x bool = x.Sb.Length; false; {\n    }\n    let done = 0\n",
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    for var x bool = x.Sb.Length; false; { /* The loop header is under test. */\n    }\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
@@ -3345,10 +3345,10 @@ func G(o object) int32 {
 
 func Main() {
     let v = G(1)[0]
-    for c in G(1) {
+    for c in G(1) { /* The loop header is under test. */
     }
     let (p, q) = G(1)
-    if G(1) {
+    if G(1) { /* Only the condition affects the tested path. */
     }
     let done = 0
 `
@@ -3448,7 +3448,7 @@ partial class Box {
 func Main() {
     let b = Box()
     let v = b[0]
-    for c in b {
+    for c in b { /* The loop header is under test. */
     }
     let (p, q) = b
     let (r, s) = StringBuilder()
@@ -4068,7 +4068,7 @@ partial class Box {
 }
 
 func Main(b Box) {
-    if b is { Missing: 1 } {
+    if b is { Missing: 1 } { /* Only the condition affects the tested path. */
     }
     let done = 0
 `
@@ -4089,7 +4089,7 @@ struct S {
 }
 
 func Main(s S) {
-    if s is == s {
+    if s is == s { /* Only the condition affects the tested path. */
     }
     let done = 0
 `
@@ -4156,9 +4156,9 @@ func Main(cb ClosedBox, s S) {
     let i2 int32 = held
     let c1 = ClosedBox(){ 1 }
     let o1 string = ClosedBox(){ X = 1 }.X
-    if cb is { Missing: 1 } {
+    if cb is { Missing: 1 } { /* Only the condition affects the tested path. */
     }
-    if s is < s {
+    if s is < s { /* Only the condition affects the tested path. */
     }
     let done = 0
 `

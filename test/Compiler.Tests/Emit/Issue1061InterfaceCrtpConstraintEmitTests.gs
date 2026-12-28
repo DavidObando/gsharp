@@ -94,7 +94,9 @@ stderr:
                 if dir != nil && Directory.Exists(dir) {
                     Directory.Delete(dir, recursive: true)
                 }
-            } catch { }
+            } catch {
+                /* The test result does not depend on removing the fixture files. */
+            }
         }
     }
 }

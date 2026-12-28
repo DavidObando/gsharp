@@ -280,7 +280,7 @@ func Run() int32 -> Outer.Value.Length`)
         let diagnostic = SingleError(`package Consumer
 
 func Run(value object) {
-    if value is string System {}
+    if value is string System { /* Only the condition affects the tested path. */ }
     System.Text.Missing.Call()
 }`)
         Assert.Equal("GS0532", diagnostic.Id)

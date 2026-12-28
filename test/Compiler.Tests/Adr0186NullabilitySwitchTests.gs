@@ -271,7 +271,9 @@ func Main() {
         } finally {
             try {
                 Directory.Delete(directory, recursive: true)
-            } catch (IOException) { }
+            } catch (IOException) {
+                /* The test result does not depend on deleting its temporary directory. */
+            }
         }
     }
 
@@ -466,10 +468,14 @@ func Main() {
                 Directory.SetCurrentDirectory(originalCwd)
                 try {
                     Directory.Delete(tempCwd, recursive: true)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* A failed cleanup can leave the test working directory in place. */
+                }
                 try {
                     File.Delete(sample)
-                } catch (IOException) { }
+                } catch (IOException) {
+                    /* The test result does not depend on removing its source file. */
+                }
             }
         }
     }

@@ -1089,7 +1089,7 @@ func Main() { Console.WriteLine(Run(2)) }`, "GS0158@10:27", "reject", "", ""}
 class Dog : Animal { }
 func Run(x Animal?) string {
     if x != nil {
-        if x is Dog { }
+        if x is Dog { /* Only the condition affects the tested path. */ }
         return x.Name
     }
     return ""
@@ -1373,7 +1373,7 @@ func Run(b Box) string {
     return b.Pet.Name
 }
 func Run2(b Box) string {
-    if b.Pet is Dog { } else { return "" }
+    if b.Pet is Dog { /* Only the condition affects the tested path. */ } else { return "" }
     return b.Pet.Bark()
 }
 func Run3(b Box) string {
@@ -1467,7 +1467,7 @@ func Items() sequence[int32] {
 func Run() int32 {
     let items = Items()
     text = "safe"
-    for item in items {
+    for item in items { /* The loop header is under test. */
     }
     return text.Length
 }
@@ -1479,7 +1479,7 @@ class Dog : Animal {
     prop Name string -> "dog"
 }
 func Run(x Animal) string {
-    if x is Dog { } else { return "" }
+    if x is Dog { /* Only the condition affects the tested path. */ } else { return "" }
     return x.Name
 }
 func Main() { Console.WriteLine(Run(Dog())) }`, "", "run", "dog", ""}
@@ -1560,7 +1560,7 @@ class Factory {
     }
 }
 func Run(x IA) string {
-    if x is Both { } else { return "" }
+    if x is Both { /* Only the condition affects the tested path. */ } else { return "" }
     return Factory.Take(x)
 }
 func Main() { Console.WriteLine(Run(Both())) }`, "GS0160@12:20", "reject", "", ""}
@@ -1855,7 +1855,7 @@ class Box {
 }
 func Log() { }
 func Run(b Box) string {
-    if b.Pet is Dog {
+    if b.Pet is Dog { /* Only the condition affects the tested path. */
     } else {
         Log()
         return ""
@@ -1871,7 +1871,7 @@ class Box {
 }
 func Ready() bool { return true }
 func Run(b Box) string {
-    if Ready() && b.Pet is Dog {
+    if Ready() && b.Pet is Dog { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -1898,7 +1898,7 @@ func Main() { Console.WriteLine(Run(Box(Dog()))) }`, "GS0159@14:18", "reject", "
 class Dog : Animal { func Bark() string { return "woof" } }
 func Run(x Animal?) string {
     if x == nil { return "" }
-    if x is Dog {
+    if x is Dog { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -1927,7 +1927,7 @@ class Box {
 func Ready() bool { return true }
 func Run(b Box) string {
     if b.Pet == nil { return "" }
-    if Ready() {
+    if Ready() { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -1968,7 +1968,7 @@ class Box {
     init(p Animal?) { Pet = p }
 }
 func Run(b Box) string {
-    if b.Pet is Dog {
+    if b.Pet is Dog { /* Only the condition affects the tested path. */
     } else {
         let n = b.Count
         return ""
@@ -1984,7 +1984,7 @@ func Clear(xs []C?) bool {
     return true
 }
 func Run(ref a C?, xs []C?) int32 {
-    if a != nil && Clear(xs) {
+    if a != nil && Clear(xs) { /* Only the condition affects the tested path. */
     } else {
         return 0
     }
@@ -2006,7 +2006,7 @@ class Both : IA, IB {
 }
 func Run(x IA?) string {
     if x == nil { return "" }
-    if x is IB {
+    if x is IB { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2021,7 +2021,7 @@ class Box {
 }
 func Run(b Box) string {
     let ready = func() bool { return true }
-    if ready() && b.Pet is Dog {
+    if ready() && b.Pet is Dog { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2038,7 +2038,7 @@ func Clear(xs []Box) bool {
     return true
 }
 func Run(ref b Box, xs []Box) string {
-    if b.Pet != nil && Clear(xs) {
+    if b.Pet != nil && Clear(xs) { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2109,7 +2109,7 @@ func Clear(values []C?) bool {
     return true
 }
 func Run(ref value C?, values []C?, skip bool) int32 {
-    if skip { return 0 } else if value != nil && Clear(values) { } else { return 0 }
+    if skip { return 0 } else if value != nil && Clear(values) { /* Only the condition affects the tested path. */ } else { return 0 }
     return value.Value
 }
 func Main() {
@@ -2122,14 +2122,14 @@ func Run(x Animal?) string {
     if x == nil { return "" }
     try {
         if x !is Dog { return "" }
-    } finally { }
+    } finally { /* This finally leaves the tested state unchanged. */ }
     return x.Bark()
 }
 func Main() { Console.WriteLine(Run(Dog{})) }`, "", "run", "woof", ""}
             yield []object{"n11_5130_internal_if_let_labels_keep_normal_exits", `func Run(flag bool, s string?, t string?) int32 {
     var text string? = nil
     if flag {
-        if let a = s, let b = t { } else { }
+        if let a = s, let b = t { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else { text = "ok" }
     return text.Length
 }
@@ -2156,14 +2156,14 @@ func Main() { Console.WriteLine(Run(Dictionary[string, string]())) }`, "", "run"
 class Dog : Animal { func Bark() string { return "woof" } }
 func Run(x Animal?) string {
     if x !is Dog { return "" }
-    if x != nil { }
-    if x == nil { }
+    if x != nil { /* Only the condition affects the tested path. */ }
+    if x == nil { /* Only the condition affects the tested path. */ }
     return x.Bark()
 }
 func Main() { Console.WriteLine(Run(Dog{})) }`, "", "run", "woof", ""}
             yield []object{"n1_boxed_value_type_test", `func Run(x object?) int32 {
     if x == nil { return 0 }
-    if x is int32 {
+    if x is int32 { /* Only the condition affects the tested path. */
     } else {
         return 0
     }
@@ -2181,7 +2181,7 @@ func Run() string {
         b = Box(nil)
         return true
     }
-    if b.Pet != nil && clear() {
+    if b.Pet != nil && clear() { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2218,7 +2218,7 @@ func Run(c bool) string {
     }
     if c {
         return ""
-    } else if b.Pet != nil && clear() {
+    } else if b.Pet != nil && clear() { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2242,7 +2242,7 @@ func Run() string {
         b = Box(nil)
         return true
     })
-    if b.Pet != nil && Fire(handlers) {
+    if b.Pet != nil && Fire(handlers) { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2260,7 +2260,7 @@ func Run() string {
     if b.Pet != nil && Use(func() bool {
         b = Box(nil)
         return true
-    }) {
+    }) { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2279,7 +2279,7 @@ func Run() string {
         return true
     }
     let again = func() bool { return clear() }
-    if b.Pet != nil && again() {
+    if b.Pet != nil && again() { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2300,7 +2300,7 @@ func Run() string {
     var b = Box(Pet())
     let handlers = List[() -> bool]()
     handlers.Add(func() bool { return true })
-    if b.Pet != nil && Fire(handlers) {
+    if b.Pet != nil && Fire(handlers) { /* Only the condition affects the tested path. */
     } else {
         return ""
     }
@@ -2643,7 +2643,7 @@ func Run() int32 {
                 } finally {
                     throw InvalidOperationException("g")
                 }
-            } catch (InvalidOperationException) {
+            } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
             }
         }
     } catch (FormatException) when Clear(ref s) {
@@ -2670,7 +2670,7 @@ func Run() int32 {
                 } finally {
                     throw InvalidOperationException("g")
                 }
-            } catch (InvalidOperationException) {
+            } catch (InvalidOperationException) { /* This handler leaves the tested state unchanged. */
             }
         }
     } catch (FormatException) when Clear(ref s) {
@@ -3925,7 +3925,7 @@ func Run() int32 {
     var x C? = C{}
     cleaner = func() { x = nil }
     if x == nil { return 0 }
-    if Trigger.Count == 7 { }
+    if Trigger.Count == 7 { /* Only the condition affects the tested path. */ }
     return x.Value
 }
 var cleaner () -> void = func() { }
@@ -4913,7 +4913,7 @@ func Run(callback () -> void) int32 {
     let h = Holder{}
     h.Callback = func() { action = func() { x = nil } }
     alias = callback
-    if Check(h) {
+    if Check(h) { /* Only the condition affects the tested path. */
     }
     if x == nil { return 0 }
     alias()
@@ -5221,7 +5221,7 @@ func Run() int32 {
         return 1
     })
     if x == nil { return 0 }
-    if lazy.Value > 0 {
+    if lazy.Value > 0 { /* Only the condition affects the tested path. */
     }
     return x.Value
 }
@@ -6734,7 +6734,7 @@ func Run(flag bool) int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if flag if Check(h) { } else { } else { return x.Value }
+    if flag if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
 Console.WriteLine(Run(false))`, "", "run", "1", "R18"}
@@ -6776,7 +6776,7 @@ func Run(flag bool) int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if var n = 0; flag if Check(h) { } else { } else { return x.Value + n }
+    if var n = 0; flag if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value + n }
     return 2
 }
 Console.WriteLine(Run(false))`, "", "run", "1", "R18"}
@@ -6819,7 +6819,7 @@ func Run(flag bool) int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     if flag {
-        if Check(h) { } else { }
+        if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else {
         return x.Value
     }
@@ -7269,7 +7269,7 @@ func Run() int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if let v = maybe if Check(h) { } else { } else { return x.Value }
+    if let v = maybe if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
 Console.WriteLine(Run())`, "", "run", "1", "R18"}
@@ -7313,7 +7313,7 @@ func Run() int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     if let v = maybe {
-        if Check(h) { } else { }
+        if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else {
         return x.Value
     }
@@ -7406,7 +7406,7 @@ func Run() int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if let v = maybe && (x is Dog) if Check(h) { } else { } else { return x.Value }
+    if let v = maybe && (x is Dog) if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
 Console.WriteLine(Run())`, "", "run", "1", "R18"}
@@ -7609,7 +7609,7 @@ func Run(flag bool) int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     if var n = Clear(h); flag {
-        if Check(h) { } else { }
+        if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else {
         return x.Value
     }
@@ -7662,10 +7662,10 @@ func Run(flag bool) int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if var n = Clear(h); flag { } else { return x.Value }
+    if var n = Clear(h); flag { /* Only the condition affects the tested path. */ } else { return x.Value }
     return 2
 }
-Console.WriteLine(Run(false))`, "GS0158@47:51", "reject", "", "R18"}
+Console.WriteLine(Run(false))`, "GS0158@47:101", "reject", "", "R18"}
             yield []object{"w41_5534_if_let_header_effect_is_not_restored_for_the_else_branch_R18", `import System
 import System.Collections.Generic
 import System.Text
@@ -7713,7 +7713,7 @@ func Run(flag bool) int32 {
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
     if let v = Get(h) {
-        if Check(h) { } else { }
+        if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else {
         return x.Value
     }
@@ -7898,7 +7898,7 @@ func Run(callback () -> bool) int32 {
     let h = Holder{}
     h.Callback = func() { x = nil }
     if x == nil { return 0 }
-    if let v = maybe && action() && ((action = callback) is {} a) if Check(h) { } else { } else { return x.Value }
+    if let v = maybe && action() && ((action = callback) is {} a) if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
 Console.WriteLine(Run(() -> true))`, "", "run", "2", "R18"}
@@ -8208,7 +8208,7 @@ func Run() int32 {
         try {
             g = nil
             continue
-        } catch (e Exception) { }
+        } catch (e Exception) { /* This handler leaves the tested state unchanged. */ }
         break
     }
     return k
@@ -8811,7 +8811,7 @@ func Run(o object) int32 {
     var k = 0
     while n > 0 {
         k++
-        if o is 1 { }
+        if o is 1 { /* Only the condition affects the tested path. */ }
         if k > 3 { break }
     }
     return k
@@ -8851,7 +8851,7 @@ func Run(o object) int32 {
     var k = 0
     while n > 0 {
         k++
-        if o is One { }
+        if o is One { /* Only the condition affects the tested path. */ }
         if k > 3 { break }
     }
     return k
@@ -10164,7 +10164,7 @@ func Run(ref text string?, n int32, threshold Threshold) int32 {
     var k = 0
     while text.Length > 0 && k < 3 {
         k++
-        if n is > threshold { }
+        if n is > threshold { /* Only the condition affects the tested path. */ }
     }
     return k
 }

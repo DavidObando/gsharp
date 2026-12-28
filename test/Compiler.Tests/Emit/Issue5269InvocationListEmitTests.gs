@@ -294,7 +294,9 @@ func Main() {
                     using let child = Process.GetProcessById(pid)
                     child.Kill(entireProcessTree: true)
                     Assert.True(child.WaitForExit(300_000), "Probe child did not terminate.")
-                } catch (ArgumentException) { }
+                } catch (ArgumentException) {
+                    /* The probe child may have already exited before it is reopened by PID. */
+                }
             }
             Directory.Delete(directory, recursive: true)
         }
