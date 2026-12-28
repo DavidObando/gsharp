@@ -4937,6 +4937,18 @@ internal partial class ExpressionBinder {
             // still fall through to the "cannot find function" diagnostic
             // below so the failure is reported once, cleanly, here.
             if hasPriorArgumentError {
+                if arguments.Any(
+                    (argument BoundExpression) -> argument is BoundErrorExpression{InvalidLambdaReturns: true}
+                ) {
+                    let _ = TryReportSoleClrCandidateMismatch(
+                        classSymbol.GetVisibleStaticCandidateMethods(methodName),
+                        arguments,
+                        ce,
+                        methodName,
+                        argumentNames,
+                        classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+                    )
+                }
                 return BoundErrorExpression(ce)
             }
             // Issue #343: a named-argument call that resolves to no candidate
@@ -6943,7 +6955,8 @@ internal partial class ExpressionBinder {
             return true
         }
         for argument in arguments {
-            if argument is BoundErrorExpression || argument.Type == TypeSymbol.Error {
+            if argument is not BoundErrorExpression{InvalidLambdaReturns: true} &&
+                (argument is BoundErrorExpression || argument.Type == TypeSymbol.Error) {
                 return false
             }
         }
@@ -6980,6 +6993,11 @@ internal partial class ExpressionBinder {
             return reported
         }
         if matches > 1 {
+            if arguments.Any(
+                (argument BoundExpression) -> argument is BoundErrorExpression{InvalidLambdaReturns: true}
+            ) {
+                return true
+            }
             Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
             return true
         }
@@ -6995,6 +7013,10 @@ internal partial class ExpressionBinder {
             }
             let parameter = parameters[paramIndex]
             let argument = arguments[i]
+            if argument is BoundErrorExpression{InvalidLambdaReturns: true} {
+                reportedNilLambda = true
+                continue
+            }
             if parameter.ParameterType.IsByRef {
                 return false
             }

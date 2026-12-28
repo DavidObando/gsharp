@@ -5943,16 +5943,13 @@ internal class ConversionClassifier {
             TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
             return false
         }
-        let effectiveReturn = if lambda.IsAsync &&
-            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited) {
-            awaited
-        } else {
-            functionType.ReturnType
-        }
+        let isTaskTarget = lambda.IsAsync &&
+            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited)
+        let effectiveReturn = if isTaskTarget { awaited } else { functionType.ReturnType }
         if effectiveReturn == TypeSymbol.Void &&
             lambda.Body is BlockExpressionSyntax block &&
             (
-                !lambda.IsAsync ||
+                !isTaskTarget ||
                     block.Expression == nil ||
                     OverloadResolver.EnumerateExplicitReturns(block, includeTail: true).Any()
             ) {
@@ -5991,11 +5988,7 @@ internal class ConversionClassifier {
             nestedReturn.Expression is not BoundFunctionLiteralExpression inner {
             return nil
         }
-        if isTree &&
-            (
-                inner.Function.IsAsync ||
-                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(target.ReturnType, out _)
-            ) {
+        if isTree && inner.Function.IsAsync {
             return nil
         }
         let result = if inner.HasTargetIndependentNilReturns &&
