@@ -355,7 +355,8 @@ internal shared class MagicCollectionZeroValue {
         fieldInfo FieldInfo?,
         markerKind string?,
         out missingDeclarationShape bool,
-        fieldType TypeSymbol? = nil
+        fieldType TypeSymbol? = nil,
+        zeroDeclaration SyntaxNode? = nil
     ) BoundExpression? {
         missingDeclarationShape = true
         if fieldInfo == nil {
@@ -382,8 +383,10 @@ internal shared class MagicCollectionZeroValue {
             let zero = TrySynthesizeEmptyInstanceForImportedStruct(
                 BindingAuxHandleQueries.GetReflectionTypeOrNull(fieldType, references: nil) ?? fieldInfo.FieldType,
                 out missingDeclarationShape,
+                syntax: zeroDeclaration,
                 receiverType: fieldType,
-                requiresDeclarationShape: true
+                requiresDeclarationShape: true,
+                reportMissingZeroConstructor: zeroDeclaration != nil
             )
             return zero
         }
@@ -465,7 +468,8 @@ internal shared class MagicCollectionZeroValue {
         out missingDeclarationShape bool,
         syntax SyntaxNode? = nil,
         receiverType TypeSymbol? = nil,
-        requiresDeclarationShape bool = false
+        requiresDeclarationShape bool = false,
+        reportMissingZeroConstructor bool = false
     ) BoundExpression? {
         missingDeclarationShape = false
         if clrType == nil ||
@@ -518,6 +522,33 @@ internal shared class MagicCollectionZeroValue {
             baseClass: nil,
             clrType: clrType
         )
+        var needsOwningConstructor = false
+        for field in nestedStruct.Fields {
+            if magicFieldKinds.ContainsKey(field.Name) &&
+                !BoundStructLiteralExpression.CanWriteInitializerField(nestedStruct, field) {
+                needsOwningConstructor = true
+                break
+            }
+        }
+        if needsOwningConstructor {
+            let ctor = clrType.GetConstructor(Type.EmptyTypes)
+            if ctor != nil &&
+                ctor
+                    .GetCustomAttributesData()
+                    .Any(
+                        (attribute CustomAttributeData) ->
+                        attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+                    ) {
+                return BoundClrConstructorCallExpression(
+                    syntax,
+                    clrType,
+                    ctor,
+                    ImmutableArray[BoundExpression].Empty,
+                    ownerType ?? nestedStruct
+                )
+            }
+            nestedStruct.RequiresImportedZeroConstructor = reportMissingZeroConstructor
+        }
         var inits ImmutableArray[BoundFieldInitializer].Builder? = nil
         for fieldSymbol in nestedStruct.Fields {
             if !magicFieldKinds.TryGetValue(fieldSymbol.Name, out var kind) ||
@@ -528,7 +559,8 @@ internal shared class MagicCollectionZeroValue {
                 reflectedField,
                 kind,
                 out missingDeclarationShape,
-                fieldSymbol.Type
+                fieldSymbol.Type,
+                zeroDeclaration: if reportMissingZeroConstructor { syntax } else { nil }
             )
             if missingDeclarationShape {
                 return nil
@@ -631,7 +663,8 @@ internal shared class MagicCollectionZeroValue {
                         imported,
                         out missingDeclarationShape,
                         syntax,
-                        structType
+                        structType,
+                        reportMissingZeroConstructor: visiting == nil && IsBareDeclaration(syntax)
                     )
                 }
                 return TrySynthesizeStructFieldDefaults(
@@ -647,7 +680,8 @@ internal shared class MagicCollectionZeroValue {
                     importedType.Type,
                     out missingDeclarationShape,
                     syntax,
-                    importedType
+                    importedType,
+                    reportMissingZeroConstructor: visiting == nil && IsBareDeclaration(syntax)
                 )
             }
             default {
@@ -655,6 +689,9 @@ internal shared class MagicCollectionZeroValue {
             }
         }
     }
+
+    private func IsBareDeclaration(syntax SyntaxNode?) bool ->
+    syntax is VariableDeclarationSyntax{Initializer: nil} or FieldDeclarationSyntax{Initializer: nil}
 
     /// Issue #3319: builds a (cref:BoundStructLiteralExpression) whose
     /// initializers cover exactly the fields (at any nesting depth of
