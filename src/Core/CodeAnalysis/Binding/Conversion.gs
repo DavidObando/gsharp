@@ -8656,6 +8656,9 @@ class Conversion {
         private func IsValueTypeLikeFrom(type TypeSymbol?) bool -> ConversionMetadataHelpers.IsValueType(type)
 
         private func IsValueTypeAssignableToInterface(from TypeSymbol?, to TypeSymbol?) bool {
+            if to != nil && to.TryGetReferenceNullableUnderlying(out var referenceInterface) {
+                return IsValueTypeAssignableToInterface(from, referenceInterface)
+            }
             // Nullable<T> has the boxing conversions of its underlying value type:
             // a present value boxes as T and a missing value boxes as null.
             if from != nil &&

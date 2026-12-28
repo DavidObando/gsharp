@@ -3993,8 +3993,8 @@ internal class MemberLookup {
         /// Two things keep the member, and both are about the CALL rather than
         /// the member:
         ///
-        /// 1. The RECEIVER carries a same-compilation type, so its own members' parameter types are erasure
-        /// surrogates and cannot be trusted to judge anything. `List[System.Action[Mode]]` is built over the
+        /// 1. The receiver carries a same-compilation type and the argument needs contextual delegate binding.
+        /// `List[System.Action[Mode]]` is built over the
         /// flat `System.Object` placeholder of the generic-CONSTRUCTION path and presents as
         /// `List<Action<object>>`, while the lambda erases the enum and presents as `Action<int>`; the type's
         /// own `Add` is inapplicable for a reason that has nothing to do with the author's code
@@ -4004,9 +4004,8 @@ internal class MemberLookup {
         /// same-compilation struct has no CLR type while binding, so a `[]Celsius` spread into a
         /// `List[float64]` erases to `object` and cannot match `Add(double)` through its user-defined
         /// conversion — but the conversion exists, and asking the conversion classifier on the symbolic types
-        /// finds it (`Issue3096CollectionSpreadEmitTests.UserDefinedSpreadConversions…`). The receiver has no
-        /// erasure of its own in this branch, so its members' CLOSED parameter types ARE their real types and
-        /// no symbolic re-derivation is needed. Issue #4036: keeping the member is only half the answer — the
+        /// finds it (`Issue3096CollectionSpreadEmitTests.UserDefinedSpreadConversions…`). Compare against the
+        /// receiver's substituted parameter types. Issue #4036: keeping the member is only half the answer — the
         /// conversion this branch FINDS must also be APPLIED, or the kept member wins on the erased argument
         /// and the call throws. (cref:FindUserDefinedConversionRepairTargets) asks this same question a second
         /// time and names the parameter type to convert to, so the member stays reachable but stops winning.
@@ -4058,8 +4057,10 @@ internal class MemberLookup {
             if !hasWideningInterfaceCandidate {
                 return candidates
             }
-            // (1) An erased receiver's own members are surrogates; judge nothing.
-            if receiverType != nil && TypeSymbol.ContainsSameCompilationUserType(receiverType) {
+            // An erased delegate argument still needs contextual binding (#2918).
+            if receiverType != nil &&
+                TypeSymbol.ContainsSameCompilationUserType(receiverType) &&
+                argumentTypes.Any((argumentType TypeSymbol?) -> argumentType is FunctionTypeSymbol) {
                 return candidates
             }
             for argumentType in argumentTypes {
@@ -4104,6 +4105,16 @@ internal class MemberLookup {
                         parameterSymbol == nil ||
                         !(
                             Conversion.Classify(argumentType, parameterSymbol).IsImplicit ||
+                                (
+                                    (
+                                        Conversion.NeedsSymbolicNominalProof(argumentType) ||
+                                            Conversion.NeedsSymbolicNominalProof(parameterSymbol)
+                                    ) &&
+                                        Conversion.IsCovariantArrayUpcast(
+                                            argumentType,
+                                            parameterSymbol.StripReferenceNullability(deep: false)
+                                        )
+                                ) ||
                                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
                                     argumentType,
                                     parameterSymbol

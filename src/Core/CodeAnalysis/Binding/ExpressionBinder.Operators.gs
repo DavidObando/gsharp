@@ -5293,11 +5293,13 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 if (
                     requireSubstitutedParameter ||
                         (
-                            Conversion.IsConstructedImportedReferenceTarget(
-                                nativeTarget.StripReferenceNullability(deep: false)
+                            (
+                                Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget) ||
+                                    ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                             ) &&
                                 (
                                     TypeSymbol.ContainsTypeParameter(sourceType) ||
@@ -5350,7 +5352,6 @@ internal partial class ExpressionBinder {
                             }
                         }
                     }
-                    let bareNativeTarget = nativeTarget.StripToBareShape()
                     if isExpandedParams &&
                         bareNativeTarget is StructSymbol &&
                         !symbolicConversion.IsImplicit &&

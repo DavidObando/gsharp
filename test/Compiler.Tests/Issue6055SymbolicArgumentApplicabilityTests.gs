@@ -37,6 +37,28 @@ func NoCopy() List[D] -> List[int32]{42}`, "symbolic-type-arguments", executable
     }
 
     @Fact
+    func NullableInterfaceBoxingAndArrayArgumentsRequireNominalProof() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+import System.Collections.Immutable
+class D {}
+func Segment[E](x ArraySegment[E]) IEnumerable[D]? -> x
+func Immutable[E](x ImmutableArray[E]) IEnumerable[D]? -> x
+func AddArray[E](x []E, values List[[]object]) { values.Add(x) }
+func AddNestedArray[E](x [][]E, values List[[][]object]) { values.Add(x) }
+func ElementArray[E](x []E) { let values = List[[]object]{x} }
+func ElementSequence[E](x IEnumerable[E]) { let values = List[IEnumerable[D]?]{x} }`, "symbolic-boxing-and-arrays", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(5,55,5,56): error GS0155:", output)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(6,59,6,60): error GS0155:", output)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(7,61,7,62): error GS0154:", output)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(8,71,8,72): error GS0154:", output)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(9,59,9,60): error GS0154:", output)
+        Assert.Contains("symbolic-boxing-and-arrays.gs(10,80,10,81): error GS0154:", output)
+    }
+
+    @Fact
     func ConstructorSpellingKeepsTheCheckedSymbolicCast() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System
