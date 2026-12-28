@@ -3450,12 +3450,7 @@ class Conversion {
                 return false
             }
             let interfaceElement = positions[0]
-            return (
-                RequiresSymbolicTypeArgumentIdentity(iface) ||
-                    TypeSymbol.ContainsSameCompilationUserType(iface) ||
-                    TypeSymbol.ContainsTypeParameter(array) ||
-                    TypeSymbol.ContainsSameCompilationUserType(array)
-            ) &&
+            return (NeedsSymbolicNominalProof(iface) || NeedsSymbolicNominalProof(array)) &&
                 (
                     arrayElement.StripToBareShape() is TypeParameterSymbol ||
                         interfaceElement.StripToBareShape() is TypeParameterSymbol ||
