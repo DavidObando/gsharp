@@ -13,6 +13,93 @@ import GSharp.Compiler.Tests
 
 class Issue4734ConstructorThisMultiAssignmentTests {
     @Fact
+    func ReadonlyCoalescingAssignmentKeepsTheConstructorReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ReadonlyCoalescing
+import System
+class Cell {
+    let Value int32?
+    init() {
+        let first = this.Value ??= 9
+        let second = Value ??= Replacement()
+        Console.Write("$first:$second:$Value")
+    }
+}
+func Replacement() int32 {
+    Console.Write("unexpected:")
+    return 10
+}
+func Main() { let cell = Cell() }
+`, "ReadonlyCoalescing7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("9:9:9", fixture.Run(dll))
+    }
+
+    @Fact
+    func FieldInitializerLoopsCanContinue() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package InitializerLoops
+import System
+class Cell {
+    let Value int32 = {
+        var sum = 0
+        for var i = 0; i < 4; i++ {
+            if i == 1 { continue }
+            sum += i
+        }
+        sum
+    }
+    shared {
+        let Count int32 = {
+            var count = 0
+            for var i = 0; i < 4; i++ {
+                if i == 2 { continue }
+                count++
+            }
+            count
+        }
+    }
+}
+func Main() { Console.Write("${Cell().Value}:${Cell.Count}") }
+`, "InitializerLoops7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("5:3", fixture.Run(dll))
+    }
+
+    @Fact
+    func BaseConstructorArgumentBlocksPreserveOrderAndTheEvaluationStack() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package BaseArgumentBlocks
+import System
+open class Base {
+    init(a int32, b int32, c int32) { Console.Write("base:$a:$b:$c;") }
+}
+class Cell : Base {
+    init(v int32) : base(Record("first:", 1), {
+        var sum = 0
+        for var i = 0; i < v; i++ {
+            if i == 0 { continue }
+            sum += i
+        }
+        try {
+            Console.Write("second:")
+        } finally {
+            Console.Write("finally:")
+        }
+        sum
+    }, Record("third:", 3)) { Console.Write("derived") }
+}
+func Record(text string, result int32) int32 {
+    Console.Write(text)
+    return result
+}
+func Main() { let cell = Cell(4) }
+`, "BaseArgumentBlocks7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("first:second:finally:third:base:1:6:3;derived", fixture.Run(dll))
+    }
+
+    @Fact
     func LiftedReadonlyStoresKeepTheOriginalConstructorReceiver() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`package ReadonlyBlockStores

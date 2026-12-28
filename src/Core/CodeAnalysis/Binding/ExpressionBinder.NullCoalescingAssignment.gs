@@ -1276,7 +1276,8 @@ internal partial class ExpressionBinder {
         preStatements ImmutableArray[BoundStatement].Builder,
         forceCapture bool = false
     ) BoundVariableExpression {
-        if !forceCapture && receiver is BoundVariableExpression bve {
+        if receiver is BoundVariableExpression bve &&
+            (!forceCapture || RefCapabilities.IsFixedClassReceiver(receiver)) {
             return bve
         }
         let name = "<ncaRecv${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"

@@ -4178,7 +4178,7 @@ shared class SpillSequenceSpiller {
         /// Spills a list of arguments. When argument K contains an await,
         /// all previous arguments (0..K-1) that are not pure/constant are
         /// spilled to temps to preserve evaluation order.
-        private func SpillArgumentList(
+        internal func SpillArgumentList(
             arguments ImmutableArray[BoundExpression],
             spillEveryPreAwaitOperand bool = false
         )(
@@ -4573,6 +4573,14 @@ shared class SpillSequenceSpiller {
             MarkCrossSuspensionFixedBufferLocals(result)
         }
         return result
+    }
+
+    internal func RewriteConstructorArguments(arguments ImmutableArray[BoundExpression])(
+        Prelude BoundBlockStatement,
+        Arguments ImmutableArray[BoundExpression]
+    ) {
+        let (_, effects, values) = Spiller(includeControlFlowInBlockExpressions: true).SpillArgumentList(arguments)
+        return (BoundBlockStatement(nil, effects.ToImmutable()), values.ToImmutable())
     }
 
     /// Issues #6885/#6886: the single placement decision for `stackalloc`,
