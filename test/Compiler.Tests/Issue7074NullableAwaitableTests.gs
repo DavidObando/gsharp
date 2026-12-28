@@ -55,6 +55,9 @@ struct LocalAwaitable {
 }
 async func H(v LocalAwaitable?) { await v }
 async func I(v Task[ValueTask[int32]?]) int32 -> await (await v)
+func (v LocalAwaitable?) GetAwaiter() ValueTaskAwaiter -> default(ValueTask).GetAwaiter()
+func (v LocalAwaitable) GetAwaiter() ValueTaskAwaiter -> default(ValueTask).GetAwaiter()
+func (v object) GetAwaiter() ValueTaskAwaiter -> default(ValueTask).GetAwaiter()
 `, "Reject", true, refs)
         Assert.NotEqual(0, code)
         for span in[]string{
@@ -78,17 +81,14 @@ async func I(v Task[ValueTask[int32]?]) int32 -> await (await v)
     @Theory
     @InlineData("mlc")
     @InlineData("handles")
-    func NullableValueExtensionAndExplicitUnwrapUseTheirOwnAwaiters(mode string) {
+    func ExplicitUnwrapAndExistingAwaitBehaviorsStillWork(mode string) {
         using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()
         let pack = ReferenceClosure.RefPackAssemblies().ToArray()
         let refs = pack.Select((p string) -> "/r:" + p).ToArray()
         let app = fixture.Compile(`import System
 import System.Threading.Tasks
-import System.Runtime.CompilerServices
 
-func (v ValueTask[int32]?) GetAwaiter() ValueTaskAwaiter[int32] -> ValueTask[int32](v?.AsTask()?.Result ?? 42).GetAwaiter()
-async func Extended(v ValueTask[int32]?) int32 -> await v
 async func Checked(v ValueTask[int32]?) int32 -> await v!!
 async func Narrowed(v ValueTask[int32]?) int32 {
     if v != nil { return await v }
@@ -96,8 +96,10 @@ async func Narrowed(v ValueTask[int32]?) int32 {
 }
 async func Ref(v Task[int32]?) int32 -> await v
 async func VoidRef(v Task?) { await v }
-Console.Write(await Extended(nil))
-Console.Write(await Extended(ValueTask[int32](5)))
+async func I1() int32 -> 8
+Console.Write(await (await Task.FromResult(3)))
+Console.Write(await await I1())
+Console.Write(await await ValueTask[int32](5))
 Console.Write(await Checked(ValueTask[int32](4)))
 Console.Write(await Narrowed(ValueTask[int32](2)))
 Console.Write(await Ref(Task.FromResult(7)))
@@ -108,6 +110,6 @@ let absent ValueTask[int32]? = nil
 Console.Write(absent?.AsTask() == nil)
 `, "Accept", true, refs)
         IlVerifier.Verify(app)
-        Assert.Equal("425427nilTrue", fixture.Run(app))
+        Assert.Equal("385427nilTrue", fixture.Run(app))
     }
 }

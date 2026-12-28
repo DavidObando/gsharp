@@ -2779,9 +2779,8 @@ ThrowExpr     = "throw" Expression .
 AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 ```
 
-A nullable value type does not inherit `GetAwaiter` from its underlying type.
-Await a proven non-nil value instead, or provide an applicable `GetAwaiter`
-extension on the nullable value type itself.
+A nullable value type cannot be awaited. Unwrap it or narrow it to its
+underlying type before awaiting it.
 
 ## Concurrency
 

@@ -279,7 +279,7 @@ internal shared class DiagnosticDescriptors {
     internal let TypeIsNotAwaitable DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0133",
         DiagnosticSeverity.Error,
-        "Expression of type '{0}' cannot be awaited; expected an applicable 'GetAwaiter' with a valid awaiter."
+        "Expression of type '{0}' cannot be awaited; expected a 'Task' or 'Task[T]'."
     )
     internal let TypeIsNotAsyncEnumerable DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0134",

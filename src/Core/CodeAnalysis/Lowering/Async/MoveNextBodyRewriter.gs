@@ -766,7 +766,7 @@ shared class MoveNextBodyRewriter {
                 if !ctx.awaitResumeMap.TryGetValue(awaitExpr, out var resumePoint) {
                     throw InvalidOperationException("Await expression has no assigned resume state.")
                 }
-                let shape = awaitExpr.ResolveOperandShape(ctx.plan.References)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
@@ -799,11 +799,9 @@ shared class MoveNextBodyRewriter {
                         expression: "awaitExpr.Expression"
                     )
                 )
-                var getAwaiterReceiver = rewrittenOperand
+                var getAwaiterReceiver BoundExpression
                 let awaitableType = awaitExpr.Expression?.Type
-                if awaitExpr.PreboundAwaiter == nil &&
-                    awaitableType != nil &&
-                    MetadataTypeSymbolQueries.IsValueType(awaitableType) {
+                if awaitableType != nil && MetadataTypeSymbolQueries.IsValueType(awaitableType) {
                     // Value-type awaitables require a managed pointer (byref) for the
                     // instance GetAwaiter() call. Spill to a temp local and take address.
                     // Issue #2195: use the operand's symbolic type (e.g.
@@ -822,18 +820,16 @@ shared class MoveNextBodyRewriter {
                     stmts.Add(BoundVariableDeclaration(syntax, tempLocal, rewrittenOperand))
                     syntax = nil
                     getAwaiterReceiver = BoundAddressOfExpression(nil, BoundVariableExpression(nil, tempLocal))
-                }
-                let getAwaiterCall = if awaitExpr.PreboundAwaiter != nil {
-                    rewrittenOperand
                 } else {
-                    BoundImportedInstanceCallExpression(
-                        nil,
-                        getAwaiterReceiver,
-                        shape.GetAwaiterMethod,
-                        awaiterTypeSymbol,
-                        ImmutableArray[BoundExpression].Empty
-                    )
+                    getAwaiterReceiver = rewrittenOperand
                 }
+                let getAwaiterCall = BoundImportedInstanceCallExpression(
+                    nil,
+                    getAwaiterReceiver,
+                    shape.GetAwaiterMethod,
+                    awaiterTypeSymbol,
+                    ImmutableArray[BoundExpression].Empty
+                )
                 stmts.Add(BoundVariableDeclaration(syntax, awaiterLocal, getAwaiterCall))
                 // if (awaiter.IsCompleted) goto resumeAfter;
                 let isCompletedGetter = shape.IsCompletedProperty.GetGetMethod()

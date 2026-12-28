@@ -14,12 +14,6 @@ import GSharp.Core.CodeAnalysis.Syntax
 /// the unwrapped result type.
 class BoundAwaitExpression : BoundExpression {
     internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
-        if PreboundAwaiter is {} shape {
-            Expression.RecordSelectedUseSites(recorder)
-            recorder.Property(shape.IsCompletedProperty)
-            recorder.Member(shape.GetResultMethod)
-            return
-        }
         recorder.Awaitable(AwaitableShape.Resolve(Expression.Type, recorder.References))
         if Expression.Syntax == nil && Syntax is AwaitUsingStatementSyntax {
             Expression.RecordSelectedUseSites(recorder)
@@ -58,18 +52,12 @@ class BoundAwaitExpression : BoundExpression {
 
     internal prop ImplicitCompletionOperand BoundExpression? -> LogicalCompletionOperand
 
-    internal var PreboundAwaiter AwaitableShape?
-
-    internal func ResolveOperandShape(references ReferenceResolver?) AwaitableShape? ->
-    PreboundAwaiter ?? AwaitableShape.Resolve(Expression.Type, references)
-
     internal func RecordImplicitCompletion(operand BoundExpression) {
         RecordLogicalCompletion(operand)
     }
 
     internal func CopyImplicitCompletionTo(copy BoundAwaitExpression) {
         CopyLogicalCompletionTo(copy)
-        copy.PreboundAwaiter = PreboundAwaiter
     }
 
     shared {
