@@ -5791,6 +5791,8 @@ internal partial class ExpressionBinder {
         // explicit `ICollection<KeyValuePair<K, V>>.Add` and lower the call
         // through the interface.
         let isSynthesizedCollectionAdd = IsSynthesizedCollectionAddCall(ce)
+        let requireSubstitutedParameter = effectiveReceiverClr.IsInterface ||
+            (methodName == "Add" && Conversion.NeedsSymbolicNominalProof(effectiveReceiverType))
         // Issue #4013: an explicitly-implemented interface member is offered
         // only where the compiler still depends on it — never for an argument
         // that has a CLR identity of its own and simply does not fit, which is
@@ -6244,7 +6246,7 @@ internal partial class ExpressionBinder {
                         nativeConversions: conversions,
                         receiverType: effectiveReceiverType,
                         explicitMethodTypeArguments: typeArgSymbols,
-                        requireSubstitutedParameter: effectiveReceiverClr.IsInterface
+                        requireSubstitutedParameter: requireSubstitutedParameter
                     ),
                     anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
                     boundArguments: if retryMixedInStorage { arguments } else { nil }
@@ -6313,7 +6315,7 @@ internal partial class ExpressionBinder {
                                 nativeConversions: conversions,
                                 receiverType: effectiveReceiverType,
                                 explicitMethodTypeArguments: typeArgSymbols,
-                                requireSubstitutedParameter: effectiveReceiverClr.IsInterface
+                                requireSubstitutedParameter: requireSubstitutedParameter
                             ),
                             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
                             boundArguments: if retryMixedInStorage { arguments } else { nil }
@@ -6992,8 +6994,7 @@ internal partial class ExpressionBinder {
             methodName,
             argumentNames,
             receiver?.Type ?? effectiveReceiverType,
-            requireSubstitutedParameter: effectiveReceiverClr.IsInterface ||
-                (methodName == "Add" && Conversion.NeedsSymbolicNominalProof(effectiveReceiverType)),
+            requireSubstitutedParameter: requireSubstitutedParameter,
             diagnosticTypeArguments: typeArgSymbols
         ) {
             return BoundErrorExpression(nil)

@@ -132,9 +132,9 @@ func AddClassValue(a B) { Dictionary[string, A]().Add("k", a) }
         Assert.Contains("closed-source-collection-slot.gs(6,72,6,73): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(7,51,7,52): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(8,69,8,70): error GS0154:", output)
-        Assert.Contains("closed-source-collection-slot.gs(9,36,9,37): error GS0155:", output)
-        Assert.Contains("closed-source-collection-slot.gs(10,60,10,61): error GS0155:", output)
-        Assert.Contains("Cannot convert type 'B' to 'A'", output)
+        Assert.Contains("closed-source-collection-slot.gs(9,36,9,37): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(10,60,10,61): error GS0154:", output)
+        Assert.Contains("a value of type 'A' but was given a value of type 'B'", output)
         Assert.Contains("List[A]", output)
         Assert.Contains("List[B]", output)
     }
@@ -151,11 +151,11 @@ func ListCall(list List[(Func[int32, A], int32)]) { list.Add(((x int32) -> B(), 
 func MapCall(items Dictionary[string, (Func[int32, A], int32)]) { items.Add("k", ((x int32) -> B(), 1)) }
 `, "tuple-lambda-collection-slot", executable: false)
         Assert.NotEqual(0, code)
-        Assert.Contains("tuple-lambda-collection-slot.gs(5,73,5,76): error GS0155:", output)
-        Assert.Contains("tuple-lambda-collection-slot.gs(6,76,6,79): error GS0155:", output)
-        Assert.Contains("tuple-lambda-collection-slot.gs(7,96,7,99): error GS0155:", output)
-        Assert.Contains("Cannot convert type 'string' to 'E'", output)
-        Assert.Contains("Cannot convert type 'B' to 'A'", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(5,59,5,80): error GS0154:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(6,62,6,83): error GS0154:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(7,82,7,103): error GS0154:", output)
+        Assert.Contains("Func[int32, A]", output)
+        Assert.Contains("(int32) -> B", output)
 
         let dll = fixture.Compile(`import System
 import System.Collections.Generic
