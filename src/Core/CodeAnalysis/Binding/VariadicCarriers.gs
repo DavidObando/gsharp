@@ -112,14 +112,13 @@ internal shared class VariadicCarriers {
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
         let stripped = StripReferenceNullability(carrierType)
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
-            TryGetCustomCollectionElement(carrierType, clr, out var reflectedElement) {
-            return reflectedElement
-        }
         return switch stripped {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
+            // Symbolic arrays do not need reflection collection metadata.
+            case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
+                TryGetCustomCollectionElement(carrierType, clr, out var reflectedElement): reflectedElement
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
             case _ when BindingAuxHandleQueries.TryGetVariadicCarrierElementType(
                 carrierType,
