@@ -1018,6 +1018,14 @@ The signature restriction does not apply when lowering does not create a state
 machine, such as for a function that returns an already constructed sequence
 or a method emitted directly with Runtime Async.
 
+A ref struct value or managed reference cannot retain a borrow of a local
+variable's storage slot in a local declared in an outer block. This rule
+also applies to loop and pattern variables. Calls respect `scoped` contracts:
+a `scoped` reference parameter does not contribute its argument's slot to
+the escaping result or to another argument. A same-block or outer-block
+slot can be borrowed. G# permits assigning a `stackalloc` span from an
+inner block to an outer local because the allocation lives until the function
+returns, rather than in a slot whose lifetime ends with the block.
 ## Declarations and scope
 
 ### Packages and imports
