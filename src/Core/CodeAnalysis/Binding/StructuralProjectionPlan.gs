@@ -224,7 +224,7 @@ internal shared class StructuralProjectionPlanner {
             NativeSliceTypes.TryGetElement(target, out _, out _) ||
             !IsProjectionObjectType(source) ||
             !IsProjectionObjectType(target) ||
-            target is InterfaceSymbol ||
+            Conversion.IsInterfaceLikeType(target) ||
             target is TypeParameterSymbol {
             return false
         }

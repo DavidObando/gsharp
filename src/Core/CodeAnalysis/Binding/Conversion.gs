@@ -2349,7 +2349,14 @@ class Conversion {
                                     !NeedsSymbolicNominalProof(to) &&
                                     HasUnchangedProjectedContracts(annotatedTo, annotatedFrom)
                             ) ||
-                            HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)
+                            (
+                                (
+                                    !(from is SequenceTypeSymbol or AsyncSequenceTypeSymbol) ||
+                                        TypeSymbol.ContainsTypeParameter(from) ||
+                                        TypeSymbol.ContainsTypeParameter(to)
+                                ) &&
+                                    HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)
+                            )
                     ) &&
                     HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                     return Conversion.Explicit
