@@ -2069,7 +2069,7 @@ internal class LambdaBinder {
     /// their target type without generic-erasure preservation.
     /// @param exactTargetReturnType Whether the adapter must expose the
     /// target return type exactly instead of preserving symbolic erasure.
-    /// @param exactSourceSlots Whether resolved slots come from source, where `object` is not erased.
+    /// @param exactSourceSlots Whether the target slots are resolved types, not reflection placeholders.
     /// @returns The adapter literal; its
     /// (cref:BoundFunctionLiteralExpression.CapturedVariables)
     /// match the original literal's captures.
@@ -2130,7 +2130,7 @@ internal class LambdaBinder {
         for var i = 0; i < literal.Function.Parameters.Length - closedParamOffset; i++ {
             let original = literal.Function.Parameters[i + closedParamOffset]
             let targetSlot = targetFunctionType.ParameterTypes[i]
-            let useExactTargetParameterType = (exactSourceSlots && !TypeSymbol.ContainsTypeParameter(targetSlot)) ||
+            let useExactTargetParameterType = exactSourceSlots ||
                 (
                     !exactTargetParameterSlots.IsDefault &&
                         i < exactTargetParameterSlots.Length &&
@@ -2226,8 +2226,9 @@ internal class LambdaBinder {
         } else {
             (
                 if exactTargetReturnType ||
+                    exactSourceSlots ||
                     (
-                        (exactSourceSlots || targetFunctionType.ReturnType != TypeSymbol.Object) &&
+                        targetFunctionType.ReturnType != TypeSymbol.Object &&
                             !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
                     ) {
                     targetFunctionType.ReturnType

@@ -18,6 +18,7 @@ class Issue7072DelegatePositionTests {
     @InlineData(`List[Func[int32, object]]().Add(produce)`, "GS0155")
     @InlineData(`Dictionary[string, Func[int32, int64]]{"a": number}`, "GS0155")
     @InlineData(`map[string, Func[int32, int64]]{"a": number}`, "GS0155")
+    @InlineData(`func Reject[T struct](v T) { let _ Func[int32, V] = func(x int32) T { return v } }`, "GS0155")
     func CallablePositionsRejectRepresentationalMismatches(expression string, id string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = CreateApi(fixture)
@@ -37,6 +38,52 @@ let xs = []int32{1}
         Assert.Contains("(12,", output, StringComparison.Ordinal)
         Assert.Contains(": error " + id + ":", output, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData(`let f Func[int32, T?] = func(x int32) T { return v }
+    return f(1)`)
+    @InlineData(`let f (int32) -> T? = func(x int32) T { return v }
+    return f(1)`)
+    @InlineData(`return Returned[T](v)(1)`)
+    @InlineData(`return Api.Invoke[T, T?](v, func(x T) T { return x })`)
+    @InlineData(`return Src.Map[T, T?](v, func(x T) T { return x })`)
+    @InlineData(`return Consume[T](func(x int32) T { return v })`)
+    func CallablePositionsUseSymbolicDelegateResults(body string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = CreateApi(fixture)
+        let program = fixture.Compile(`import System
+import Positions7072
+class Src {
+    shared { func Map[T, R](v T, f Func[T, R]) R -> f(v) }
+}
+func Returned[T struct](v T) Func[int32, T?] -> func(x int32) T { return v }
+func Consume[T struct](f Func[int32, T?]) T? -> f(1)
+func Run[T struct](v T) T? {
+    ` + body + `
+}
+Console.WriteLine(Run(73))
+`, "SymbolicPositions7072", true, "/r:" + api)
+        IlVerifier.Verify(program, additionalReferences: []string{api})
+        Assert.Equal("73\n", fixture.Run(program))
+    }
+
+    @Fact
+    func OpenParameterAndSequenceResultsKeepTheirDeclaredSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+func Show[T struct](v T) {
+    let f Func[int32, IEnumerable[T]] = func(x int32) List[T] { return List[T]{v} }
+    let g Func[T, string] = func(x object) string { return x.ToString() ?? "<nil>" }
+    for item in f(1) {
+        Console.WriteLine(g(item))
+    }
+}
+Show(73)
+`, "SymbolicTypeSlots7072", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("73\n", fixture.Run(program))
     }
 
     @Fact
@@ -72,6 +119,9 @@ Console.WriteLine(completion.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter(
     private func CreateApi(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(`#nullable disable
 using System;
 namespace Positions7072;
+public static class Api {
+    public static R Invoke<T,R>(T v, Func<T,R> f) => f(v);
+}
 public class Gc<T> {
     public Gc() {}
     public Gc(Func<int,T> f) { Value = f(2); }

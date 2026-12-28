@@ -3830,7 +3830,7 @@ internal partial class ExpressionBinder {
                     } else {
                         targetFunctionType
                     }
-                    rebound = if call?.TypeArgumentList != nil {
+                    rebound = if call?.TypeArgumentList != nil || TypeSymbol.ContainsTypeParameter(adapterTarget) {
                         lambdas.AdaptFunctionLiteralToSourceTarget(literal, adapterTarget)
                     } else {
                         lambdas.CreateErasedFunctionLiteralAdapter(literal, adapterTarget)

@@ -174,11 +174,13 @@ partial class Binder {
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol,
                 exactTargetReturnType bool
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(
-                literal,
-                targetFunctionType,
-                exactTargetReturnType: exactTargetReturnType
-            ),
+            ) -> Lambdas
+                .CreateErasedFunctionLiteralAdapter(
+                    literal,
+                    targetFunctionType,
+                    exactTargetReturnType: exactTargetReturnType,
+                    exactSourceSlots: TypeSymbol.ContainsTypeParameter(targetFunctionType)
+                ),
             createClrMethodGroupAdapter: (
                 group BoundClrMethodGroupExpression,
                 targetFunctionType FunctionTypeSymbol

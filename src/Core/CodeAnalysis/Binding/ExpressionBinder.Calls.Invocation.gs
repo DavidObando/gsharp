@@ -1060,7 +1060,7 @@ internal partial class ExpressionBinder {
                 // accepts. The classifier would reject this (the erased
                 // `Comparison<object>` Invoke shape differs from the TResult
                 // literal), so build the conversion node directly.
-                let adapter = lambdas.CreateErasedFunctionLiteralAdapter(functionLiteral, symbolicDelegateTarget)
+                let adapter = lambdas.AdaptFunctionLiteralToSourceTarget(functionLiteral, symbolicDelegateTarget)
                 convertedArgs.Add(BoundConversionExpression(nil, symbolicDelegateParam, adapter))
                 continue
             }
