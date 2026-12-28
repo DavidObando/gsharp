@@ -1075,6 +1075,7 @@ List/span variadic carriers support source-declared elements and in-scope generi
 
 In expanded form, a bare `default` takes the element type, not the carrier type.
 For `func F(xs ...int32?)`, `F(default)` passes one element whose value is `nil`.
+An imported CLR `params` array instead follows C#: the same call uses normal form and passes a null array.
 
 A `;` in place of the `Block` body marks the declaration as "no managed body". The body-less form is reserved for functions annotated with `@DllImport("libname", ...)` or `@LibraryImport("libname", ...)` (top-level or in a `shared` block) — see [Native interop (P/Invoke)](#native-interop-pinvoke). An unannotated `;` body is rejected with `GS0325`.
 
