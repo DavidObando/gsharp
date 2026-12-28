@@ -1777,7 +1777,12 @@ shared class RefInitializationHoister {
     /// Rewrites [`body`](paramref) by reconstructing ref locals where possible.
     /// @param body The spilled async method body.
     /// @returns The rewritten body, preserving opaque ref locals only within a suspension-free lifetime.
-    func Rewrite(body BoundBlockStatement, onlyCrossing bool = false) BoundBlockStatement {
+    func Rewrite(body BoundBlockStatement) BoundBlockStatement -> Rewrite(body, onlyCrossing: false)
+
+    internal func RewriteCrossingLocations(body BoundBlockStatement) BoundBlockStatement ->
+    Rewrite(body, onlyCrossing: true)
+
+    private func Rewrite(body BoundBlockStatement, onlyCrossing bool) BoundBlockStatement {
         if body == nil {
             return body
         }
