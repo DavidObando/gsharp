@@ -219,6 +219,39 @@ partial class CSharpToGSharpTranslator {
             if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                 return nil
             }
+            if this
+                .context
+                .SemanticModel
+                .GetOperation(assignment) is ICompoundAssignmentOperation{OperatorMethod: {} selected} userOperation {
+                if this
+                    .context
+                    .SemanticModel
+                    .GetConstantValue(assignment.Right)
+                    .Value is not(int64 or uint32 or uint64) {
+                    return nil
+                }
+                let value = this.TranslateExpression(assignment.Right)
+                let rhs = this.PreserveWideOperatorOperand(assignment.Right, assignment.Left, value, selected, 1)
+                if object.ReferenceEquals(rhs, value) {
+                    return nil
+                }
+                if userOperation.IsLifted {
+                    this.context.ReportUnsupported(
+                        assignment,
+                        "a lifted operator needs exact wide constant overload selection (issue #6986)."
+                    )
+                    return nil
+                }
+                let statements = List[GStatement]()
+                let storage = this.SnapshotNumericUpdateTarget(
+                    this.TranslateAssignmentTarget(assignment.Left)!!,
+                    userOperation.Target,
+                    statements,
+                    rhsMaySuspend: false
+                )
+                let result = this.BuildExactWideOperatorCall(assignment, selected, storage, rhs)
+                return BlockExpression(statements, AssignmentExpression(storage, result))
+            }
             let target = this.context.GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
             let kind = UnwrapNullable(target)?.SpecialType ?? SpecialType.None
             let enumType = NarrowEnumUnderlying(target)
