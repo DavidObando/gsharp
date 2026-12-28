@@ -265,8 +265,9 @@ partial class CSharpToGSharpTranslator {
             // is a `RefTypeSyntax`; every declarator in this statement is a ref
             // local aliasing storage, which maps to G#'s native ref-aliasing local
             // (see TranslateRefExpression / TranslateRefLocalDeclaration).
-            if declaration!!.Type is RefTypeSyntax {
-                return this.TranslateRefLocalDeclaration(declaration)
+            let isScopedRef = declaration!!.Type is ScopedTypeSyntax{Type: RefTypeSyntax}
+            if isScopedRef || declaration!!.Type is RefTypeSyntax {
+                return this.TranslateRefLocalDeclaration(declaration, isScopedRef)
             }
             let results = List[GStatement]()
             let hasExplicitType = !declaration!!.Type.IsVar
@@ -8265,7 +8266,9 @@ partial class CSharpToGSharpTranslator {
         /// ordinary identifier references; gsc routes them through the alias
         /// transparently, so — unlike a hand-rolled pointer lowering — no
         /// rewriting of later usages is needed here.
-        private func TranslateRefLocalDeclaration(declaration VariableDeclarationSyntax?) IEnumerable[GStatement] {
+        private func TranslateRefLocalDeclaration(declaration VariableDeclarationSyntax?, isScoped bool) IEnumerable[
+            GStatement
+        ] {
             let results = List[GStatement]()
             for declarator in declaration!!.Variables {
                 if this.context.GetDeclaredSymbol(declarator) is not ILocalSymbol localSymbol {
@@ -8305,7 +8308,7 @@ partial class CSharpToGSharpTranslator {
                         initializer,
                         isRefAlias: true,
                         isReadOnlyRefAlias: localSymbol.RefKind == RefKind.RefReadOnly
-                    )
+                    ){IsScoped = isScoped}
                 )
             }
             return results
@@ -10383,6 +10386,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateExpressionStatement(expression ExpressionSyntax?) GStatement? {
+            if expression is AssignmentExpressionSyntax refAssignment &&
+                this.RejectRefReassignment(refAssignment) is {} rejection {
+                return ThrowStatement(rejection)
+            }
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return nil
@@ -10716,6 +10723,21 @@ partial class CSharpToGSharpTranslator {
             return IfStatement(
                 this.BuildConditionalReceiverGuard(receiver, staticallyNonNull),
                 BlockStatement(statements)
+            )
+        }
+
+        private func RejectRefReassignment(assignment AssignmentExpressionSyntax) GExpression? {
+            if assignment.Right is not RefExpressionSyntax reference {
+                return nil
+            }
+            return this.RejectRefOperation(reference, "G# cannot reassign a CLR reference to a different location.")
+        }
+
+        private func RejectRefOperation(node SyntaxNode, reason string) GExpression {
+            this.context.ReportUnsupported(node, reason)
+            return InvocationExpression(
+                TypeExpression(NamedTypeReference("System.NotSupportedException")),
+                []GExpression{LiteralExpression.String(reason)}
             )
         }
 

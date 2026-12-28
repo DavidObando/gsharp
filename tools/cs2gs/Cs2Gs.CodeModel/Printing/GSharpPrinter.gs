@@ -1067,6 +1067,9 @@ shared class GSharpPrinter {
                     "${RenderBranch(ifExpression.ThenStatements, ifExpression.ThenExpression, indent)} else " +
                     "${RenderBranch(ifExpression.ElseStatements, ifExpression.ElseExpression, indent)}"
             }
+            case location is ConditionalLocationExpression {
+                return "(${RenderExpression(location.Condition, indent)} ? ${RenderExpression(location.WhenTrue, indent)} : ${RenderExpression(location.WhenFalse, indent)})"
+            }
             case ifLetExpression is IfLetExpression {
                 return RenderIfLetExpression(ifLetExpression, indent)
             }
@@ -1779,7 +1782,8 @@ shared class GSharpPrinter {
                 } else {
                     (if local.IsRefAlias { "ref " } else { string.Empty })
                 }
-                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $refPrefix${local.Name}$typeClause"
+                let scopedPrefix = if local.IsScoped { "scoped " } else { string.Empty }
+                let declHead = "$pad${RenderSuppressionPrefix(local.SuppressedDiagnostics)}$usingPrefix${RenderBinding(local.Binding)} $scopedPrefix$refPrefix${local.Name}$typeClause"
                 let initClause = if local.Initializer == nil {
                     string.Empty
                 } else {

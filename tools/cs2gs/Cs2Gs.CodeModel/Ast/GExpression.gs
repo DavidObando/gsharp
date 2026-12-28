@@ -1299,6 +1299,10 @@ class TypeExpression : GExpression {
 /// `.b` / `[i]` / `.M()` tail that follows the `?`.
 class ConditionalReceiverExpression : GExpression { }
 
+/// A parenthesized conditional used to select a storage location.
+data class ConditionalLocationExpression(Condition GExpression, WhenTrue GExpression, WhenFalse GExpression) :
+GExpression { }
+
 /// A null-conditional access `target?{whenNotNull}` — the C#
 /// `a?.b`, `a?.b()`, `a?[i]` forms, which map directly to the
 /// identically-spelled G# null-conditional member / index / call (spec
