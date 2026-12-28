@@ -5097,7 +5097,7 @@ internal partial class ExpressionBinder {
                     }
                 }
                 let sourceType = boundArguments[argIndex].Type
-                var nativeTarget = ClrNullability.GetParameterTypeSymbol(parameter)
+                var nativeTarget TypeSymbol? = ClrNullability.GetParameterTypeSymbol(parameter)
                 if parameter.Member is MethodInfo targetMethod {
                     let methodTypeArgs = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
                         ImmutableArray.CreateRange[TypeSymbol?](explicitMethodTypeArguments)
@@ -5149,12 +5149,18 @@ internal partial class ExpressionBinder {
                 if clrParameterType.IsByRef && nativeTarget is ByRefTypeSymbol byRefTarget {
                     nativeTarget = byRefTarget.PointeeType
                 }
+                if nativeTarget == nil {
+                    return nil
+                }
                 let isExpandedParams = ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
                     !ClrTypeUtilities.AreSame(parameter.ParameterType, clrParameterType)
                 if isExpandedParams {
                     nativeTarget = VariadicCarriers.GetElementType(nativeTarget)
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
+                }
+                if nativeTarget == nil {
+                    return nil
                 }
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None

@@ -3642,8 +3642,13 @@ internal partial class ExpressionBinder {
                 overrides?.ContainsKey(slot) == true {
                 continue
             }
-            let target = MemberLookup.GetClrMethodParameterTypeSymbol(receiver, method, slot, methodTypeArguments)
-            if RequiresSymbolicCallSlot(arguments[i].Type) || RequiresSymbolicCallSlot(target) {
+            let target TypeSymbol? = MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiver,
+                method,
+                slot,
+                methodTypeArguments
+            )
+            if target != nil && (RequiresSymbolicCallSlot(arguments[i].Type) || RequiresSymbolicCallSlot(target)) {
                 overrides ??= Dictionary[int32, TypeSymbol]()
                 overrides.Add(slot, target)
             }

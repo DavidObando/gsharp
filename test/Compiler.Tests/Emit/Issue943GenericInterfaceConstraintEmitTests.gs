@@ -22,6 +22,63 @@ import Xunit.Sdk
 /// enforced (a non-satisfying type argument is a binding error, GS0152).
 open class Issue943GenericInterfaceConstraintEmitTests {
     @Fact
+    func NonGenericSupertypesRetainNominalConversionsFromSymbolicTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections
+import System.Collections.Generic
+import System.Runtime.Serialization
+import System.Threading.Tasks
+
+class User {}
+class Users : List[User] {}
+class UsersByName : Dictionary[string, User] {}
+interface IUsers[T] : IReadOnlyCollection[T] {}
+class Cursor : IEnumerator[User] {
+    prop Current User -> User()
+    prop (IEnumerator) Current object? -> this.Current
+    func MoveNext() bool -> false
+    func Reset() {}
+    func Dispose() {}
+}
+
+func ListViews(users Users, e IEqualityComparer[IEnumerable], c IEqualityComparer[ICollection], l IEqualityComparer[IList]) int32 {
+    let en IEnumerable = users
+    let co ICollection = users
+    let li IList = users
+    return e.GetHashCode(users) + c.GetHashCode(users) + l.GetHashCode(users)
+}
+func DictionaryViews(users UsersByName, d IEqualityComparer[IDictionary], s IEqualityComparer[ISerializable]) int32 {
+    let di IDictionary = users
+    let se ISerializable = users
+    return d.GetHashCode(users) + s.GetHashCode(users)
+}
+func InterfaceView[T](users IUsers[T], e IEqualityComparer[IEnumerable]) int32 {
+    let en IEnumerable = users
+    return e.GetHashCode(users)
+}
+func CursorViews(cursor Cursor, d IEqualityComparer[IDisposable], e IEqualityComparer[IEnumerator]) int32 {
+    let di IDisposable = cursor
+    let en IEnumerator = cursor
+    return d.GetHashCode(cursor) + e.GetHashCode(cursor)
+}
+func TaskView(tasks IEnumerable[Task[User]], e IEqualityComparer[IEnumerable[Task]]) int32 {
+    let en IEnumerable[Task] = tasks
+    return e.GetHashCode(tasks)
+}
+func NestedViews[E](list List[List[E]], array []List[E], e IEqualityComparer[IEnumerable[IEnumerable]]) int32 {
+    let li IEnumerable[IEnumerable] = list
+    let ar IEnumerable[IEnumerable] = array
+    return e.GetHashCode(list) + e.GetHashCode(array)
+}
+func DelegateView[E](f Func[List[E]], e IEqualityComparer[Func[IEnumerable]]) int32 {
+    let fn Func[IEnumerable] = f
+    return e.GetHashCode(f)
+}`, "nongeneric-symbolic-supertypes", executable: false)
+        IlVerifier.Verify(dll)
+    }
+
+    @Fact
     func Max_With_IComparableConstraint_Roundtrips_Int32() {
         let source = `package P
 import System
