@@ -10,6 +10,22 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func OverloadedConstructorContextuallyLiftsAnOpenValueLambdaResult() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+class Box[R] {
+    var Value string = ""
+    init() {}
+    init(f Func[int32, R]) { Value = "${f(3)}" }
+}
+func Run[T struct](value T) string -> Box[T?]((x int32) -> value).Value
+Console.WriteLine(Run[int32](5))
+`, "overloaded-nullable-lambda", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("5\n", fixture.Run(dll))
+    }
+
+    @Fact
     func SymbolicReferenceArraysKeepApplicableOverloadsOrdered() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(`using System;

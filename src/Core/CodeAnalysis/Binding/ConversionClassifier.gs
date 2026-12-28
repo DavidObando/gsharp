@@ -1643,6 +1643,11 @@ internal class ConversionClassifier {
             ){ForceNonVirtualDispatch = resolvedUserMethodGroup.ForceNonVirtualDispatch, HasTargetDelegateType = true}
             expression = this.createUserMethodGroupAdapter(resolvedUserMethodGroup)
         }
+        if type != nil &&
+            expression is BoundFunctionLiteralExpression nullableResultLiteral &&
+            TryGetFunctionLiteralValueReturnLift(nullableResultLiteral, type, out var liftedResultTarget) {
+            expression = createErasedFunctionLiteralAdapter(nullableResultLiteral, liftedResultTarget, true)
+        }
         if expression is BoundFunctionLiteralExpression &&
             expression.Type != nil &&
             type != nil &&
@@ -9338,6 +9343,11 @@ internal class ConversionClassifier {
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(expression.Type, target) {
                 return Conversion.None
             }
+            if !conversion.IsImplicit &&
+                expression is BoundFunctionLiteralExpression literal &&
+                TryGetFunctionLiteralValueReturnLift(literal, target, out _) {
+                return Conversion.Implicit
+            }
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
@@ -9354,6 +9364,24 @@ internal class ConversionClassifier {
             } else {
                 Conversion.None
             }
+        }
+
+        private func TryGetFunctionLiteralValueReturnLift(
+            literal BoundFunctionLiteralExpression,
+            target TypeSymbol,
+            @NotNullWhen(true) out signature FunctionTypeSymbol?
+        ) bool {
+            signature = nil
+            if literal.FunctionType is FunctionTypeSymbol source &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var candidate) &&
+                candidate.ReturnType.TryGetStatedNullableUnderlying(out var underlying) &&
+                underlying is TypeParameterSymbol{HasValueTypeConstraint: true} &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source.ReturnType, underlying) &&
+                AreRuntimeDelegateParametersCompatible(literal, source, candidate) {
+                signature = candidate
+                return true
+            }
+            return false
         }
 
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
