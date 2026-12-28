@@ -36,6 +36,7 @@ internal class DocumentTranslationState {
         OverlayEpoch = overlayEpoch
         ManagedReferenceOverlayEpoch = managedReferenceOverlayEpoch
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
+        QueryScopeBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
         SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NativePatternConditionCache = Dictionary[SyntaxNode, bool]()
@@ -700,6 +701,12 @@ internal class DocumentTranslationState {
     // `TranslateQuery` — anchors the arity-cap diagnostic in
     // `BuildScopeParameter`.
     prop CurrentQueryNode QueryExpressionSyntax?
+
+    prop CurrentQueryUsesQuotedScope bool
+
+    prop QueryScopeBindings Dictionary[ISymbol, GExpression] {
+        get;
+    }
 
     // Instance helpers synthesized while translating the current aggregate.
     prop PendingInstanceSynthHelpers List[MethodDeclaration]?

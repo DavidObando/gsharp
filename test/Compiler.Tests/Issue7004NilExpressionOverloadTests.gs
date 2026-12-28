@@ -10,6 +10,37 @@ import Xunit
 
 class Issue7004NilExpressionOverloadTests {
     @Fact
+    func NestedDelegateResultsPreferAValueReturningDelegate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace NilNested7004;
+public static class Api {
+    public static string N(Expression<Func<Action>> f) => "tree";
+    public static string N(Func<Func<string>> f) => f() == null ? "delegate nil" : "wrong";
+    public static string Deep(Func<Func<Func<string>>> f) => f() == null ? "deep nil" : "wrong";
+    public static string Deep(Expression<Func<Func<Action>>> f) => "tree";
+    public static string Alone(Expression<Func<Action>> f) => f.Compile()() == null ? "tree nil" : "wrong";
+    public static string Tie(Expression<Func<Func<string>>> f) => "tree";
+    public static string Tie(Func<Func<string>> f) => "delegate";
+}
+`, "NilNested7004Api")
+        let program = fixture.Compile(`import System
+import NilNested7004
+Console.WriteLine(Api.N(() -> nil))
+Console.WriteLine(Api.Deep(() -> nil))
+Console.WriteLine(Api.Alone(() -> nil))
+`, "NilNested7004Consumer", true, "/r:" + api)
+        Assert.Equal("delegate nil\ndeep nil\ntree nil\n", fixture.Run(program))
+        let (code, output) = fixture.TryCompile(`import NilNested7004
+let result = Api.Tie(() -> nil)
+`, "NilNestedTie7004", true, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains(": error GS0160:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
     func NilExpressionTreeAndPlainDelegateStayAmbiguous() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(`#nullable disable

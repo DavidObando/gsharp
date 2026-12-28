@@ -143,6 +143,9 @@ class LocalDeclarationStatement : GStatement {
         get;
     }
 
+    /// Gets or sets whether the local has an explicit `scoped` modifier.
+    prop IsScoped bool
+
     /// Gets a value indicating whether the alias prohibits writes.
     prop IsReadOnlyRefAlias bool {
         get;

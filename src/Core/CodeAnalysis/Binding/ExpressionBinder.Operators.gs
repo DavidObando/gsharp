@@ -5203,11 +5203,11 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
-                    return ClassifyDeferredBranchyArgumentForClr(
-                        boundArguments[argIndex],
-                        nativeTarget,
-                        nativeConversions
-                    )
+                    return if parameter.Member is ConstructorInfo {
+                        ClassifyDeferredBranches(boundArguments[argIndex], nativeTarget, nativeConversions)
+                    } else {
+                        ClassifyDeferredBranchyArgumentForClr(boundArguments[argIndex], nativeTarget, nativeConversions)
+                    }
                 }
                 if sourceType != TypeSymbol.Error && TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _) {
                     let alreadyImplicit = (

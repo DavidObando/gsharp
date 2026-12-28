@@ -136,6 +136,18 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 return BuildClrPropertyAccessExpression(clrProperty, parameterMap)
             }
             case index is BoundIndexExpression {
+                if index.Target.Type == TypeSymbol.String {
+                    return BuildImportedInstanceCallExpression(
+                        BoundImportedInstanceCallExpression(
+                            index.Syntax,
+                            index.Target,
+                            StringCharsGetter,
+                            index.Type,
+                            ImmutableArray.Create(index.Index)
+                        ),
+                        parameterMap
+                    )
+                }
                 if index.Indices.Length > 1 {
                     return BoundClrStaticCallExpression(
                         expression.Syntax,
@@ -528,7 +540,19 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create(left, UpcastToExpression(rightNot))
             )
         }
-        let leftExpr = UpcastToExpression(this.TranslateExpression(binary.Left, parameterMap))
+        // Box a type parameter that is not known to be a reference type.
+        // A closed value type cannot compare directly with an object-typed null constant.
+        let left = if (
+            binary.Op.Kind == BoundBinaryOperatorKind.Equals || binary.Op.Kind == BoundBinaryOperatorKind.NotEquals
+        ) &&
+            binary.Left.Type is TypeParameterSymbol &&
+            NullabilityImportRule.ClassifyArgument(binary.Left.Type) != TypeArgumentKind.Reference &&
+            binary.Right.Type == TypeSymbol.Null {
+            cast[BoundExpression](BoundConversionExpression(binary.Left.Syntax, ObjectTypeSymbol, binary.Left))
+        } else {
+            binary.Left
+        }
+        let leftExpr = UpcastToExpression(this.TranslateExpression(left, parameterMap))
         let rightExpr = UpcastToExpression(this.TranslateExpression(binary.Right, parameterMap))
         let method = switch binary.Op.Kind {
             case BoundBinaryOperatorKind.Sum when binary.Type == TypeSymbol.String: GetRequiredMethod(
@@ -1126,10 +1150,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create[BoundExpression](BuildTypeArray(GetArgumentTypes(constructor.Arguments)))
             )
         }
-        // Only property-based anonymous objects carry the NewExpression.Members
-        // contract. Named positional data types can also have properties without
-        // fields, including properties that hide inherited members.
-        if (constructor.StructType.Definition ?? constructor.StructType).HasAnonymousConstructorMembers {
+        if HasAnonymousConstructorMembers(constructor) {
             let membersArray = BuildMemberInfoArray(
                 constructor.StructType,
                 constructor.StructType.PrimaryConstructorParameters
@@ -1158,6 +1179,37 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 )
             )
         )
+    }
+
+    // Named records do not carry NewExpression.Members. cs2gs marks its named
+    // stand-ins for C# anonymous types with a generated-code identifier.
+    private func HasAnonymousConstructorMembers(constructor BoundConstructorCallExpression) bool {
+        let type = constructor.StructType
+        let definition = type.Definition ?? type
+        return definition.HasAnonymousConstructorMembers ||
+            (
+                constructor.SelectedConstructor == nil &&
+                    definition.IsClass &&
+                    definition.IsData &&
+                    definition.HasPrimaryConstructor &&
+                    type.PrimaryConstructorParameters.Length == constructor.Arguments.Length &&
+                    definition
+                        .GetAttributes()
+                        .Any(
+                            (attribute BoundAttribute) -> MetadataTypeSymbolQueries.HasFullName(
+                                attribute.AttributeType,
+                                "System.CodeDom.Compiler.GeneratedCodeAttribute"
+                            ) &&
+                                attribute.GetConstructorArgument(0, "tool")?.Value is "cs2gs:anonymous-type"
+                        ) &&
+                    type.PrimaryConstructorParameters.All(
+                        (parameter ParameterSymbol) -> BoundStructLiteralExpression.GetPrimaryMember(
+                            type,
+                            parameter.Name
+                        ) is PropertySymbol{HasGetter: true} property &&
+                            property.Type == parameter.Type
+                    )
+            )
     }
 
     private func BuildClrConstructorExpression(
@@ -2069,6 +2121,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(string),
             typeof([]Expression)
         )
+        private let StringCharsGetter MethodInfo = GetRequiredMethod(typeof(string), "get_Chars", typeof(int32))
+
         private let ExpressionCallInstanceMethodInfoMethod MethodInfo = GetRequiredMethod(
             typeof(Expression),
             "Call",

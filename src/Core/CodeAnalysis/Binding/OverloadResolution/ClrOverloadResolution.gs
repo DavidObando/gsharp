@@ -5355,7 +5355,7 @@ internal shared class ClrOverloadResolution {
     /// @param mapping The source-index to parameter-position mapping.
     /// @returns True when a reordering mapping was produced.
     internal func TryBuildNamedArgumentReordering(
-        openMethod MethodInfo?,
+        openMethod MethodBase?,
         argCount int32,
         argumentNames IReadOnlyList[string?]?,
         isExpanded bool,
