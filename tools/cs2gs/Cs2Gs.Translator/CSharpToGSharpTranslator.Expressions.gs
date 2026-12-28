@@ -3516,13 +3516,59 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
+            let (storage, suppressed, copy, borrow) = this.ClassifyConstrainedReceiver(recv)
+            if storage == nil ||
+                copy &&
+                DependsOnEnclosingConditionalReceiver(storage) &&
+                this.state.ConditionalReceiverReplacement == nil ||
+                !suppressed &&
+                !copy &&
+                !borrow {
+                return false
+            }
+            let value = this.TranslateExpression(storage)
+            if value != nil && borrow {
+                if this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                    let receiver = this.StaticQualifierReceiver(unsafeType, storage.GetLocation())
+                    result = InvocationExpression(
+                        MemberAccessExpression(receiver, "AsRef"),
+                        []GExpression{UnaryExpression("in ", value)}
+                    )
+                } else {
+                    this.context.ReportUnsupported(
+                        storage,
+                        "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
+                    )
+                    result = value
+                }
+            } else if value != nil && copy {
+                let temp = this.NewHandlerTempName()
+                result = BlockExpression(
+                    []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
+                    IdentifierExpression(temp)
+                )
+            } else {
+                result = value
+            }
+            return true
+        }
+
+        private func ClassifyConstrainedReceiver(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax)(
+            Storage Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            Suppressed bool,
+            Copy bool,
+            Borrow bool
+        ) {
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
                 this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             is not ITypeParameterSymbol{IsReferenceType: false} ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
-                return false
+                return (nil, false, false, false)
             }
             let member = switch recv.Parent {
                 case MemberAccessExpressionSyntax or ElementAccessExpressionSyntax: recv.Parent
@@ -3531,7 +3577,7 @@ partial class CSharpToGSharpTranslator {
                 default: default(Microsoft.CodeAnalysis.SyntaxNode?)
             }
             if member == nil {
-                return false
+                return (nil, false, false, false)
             }
             var access = member
             while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
@@ -3563,7 +3609,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
-                return false
+                return (nil, false, false, false)
             }
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
@@ -3573,28 +3619,25 @@ partial class CSharpToGSharpTranslator {
                 storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
-            let copy = !method.IsReadOnly &&
-                MayTranslateAsConstrainedStorage(operation) &&
-                !this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
-            if copy &&
+            let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
+            // By-value properties are temporaries unless the translation can address readonly auto-property storage.
+            let conditionalPropertyValue = operation is IPropertyReferenceOperation{
+                Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
+            } property &&
                 DependsOnEnclosingConditionalReceiver(storage) &&
-                this.state.ConditionalReceiverReplacement == nil {
-                return false
-            }
-            if !suppressed && !copy {
-                return false
-            }
-            let value = this.TranslateExpression(storage)
-            if value == nil || !copy {
-                result = value
-                return true
-            }
-            let temp = this.NewHandlerTempName()
-            result = BlockExpression(
-                []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
-                IdentifierExpression(temp)
+                !IsReadOnlyAutoPropertyStorage(property.Property)
+            return (
+                storage,
+                suppressed,
+                !method.IsReadOnly &&
+                    MayTranslateAsConstrainedStorage(operation) &&
+                    !writable &&
+                    !conditionalPropertyValue,
+                !method.IsReadOnly &&
+                    writable &&
+                    (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
+                    operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}
             )
-            return true
         }
 
         private func TranslateConditionalStorageReceiver(
@@ -3605,6 +3648,20 @@ partial class CSharpToGSharpTranslator {
         } else {
             this.TranslateExpression(recv)
         }
+
+        private func IsReadOnlyAutoPropertyStorage(property IPropertySymbol) bool ->
+        property.SetMethod is nil or
+            {IsInitOnly: true} &&
+            !property.IsAbstract &&
+            property.ContainingType?.TypeKind != TypeKind.Interface &&
+            property.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PropertyDeclarationSyntax source &&
+                    IsGetOnlyAutoProperty(source)
+            )
 
         // These expressions can use a storage address in G#, even when C# reads a value.
         private func MayTranslateAsConstrainedStorage(operation IOperation?) bool -> switch operation {
@@ -3638,7 +3695,7 @@ partial class CSharpToGSharpTranslator {
                         this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
             case instance is IInstanceReferenceOperation:
-            (this.context.SemanticModel.GetEnclosingSymbol(position) as IMethodSymbol)?.IsReadOnly != true
+            this.IsWritableConstrainedThis(position)
             case property is IPropertyReferenceOperation: property.Property.ReturnsByRef
             case invocation is IInvocationOperation: invocation.TargetMethod.ReturnsByRef
             case conditional is IConditionalOperation: conditional.IsRef &&
@@ -3647,6 +3704,13 @@ partial class CSharpToGSharpTranslator {
             default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
         }
 
+        // A state machine gets its own struct receiver.
+        private func IsWritableConstrainedThis(position int32) bool ->
+        this
+            .context
+            .SemanticModel
+            .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false, IsIterator: false}
+
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
         this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
             SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
@@ -3654,7 +3718,7 @@ partial class CSharpToGSharpTranslator {
                 if field.Field.IsStatic {
                     method.MethodKind == MethodKind.StaticConstructor
                 } else {
-                    method.MethodKind == MethodKind.Constructor &&
+                    (method.MethodKind == MethodKind.Constructor || method.IsInitOnly) &&
                         field.Instance is IInstanceReferenceOperation{
                             ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
                         }
@@ -27951,7 +28015,7 @@ partial class CSharpToGSharpTranslator {
             if this.state.HoistedHandlerArguments.TryGetValue(argument, out var hoistedHandlerArgument) {
                 return hoistedHandlerArgument
             }
-            let translated GExpression? = this.TranslateExpression(argument.Expression)
+            let translated = this.PreserveWideConstantArgument(argument, this.TranslateExpression(argument.Expression))
             // Issue #3564: a TUPLE-typed key whose G#-side elements are
             // promoted-nullable while the indexer's key tuple elements are not
             // (`store[key]` where `key` is `(ISymbol?, SyntaxNode)` against a
