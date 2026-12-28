@@ -7134,7 +7134,39 @@ class Conversion {
             UnwrapPlatformAndNullable(type)
         )
 
+        @ThreadStatic
+        private var activeVarianceCache Dictionary[TypeSymbol, Dictionary[TypeSymbol, int32]]?
+
         internal func IsVarianceArgumentCompatible(
+            source TypeSymbol,
+            target TypeSymbol,
+            allowPlatformNilCheck bool
+        ) bool {
+            let previous = activeVarianceCache
+            let cache = previous ??
+                Dictionary[TypeSymbol, Dictionary[TypeSymbol, int32]](ReferenceEqualityComparer.Instance)
+            activeVarianceCache = cache
+            try {
+                if !cache.TryGetValue(source, out var targets) {
+                    targets = Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+                    cache.Add(source, targets)
+                }
+                let prior = targets.GetValueOrDefault(target)
+                // Cache the two platform-check policies independently for this recursion.
+                let computed = if allowPlatformNilCheck { 4 } else { 1 }
+                let accepted = computed << 1
+                if (prior & computed) != 0 {
+                    return (prior & accepted) != 0
+                }
+                let result = ComputeVarianceArgumentCompatibility(source, target, allowPlatformNilCheck)
+                targets[target] = targets.GetValueOrDefault(target) | computed | (if result { accepted } else { 0 })
+                return result
+            } finally {
+                activeVarianceCache = previous
+            }
+        }
+
+        private func ComputeVarianceArgumentCompatibility(
             source TypeSymbol,
             target TypeSymbol,
             allowPlatformNilCheck bool
