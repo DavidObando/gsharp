@@ -5427,6 +5427,10 @@ internal class ConversionClassifier {
             "DisposeAsync",
             Type.EmptyTypes
         )
+        if disposeAsyncMethod != nil && NullableLifting.IsValueTypeNullableClr(disposeAsyncMethod.ReturnType) {
+            Diagnostics.ReportTypeIsNotAwaitable(location, ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod))
+            return nil
+        }
         if disposeAsyncMethod == nil ||
             disposeAsyncMethod.IsGenericMethod ||
             disposeAsyncMethod.ReturnType.FullName != "System.Threading.Tasks.ValueTask" {
