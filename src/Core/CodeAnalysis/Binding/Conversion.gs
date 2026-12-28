@@ -2196,7 +2196,9 @@ class Conversion {
                     SliceConvertsToInterfaceSymbolically(sliceForIface, to) {
                     return Conversion.Implicit
                 }
-                return if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
+                return if allowExplicitReference &&
+                    (NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) &&
+                    HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                     Conversion.Explicit
                 } else {
                     Conversion.None
@@ -2337,11 +2339,19 @@ class Conversion {
                         (to is FunctionTypeSymbol && MetadataTypeSymbolQueries.HasLegacyClrType(to)) ||
                         DeclarationBinder.TryGetRankOneNonSzArrayElementType(to, out _)
                 ) {
-                return if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
-                    Conversion.Explicit
-                } else {
-                    Conversion.None
+                if allowExplicitReference &&
+                    annotatedFrom != nil &&
+                    annotatedTo != nil &&
+                    (to is FunctionTypeSymbol || HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)) &&
+                    HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
+                    return Conversion.Explicit
                 }
+                if allowStructuralProjection &&
+                    !RequiresSymbolicTypeArgumentIdentity(from) &&
+                    StructuralProjectionPlanner.CanProject(from, to) {
+                    return Conversion.StructuralProjection
+                }
+                return Conversion.None
             }
             if (
                 ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(to)
