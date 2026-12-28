@@ -857,17 +857,7 @@ internal partial class ExpressionBinder {
                 } finally {
                     binderCtx.AllowedMovableFixedBufferSyntax = previousAllowedFixedBuffer
                 }
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             case ne is NameExpressionSyntax {
                 if ne.IdentifierToken.IsMissing {
@@ -12727,17 +12717,7 @@ internal partial class ExpressionBinder {
             }
             case ix is IndexExpressionSyntax {
                 let indexTarget = BindTypeParameterStaticAccessorStep(tpSym, leftName, ix.Target)
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             case callSyntax is CallExpressionSyntax {
                 {

@@ -3170,17 +3170,7 @@ internal partial class ExpressionBinder {
             }
             case ix is IndexExpressionSyntax {
                 let indexTarget = BindUserTypeStaticAccessorStep(structSym, ix.Target, qualifierSyntax)
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             default {
                 return BoundErrorExpression(nil)
@@ -4500,12 +4490,26 @@ internal partial class ExpressionBinder {
         return error
     }
 
+    /// Binds the operands of the postfixes of a construction that failed, so that their own errors are reported.
+    /// @param postfixes The postfixes, as (cref:TrySplitQualifiedConstruction) returns them.
+    /// @param error The error that keeps the operands.
+    private func CollectFailedPostfixes(postfixes Stack[ExpressionSyntax], error BoundErrorExpression) {
+        for postfix in postfixes {
+            CollectFailedOperands(postfix, error)
+        }
+    }
+
     private func CollectFailedMemberTailExpressions(memberPart ExpressionSyntax, error BoundErrorExpression) {
+        if PostfixTarget(memberPart) is {} target {
+            CollectFailedMemberTailExpressions(target, error)
+        }
+        CollectFailedOperands(memberPart, error)
+    }
+
+    /// Binds the operands of one part of a failed expression, without the target of a postfix.
+    private func CollectFailedOperands(memberPart ExpressionSyntax, error BoundErrorExpression) {
         switch memberPart {
             case call is CallExpressionSyntax {
-                if call.Callee != nil {
-                    CollectFailedMemberTailExpressions(call.Callee, error)
-                }
                 if call.TypeArgumentList is {} callTypeArguments {
                     for argument in callTypeArguments.Arguments {
                         let _ = bindTypeClause(argument)
@@ -4530,29 +4534,21 @@ internal partial class ExpressionBinder {
                 BindTypeArgumentsForRejectionRecovery(generic)
             }
             case index is IndexExpressionSyntax {
-                CollectFailedMemberTailExpressions(index.Target, error)
                 for indexArgument in index.Indices {
                     error.KeepOperands(BindExpression(indexArgument))
                 }
             }
             case creation is ObjectCreationExpressionSyntax {
-                if creation.Target != nil {
-                    CollectFailedMemberTailExpressions(creation.Target, error)
-                }
                 for initializer in creation.Initializers {
                     CollectFailedInitializerValue(initializer.Value, error)
                 }
             }
             case collection is CollectionInitializerExpressionSyntax {
-                if collection.Target != nil {
-                    CollectFailedMemberTailExpressions(collection.Target, error)
-                }
                 for element in BindCollectionElementValues(collection) {
                     error.KeepOperands(element)
                 }
             }
             case accessor is AccessorExpressionSyntax {
-                CollectFailedMemberTailExpressions(accessor.LeftPart, error)
                 CollectFailedMemberTailExpressions(accessor.RightPart, error)
             }
             case unary is UnaryExpressionSyntax {
