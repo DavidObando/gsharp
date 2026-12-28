@@ -436,6 +436,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         call.Span.Start == candidate.Location.Span.Start &&
         call.Span.End == candidate.Location.Span.End
 
+    // The target of a candidate rejected a return in its direct lambda argument.
+    internal func MarkLambdaResultFailureSince(mark int32, call TextLocation?) {
+        if call == nil {
+            return
+        }
+        for diagnostic in VisibleSince(mark) {
+            if diagnostic.Id == DiagnosticDescriptors.InvalidReturnExpression.Id {
+                NilLambdaTargetFailures.AddOrUpdate(diagnostic, call)
+            }
+        }
+    }
+
     /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
     /// the rejection of an explicitly typed lambda parameter by the delegate
     /// parameter of a candidate of the call at [`owningCall`](paramref). That

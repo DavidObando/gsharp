@@ -1018,6 +1018,14 @@ The signature restriction does not apply when lowering does not create a state
 machine, such as for a function that returns an already constructed sequence
 or a method emitted directly with Runtime Async.
 
+A ref struct value or managed reference cannot retain a borrow of a local
+variable's storage slot in a local declared in an outer block. This rule
+also applies to loop and pattern variables. Calls respect `scoped` contracts:
+a `scoped` reference parameter does not contribute its argument's slot to
+the escaping result or to another argument. A same-block or outer-block
+slot can be borrowed. G# permits assigning a `stackalloc` span from an
+inner block to an outer local because the allocation lives until the function
+returns, rather than in a slot whose lifetime ends with the block.
 ## Declarations and scope
 
 ### Packages and imports
@@ -1087,6 +1095,7 @@ List/span variadic carriers support source-declared elements and in-scope generi
 
 In expanded form, a bare `default` takes the element type, not the carrier type.
 For `func F(xs ...int32?)`, `F(default)` passes one element whose value is `nil`.
+An imported CLR `params` array instead follows C#: the same call uses normal form and passes a null array.
 
 A `;` in place of the `Block` body marks the declaration as "no managed body". The body-less form is reserved for functions annotated with `@DllImport("libname", ...)` or `@LibraryImport("libname", ...)` (top-level or in a `shared` block) — see [Native interop (P/Invoke)](#native-interop-pinvoke). An unannotated `;` body is rejected with `GS0325`.
 
@@ -1331,9 +1340,11 @@ indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared
 `this[System.Index]` indexer. Writes and compound assignments through an
 indexer evaluate the receiver and each argument once, then store through the
-setter, or through a writable `ref` getter when there is no setter. A
-writable struct field is updated in place whether the field name is
-qualified or unqualified.
+setter, or through a writable `ref` getter when there is no setter. On a
+writable struct receiver, a compound assignment reads through the getter
+after it evaluates the index arguments. The getter and setter use the same
+receiver storage. A writable struct field is updated in place whether the
+field name is qualified or unqualified.
 
 A property declared on a **generic** type whose type mentions a class type
 parameter (`prop Value T`, or a constructed form such as `prop Items []T`) is
@@ -1604,6 +1615,12 @@ to the selected delegate's return type. Without a function or delegate
 signature, a lambda that returns only `nil` cannot infer its return type
 (`GS0362`). For example, write `let f () -> string? = () -> nil`
 instead of `let f = () -> nil`.
+
+When an outer lambda's expected signature returns a delegate, that delegate
+can supply the signature for an inner lambda. This also applies when a
+constructed receiver supplies the expected signature through a type argument.
+An async lambda that targets a plain `Task` can discard a trailing `nil`
+expression; an explicit `return nil` still needs a value-returning target.
 
 ### Accessor chains
 
@@ -2098,7 +2115,9 @@ let triple (int32) -> int32 = (x) -> {
 let inc = func (x int32) int32 { return x + 1 }
 ```
 
-Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. When a generic method's type parameter appears only in a delegate parameter's return type, it is inferred from the lambda's body once the delegate's parameter types are known, as in C# output-type inference: `Map(xs, x -> x.ToString())` against `func Map[T, R](xs List[T], f Func[T, R]) R` infers `R = string`. An untyped lambda has no type of its own, so it can't infer an ordinary `T` parameter; `Add(sp -> Gate())` selects `Add[T](f Func[IServiceProvider, T])` over `Add[T](x T)`. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
+Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. When a generic method's type parameter appears only in a delegate parameter's return type, it is inferred from the lambda's body once the delegate's parameter types are known, as in C# output-type inference: `Map(xs, x -> x.ToString())` against `func Map[T, R](xs List[T], f Func[T, R]) R` infers `R = string`. For imported methods, the inferred result can also supply an input type for another lambda in the same call. For example, in `xs.SelectMany(x -> ys, (x, y) -> x * y)` the element type of `ys` supplies the type of `y`, including when the selectors are expression trees. An untyped lambda has no type of its own, so it can't infer an ordinary `T` parameter; `Add(sp -> Gate())` selects `Add[T](f Func[IServiceProvider, T])` over `Add[T](x T)`. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
+
+For imported expression-tree overloads, a lambda whose expression body is `nil` requires a result type that admits `nil`. For example, `x -> nil` can select `Expression[Func[T, Task]]` with an oblivious `Task` result, not `Expression[Action[T]]`.
 
 A value returned by a lambda must convert implicitly to the target delegate's result type, even when the lambda spells out its parameter types and the delegate's result type is determined by generic substitution. For an async lambda, this conversion applies to the awaited result type.
 
