@@ -2328,36 +2328,24 @@ internal partial class MethodBodyEmitter {
         this.EmitExpression(node.Condition)
         this.il.Branch(ILOpCode.Brfalse, falseLabel)
         this.EmitExpression(node.WhenTrue)
-        this.EmitInterfaceMergeCastIfNeeded(node.WhenTrue, node.Type)
+        this.EmitReferenceMergeCastIfNeeded(node.WhenTrue, node.Type)
         if node.WhenTrue.Type != TypeSymbol.Never {
             this.il.Branch(ILOpCode.Br, doneLabel)
         }
         this.il.MarkLabel(falseLabel)
         this.EmitExpression(node.WhenFalse)
-        this.EmitInterfaceMergeCastIfNeeded(node.WhenFalse, node.Type)
+        this.EmitReferenceMergeCastIfNeeded(node.WhenFalse, node.Type)
         this.il.MarkLabel(doneLabel)
     }
 
-    /// Issue #1480: when a conditional/if-expression or null-coalescing (`??`)
-    /// result type is an interface (or a nullable interface), a class branch that
-    /// implements that interface is a reference-level no-op at emit time — the
-    /// value left on the stack is the concrete class, not the interface. At the
-    /// branches' merge point the CLR verifier computes the least-common type of
-    /// the two branch classes, which is their shared <em>base class</em> (the
-    /// verifier merge never yields an interface), so the merged value fails to
-    /// satisfy the interface-typed consumer
-    /// (`StackUnexpected [found ref 'Base'][expected ref 'IShape']`) →
-    /// unverifiable IL / (cref:System.InvalidProgramException). Emit an
-    /// explicit `castclass` to the interface on each value branch so both
-    /// branches leave exactly the interface reference and the merge is the
-    /// interface itself. The cast is verifiable because the binder already proved
-    /// every branch implicitly converts to the interface. A `never` (throw)
-    /// or `nil` branch leaves no class value to realign and is skipped.
+    /// Leave the declared reference type on each branch of the join (#1480, #7100).
+    /// The verifier can merge interface implementations to a base class or variant delegates to `MulticastDelegate`.
+    /// The cast does not change the referenced value. Skip branches that produce nil or never return.
     /// @param branch The bound branch expression.
     /// @param resultType The conditional/coalesce result type.
-    private func EmitInterfaceMergeCastIfNeeded(branch BoundExpression, resultType TypeSymbol) {
+    private func EmitReferenceMergeCastIfNeeded(branch BoundExpression, resultType TypeSymbol) {
         let castTarget = if resultType.TryGetStatedNullableUnderlying(out var nrt) { nrt } else { resultType }
-        if !IsInterfaceTargetType(castTarget) {
+        if !IsInterfaceTargetType(castTarget) && !MethodBodyHandleQueries.IsAnyDelegateType(castTarget) {
             return
         }
         let branchType = branch?.Type

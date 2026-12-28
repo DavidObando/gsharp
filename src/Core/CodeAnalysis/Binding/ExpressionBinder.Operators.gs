@@ -2836,14 +2836,28 @@ internal partial class ExpressionBinder {
             boundRight.Type is TupleTypeSymbol {
             return BindTupleEquality(syntax, operatorKind, operatorLocation, operatorText, boundLeft, boundRight)
         }
-        if operatorKind == SyntaxKind.QuestionQuestionToken &&
-            boundRight.Type == TypeSymbol.Null &&
-            !binderCtx.ValidateSourceNullableResult(
-                boundLeft.Type,
-                operatorLocation,
-                []TypeSymbol{boundLeft.Type, boundRight.Type}
-            ) {
-            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+        if operatorKind == SyntaxKind.QuestionQuestionToken {
+            if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
+                boundLeft = narrowedLeft.Operand
+            }
+            if Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+                (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
+                Diagnostics.ReportUndefinedBinaryOperator(
+                    operatorLocation,
+                    operatorText,
+                    boundLeft.Type,
+                    boundRight.Type
+                )
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
+            if boundRight.Type == TypeSymbol.Null &&
+                !binderCtx.ValidateSourceNullableResult(
+                    boundLeft.Type,
+                    operatorLocation,
+                    []TypeSymbol{boundLeft.Type, boundRight.Type}
+                ) {
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
         }
         var boundOperator BoundBinaryOperator? = BindBinaryOperatorWithNumericAdaptation(
             operatorKind,
@@ -3076,9 +3090,15 @@ internal partial class ExpressionBinder {
             boundRight.Type != TypeSymbol.Never {
             boundRight = conversions.BindConversion(rightLocation, boundRight, boundOperator.Type)
         }
-        if boundOperator.Kind == BoundBinaryOperatorKind.NullCoalesce &&
-            NeedsBoundCoalesceLeftConversion(boundLeft.Type, boundOperator.Type) {
-            return BindCoalesceWithConvertedLeft(boundLeft, boundRight, boundOperator.Type, leftLocation)
+        if boundOperator.Kind == BoundBinaryOperatorKind.NullCoalesce {
+            if boundLeft is BoundErrorExpression || boundRight is BoundErrorExpression {
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
+            if boundLeft.Type == TypeSymbol.Null && boundOperator.Type.IsValueTypeNullable {
+                boundLeft = conversions.BindConversion(leftLocation, boundLeft, boundOperator.Type)
+            } else if NeedsBoundCoalesceLeftConversion(boundLeft.Type, boundOperator.Type) {
+                return BindCoalesceWithConvertedLeft(boundLeft, boundRight, boundOperator.Type, leftLocation)
+            }
         }
         // Issue #3317 / ADR-0159: with sound empty-instance zero values, a nil
         // comparison whose non-nil operand's STATIC type is a bare (non-`?`)

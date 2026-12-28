@@ -122,12 +122,69 @@ Console.WriteLine(y ?? "n/a")`
         let source = `package P
 import System.Collections.Generic
 
-func Join(x ` + left + `?, y ` + right + `) ` + right + ` -> x ?? y
+func Join(x ` + left + `?, y ` + right + `) ` + right + ` ->
+    x ?? y
 
 let _ = Join(nil, ` + right + `())`
         let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
         Assert.NotEqual(0, exitCode)
-        Assert.True(diagnostics.Contains("error GS0129"), diagnostics)
+        let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(5,7,5,9): error GS0129:", error)
+    }
+
+    @Theory
+    @InlineData("int32", "x", "5")
+    @InlineData("Token", "x", "Token{Value: 5}")
+    @InlineData("int32", "nil", "5")
+    func InvalidValueOperand_ReportsOperatorError(type string, left string, fallback string) {
+        let source = `package P
+struct Token { var Value int32 }
+func Read(x ` + type + `) ` + type + ` ->
+    ` + left + ` ?? ` + fallback + `
+`
+        let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exitCode)
+        let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+        let start = 6 + left.Length
+        Assert.Contains(".gs(4,$start,4,${start + 2}): error GS0129:", error)
+    }
+
+    @Fact
+    func FlowNarrowedNullableValue_StillCoalesces() {
+        const source = `package P
+import System
+func Read(x int32?) int32 {
+    if x == nil { return 7 }
+    return x ?? throw Exception("unexpected fallback")
+}
+Console.WriteLine(Read(3))
+Console.WriteLine(Read(nil))`
+        let output = CompileAndRun(source)
+        Assert.Equal("3\n7\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    @Fact
+    func NilLiteral_CoalescesWithNullableValue() {
+        const source = `package P
+import System
+func Read(x int32?) int32? -> nil ?? x
+Console.WriteLine(Read(3))
+Console.WriteLine(Read(nil) == nil)`
+        let output = CompileAndRun(source)
+        Assert.Equal("3\nTrue\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    @Fact
+    func VariantDelegates_CoalesceAndInvoke() {
+        const source = `package P
+import System
+func Invoke(a Func[object, string]?, b Func[string, string]) string -> (a ?? b)("value")
+let left Func[object, string] = (x object) -> "left"
+let right Func[string, string] = (x string) -> "right"
+Console.WriteLine(Invoke(left, right))
+Console.WriteLine(Invoke(nil, right))`
+        let output = CompileAndRun(source)
+        Assert.Equal("left\nright\n".ReplaceLineEndings(Environment.NewLine), output)
     }
 
     @Fact
