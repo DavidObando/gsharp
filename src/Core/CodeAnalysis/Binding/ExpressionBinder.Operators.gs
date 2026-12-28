@@ -5183,10 +5183,12 @@ internal partial class ExpressionBinder {
                             nilTarget,
                             nativeTarget
                         ) is {} applicable {
-                        return if applicable {
+                        return if !applicable {
+                            ClrOverloadResolution.ImplicitConversionKind.None
+                        } else if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) {
                             ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
                         } else {
-                            ClrOverloadResolution.ImplicitConversionKind.None
+                            ClrOverloadResolution.ImplicitConversionKind.MixedNilLambdaApplicability
                         }
                     }
                     return if nativeConversions.IsLambdaApplicableToTarget(

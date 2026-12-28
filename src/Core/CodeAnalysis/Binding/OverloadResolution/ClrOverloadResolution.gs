@@ -52,6 +52,7 @@ internal shared class ClrOverloadResolution {
         SymbolicConversionMismatch,
         // Use this callback result only when an inferred slot has no ordinary conversion.
         ContextualLambdaApplicability,
+        MixedNilLambdaApplicability,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -968,7 +969,8 @@ internal shared class ClrOverloadResolution {
             var hasUsableNormalForm = false
             for var i = normalStart; i < applicable.Count; i++ {
                 if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
-                    !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) {
+                    !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) &&
+                    !applicable[i].Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
                     hasUsableNormalForm = true
                     break
                 }
@@ -1022,6 +1024,41 @@ internal shared class ClrOverloadResolution {
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
                 continue
+            }
+        }
+        if applicable.Any(
+            (
+                candidate(
+                    Method T,
+                    Conversions[]ImplicitConversionKind,
+                    ParamTypes[]Type,
+                    Mapping[]?int32,
+                    IsExpanded bool
+                )
+            ) ->
+            candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+        ) {
+            let treeSlots = [argTypes.Count]bool
+            for candidate in applicable {
+                if candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+                    continue
+                }
+                for var i = 0; i < candidate.ParamTypes.Length; i++ {
+                    treeSlots[i] |= MemberLookup.TryGetExpressionTreeDelegateType(candidate.ParamTypes[i], out _)
+                }
+            }
+            for var c = applicable.Count - 1; c >= 0; c-- {
+                let conversions = applicable[c].Conversions
+                for var i = 0; i < conversions.Length; i++ {
+                    if conversions[i] != ImplicitConversionKind.MixedNilLambdaApplicability {
+                        continue
+                    }
+                    if !treeSlots[i] {
+                        applicable.RemoveAt(c)
+                        break
+                    }
+                    conversions[i] = ImplicitConversionKind.DelegateReturnCovariance
+                }
             }
         }
         if applicable.Count == 0 ||
@@ -7054,7 +7091,8 @@ internal shared class ClrOverloadResolution {
                     resolvedTypeArgSymbols
                 )
                 if symbolicOpinion is {} symbolicConversion &&
-                    symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
+                    symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
+                    symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                     if symbolicConversion == ImplicitConversionKind.None {
                         ok = false
                         break
@@ -7200,9 +7238,14 @@ internal shared class ClrOverloadResolution {
                         argTypes[i] != nil &&
                         IsLambdaBodyConvertibleToDelegate(paramTypes[i], argTypes[i]!!, supplementaryInterfaceCheck) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
-                    } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                    } else if (
+                        symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability ||
+                            symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability
+                    ) &&
                         IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
+                        conv = ImplicitConversionKind.MixedNilLambdaApplicability
                     } else {
                         if missingArgHierarchy != nil &&
                             argTypes[i] is {} failedArgType &&
@@ -7705,7 +7748,8 @@ internal shared class ClrOverloadResolution {
                 resolvedTypeArgSymbols
             )
             if symbolicOpinion is {} symbolicConversion &&
-                symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability {
+                symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
+                symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                 if symbolicConversion == ImplicitConversionKind.None {
                     return
                 }
@@ -7752,9 +7796,14 @@ internal shared class ClrOverloadResolution {
                 } else if openLiteralArgumentCheck?(i, target) == true &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.StructuralProjection
-                } else if symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability &&
+                } else if (
+                    symbolicOpinion == ImplicitConversionKind.ContextualLambdaApplicability ||
+                        symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability
+                ) &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.DelegateReturnCovariance
+                } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
+                    conv = ImplicitConversionKind.MixedNilLambdaApplicability
                 } else {
                     if missingArgHierarchy != nil &&
                         argTypes[i] is {} failedExpandedArgType &&
