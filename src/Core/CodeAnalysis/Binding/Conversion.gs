@@ -3365,7 +3365,7 @@ class Conversion {
             // (`IEnumerable[string?]` -> `List[string]`, `IEnumerable[object?]` ->
             // `List[string]` / `IEnumerable[string]`, `List[string?]` -> `IEnumerable[string]`).
             if HasIncompatibleCheckedReferenceContract(contractFrom, contractTo) {
-                return false
+                return HasErasedCheckedReferenceOverlap(from, to)
             }
             // A checked downcast exists whenever the target widens back to the
             // source. Disable this same explicit-reference fallback during the
@@ -3427,6 +3427,7 @@ class Conversion {
                 ) &&
                 IsReferenceLikeTarget(source) &&
                 IsReferenceLikeTarget(target) &&
+                CheckedOverlapPreservesNestedNullability(source, target) &&
                 MemberLookup.TryProjectErasedClrType(source, out var sourceClr) &&
                 MemberLookup.TryProjectErasedClrType(target, out var targetClr) &&
                 // An erased leaf is not a nominal type, even for a checked cast.
@@ -3439,6 +3440,45 @@ class Conversion {
                     ClrTypeUtilities.IsAssignableByName(sourceClr, targetClr) ||
                         ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
                 )
+        }
+
+        private func CheckedOverlapPreservesNestedNullability(source TypeSymbol, target TypeSymbol) bool ->
+        (
+            !TypeSymbol.ContainsReferenceNullableAnnotation(source) &&
+                !TypeSymbol.ContainsReferenceNullableAnnotation(target)
+        ) ||
+            HasUnchangedProjectedContracts(source, target) ||
+            HasUnchangedProjectedContracts(target, source)
+
+        private func HasUnchangedProjectedContracts(source TypeSymbol, target TypeSymbol) bool {
+            let views = List[ImmutableArray[TypeSymbol]]()
+            let _ = TryProjectTypeArgumentsToSupertype(
+                source,
+                target,
+                out _,
+                out var targetArguments,
+                includeAllPositions: true,
+                acceptProjection: (projected ImmutableArray[TypeSymbol]) -> {
+                    views.Add(projected)
+                    return false
+                }
+            )
+            for projected in views {
+                if projected.Length != targetArguments.Length {
+                    continue
+                }
+                var unchanged = true
+                for var i = 0; i < projected.Length; i++ {
+                    if !HaveIdenticalTypeArgumentContracts(projected[i], targetArguments[i]) {
+                        unchanged = false
+                        break
+                    }
+                }
+                if unchanged {
+                    return true
+                }
+            }
+            return false
         }
 
         private func ClassifyCheckedArrayInterfaceOverlap(array TypeSymbol, iface TypeSymbol) bool? {
@@ -3478,6 +3518,10 @@ class Conversion {
             let from = UnwrapPlatformAndNullable(contractFrom)
             let to = UnwrapPlatformAndNullable(contractTo)
             if from == nil || to == nil || IsDelegateConformanceBoundary(from) || IsDelegateConformanceBoundary(to) {
+                return false
+            }
+            if !TypeSymbol.ContainsReferenceNullableAnnotation(from) &&
+                !TypeSymbol.ContainsReferenceNullableAnnotation(to) {
                 return false
             }
             if ClassifyCore(from, to, allowStructuralProjection: false, allowExplicitReference: false).IsImplicit {
