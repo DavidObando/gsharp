@@ -2248,7 +2248,8 @@ internal class LambdaBinder {
             if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
                 targetReturnType,
                 out var awaited,
-                out asyncReturnsValueTask
+                out asyncReturnsValueTask,
+                preservePlatformResult: true
             ) &&
                 ((awaited == TypeSymbol.Void) == (literal.Function.Type == TypeSymbol.Void)) {
                 logicalResultType = awaited
