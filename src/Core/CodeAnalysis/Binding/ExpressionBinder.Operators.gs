@@ -929,11 +929,7 @@ internal partial class ExpressionBinder {
         }
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !CallBindingHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                $scope.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, $scope.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,

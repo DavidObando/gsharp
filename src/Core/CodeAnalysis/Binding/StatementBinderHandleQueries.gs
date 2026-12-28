@@ -604,7 +604,7 @@ internal shared class StatementBinderHandleQueries {
     // StatementBinder.Blocks: throw, catch, select await, fixed, using, await for
     // -------------------------------------------------------------------------
 
-    /// Tells whether [`sourceType`](paramref) is assignable to `System.Exception` for `throw`.
+    /// Tells whether [`sourceType`](paramref) derives from `System.Exception`.
     /// Walks source class hierarchies into their imported base and enforces core-library `System.Exception`
     /// identity for handle-backed types so a fake external `System.Exception` is rejected.
     internal func IsAssignableToExceptionType(
@@ -667,19 +667,15 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
-    /// Tells whether a `catch` clause can name [`type`](paramref) (C# CS0155): a type that `throw` accepts, by
-    /// (cref:IsAssignableToExceptionType), or a type parameter whose (cref:TypeParameterSymbol.Bound) leads to
-    /// one. Such a bound proves that every type argument derives from `System.Exception`, so the CLR can match
-    /// the thrown object against it. A constraint on the chain that has an error
-    /// (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the bound unknown, so the clause is accepted.
+    /// Tells whether `throw` accepts a value of [`type`](paramref) and a `catch` clause can name it (C# CS0155):
+    /// an exception type, by (cref:IsAssignableToExceptionType), or a type parameter whose
+    /// (cref:TypeParameterSymbol.Bound) leads to one. Such a bound proves that every type argument derives
+    /// from `System.Exception`. A constraint on the chain that has an error
+    /// (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the bound unknown, so the type is accepted.
     /// So is an imported type whose hierarchy needs an assembly that was not supplied, which is only a warning
     /// (GS9100).
     /// O(d) for a chain of d bounds, plus the base walk of the final type.
-    internal func IsCatchableExceptionType(
-        type TypeSymbol,
-        exceptionType TypeSymbol,
-        references ReferenceResolver?
-    ) bool {
+    internal func IsExceptionType(type TypeSymbol?, exceptionType TypeSymbol, references ReferenceResolver?) bool {
         var current TypeSymbol? = type
         // The chain ends: the declaration binder clears a cyclic dependent bound
         // when it reports GS0581.
