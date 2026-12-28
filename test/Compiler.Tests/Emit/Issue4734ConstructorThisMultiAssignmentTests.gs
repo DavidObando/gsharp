@@ -100,6 +100,46 @@ func Main() { let cell = Cell(4) }
     }
 
     @Fact
+    func ConstructorArgumentsDeclareTheirBranchResultLocals() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ArgumentBranches
+import System
+open class Base {
+    init(first int32, second int32) { Console.Write("$first:$second;") }
+}
+class Direct : Base {
+    init(v int32) : base(Record(v), if v > 0 { v } else { throw InvalidOperationException("x") }) { }
+    convenience init() { init(if Record(3) > 0 { 3 } else { throw InvalidOperationException("x") }) }
+}
+class Primary(v int32?) : Base(Record(4), Normalize(v ?? {
+    var sum = 0
+    while sum < 7 { sum++ }
+    sum
+})) { }
+class Loops : Base {
+    init(flag bool) : base(Record(5), if flag {
+        var n = 0
+        while n < 8 { n++ }
+        n
+    } else { 0 }) { }
+}
+func Record(value int32) int32 {
+    Console.Write("[$value]")
+    return value
+}
+func Normalize(value int32) int32 -> value
+func Main() {
+    let direct = Direct()
+    let primary = Primary(nil)
+    let loops = Loops(true)
+    try { let bad = Direct(0) } catch (e InvalidOperationException) { Console.Write(e.Message) }
+}
+`, "ArgumentBranches7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("[3][3]3:3;[4]4:7;[5]5:8;[0]x", fixture.Run(dll))
+    }
+
+    @Fact
     func LiftedReadonlyStoresKeepTheOriginalConstructorReceiver() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`package ReadonlyBlockStores

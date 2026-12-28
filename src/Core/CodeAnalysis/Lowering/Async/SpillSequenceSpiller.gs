@@ -4178,7 +4178,7 @@ shared class SpillSequenceSpiller {
         /// Spills a list of arguments. When argument K contains an await,
         /// all previous arguments (0..K-1) that are not pure/constant are
         /// spilled to temps to preserve evaluation order.
-        internal func SpillArgumentList(
+        private func SpillArgumentList(
             arguments ImmutableArray[BoundExpression],
             spillEveryPreAwaitOperand bool = false
         )(
@@ -4315,6 +4315,16 @@ shared class SpillSequenceSpiller {
             locals.Add(temp)
             sideEffects.Add(BoundVariableDeclaration(nil, temp, value))
             return BoundVariableExpression(nil, temp)
+        }
+
+        internal func SpillConstructorArguments(arguments ImmutableArray[BoundExpression])(
+            Prelude BoundBlockStatement,
+            Arguments ImmutableArray[BoundExpression]
+        ) {
+            let (locals, effects, values) = SpillArgumentList(arguments)
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            FlushSideEffects(locals.ToImmutable(), effects.ToImmutable(), statements)
+            return (BoundBlockStatement(nil, statements.ToImmutable()), values.ToImmutable())
         }
 
         private func MakeLabel() BoundLabel {
@@ -4490,13 +4500,19 @@ shared class SpillSequenceSpiller {
             private func FlushSideEffects(
                 spill BoundSpillSequenceExpression,
                 builder ImmutableArray[BoundStatement].Builder
+            ) -> FlushSideEffects(spill.Locals, spill.SideEffects, builder)
+
+            private func FlushSideEffects(
+                locals ImmutableArray[LocalVariableSymbol],
+                effects ImmutableArray[BoundStatement],
+                builder ImmutableArray[BoundStatement].Builder
             ) {
                 // Emit variable declarations for the spill locals (they need IL slots).
-                for local in spill.Locals {
+                for local in locals {
                     // Only emit a declaration if the local isn't already declared as part
                     // of the side-effects (the await spill already uses BoundVariableDeclaration).
                     var alreadyDeclared = false
-                    for stmt in spill.SideEffects {
+                    for stmt in effects {
                         if stmt is BoundVariableDeclaration decl && decl.Variable == local {
                             alreadyDeclared = true
                             break
@@ -4506,9 +4522,7 @@ shared class SpillSequenceSpiller {
                         builder.Add(BoundVariableDeclaration(nil, local, BoundDefaultExpression(nil, local.Type)))
                     }
                 }
-                for stmt in spill.SideEffects {
-                    builder.Add(stmt)
-                }
+                builder.AddRange(effects)
             }
         }
     }
@@ -4578,10 +4592,7 @@ shared class SpillSequenceSpiller {
     internal func RewriteConstructorArguments(arguments ImmutableArray[BoundExpression])(
         Prelude BoundBlockStatement,
         Arguments ImmutableArray[BoundExpression]
-    ) {
-        let (_, effects, values) = Spiller(includeControlFlowInBlockExpressions: true).SpillArgumentList(arguments)
-        return (BoundBlockStatement(nil, effects.ToImmutable()), values.ToImmutable())
-    }
+    ) -> Spiller(includeControlFlowInBlockExpressions: true).SpillConstructorArguments(arguments)
 
     /// Issues #6885/#6886: the single placement decision for `stackalloc`,
     /// taken once per lowered body. Every node that
