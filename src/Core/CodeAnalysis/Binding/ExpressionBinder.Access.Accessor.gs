@@ -5880,7 +5880,8 @@ internal partial class ExpressionBinder {
                         substitution
                     )
                     for tp in method.TypeParameters {
-                        if !substitution.ContainsKey(tp) {
+                        if !substitution.TryGetValue(tp, out var inferred) ||
+                            binderCtx.ContainsOutOfScopeTypeParameter(inferred, function) {
                             Diagnostics.ReportTypeArgumentInferenceFailed(ce.Identifier.Location, method.Name, tp.Name)
                             return BoundErrorExpression(nil)
                         }
