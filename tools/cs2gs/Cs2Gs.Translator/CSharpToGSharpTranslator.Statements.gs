@@ -8382,7 +8382,11 @@ partial class CSharpToGSharpTranslator {
                 if !object.ReferenceEquals(lhs, left) || !object.ReferenceEquals(rhs, right) {
                     if !operation.IsLifted {
                         // An explicit static call resolves overloads. Operator syntax picks the first source operator.
-                        return this.BuildExactWideOperatorCall(binary, selected, lhs, rhs)
+                        return if OperatorHasCallableOwner(selected) {
+                            this.BuildExactWideOperatorCall(binary, selected, lhs, rhs)
+                        } else {
+                            cast[GExpression](BinaryExpression(lhs, op, rhs))
+                        }
                     }
                     this.context.ReportUnsupported(
                         binary,
