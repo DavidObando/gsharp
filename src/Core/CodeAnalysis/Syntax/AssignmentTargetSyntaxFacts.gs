@@ -97,7 +97,7 @@ internal shared class AssignmentTargetSyntaxFacts {
     /// Returns whether an expression's outermost operation is a call.
     func IsCallResult(expression ExpressionSyntax) bool -> switch UnwrapParentheses(expression) {
         case _ is CallExpressionSyntax: true
-        case accessorExpressionSyntax is AccessorExpressionSyntax when accessorExpressionSyntax.RightPart is CallExpressionSyntax: true
+        case accessor is AccessorExpressionSyntax: IsCallResult(accessor.RightPart)
         case _ is BaseClassCallExpressionSyntax: true
         case baseInterfaceCallExpressionSyntax is BaseInterfaceCallExpressionSyntax when baseInterfaceCallExpressionSyntax.IsPropertyAccess == false: true
         default: false
