@@ -1613,6 +1613,12 @@ signature, a lambda that returns only `nil` cannot infer its return type
 (`GS0362`). For example, write `let f () -> string? = () -> nil`
 instead of `let f = () -> nil`.
 
+When an outer lambda's expected signature returns a delegate, that delegate
+can supply the signature for an inner lambda. This also applies when a
+constructed receiver supplies the expected signature through a type argument.
+An async lambda that targets a plain `Task` can discard a trailing `nil`
+expression; an explicit `return nil` still needs a value-returning target.
+
 ### Accessor chains
 
 Member access and indexing chain after primaries. `a.b`, `a?.b`, `a[i]`, `a?[i]`, `a.b(c)`, and generic call access forms are valid where the binder can resolve the target. Chains also apply to parenthesized and literal receivers — `(a + b).GetType()`, `(nums)[0]`, `("s").Length`, and `switch v { … }.ToString()` — with one exception: a bare numeric literal does not chain (`42.Member` is unsupported; write `(42).Member`). Assignment permits identifiers, indexed targets, field/property targets, and event `+=` or `-=` on accessors. Null-conditional forms (`?.`, `?[]`) are not allowed on the left-hand side of an assignment (diagnostic GS0301).

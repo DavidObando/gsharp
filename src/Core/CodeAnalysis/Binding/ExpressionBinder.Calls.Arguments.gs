@@ -2783,6 +2783,22 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string])
     ) bool {
         result = nil
+        if arguments.Any((argument BoundExpression) -> argument is BoundErrorExpression{InvalidLambdaReturns: true}) &&
+            argumentNames.IsDefault &&
+            CollectApplicableExtensionTypeArgumentCandidates(receiver.Type, methodName, explicitTypeArgs).Any(
+                (candidate MethodInfo) -> TryMatchClrCandidateArity(
+                    candidate,
+                    arguments.Length + 1,
+                    argumentNames,
+                    false,
+                    out _,
+                    out _,
+                    out _
+                )
+            ) {
+            result = BoundErrorExpression(ce)
+            return true
+        }
         var receiverClrType Type? = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
             receiver.Type,
             $scope.References,
@@ -3761,6 +3777,7 @@ internal partial class ExpressionBinder {
                         )
                 ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
+                conversions.TryClassifyNestedNilLambda(argument, parameterTargetSymbol, out _) != true &&
                 literal.FunctionType != targetFunctionType {
                 targetFunctionType = Invariant.Required(
                     targetFunctionType,

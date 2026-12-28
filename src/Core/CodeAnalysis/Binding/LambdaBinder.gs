@@ -1809,6 +1809,23 @@ internal class LambdaBinder {
         setCurrentFunction(outerFunction)
         if placeholder.IsReturnTypeInferred {
             boundBody = DelegateRefKindUtilities.UnwrapSynthesizedRefDelegateBranch(boundBody, conversions)
+            if GetMixedReturnValue(boundBody, syntax.Body) is {} mixedReturn {
+                if !Diagnostics.HasErrorSince(startMark) {
+                    Diagnostics.ReportInvalidReturnExpression(mixedReturn, "lambda")
+                }
+                return InvalidLambdaReturnBody(boundBody)
+            }
+        } else if placeholderReturnType == TypeSymbol.Void &&
+            (
+                GetMixedReturnValue(boundBody, syntax.Body) != nil ||
+                    boundBody is BoundBlockExpression{Expression: {Type: var tailType}} &&
+                    tailType == TypeSymbol.Null
+            ) &&
+            Diagnostics
+                .VisibleSince(startMark)
+                .Any((diagnostic Diagnostic) -> diagnostic.Id == DiagnosticDescriptors.InvalidReturnExpression.Id) {
+            Diagnostics.MarkLambdaResultFailureSince(startMark, GetOwningCallLocation(syntax))
+            return InvalidLambdaReturnBody(boundBody)
         }
         // ADR-0076 / issue #716: infer the lambda's return type from
         // (a) the bound body's trailing-expression type, combined with
@@ -6306,6 +6323,32 @@ internal class LambdaBinder {
         // diagnostic will fire on the offending return). When a target return
         // type is provided AND every candidate is convertible to it, prefer the
         // target.
+        private func InvalidLambdaReturnBody(body BoundExpression) BoundErrorExpression {
+            let error = BoundErrorExpression.WithFailedOperands(body)
+            error.InvalidLambdaReturns = true
+            return error
+        }
+
+        private func GetMixedReturnValue(body BoundExpression, bodySyntax ExpressionSyntax) TextLocation? {
+            if body is not BoundBlockExpression block {
+                return nil
+            }
+            let returns = ReturnTypeCollector()
+            returns.Visit(body)
+            if returns.ReturnTypes.Count == returns.ReturnExpressions.Count {
+                return nil
+            }
+            for value in returns.ReturnExpressions {
+                if value.Type != TypeSymbol.Never {
+                    return value.Syntax?.Location ?? bodySyntax.Location
+                }
+            }
+            if block.Expression.Type == TypeSymbol.Null && bodySyntax is BlockExpressionSyntax syntaxBlock {
+                return syntaxBlock.Expression?.Location
+            }
+            return nil
+        }
+
         private func InferLambdaReturnType(
             boundBody BoundExpression,
             syntax LambdaExpressionSyntax,
@@ -6491,6 +6534,9 @@ internal class LambdaBinder {
                 } else if candidate != TypeSymbol.Never {
                     significant.Add(candidate)
                 }
+            }
+            if hasNullCandidate && significant.Contains(TypeSymbol.Void) {
+                return TypeSymbol.Error
             }
             var result TypeSymbol? = ExpressionBinder.JoinTupleArmsWithNilElements(significant)
             if result != nil &&

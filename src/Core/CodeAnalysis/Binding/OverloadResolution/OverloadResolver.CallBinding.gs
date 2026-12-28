@@ -4422,8 +4422,13 @@ internal partial class OverloadResolver {
             return false
         }
 
-        private func EnumerateExplicitReturns(block BlockExpressionSyntax) sequence[ReturnStatementSyntax] {
+        internal func EnumerateExplicitReturns(block BlockExpressionSyntax, includeTail bool = false) sequence[
+            ReturnStatementSyntax
+        ] {
             let stack = Stack[SyntaxNode](block.Statements.Cast[SyntaxNode]())
+            if includeTail && block.Expression is {} tail {
+                stack.Push(tail)
+            }
             while stack.Count > 0 {
                 let node = stack.Pop()
                 if (node is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax) {

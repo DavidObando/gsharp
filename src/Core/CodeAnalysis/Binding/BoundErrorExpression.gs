@@ -20,6 +20,8 @@ class BoundErrorExpression : BoundExpression {
     /// ```
     override prop Kind BoundNodeKind -> BoundNodeKind.ErrorExpression
 
+    internal prop InvalidLambdaReturns bool
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
