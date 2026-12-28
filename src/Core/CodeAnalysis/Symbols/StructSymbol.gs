@@ -2197,52 +2197,19 @@ class StructSymbol : TypeSymbol {
     /// Issue #1055: when a base is inherited as a CONSTRUCTED generic (e.g.
     /// `Derived : Base[int32]`), an abstract base method whose signature uses
     /// the base's type parameters is satisfied by an override whose CONCRETE
-    /// signature matches the substituted base signature. The substitution is
-    /// composed across every hop of the inheritance chain so multi-level
-    /// constructions (`Leaf : Mid[int32] : Base[T]`) resolve correctly.
+    /// signature matches the substituted base signature, also across several
+    /// levels (`Leaf : Mid[int32] : Base[T]`) and for a base nested in a generic class.
     /// @returns The set of still-abstract effective methods; empty when none.
     func GetUnimplementedAbstractMethods() ImmutableArray[FunctionSymbol] {
         if !IsClass {
             return ImmutableArray[FunctionSymbol].Empty
         }
-        // Capture each class along the chain (most-derived first) together with the
-        // substitution that maps its declaration's type parameters onto the concrete
-        // type arguments seen in THIS class's context. A deeper base's type arguments
-        // are expressed in terms of a shallower base's type parameters, so resolving
-        // each argument through the running map composes the substitution across hops.
-        let levels = List[(Cls StructSymbol, Subst Dictionary[TypeParameterSymbol, TypeSymbol]?)]()
-        var running Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
-        for c in GetHierarchy() {
-            if c.Definition != nil &&
-                !c.TypeArguments.IsDefaultOrEmpty &&
-                !c.Definition!!.TypeParameters.IsDefaultOrEmpty {
-                let defParams = c.Definition!!.TypeParameters
-                let count = Math.Min(defParams.Length, c.TypeArguments.Length)
-                for var i = 0; i < count; i++ {
-                    var arg = c.TypeArguments[i]
-                    if arg is TypeParameterSymbol tpArg &&
-                        running != nil &&
-                        running.TryGetValue(tpArg, out var resolved) {
-                        arg = resolved
-                    }
-                    running ??= Dictionary[TypeParameterSymbol, TypeSymbol]()
-                    running[defParams[i]] = arg
-                }
-            }
-            levels.Add(
-                (
-                    c,
-                    if running == nil {
-                        default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
-                    } else {
-                        Dictionary[TypeParameterSymbol, TypeSymbol](running)
-                    }
-                )
-            )
-        }
+        // Each class of the chain, most-derived first, has the type arguments that THIS class gives it.
+        let levels = GetHierarchy()
         var builder ImmutableArray[FunctionSymbol].Builder? = nil
         for var k = 0; k < levels.Count; k++ {
-            let (cls, subst) = levels[k]
+            let cls = levels[k]
+            let subst = cls.MemberSubstitution
             if cls.Methods.IsDefaultOrEmpty {
                 continue
             }
@@ -2255,8 +2222,8 @@ class StructSymbol : TypeSymbol {
                 // abstract base method's signature after substitution.
                 var implemented = false
                 for var kk = 0; kk < k && !implemented; kk++ {
-                    let derivedCls = levels[kk].Cls
-                    let candidateSubst = levels[kk].Subst
+                    let derivedCls = levels[kk]
+                    let candidateSubst = derivedCls.MemberSubstitution
                     if !derivedCls.Methods.IsDefaultOrEmpty {
                         for candidate in derivedCls.Methods {
                             if candidate.IsAbstract {
@@ -2503,6 +2470,15 @@ class StructSymbol : TypeSymbol {
             return type
         }
         return SubstituteTypeForConstruction(type, GetSubstitutionMap(), mapClrType)
+    }
+
+    /// Gets the types that this construction gives to the type parameters of its definition and of the
+    /// generic classes around it, or `nil` for a definition.
+    private prop MemberSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? -> if Definition == nil ||
+        object.ReferenceEquals(Definition, this) {
+        nil
+    } else {
+        GetSubstitutionMap()
     }
 
     /// Resolves a bound instance field to its definition-owned identity.

@@ -2317,40 +2317,36 @@ internal partial class DeclarationBinder {
             return true
         }
 
-        /// Issue #1931: extends [`baseTypeArgSubst`](paramref) (the enclosing
-        /// class's base-type-argument substitution) with a positional mapping from
-        /// a generic base/candidate method's OWN type parameters onto the new
-        /// override's own type parameters, when both declare the same arity. A
-        /// generic method's `T` is a distinct (cref:TypeParameterSymbol)
-        /// instance per declaration, so without this mapping (cref:SignaturesMatch(FunctionSymbol,
-        /// ImmutableArray{ParameterSymbol}, TypeSymbol, RefKind, IReadOnlyDictionary{TypeParameterSymbol,
-        /// TypeSymbol}))
-        /// never sees the base and override `T`s as equal — cascading into
-        /// GS0185 (override mismatch), then GS0387/GS0386 (abstract member treated
-        /// as unimplemented). Returns [`baseTypeArgSubst`](paramref) unchanged
-        /// when the arities do not match (mirrors (cref:TryBuildMethodTypeParameterMap),
-        /// which instead returns `null`/no-match there because that caller is
-        /// selecting the correct overload rather than only enriching an existing map).
-        private func WithMethodTypeParameterSubstitution(
-            baseTypeArgSubst IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]?,
-            candidate FunctionSymbol,
-            overrideTypeParameters ImmutableArray[TypeParameterSymbol]
-        ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
-            let baseTps = candidate.TypeParameters
-            let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
-            let overrideArity = if overrideTypeParameters.IsDefaultOrEmpty { 0 } else { overrideTypeParameters.Length }
-            if baseArity == 0 || baseArity != overrideArity {
-                return baseTypeArgSubst
-            }
-            let map_ = if baseTypeArgSubst == nil {
-                Dictionary[TypeParameterSymbol, TypeSymbol]()
+        /// Reports whether a method declared in [`derived`](paramref) has the signature that
+        /// [`baseMethod`](paramref) has there, with the type arguments of the class that declares it and of the
+        /// classes around that class. Only the signature of the base method is substituted: when both classes are
+        /// nested in one generic class, the new method can name the same type parameter with another meaning.
+        /// The type parameters of the two methods correspond by position (issue #1931).
+        /// O(d + p) for d ancestors and p parameters.
+        private func MatchesBaseMethod(
+            derived StructSymbol,
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol],
+            returnType TypeSymbol,
+            returnRefKind RefKind,
+            isAsync bool,
+            isAsyncVoid bool
+        ) bool {
+            let inherited = if DeclaringBase(derived, baseMethod) is {} declaring {
+                SubstituteInstanceMethodForOwner(declaring, baseMethod)
             } else {
-                Dictionary[TypeParameterSymbol, TypeSymbol](baseTypeArgSubst)
+                baseMethod
             }
-            for var i = 0; i < baseArity; i++ {
-                map_[baseTps[i]] = overrideTypeParameters[i]
-            }
-            return map_
+            return SignaturesMatch(
+                inherited,
+                parameters,
+                returnType,
+                returnRefKind,
+                TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters),
+                isAsync,
+                isAsyncVoid
+            )
         }
 
         /// Gives each type parameter of an override the bound of the type parameter at the same place of the overridden
@@ -2638,9 +2634,15 @@ internal partial class DeclarationBinder {
         internal func TryBuildMethodTypeParameterMap(
             baseMethod FunctionSymbol,
             candidate FunctionSymbol
+        ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? -> TryBuildMethodTypeParameterMap(
+            baseMethod.TypeParameters,
+            candidate.TypeParameters
+        )
+
+        private func TryBuildMethodTypeParameterMap(
+            baseTps ImmutableArray[TypeParameterSymbol],
+            candTps ImmutableArray[TypeParameterSymbol]
         ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
-            let baseTps = baseMethod.TypeParameters
-            let candTps = candidate.TypeParameters
             let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
             let candArity = if candTps.IsDefaultOrEmpty { 0 } else { candTps.Length }
             if baseArity != candArity {

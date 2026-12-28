@@ -227,6 +227,95 @@ func Main() {
         Assert.Equal("custom-format-string:custom-to-string${Environment.NewLine}", output)
     }
 
+    /// An override states the type arguments of the generic class around its base class: in a parameter, in the
+    /// return type, beside an argument of the base class or of the method, for a method without a body, through a
+    /// class between them, and where two base classes are nested in one generic class with different arguments.
+    @Theory
+    @InlineData("open class B { open func R(a E) { } }", "Outer[int32].B", "R(a int32)", "R(1)")
+    @InlineData("open class B { open func R() E -> default(E) }", "Outer[int32].B", "R() int32", "R()")
+    @InlineData(
+        "open class B[F] { open func R(a E, b F) { } }",
+        "Outer[int32].B[string]",
+        "R(a int32, b string)",
+        "R(1, \"\")"
+    )
+    @InlineData(
+        "open class B { open func R[T](a E, b T) { } }",
+        "Outer[int32].B",
+        "R[T](a int32, b T)",
+        "R[string](1, \"\")"
+    )
+    @InlineData("open class B { open func R(a E); }", "Outer[int32].B", "R(a int32)", "R(1)")
+    @InlineData("open class A { open func R(a E) { } } open class B : A { }", "Outer[int32].B", "R(a int32)", "R(1)")
+    @InlineData("open class A { open func R(a E); } open class B : A { }", "Outer[int32].B", "R(a int32)", "R(1)")
+    @InlineData(
+        "open class A { open func R(a E); } open class B : Outer[string].A { }",
+        "Outer[int32].B",
+        "R(a string)",
+        "R(\"\")"
+    )
+    @InlineData(
+        "open class A[F] { open func R(a E, b F); } open class B[G] : Outer[G].A[E] { }",
+        "Outer[int32].B[string]",
+        "R(a string, b int32)",
+        "R(\"\", 1)"
+    )
+    @InlineData(
+        "open class A { open func R(a E) { } } open class B : Outer[string].A { }",
+        "Outer[int32].B",
+        "R(a string)",
+        "R(\"\")"
+    )
+    func EndToEnd_OverrideWithTheArgumentOfTheEnclosingClass_IsCalledThroughTheBase(
+        nested string,
+        baseClass string,
+        signature string,
+        call string
+    ) {
+        let result = if signature.EndsWith(" int32") { "\nreturn 1" } else { "" }
+        let source = "package P\nimport System\nopen class Outer[E] { ${nested} }\n" +
+            "class D : ${baseClass} { override func ${signature} { Console.WriteLine(\"derived\")${result}\n} }\n" +
+            "func Main() {\nlet b ${baseClass} = D()\nb.${call}\n}"
+        Assert.Equal("derived${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// The class that overrides is nested in the same generic class as its base class, which has other arguments, so
+    /// `E` in the override is not the `E` of the base method.
+    @Theory
+    @InlineData(
+        "E",
+        "open class A[F] { open func R(b F) { } } class C : Outer[int32].A[E] { override func R(b E) {",
+        "Outer[int32].A[string]",
+        "Outer[string].C()",
+        "\"\""
+    )
+    @InlineData(
+        "E, G",
+        "open class A[F] { open func R(b F) { } } class C : Outer[G, E].A[E] { override func R(b E) {",
+        "Outer[int32, string].A[string]",
+        "Outer[string, int32].C()",
+        "\"\""
+    )
+    @InlineData(
+        "E",
+        "open class A[F] { open func R(b F); } class C : Outer[[]E].A[[]E] { override func R(b []E) {",
+        "Outer[[]string].A[[]string]",
+        "Outer[string].C()",
+        "[]string{}"
+    )
+    func EndToEnd_OverrideNestedInTheClassAroundItsBase_IsCalledThroughTheBase(
+        parameters string,
+        nested string,
+        baseClass string,
+        value string,
+        argument string
+    ) {
+        let source = "package P\nimport System\n" +
+            "open class Outer[${parameters}] { ${nested} Console.WriteLine(\"derived\") } } }\n" +
+            "func Main() {\nlet a ${baseClass} = ${value}\na.R(${argument})\n}"
+        Assert.Equal("derived${Environment.NewLine}", CompileAndRun(source))
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_2337_exe_").FullName

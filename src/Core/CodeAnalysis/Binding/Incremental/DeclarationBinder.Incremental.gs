@@ -360,22 +360,17 @@ partial class DeclarationBinder {
                 }
                 if !isStatic && structSymbol.BaseClass != nil && !methodSyntax.IsOverride {
                     let baseOverloads = structSymbol.BaseClass!!.GetMethodsIncludingInherited(methodName)
-                    let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)
                     for shadowed in baseOverloads {
                         if !shadowed.IsOpen {
                             continue
                         }
-                        let shadowedTypeArgSubst = WithMethodTypeParameterSubstitution(
-                            baseTypeArgSubst,
+                        if MatchesBaseMethod(
+                            structSymbol,
                             shadowed,
-                            methodTypeParameters
-                        )
-                        if SignaturesMatch(
-                            shadowed,
+                            methodTypeParameters,
                             methodParameters,
                             returnType,
                             methodReturnRefKind,
-                            shadowedTypeArgSubst,
                             methodIsAsync,
                             methodIsAsyncVoid
                         ) {

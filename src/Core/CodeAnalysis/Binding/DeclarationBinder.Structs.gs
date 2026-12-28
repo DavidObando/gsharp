@@ -2035,22 +2035,17 @@ internal partial class DeclarationBinder {
                         // an unrelated same-name overload no longer steals the slot.
                         let baseOverloads = structSymbol.BaseClass?.GetMethodsIncludingInherited(methodName) ??
                             ImmutableArray[FunctionSymbol].Empty
-                        let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)
                         var baseMethod FunctionSymbol? = nil
                         var baseSignatureMatch FunctionSymbol? = nil
                         for candidate in baseOverloads {
                             baseMethod ??= candidate
-                            let candidateTypeArgSubst = WithMethodTypeParameterSubstitution(
-                                baseTypeArgSubst,
+                            if MatchesBaseMethod(
+                                structSymbol,
                                 candidate,
-                                methodTypeParameters
-                            )
-                            if SignaturesMatch(
-                                candidate,
+                                methodTypeParameters,
                                 methodParameters,
                                 returnType,
                                 methodReturnRefKind,
-                                candidateTypeArgSubst,
                                 methodIsAsync,
                                 methodIsAsyncVoid
                             ) {
@@ -2156,22 +2151,17 @@ internal partial class DeclarationBinder {
                         // A new same-name overload that does not match any base entry
                         // is a brand-new overload, not an accidental shadow.
                         let baseOverloads = structSymbol.BaseClass!!.GetMethodsIncludingInherited(methodName)
-                        let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)
                         for shadowed in baseOverloads {
                             if !shadowed.IsOpen {
                                 continue
                             }
-                            let shadowedTypeArgSubst = WithMethodTypeParameterSubstitution(
-                                baseTypeArgSubst,
+                            if MatchesBaseMethod(
+                                structSymbol,
                                 shadowed,
-                                methodTypeParameters
-                            )
-                            if SignaturesMatch(
-                                shadowed,
+                                methodTypeParameters,
                                 methodParameters,
                                 returnType,
                                 methodReturnRefKind,
-                                shadowedTypeArgSubst,
                                 methodIsAsync,
                                 methodIsAsyncVoid
                             ) {
