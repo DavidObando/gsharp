@@ -5314,6 +5314,7 @@ internal partial class ExpressionBinder {
                 }
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
+                let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
                 let hasOpenSlot = TypeSymbol.ContainsTypeParameter(sourceType) ||
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
@@ -5322,7 +5323,11 @@ internal partial class ExpressionBinder {
                     requireSubstitutedParameter ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
-                                !(boundArguments[argIndex] is BoundFunctionLiteralExpression) &&
+                                !(
+                                    boundArguments[argIndex] is BoundMethodGroupExpression or
+                                        BoundClrMethodGroupExpression
+                                ) &&
+                                !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
                                 (
                                     parameter.Member is not ConstructorInfo ||
                                         Conversion.NeedsSymbolicNominalProof(sourceType)
@@ -5333,7 +5338,7 @@ internal partial class ExpressionBinder {
                                 sourceType.StripToBareShape() is not MapTypeSymbol &&
                                 (
                                     hasOpenSlot ||
-                                        ownerHasTypeArguments ||
+                                        (sourceIsArray && ownerHasTypeArguments) ||
                                         (
                                             targetIsArray &&
                                                 !ClrNullability
@@ -5939,7 +5944,11 @@ internal partial class ExpressionBinder {
         /// @param sourceType The argument's real (symbolic) type.
         /// @param clrParameterType The candidate's closed parameter type.
         /// @returns True when the erased match is spurious.
-        internal func IsErasedArgumentApplicabilityMismatch(sourceType TypeSymbol?, clrParameterType Type?) bool {
+        internal func IsErasedArgumentApplicabilityMismatch(
+            sourceType TypeSymbol?,
+            clrParameterType Type?,
+            requireImplicit bool = false
+        ) bool {
             if sourceType == nil ||
                 clrParameterType == nil ||
                 clrParameterType.IsPointer ||
@@ -6038,7 +6047,9 @@ internal partial class ExpressionBinder {
             // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
             // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
             // inner nullability against the real explicit/inferred type arguments.
-            return !Conversion.ClassifyNonStructural(sourceType, targetType).IsImplicit &&
+            let conversion = Conversion.ClassifyNonStructural(sourceType, targetType)
+            let applies = if requireImplicit { conversion.IsImplicit } else { conversion.Exists }
+            return !applies &&
                 !Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) &&
                 !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
                 !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)

@@ -5309,7 +5309,7 @@ internal partial class ExpressionBinder {
                             ClrTypeUtilities.IsAssignableByName(pattern, targetClrType)
                     )
             ) &&
-                !IsErasedArgumentApplicabilityMismatch(targetType, pattern) {
+                !IsErasedArgumentApplicabilityMismatch(targetType, pattern, requireImplicit: true) {
                 closedReceiverClr = pattern
                 return true
             }
