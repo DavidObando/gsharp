@@ -56,11 +56,13 @@ internal shared class AsyncReturnTypeNormalizer {
     /// @param type The (declared) return type symbol to unwrap.
     /// @param awaited The unwrapped awaited result type, when this returns `true`.
     /// @param isValueTask `true` when the unwrapped shape was `ValueTask` / `ValueTask[T]`.
+    /// @param preservePlatformResult Preserve an oblivious result contract when converting a callback body.
     /// @returns `true` when [`type`](paramref) is a Task / ValueTask shape.
     func TryUnwrapTaskReturnType(
         type TypeSymbol?,
         @NotNullWhen(true) out awaited TypeSymbol?,
-        out isValueTask bool
+        out isValueTask bool,
+        preservePlatformResult bool = false
     ) bool {
         awaited = nil
         isValueTask = false
@@ -106,7 +108,7 @@ internal shared class AsyncReturnTypeNormalizer {
                     } else {
                         conAnnotated.TypeArguments[0]
                     }
-                    awaited = arg.StripTopLevelPlatform()
+                    awaited = if preservePlatformResult { arg } else { arg.StripTopLevelPlatform() }
                     isValueTask = isValTask
                     return true
                 }
@@ -123,7 +125,7 @@ internal shared class AsyncReturnTypeNormalizer {
             if annotatedOpen != nil &&
                 (annotatedOpen.IsSameAs(typeof(Task[_])) || annotatedOpen.IsSameAs(typeof(ValueTask[_]))) &&
                 current.TryGetAnnotatedTypeArgument(0, out var annotatedArg) {
-                awaited = annotatedArg.StripTopLevelPlatform()
+                awaited = if preservePlatformResult { annotatedArg } else { annotatedArg.StripTopLevelPlatform() }
                 isValueTask = annotatedOpen.IsSameAs(typeof(ValueTask[_]))
                 return true
             }
