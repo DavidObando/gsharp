@@ -356,7 +356,7 @@ internal shared class MagicCollectionZeroValue {
         markerKind string?,
         out missingDeclarationShape bool,
         fieldType TypeSymbol? = nil,
-        reportMissingZeroConstructor bool = false
+        zeroDeclaration SyntaxNode? = nil
     ) BoundExpression? {
         missingDeclarationShape = true
         if fieldInfo == nil {
@@ -383,9 +383,10 @@ internal shared class MagicCollectionZeroValue {
             let zero = TrySynthesizeEmptyInstanceForImportedStruct(
                 BindingAuxHandleQueries.GetReflectionTypeOrNull(fieldType, references: nil) ?? fieldInfo.FieldType,
                 out missingDeclarationShape,
+                syntax: zeroDeclaration,
                 receiverType: fieldType,
                 requiresDeclarationShape: true,
-                reportMissingZeroConstructor: reportMissingZeroConstructor
+                reportMissingZeroConstructor: zeroDeclaration != nil
             )
             return zero
         }
@@ -559,7 +560,7 @@ internal shared class MagicCollectionZeroValue {
                 kind,
                 out missingDeclarationShape,
                 fieldSymbol.Type,
-                reportMissingZeroConstructor
+                zeroDeclaration: if reportMissingZeroConstructor { syntax } else { nil }
             )
             if missingDeclarationShape {
                 return nil
@@ -663,8 +664,7 @@ internal shared class MagicCollectionZeroValue {
                         out missingDeclarationShape,
                         syntax,
                         structType,
-                        reportMissingZeroConstructor: visiting == nil &&
-                            syntax is VariableDeclarationSyntax{Initializer: nil}
+                        reportMissingZeroConstructor: visiting == nil && IsBareDeclaration(syntax)
                     )
                 }
                 return TrySynthesizeStructFieldDefaults(
@@ -681,8 +681,7 @@ internal shared class MagicCollectionZeroValue {
                     out missingDeclarationShape,
                     syntax,
                     importedType,
-                    reportMissingZeroConstructor: visiting == nil &&
-                        syntax is VariableDeclarationSyntax{Initializer: nil}
+                    reportMissingZeroConstructor: visiting == nil && IsBareDeclaration(syntax)
                 )
             }
             default {
@@ -690,6 +689,9 @@ internal shared class MagicCollectionZeroValue {
             }
         }
     }
+
+    private func IsBareDeclaration(syntax SyntaxNode?) bool ->
+    syntax is VariableDeclarationSyntax{Initializer: nil} or FieldDeclarationSyntax{Initializer: nil}
 
     /// Issue #3319: builds a (cref:BoundStructLiteralExpression) whose
     /// initializers cover exactly the fields (at any nesting depth of

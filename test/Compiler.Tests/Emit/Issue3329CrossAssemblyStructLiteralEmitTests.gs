@@ -1934,7 +1934,7 @@ Console.WriteLine(Effects.Trace)`, "consumer", executable: true, "/r:" + selecte
     @Theory
     @InlineData(false)
     @InlineData(true)
-    func ImportedDataStruct_NestedReadonlyCollectionDiagnosticsRetainConsumerAnchors(useReferenceAssembly bool) {
+    func ImportedDataStruct_NestedReadonlyCollectionReportsOnceAtFieldDeclaration(useReferenceAssembly bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let producer = fixture.Compile(`package i5296anchors
@@ -1962,10 +1962,8 @@ class Holder {
 let first = Holder{}
 let second = Holder{}`, "rejected", executable: true, "/r:" + selected, "/refout:" + rejectedReference)
         Assert.True(code != 0, output)
-        for location in[]string{"(3,5,3,27)", "(5,13,5,19)", "(6,14,6,20)"} {
-            Assert.True(output.Contains("rejected.gs" + location + ": error GS0127:", StringComparison.Ordinal), output)
-        }
-        Assert.Equal(3, output.Split("error GS0127:", StringSplitOptions.None).Length - 1)
+        Assert.True(output.Contains("rejected.gs(3,5,3,27): error GS0704:", StringComparison.Ordinal), output)
+        Assert.Equal(1, Regex.Matches(output, "error GS").Count)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "rejected.dll")))
         Assert.False(File.Exists(rejectedReference))
         let consumer = fixture.Compile(`import i5296anchors
@@ -2302,11 +2300,7 @@ public data struct Child[T] { public let Items []T }`, "readonlyzero5412", false
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "rejected.dll")))
         let errors = Regex.Matches(diagnostics, `rejected.gs\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
         Assert.Equal(
-            if primary {
-                "rejected.gs(4,13,4,19): error GS0127:"
-            } else {
-                "rejected.gs(3,22,3,51): error GS0127:\nrejected.gs(4,13,4,19): error GS0127:"
-            },
+            if primary { "rejected.gs(4,13,4,19): error GS0127:" } else { "rejected.gs(3,22,3,51): error GS0704:" },
             string.Join("\n", errors.Cast[Match]().Select((error Match) -> error.Value))
         )
     }
@@ -2423,20 +2417,27 @@ Run()
     func BareImportedStructDoesNotRunAuthoredParameterlessConstructor() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.Compile(`package UnsafeZero7057
-public struct Buf {
-    private let data []int32
-    public init() { this.data = []int32{1} }
+public struct Buf[T] {
+    private let data []T
+    private let other []T
+    public init() { this.data = []T{}
+        this.other = []T{} }
 }
 `, "UnsafeZero7057", executable: false)
         let (code, output) = fixture.TryCompile(
-            "import UnsafeZero7057\nvar value Buf",
+            "import UnsafeZero7057\nvar value Buf[int32]\nclass Z { var A Buf[int32] }\nstruct S { var B Buf[int32] }",
             "UnsafeZeroConsumer7057",
             executable: true,
             "/r:" + library
         )
         Assert.NotEqual(0, code)
-        Assert.Contains("(2,1,2,14): error GS0704:", output)
-        Assert.Contains("collection field 'data'", output)
+        Assert.Matches("\\(2,1,2,21\\): error GS0704:", output)
+        Assert.Matches("\\(3,11,3,27\\): error GS0704:", output)
+        Assert.Matches("\\(4,12,4,28\\): error GS0704:", output)
+        Assert.Equal(3, Regex.Matches(output, "error GS0704:").Count)
+        Assert.Contains("Buf[int32]{}'", output)
+        Assert.DoesNotContain("Buf`1", output)
+        Assert.DoesNotContain("error GS0127", output)
     }
 
     @Fact
