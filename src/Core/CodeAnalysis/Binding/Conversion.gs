@@ -3365,7 +3365,7 @@ class Conversion {
             // (`IEnumerable[string?]` -> `List[string]`, `IEnumerable[object?]` ->
             // `List[string]` / `IEnumerable[string]`, `List[string?]` -> `IEnumerable[string]`).
             if HasIncompatibleCheckedReferenceContract(contractFrom, contractTo) {
-                return HasErasedCheckedReferenceOverlap(from, to)
+                return false
             }
             // A checked downcast exists whenever the target widens back to the
             // source. Disable this same explicit-reference fallback during the
