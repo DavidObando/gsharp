@@ -11490,9 +11490,6 @@ partial class Binder {
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
-            if function.IsAsyncOrSuspending {
-                NativeSliceSuspensionAnalyzer(diagnostics).Visit(body)
-            }
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,

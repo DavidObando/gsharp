@@ -25,11 +25,6 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         reason
     )
 
-    internal func ReportNativeSliceSuspendingWrite(location TextLocation) -> Report(
-        location,
-        DiagnosticDescriptors.NativeSliceSuspendingWrite
-    )
-
     internal func ReportNativeSliceReadOnlyElement(location TextLocation) -> Report(
         location,
         DiagnosticDescriptors.NativeSliceReadOnlyElement

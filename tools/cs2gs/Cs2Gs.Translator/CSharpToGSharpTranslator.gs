@@ -351,9 +351,23 @@ partial class CSharpToGSharpTranslator {
         // and a top-level func cannot be partial.
         let entryPoint IMethodSymbol? = context.Compilation.GetEntryPoint(default(CancellationToken))
         let entryType INamedTypeSymbol? = entryPoint?.ContainingType
+        let entryDeclaration = entryPoint?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+        let needsRefLoopFrame = switch entryDeclaration {
+            case method is MethodDeclarationSyntax: ContainsEntryRefLoop(method)
+            case unit is Microsoft
+                .CodeAnalysis
+                .CSharp
+                .Syntax
+                .CompilationUnitSyntax: unit
+                .Members
+                .OfType[GlobalStatementSyntax]()
+                .Any((statement GlobalStatementSyntax) -> ContainsEntryRefLoop(statement))
+            default: false
+        }
         let preserveEntryType = entryType != nil &&
             (
                 this.preserveEntryType ||
+                    (needsRefLoopFrame && entryDeclaration is MethodDeclarationSyntax) ||
                     entryType.GetTypeMembers().Any((type INamedTypeSymbol) -> type.TypeKind != TypeKind.Delegate) ||
                     EntryTypeRequiresDeclaration(entryType, entryPoint) ||
                     DeclaresGeneratedRegexDefinition(entryType)
@@ -419,7 +433,7 @@ partial class CSharpToGSharpTranslator {
             typeMapper,
             openBases,
             staticUsingTargets,
-            if preserveEntryType { default(IMethodSymbol?) } else { entryPoint },
+            if preserveEntryType || needsRefLoopFrame { default(IMethodSymbol?) } else { entryPoint },
             keptTopLevelProgram,
             partialTypeParts,
             ownedExtensions,
@@ -470,7 +484,11 @@ partial class CSharpToGSharpTranslator {
         let members = List[GNode]()
         let trailingStatements = List[GNode]()
         if hasNativeTopLevelStatements {
-            let (hoistedFuncs, entryStatements) = visitor.TranslateTopLevelProgram(globalStatements, entryPoint)
+            let (hoistedFuncs, entryStatements) = visitor.TranslateTopLevelProgram(
+                globalStatements,
+                entryPoint,
+                needsRefLoopFrame
+            )
             members.AddRange(hoistedFuncs)
             trailingStatements.AddRange(entryStatements)
         }
@@ -1536,6 +1554,18 @@ partial class CSharpToGSharpTranslator {
 
         private func IsTopLevelStatementsProgram(type INamedTypeSymbol?) bool -> type != nil &&
             !type.GetMembers(WellKnownMemberNames.TopLevelStatementsEntryPointMethodName).IsEmpty
+
+        // G# top-level statements cannot declare a ref alias, even inside a block.
+        private func ContainsEntryRefLoop(owner Microsoft.CodeAnalysis.SyntaxNode) bool -> owner
+            .DescendantNodes(
+                (node Microsoft.CodeAnalysis.SyntaxNode) -> node is not LocalFunctionStatementSyntax and
+                    not AnonymousFunctionExpressionSyntax
+            )
+            .OfType[ForEachStatementSyntax]()
+            .Any((loop ForEachStatementSyntax) -> loop.AwaitKeyword.RawKind == 0 && IsRefForEach(loop))
+
+        private func IsRefForEach(loop ForEachStatementSyntax) bool ->
+        loop.Type is RefTypeSyntax or ScopedTypeSyntax{Type: RefTypeSyntax}
 
         private func EnumerateTopLevelDeclarations(
             root Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax

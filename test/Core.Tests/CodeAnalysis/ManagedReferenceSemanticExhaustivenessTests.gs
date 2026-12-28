@@ -111,7 +111,7 @@ class ManagedReferenceSemanticExhaustivenessTests {
             ["value-preserving-provenance"] = "IsScopedResult",
             ["heap-and-unknown-sinks"] = "CheckScopedStore",
             ["known-and-unknown-call-contracts"] = "CheckArguments",
-            ["managed-location-propagation"] = "IsManagedLocation",
+            ["managed-location-propagation"] = "RefCapabilities.LocationNeedsBorrow",
             ["suspension-source-ordering"] = "CheckSuspendingLocation",
             ["delegate-target-capture"] = "CheckDelegateTarget",
             ["state-machine-hidden-storage"] = "analyzingStateMachine",

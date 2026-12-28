@@ -684,10 +684,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -996,6 +996,15 @@ unsafe {
 ```
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
+
+An async or iterator state machine cannot store a by-ref-like parameter, a
+by-ref-like instance receiver, or a by-ref parameter. This restriction applies
+even if the body only uses the parameter before its first suspension. Async
+functions and async iterators permit a by-ref-like local that is not live
+across suspension. Synchronous iterators do not permit by-ref-like locals.
+The signature restriction does not apply when lowering does not create a state
+machine, such as for a function that returns an already constructed sequence
+or a method emitted directly with Runtime Async.
 
 ## Declarations and scope
 
@@ -2413,6 +2422,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.
