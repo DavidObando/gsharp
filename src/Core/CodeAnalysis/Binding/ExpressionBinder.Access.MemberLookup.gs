@@ -6903,13 +6903,20 @@ internal partial class ExpressionBinder {
                     ViewIndexerReceiver(effectiveTarget, readView, targetLocation),
                     readIndexer,
                     readSubstitution,
-                    (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                        indexLocation,
-                        resolvedReadArguments[i],
-                        parameterType,
-                        readIndexer!!.Parameters[i],
-                        i + 1
-                    ),
+                    (i int32, parameterType TypeSymbol) -> {
+                        let parameter = readIndexer!!.Parameters[i]
+                        return if parameter.IsVariadic {
+                            PackUserIndexerArguments(indexSyntax, resolvedReadArguments, i, parameter, parameterType)
+                        } else {
+                            conversions.BindCallArgumentWithRefKind(
+                                indexLocation,
+                                resolvedReadArguments[i],
+                                parameterType,
+                                parameter,
+                                i + 1
+                            )
+                        }
+                    },
                     targetLocation,
                     writtenArgumentCount: 1,
                     receiverTypeOverride: effectiveTarget.Type,
@@ -10436,12 +10443,17 @@ internal partial class ExpressionBinder {
                     u.Indexer,
                     u.Sub,
                     (i int32, parameterType TypeSymbol) -> {
-                        let argExpr = RebindSingleUserIndexerArgument(idxArgs[i], singleIndexSyntax, parameterType)
+                        let parameter = u.Indexer.Parameters[i]
+                        let argExpr = if parameter.IsVariadic {
+                            idxArgs[i]
+                        } else {
+                            RebindSingleUserIndexerArgument(idxArgs[i], singleIndexSyntax, parameterType)
+                        }
                         return BindConstrainedUserIndexerArgument(
                             indexLocation,
                             argExpr,
                             singleIndexSyntax,
-                            u.Indexer.Parameters[i],
+                            parameter,
                             parameterType,
                             i
                         )
@@ -10696,7 +10708,7 @@ internal partial class ExpressionBinder {
                 default(TypeSymbol?)
             }
             let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, writeSubstitution)
-            let argExpr = if wasSingle {
+            let argExpr = if wasSingle && !userIndexer.Parameters[0].IsVariadic {
                 RebindSingleUserIndexerArgument(resolvedWriteArguments[0], indexSyntax, parameterType)
             } else {
                 resolvedWriteArguments[0]
@@ -11134,6 +11146,9 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(rawSyntax)
             }
+        }
+        if parameter.IsVariadic {
+            return PackUserIndexerArguments(rawSyntax, ImmutableArray.Create(argExpr), 0, parameter, parameterType)
         }
         return conversions.BindCallArgumentWithRefKind(location, argExpr, parameterType, parameter, argumentIndex + 1)
     }
