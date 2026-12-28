@@ -217,6 +217,32 @@ class B(Value object)
         Assert.Equal(expected + Environment.NewLine, CompileAndRun(source, ConstructorLibrary))
     }
 
+    /// A `default` without a type converts to a library type that no constructor makes from an argument.
+    /// @param expression The call.
+    /// @param expected The printed text.
+    @Theory
+    @InlineData("ConstructorLibrary.Color(default)", "Red")
+    @InlineData("ConstructorLibrary.Outer.Inner(default)", "First")
+    @InlineData("(ConstructorLibrary.Outer(default) == nil)", "True")
+    func EndToEnd_LibraryConversionOfBareDefault_RunsCorrectly(expression string, expected string) {
+        let source = ImportedConstructorProgram("Console.WriteLine($expression)", "import ConstructorLibrary\n")
+        Assert.Equal(expected + Environment.NewLine, CompileAndRun(source, ConstructorLibrary))
+    }
+
+    /// A struct has its primary constructor not in its metadata, so too few arguments stay an error. A conversion to an
+    /// obsolete type warns, by both names; the row with `missing` makes the program fail.
+    /// @param expression The call, which starts at column 9 of line 6.
+    /// @param expected The position and the ID of each diagnostic.
+    @Theory
+    @InlineData("ConstructorLibrary.Entry(default)", "6,28 GS0267")
+    @InlineData("[]object{Old(default), missing}", "6,18 GS0204; 6,32 GS0125")
+    @InlineData("[]object{Old(1), missing}", "6,18 GS0204; 6,26 GS0125")
+    @InlineData("[]object{ConstructorLibrary.Old(default), missing}", "6,37 GS0204; 6,51 GS0125")
+    func LibraryConversionCall_ReportsTheType(expression string, expected string) {
+        let source = ImportedConstructorProgram("let x = " + expression, "import ConstructorLibrary\n")
+        Assert.Equal(expected, DiagnosticsOf(source, ConstructorLibrary))
+    }
+
     /// Issue #6933: only a constructor that can take the other arguments says what the waiting one has to be.
     /// @param expression The rejected call, which starts at column 9 of line 6.
     /// @param expected The position and the ID of each diagnostic.
@@ -290,6 +316,11 @@ class B(Value object)
         /// The library of the tests that need constructors which the framework does not have.
         private const ConstructorLibrary string = `package ConstructorLibrary
 import System
+public enum Color { Red, Green }
+public class Outer { public enum Inner { First, Second } }
+public struct Entry(Count int32, Size int32)
+@Obsolete("use Color")
+public enum Old { Red, Green }
 public class Expanded {
     public let Text string
     public init(first string, rest ...object) { Text = rest.Length.ToString() }

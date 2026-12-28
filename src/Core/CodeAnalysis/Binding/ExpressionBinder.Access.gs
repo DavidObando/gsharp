@@ -282,6 +282,10 @@ internal partial class ExpressionBinder {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
+        // `Ui.Refresh(x)` can name a member of a source type `Ui` beside the imported type `Lib.Ui.Refresh`.
+        let sourceTypeMayFollow = []string{segments[0], typeSimpleName}.Any(
+            (name string) -> TryLookupSourceTypeWithImportPrecedence(name, preferredArity: -1, declaration: nil, out _)
+        )
         let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
@@ -304,7 +308,8 @@ internal partial class ExpressionBinder {
                     noApplicableOverload,
                     boundArguments,
                     &result,
-                    constructedTarget
+                    constructedTarget,
+                    sourceTypeMayFollow
                 )
             // Issue #3821: the shared failure helper only commits to the
             // no-applicable-overload diagnostic when the call carries an explicit
@@ -325,7 +330,8 @@ internal partial class ExpressionBinder {
             //     segment is itself a type (`Outer.Nested(...)`,
             //     `DebuggableAttribute.DebuggingModes(2)`), the fully-qualified
             //     static-access arm can still find a member of it.
-            //   * the terminal simple name must not also name a SOURCE type. A
+            //   * the first name must not name a SOURCE type, whose member the
+            //     call can mean, and the terminal simple name neither. A
             //     package-qualified source construction (`Oahu.Tui.Nested.Refresh(1)`,
             //     issue #2585) reaches the CLR arm first and can resolve a
             //     same-named REFERENCE type whose constructors do not match — the
@@ -337,7 +343,7 @@ internal partial class ExpressionBinder {
                 noApplicableOverload &&
                 namespacePrefix.Length > 0 &&
                 !$scope.TryResolveType(namespacePrefix, out _) &&
-                !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
+                !sourceTypeMayFollow {
                 ReportNoApplicableClrConstructor(terminalCall, typeSimpleName, constructedTarget, boundArguments)
                 result = BoundErrorExpression(terminalCall)
                 handled = true
