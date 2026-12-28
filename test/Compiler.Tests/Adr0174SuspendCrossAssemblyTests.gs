@@ -34,6 +34,32 @@ import Xunit
 /// `int32` and fails to compile.
 open class Adr0174SuspendCrossAssemblyTests {
     @Fact
+    func ExplicitAwaitOnImportedSuspendingNullableResultsDoesNotAwaitTwice() {
+        let (exit, output, compileLog) = CompileAndRun(`package App
+import System
+import Lib
+
+async func Read(ch chan[int32]) {
+    Console.Write(await recvN(ch) ?? 0)
+    let date = await recvDate(ch)
+    Console.Write(date?.Year ?? 0)
+    Console.Write(await NullableReader().Read(ch) ?? 0)
+}
+
+func ReadPlain(ch chan[int32]) int32 -> await recvN(ch) ?? 0
+
+let ch = chan[int32](4)
+put(ch, 3)
+put(ch, 2026)
+put(ch, 7)
+put(ch, 5)
+await Read(ch)
+Console.WriteLine(ReadPlain(ch))`)
+        Assert.True(exit == 0, compileLog + output)
+        Assert.Equal("3202675" + Environment.NewLine, output)
+    }
+
+    @Fact
     func SuspendFunc_InALibrary_IsAwaitedImplicitly_ByAConsumer() {
         let (exit, output, compileLog) = CompileAndRun(`package App
 import System
@@ -541,12 +567,31 @@ Console.WriteLine(value.Format("same"))`)
     shared {
         private const Library string = `package Lib
 
+import System
+
 public suspend func take(ch chan[int32]) int32 {
     return <-ch
 }
 
 public suspend func put(ch chan[int32], v int32) {
     ch <- v
+}
+
+public func recvN(ch chan[int32]) int32? {
+    let x = <-ch
+    return x
+}
+
+public func recvDate(ch chan[int32]) DateTime? {
+    let year = <-ch
+    return DateTime(year, 1, 1)
+}
+
+public class NullableReader {
+    public func Read(ch chan[int32]) int32? {
+        let x = <-ch
+        return x
+    }
 }`
 
         private const ClassLibrary string = `package Lib

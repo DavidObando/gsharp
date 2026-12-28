@@ -1505,6 +1505,12 @@ internal partial class OverloadResolver {
             if conversions.TryRebindBranchyArgument(argument, elementType, out var reboundBranchy) {
                 argument = reboundBranchy
             }
+            // Bind a bare default to the element type before skipping error-typed arguments.
+            if argument is BoundDefaultExpression &&
+                argument.Type == TypeSymbol.Error &&
+                argument.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                return conversions.BindConversion(location, argument, elementType)
+            }
             let argType TypeSymbol? = argument.Type
             // Unknown/error argument, or an open (unsubstituted) element type whose
             // members are erased: leave the argument untouched. Open element types

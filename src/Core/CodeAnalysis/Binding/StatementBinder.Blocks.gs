@@ -3042,6 +3042,28 @@ internal partial class StatementBinder {
         // (StatementBinder.Loops). A nil oblivious stream otherwise fails
         // inside the lowered `GetAsyncEnumerator` call, unattributed.
         stream = binderCtx.InsertPlatformCheck(stream, syntax.Stream.Location, "an 'await for' source")
+        let hasProtocol = MemberLookup.TryResolveClrAsyncEnumerableProtocol(
+            stream.Type,
+            out var protocol,
+            $scope.References
+        )
+        if hasProtocol {
+            let nullableReturn = if NullableLifting.IsValueTypeNullableClr(protocol.MoveNextAsync.ReturnType) {
+                protocol.MoveNextAsync
+            } else if protocol.DisposeAsync is {} dispose &&
+                NullableLifting.IsValueTypeNullableClr(dispose.ReturnType) {
+                dispose
+            } else {
+                default(MethodInfo?)
+            }
+            if nullableReturn != nil {
+                Diagnostics.ReportTypeIsNotAwaitable(
+                    syntax.Stream.Location,
+                    ClrNullability.GetReturnTypeSymbol(nullableReturn)
+                )
+                return BindAwaitForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, stream)
+            }
+        }
         if !StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(
             stream.Type,
             out var elementType
@@ -3089,7 +3111,7 @@ internal partial class StatementBinder {
             body = BoundBlockStatement(originatingSyntax, ImmutableArray.Create(typedVariablePrelude, body))
         }
         $scope = $scope.Pop()
-        if MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol, $scope.References) {
+        if hasProtocol {
             let selection = binderCtx.UseSiteSelections(originatingSyntax.Location)
             selection.Member(protocol.GetAsyncEnumerator)
             selection.Member(protocol.MoveNextAsync)
