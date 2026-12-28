@@ -5,9 +5,6 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.Pipeline
-import Cs2Gs.Translator.Loading
-import Microsoft.CodeAnalysis
-import Microsoft.CodeAnalysis.Emit
 import System
 import System.IO
 import System.Linq
@@ -32,8 +29,15 @@ class Issue4300NestedDeconstructionPipelineTests {
         try {
             sourceRoot = NewDirectory("scratch-projects")
             File.WriteAllText(Path.Combine(sourceRoot, "Directory.Build.props"), "<Project></Project>")
-            let supportPath = Path.Combine(sourceRoot, "Cs2Gs.InMemory.dll")
-            let support = CSharpProjectLoader.LoadInMemory([](string, string){("SideEffectingPair.cs", `namespace Support;
+            let supportDirectory = Path.Combine(sourceRoot, "Support")
+            Directory.CreateDirectory(supportDirectory)
+            let supportProject = Path.Combine(supportDirectory, "Support.csproj")
+            File.WriteAllText(supportProject, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>`)
+            File.WriteAllText(Path.Combine(supportDirectory, "SideEffectingPair.cs"), `namespace Support;
 
 public sealed class SideEffectingPair
 {
@@ -45,22 +49,15 @@ public sealed class SideEffectingPair
         left = 24;
         right = 25;
     }
-}`)}, CSharpProjectLoader.RuntimeReferences())
-            Assert.True(support.BoundWithoutErrors, string.Join(Environment.NewLine, support.ErrorDiagnostics))
-            var supportEmit EmitResult
-            {
-                using let supportStream = File.Create(supportPath)
-                supportEmit = support.Compilation.Emit(supportStream)
-            }
-            Assert.True(
-                supportEmit.Success,
-                string.Join(
-                    Environment.NewLine,
-                    supportEmit.Diagnostics.Where(
-                        (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                    )
-                )
+}`)
+            let supportBuild = ProcessRunner.Run(
+                "dotnet",
+                []string{"build", supportProject, "-c", "Release"},
+                supportDirectory,
+                TimeSpan.FromMinutes(2)
             )
+            Assert.True(supportBuild.ExitCode == 0, supportBuild.Output)
+            let supportPath = Path.Combine(supportDirectory, "bin", "Release", "net10.0", "Support.dll")
             let projectDirectory = Path.Combine(sourceRoot, "Issue4300")
             Directory.CreateDirectory(projectDirectory)
             let projectPath = Path.Combine(projectDirectory, "Issue4300.csproj")
@@ -71,7 +68,7 @@ public sealed class SideEffectingPair
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Cs2Gs.InMemory">
+    <Reference Include="Support">
       <HintPath>` + "$supportPath" + `</HintPath>
     </Reference>
   </ItemGroup>
@@ -189,6 +186,10 @@ deconstruct:3,4
                 []string{"translate", "compile", "ilverify", "test-parity"},
                 appResult.Stages.Select((stage StageResult) -> stage.Stage).ToArray()
             )
+            let buildLog = Path.Combine(appDirectory, "sdk.build.log")
+            if appResult.Stages[1].Status != "passed" && File.Exists(buildLog) {
+                Assert.Fail(File.ReadAllText(buildLog))
+            }
             Assert.Equal(
                 []string{"passed", "passed", "passed", "passed"},
                 appResult.Stages.Select((stage StageResult) -> stage.Status).ToArray()
