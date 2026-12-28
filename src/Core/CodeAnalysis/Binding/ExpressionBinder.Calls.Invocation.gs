@@ -5661,16 +5661,43 @@ internal partial class ExpressionBinder {
                 clrType = nullableConstructed
             }
         }
-        if IsSynthesizedCollectionAddCall(ce) &&
-            arguments.Length == 1 &&
-            TryGetCollectionSpreadElementType(receiver.Type, out var elementType) &&
-            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(elementType, out _) &&
-            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(arguments[0].Type, out _) {
-            let element = conversions.BindConversion(ce.Arguments[0].Location, arguments[0], elementType)
-            if element is BoundErrorExpression {
-                return element
+        if IsSynthesizedCollectionAddCall(ce) && clrType is {} addOwner {
+            let addMethods = MemberLookup
+                .SafeGetMethodsIncludingSelfAndInterfaces(addOwner, methodName)
+                .Where(
+                    (candidate MethodInfo) -> !candidate.IsGenericMethod &&
+                        candidate.GetParameters().Length == arguments.Length
+                )
+                .ToArray()
+            for var slot = 0; slot < arguments.Length; slot++ {
+                if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(arguments[slot].Type, out _) {
+                    continue
+                }
+                var agreed TypeSymbol? = nil
+                for candidate in addMethods {
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, candidate, slot)
+                    if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out _) ||
+                        (
+                            agreed != nil &&
+                                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(agreed, target)
+                        ) {
+                        agreed = nil
+                        break
+                    }
+                    agreed = target
+                }
+                if agreed != nil {
+                    let converted = conversions.BindSelectedDelegateValue(
+                        ce.Arguments[slot].Location,
+                        arguments[slot],
+                        agreed
+                    )
+                    if converted is BoundErrorExpression {
+                        return converted
+                    }
+                    arguments = arguments.SetItem(slot, converted)
+                }
             }
-            arguments = arguments.SetItem(0, element)
         }
         // Issue #529: use interface-aware method enumeration so that
         // methods declared on a base interface (e.g.

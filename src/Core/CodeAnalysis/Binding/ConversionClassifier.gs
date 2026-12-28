@@ -1645,7 +1645,6 @@ internal class ConversionClassifier {
             !HaveExactDelegateSignatures(sourceFunction, targetFunctionType) {
             if (sourceFunction.ReturnType == TypeSymbol.Void && targetFunctionType.ReturnType != TypeSymbol.Void) ||
                 LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
-                callParameter != nil &&
                 !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
                 if callParameter == nil {
                     Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
@@ -1661,6 +1660,14 @@ internal class ConversionClassifier {
                 !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
             )
             if Diagnostics.HasErrorSince(mark) {
+                if literal.Syntax is FunctionLiteralExpressionSyntax {
+                    Diagnostics.TruncateTo(mark)
+                    if callParameter == nil {
+                        Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                    } else {
+                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                    }
+                }
                 return BoundErrorExpression.WithFailedOperands(expression)
             }
             expression = adapted
@@ -2977,15 +2984,7 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if method?.IsGenericMethod == true &&
-                        !LambdaBinder.TryGetFunctionLiteral(argument, out _) &&
-                        argument is not(BoundMethodGroupExpression or BoundClrMethodGroupExpression) &&
-                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(argument.Type, out var suppliedDelegate) &&
-                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                            rejectionTargetType,
-                            out var requiredDelegate
-                        ) &&
-                        !Conversion.KeepsFunctionSlotReferences(suppliedDelegate, requiredDelegate) {
+                    if HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
                     } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
@@ -3026,6 +3025,11 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
+                    } else if !parameters[paramIndex].ParameterType.IsByRef &&
+                        LambdaBinder.TryGetFunctionLiteral(argument, out var callableLiteral) &&
+                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(rejectionTargetType, out var callableShape) &&
+                        !HaveExactDelegateSignatures(callableLiteral.FunctionType, callableShape) {
+                        rebound = BindSelectedDelegateValue(rejectionLocation, callableLiteral, rejectionTargetType)
                     } else if !parameterConversion.IsImplicit &&
                         !CanApplyUserDefinedImplicitArgumentConversion(argument, unifiedBranchyTarget) &&
                         !CanApplyUserDefinedImplicitArgumentConversion(argument, rejectionTargetType) &&
@@ -5140,6 +5144,21 @@ internal class ConversionClassifier {
         expectedType TypeSymbol,
         actualType TypeSymbol
     ) -> Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType)
+
+    // The selected interop slot supplies the actual delegate type, not its CLR erasure.
+    internal func BindSelectedDelegateValue(
+        location TextLocation,
+        argument BoundExpression,
+        target TypeSymbol
+    ) BoundExpression {
+        if LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var shape) &&
+            LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, shape) {
+            let adapted = createErasedFunctionLiteralAdapter(literal, shape, true)
+            return BindConversion(location, adapted, target)
+        }
+        return BindConversion(location, argument, target)
+    }
 
     // ----- Optional / default-value argument shaping -----
     /// ADR-0063: binds, validates, and (when valid) records a user-declared
@@ -9190,6 +9209,15 @@ internal class ConversionClassifier {
             if HasDelegateParameterRefKindMismatch(target, expression) {
                 return Conversion.None
             }
+            if HasIncompatibleStoredDelegateSlots(expression, target) {
+                return if conversion.IsExplicit &&
+                    Conversion.HasCheckedReferenceConversion(expression.Type, target) &&
+                    Conversion.ChecksFunctionValueDelegate(expression.Type, target) {
+                    conversion
+                } else {
+                    Conversion.None
+                }
+            }
             if (expression is BoundMethodGroupExpression or BoundClrMethodGroupExpression) &&
                 !conversion.IsImplicit &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(expression.Type, target) {
@@ -9212,6 +9240,16 @@ internal class ConversionClassifier {
                 Conversion.None
             }
         }
+
+        private func HasIncompatibleStoredDelegateSlots(expression BoundExpression, target TypeSymbol) bool ->
+        !object.ReferenceEquals(expression.Type, target) &&
+            expression is not(
+                BoundFunctionLiteralExpression or BoundMethodGroupExpression or BoundClrMethodGroupExpression
+            ) &&
+            !LambdaBinder.TryGetFunctionLiteral(expression, out _) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(expression.Type, out var supplied) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var required) &&
+            !Conversion.KeepsFunctionSlotReferences(supplied, required)
 
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,
