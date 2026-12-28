@@ -303,7 +303,10 @@ Two invariants make this safe, and both are load-bearing:
 * **Translation stays ONE whole-repository pass.** Linked sources (e.g.
   `test/Shared/EmittedOracle.gs`) are compiled into several projects, and
   `TranslateStage` cross-checks that such a file translates identically in all
-  of them. That guard only exists when every project translates in the same
+  of them. When the translations differ, `CS2GS-LINKED-SOURCE` names the
+  projects and their nullable settings, shows the first difference, and
+  points to the linked `Compile` item when it can locate the item in a project
+  file. That guard only exists when every project translates in the same
   run, so `validate` never runs the translate stage — it is absent from the
   shard's stage list by construction, not skipped at runtime.
 * **`--exclude` is never a sharding mechanism.** It defines the *discovered*
