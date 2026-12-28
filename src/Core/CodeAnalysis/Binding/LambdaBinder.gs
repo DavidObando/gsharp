@@ -2030,9 +2030,8 @@ internal class LambdaBinder {
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
             DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
             BodyBindingFunction = placeholder,
-            HasTargetIndependentNilReturns = targetFunctionType == nil &&
+            HasTargetIndependentNilReturns = (targetFunctionType == nil || inferReturnTypeFromBody) &&
                 returnType == TypeSymbol.Null &&
-                placeholder.Parameters.IsEmpty &&
                 Diagnostics.Count == startMark &&
                 HasOnlyBareNilReturns(bodyBlock, syntax.Body)
         }

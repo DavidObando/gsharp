@@ -5223,6 +5223,25 @@ internal partial class ExpressionBinder {
                         out var nilLambda,
                         out var nilTarget
                     ) {
+                    if boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        HasTargetIndependentNilReturns: true
+                    } nilLiteral &&
+                        nilLambda.Body is not BlockExpressionSyntax &&
+                        !nilLiteral.Function.IsAsync &&
+                        nativeConversions.TryClassifyNilLambdaResult(
+                            nilLambda,
+                            nilLiteral,
+                            nilTarget,
+                            nativeTarget
+                        ) is {} applicable {
+                        return if !applicable {
+                            ClrOverloadResolution.ImplicitConversionKind.None
+                        } else if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) {
+                            ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.MixedNilLambdaApplicability
+                        }
+                    }
                     return if nativeConversions.IsLambdaApplicableToTarget(
                         nilLambda,
                         nilTarget,

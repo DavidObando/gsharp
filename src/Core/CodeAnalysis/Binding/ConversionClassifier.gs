@@ -176,13 +176,13 @@ internal class ConversionClassifier {
         }
     }
 
-    private func TryClassifyNilLambdaResult(
+    internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
         literal BoundFunctionLiteralExpression,
         target FunctionTypeSymbol,
         parameterType TypeSymbol
     ) bool? {
-        if target.Arity != 0 || ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+        if ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
             return nil
         }
         var result = target.ReturnType
@@ -193,6 +193,17 @@ internal class ConversionClassifier {
             result = awaited
         }
         let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate)
+        if !literal.Function.IsAsync && lambda.Body is not BlockExpressionSyntax {
+            if literal.FunctionType is not FunctionTypeSymbol source ||
+                !CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, source, target) {
+                return if isTree { false } else { default(bool?) }
+            }
+            if isTree && result == TypeSymbol.Void {
+                return false
+            }
+        } else if target.Arity != 0 || !literal.Function.Parameters.IsEmpty {
+            return nil
+        }
         if result == TypeSymbol.Void ||
             result == TypeSymbol.Error ||
             binderCtx.ContainsOutOfScopeTypeParameter(result, getCurrentFunction()) ||
