@@ -1824,6 +1824,26 @@ internal class TypeDefEmitter {
                 parameterList: firstParameter
             )
         this.StampConstructorParameters(constructor, parameterHandles, parameters)
+        // An importer may use only a public generated constructor that has no authored initializer to replay.
+        if markerCount == 0 &&
+            parameters.IsEmpty &&
+            !structSym.InstanceFieldInitializers.IsEmpty &&
+            structSym
+                .InstanceFieldInitializers
+                .Keys
+                .All((field FieldSymbol) -> field.Declaration is FieldDeclarationSyntax{Initializer: nil}) {
+            let blob = BlobBuilder()
+            blob.WriteUInt16(0x0001)
+            blob.WriteUInt16(0)
+            this
+                .emitCtx
+                .Metadata
+                .AddCustomAttribute(
+                    constructor,
+                    this.wellKnown.GetCompilerGeneratedAttributeCtorRef(),
+                    this.emitCtx.Metadata.GetOrAddBlob(blob)
+                )
+        }
         return constructor
     }
 

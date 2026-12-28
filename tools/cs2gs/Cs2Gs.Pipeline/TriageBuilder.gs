@@ -931,7 +931,7 @@ class TriageBuilder {
             Column int32?,
             Snippet string?
         ) {
-            if location == nil || !location.IsInSource {
+            if location == nil || !(location.IsInSource || location.Kind == LocationKind.ExternalFile) {
                 return (nil, nil, nil, nil)
             }
             let span = location.GetLineSpan()

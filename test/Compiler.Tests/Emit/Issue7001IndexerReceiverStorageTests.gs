@@ -9,6 +9,136 @@ import System.Text
 import Xunit
 
 class Issue7001IndexerReceiverStorageTests {
+    @Theory
+    @InlineData("RR")
+    @InlineData("this.RR")
+    func RefReadonlyProperty_RejectsBothIndexerWriteSpellings(receiver string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `struct S {
+    var n int32
+    prop this[i int32] int32 { get -> n; set -> n = value }
+}
+class B {
+    var f S
+    prop RR ref readonly S { get { return ref f } }
+    func Run() {
+        TARGET[0] = 5
+    }
+}
+`.Replace("TARGET", receiver)
+        let (code, output) = fixture.TryCompile(source, "RefReadonlyIndexer7017", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(9,9,", output)
+        Assert.Contains("error GS0127:", output)
+    }
+
+    @Fact
+    func BareRefProperty_IndexAssignmentKeepsTheReturnedStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+struct Slot {
+    var n int32
+    prop this[i int32] int32 { get -> n; set -> n = value }
+    prop this[i int32, j int32] int32 { get -> n; set -> n = value }
+}
+class Box {
+    var field Slot
+    var reads int32
+    prop RP ref Slot {
+        get {
+            reads++
+            return ref field
+        }
+    }
+    func Run() {
+        RP[0] = 7
+        Console.Write("${field[0]}:$reads:")
+        let assigned = (RP[0,0] = 8)
+        Console.Write("$assigned:${field[0]}:$reads:")
+        this.RP[0] = 9
+        Console.Write("${field[0]}:$reads")
+    }
+}
+Box().Run()
+`, "RefPropertyIndexer7017", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal(Encoding.UTF8.GetBytes("7:1:8:8:2:9:3"), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func CompoundIndexerGetterReadsTheSelectedStorageAfterTheIndex() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package CompoundIndexer
+import System
+struct Cell {
+    var Value int32
+    prop this[i int32] int32 {
+        get {
+            Console.Write("get:")
+            return Value + i
+        }
+        set {
+            Console.Write("set:")
+            Value = value - i
+        }
+    }
+}
+func Index(ref cell Cell) int32 {
+    Console.Write("index:")
+    cell.Value = 46
+    return 1
+}
+func Right() int32 {
+    Console.Write("value:")
+    return 7
+}
+func Main() {
+    let cells = []Cell{Cell{Value: 6}}
+    let updated = (cells[0][Index(ref cells[0])] += Right())
+    Console.Write("$updated:${cells[0].Value};")
+    cells[0].Value = 6
+    let span = Span[Cell](cells)
+    let old = span[0][Index(ref cells[0])]++
+    Console.Write("$old:${cells[0].Value}")
+}
+`, "NativeCompoundIndexer7096", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal("index:get:value:set:54:53;index:get:set:47:47", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedCompoundIndexerPreservesTheReceiverThroughYieldingIndex() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let imported = fixture.CompileCSharp(`namespace CompoundIndexer7096;
+public struct Cell {
+    public int Value;
+    public int this[int i] {
+        get => Value + i;
+        set => Value = value - i;
+    }
+}`, "CompoundIndexer7096")
+        let program = fixture.Compile(`package CompoundIndexer
+import CompoundIndexer7096
+import System
+func Update(cells []Cell) sequence[int32] {
+    cells[0][{
+        yield 1
+        cells[0].Value = 46
+        1
+    }] += 7
+    yield cells[0].Value
+}
+func Main() {
+    let cells = []Cell{Cell{Value: 6}}
+    for value in Update(cells) {
+        Console.Write("$value:${cells[0].Value};")
+    }
+}
+`, "ImportedCompoundIndexer7096", executable: true, "/r:" + imported)
+        IlVerifier.Verify(program, []string{imported})
+        Assert.Equal("1:6;53:53;", fixture.Run(program))
+    }
+
     @Fact
     func ArrayAndSliceLocationsRebuildAfterSuspendingCallsAndArguments() {
         using let fixture = NativeSliceLanguageTests.Fixture()

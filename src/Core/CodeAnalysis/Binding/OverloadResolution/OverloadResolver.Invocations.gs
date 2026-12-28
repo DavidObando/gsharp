@@ -2470,7 +2470,14 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
-            if substitution != nil && tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {
+            // Bind open nil results with the substituted signature before adapting the delegate.
+            let needsNilResultTarget = substitution != nil &&
+                TypeSymbol.ContainsNullLiteralType(permutedArguments[i].Type) &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var nilTarget) &&
+                !TypeSymbol.ContainsTypeParameter(nilTarget)
+            if substitution != nil &&
+                !needsNilResultTarget &&
+                tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {
                 let literal = functionLiteralArgument!!
                 if paramType is FunctionTypeSymbol openFunctionParameter {
                     // ADR-0087 §3 R6: substitute the open target so the

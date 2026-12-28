@@ -3583,10 +3583,13 @@ partial class CSharpToGSharpTranslator {
                         []GExpression{UnaryExpression("in ", value)}
                     )
                 } else {
-                    this.context.ReportUnsupported(
-                        storage,
-                        "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
-                    )
+                    if this.context.SemanticModel.GetOperation(storage) is not IFieldReferenceOperation field ||
+                        !this.IsStaticFieldInitializerReceiver(field, storage.SpanStart) {
+                        this.context.ReportUnsupported(
+                            storage,
+                            "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
+                        )
+                    }
                     result = value
                 }
             } else if value != nil && copy {
@@ -3607,10 +3610,16 @@ partial class CSharpToGSharpTranslator {
             Copy bool,
             Borrow bool
         ) {
+            let receiverType = this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
+            let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
+            let concreteReceiver = receiverType is INamedTypeSymbol{
+                TypeKind: TypeKind.Struct,
+                IsTupleType: false
+            } named &&
+                named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
-                this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
-            is not ITypeParameterSymbol{IsReferenceType: false} ||
+                (!genericReceiver && !concreteReceiver) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
                 return (nil, false, false, false)
@@ -3647,15 +3656,23 @@ partial class CSharpToGSharpTranslator {
                         }
                         default: default(IMethodSymbol?)
                     }
-                } else if member is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax {
-                    (symbol as IPropertySymbol)?.GetMethod
                 } else {
-                    default(IMethodSymbol?)
+                    (symbol as IPropertySymbol)?.GetMethod
                 }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
                 return (nil, false, false, false)
             }
+            let mayMutate = !method.IsReadOnly &&
+                method.ContainingType?.IsReadOnly != true &&
+                (
+                    genericReceiver ||
+                        method
+                            .ContainingType
+                            ?.SpecialType is not(
+                                SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
+                            )
+                )
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
             while storage is PostfixUnaryExpressionSyntax suppression &&
@@ -3664,6 +3681,20 @@ partial class CSharpToGSharpTranslator {
                 storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
+            if method.MethodKind == MethodKind.PropertyGet &&
+                operation is IFieldReferenceOperation{Instance: {} owner} &&
+                owner is not IInstanceReferenceOperation &&
+                TranslationContext
+                    .GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true &&
+                !MayTranslateAsConstrainedStorage(owner) {
+                return (nil, false, false, false)
+            }
+            if !genericReceiver &&
+                operation is not IFieldReferenceOperation &&
+                !DependsOnEnclosingConditionalReceiver(storage) {
+                return (nil, false, false, false)
+            }
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
             // By-value properties are temporaries unless the translation can address readonly auto-property storage.
             let conditionalPropertyValue = operation is IPropertyReferenceOperation{
@@ -3673,15 +3704,19 @@ partial class CSharpToGSharpTranslator {
                 !IsReadOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,
-                suppressed,
-                !method.IsReadOnly &&
-                    MayTranslateAsConstrainedStorage(operation) &&
-                    !writable &&
-                    !conditionalPropertyValue,
-                !method.IsReadOnly &&
+                genericReceiver && suppressed,
+                mayMutate && MayTranslateAsConstrainedStorage(operation) && !writable && !conditionalPropertyValue,
+                genericReceiver &&
+                    mayMutate &&
                     writable &&
-                    (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member)) &&
-                    operation is IFieldReferenceOperation{Field: {IsReadOnly: true}}
+                    operation is IFieldReferenceOperation{Field: {IsReadOnly: true}} field &&
+                    (
+                        (
+                            genericReceiver &&
+                                (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member))
+                        ) ||
+                            this.IsStaticFieldInitializerReceiver(field, recv.SpanStart)
+                    )
             )
         }
 
@@ -3737,6 +3772,7 @@ partial class CSharpToGSharpTranslator {
                         TranslationContext.GetRawCSharpOpType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
                     is {IsReferenceType: true} or
                         IPointerTypeSymbol ||
+                        !IsByValueForeachReceiver(field.Instance) &&
                         this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
             case instance is IInstanceReferenceOperation:
@@ -3749,6 +3785,12 @@ partial class CSharpToGSharpTranslator {
             default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
         }
 
+        private func IsByValueForeachReceiver(storage IOperation?) bool ->
+        storage is ILocalReferenceOperation{Local: {RefKind: RefKind.None} local} &&
+            local.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is ForEachStatementSyntax
+            )
+
         // A state machine gets its own struct receiver.
         private func IsWritableConstrainedThis(position int32) bool ->
         this
@@ -3756,8 +3798,19 @@ partial class CSharpToGSharpTranslator {
             .SemanticModel
             .GetEnclosingSymbol(position) is not IMethodSymbol{IsReadOnly: true, IsAsync: false, IsIterator: false}
 
+        private func IsStaticFieldInitializerReceiver(field IFieldReferenceOperation, position int32) bool {
+            let enclosing = this.context.SemanticModel.GetEnclosingSymbol(position)
+            return field.Field.IsStatic &&
+                enclosing != nil &&
+                enclosing.IsStatic &&
+                enclosing is IFieldSymbol or
+                IPropertySymbol &&
+                SymbolEqualityComparer.Default.Equals(enclosing.ContainingType, field.Field.ContainingType)
+        }
+
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
-        this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
+        this.IsStaticFieldInitializerReceiver(field, position) ||
+            this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
             SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
             (
                 if field.Field.IsStatic {
