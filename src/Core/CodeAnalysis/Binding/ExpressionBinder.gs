@@ -4791,12 +4791,16 @@ internal partial class ExpressionBinder {
                     (
                         !TypeSymbol.ContainsReferenceNullableAnnotation(valueType) &&
                             !TypeSymbol.ContainsReferenceNullableAnnotation(referenceType) &&
+                            Conversion.IsConstructedImportedReferenceTarget(referenceType) &&
                             Conversion.TryProjectTypeArgumentsToSupertype(
                                 valueType,
                                 referenceType,
                                 out _,
-                                out _,
+                                out var targetArguments,
                                 includeAllPositions: true
+                            ) &&
+                            targetArguments.Any(
+                                (argument TypeSymbol) -> argument.StripToBareShape() is TypeParameterSymbol
                             )
                     )
             )
