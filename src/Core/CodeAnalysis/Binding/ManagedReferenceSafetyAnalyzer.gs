@@ -19,6 +19,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
     private let diagnostics DiagnosticBag
     private let required Dictionary[TypeSymbol, TypeSymbol?] = Dictionary[TypeSymbol, TypeSymbol?]()
     private let managedLocations HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+    private let borrowedReceivers HashSet[VariableSymbol] = HashSet[VariableSymbol]()
     private let analyzedFunctions HashSet[
         (Function FunctionSymbol, InitializerOwner StructSymbol?, InitializerAnchor SyntaxNode?)
     ] = HashSet[(Function FunctionSymbol, InitializerOwner StructSymbol?, InitializerAnchor SyntaxNode?)]()
@@ -266,11 +267,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             }
             case property is BoundPropertyAssignmentExpression {
                 this.CheckScopedStore(property.Value, property)
-                this.CheckSuspendingLocation(property.Receiver, property.Value, captureReferenceOwners: true)
+                this.CheckSuspendingLocation(property.Receiver, property.Value)
             }
             case property is BoundClrPropertyAssignmentExpression {
                 this.CheckScopedStore(property.Value, property)
-                this.CheckSuspendingLocation(property.Receiver, property.Value, captureReferenceOwners: true)
+                this.CheckSuspendingLocation(property.Receiver, property.Value)
             }
             case index is BoundIndexAssignmentExpression {
                 this.CheckScopedStore(index.Value, index)
@@ -375,13 +376,16 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         if node.Initializer != nil && node.Variable is GlobalVariableSymbol {
             this.CheckScopedStore(node.Initializer, node)
         }
-        if node.Initializer != nil &&
-            this.IsManagedLocation(node.Initializer) &&
+        if node.Initializer is {} initializer &&
+            this.IsManagedLocation(initializer) &&
             (
                 node.Variable.Type is ByRefTypeSymbol ||
                     (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
             ) {
             this.managedLocations.Add(node.Variable)
+            if RefCapabilities.ReceiverNeedsBorrow(initializer, this.borrowedReceivers) {
+                this.borrowedReceivers.Add(node.Variable)
+            }
         }
         if node.Initializer is BoundDefaultExpression &&
             node.Variable is LocalVariableSymbol &&
@@ -460,7 +464,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 ) {
                 this.Report(argument, "a scoped managed-reference value requires a scoped parameter")
             }
-            this.CheckSuspendingLocation(receiver, argument)
+            this.CheckSuspendingLocation(receiver, argument, reconstructNativeSlice: false)
             if borrowed && this.HasSuspension(argument) {
                 this.Report(
                     argument,
@@ -668,12 +672,15 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
     private func CheckSuspendingLocation(
         receiver BoundExpression?,
         value BoundExpression,
-        captureReferenceOwners bool = false
+        reconstructNativeSlice bool = true
     ) {
         // Method receivers cannot yet use the property/borrow address reconstruction path.
         if receiver != nil &&
-            !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
-            RefCapabilities.IsBorrowedLocation(receiver, this.managedLocations, captureReferenceOwners) &&
+            RefCapabilities.ReceiverNeedsBorrow(
+                receiver,
+                if reconstructNativeSlice { this.borrowedReceivers } else { this.managedLocations },
+                reconstructNativeSlice
+            ) &&
             this.HasSuspension(value) {
             if (
                 this.initializerAnchor ??

@@ -4073,7 +4073,7 @@ shared class SpillSequenceSpiller {
         ) BoundExpression {
             if preserveStorage && SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver) {
                 if HasOpaqueStorageRoot(receiver) ||
-                    (includeControlFlowInBlockExpressions && RefCapabilities.IsBorrowedLocation(receiver)) {
+                    (includeControlFlowInBlockExpressions && RefCapabilities.ReceiverNeedsBorrow(receiver)) {
                     let local = MakeSpillTemp(receiver.Type)
                     local.IsSpilledBorrowedReceiver = true
                     locals.Add(local)
@@ -4094,7 +4094,7 @@ shared class SpillSequenceSpiller {
         // A ref-returning storage root needs a ref local, which cannot live across a suspension.
         private func HasOpaqueStorageRoot(receiver BoundExpression?) bool {
             var current = receiver
-            while current != nil {
+            while current != nil && !Binder.IsReferenceTypeForConstraint(current.Type) {
                 if SideEffectSpiller.IsOpaqueStorageReceiver(current) {
                     return true
                 }
