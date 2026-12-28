@@ -304,6 +304,33 @@ func Receive(ch chan[int32]) int32 { return <-ch }`, directory, "Consumer", impo
     }
 
     @Fact
+    func ImportedRefFieldMultiAssignmentWorksBetweenSuspensions() {
+        let directory = NewDirectory()
+        let imported = CompileCSharp(RefFields, directory, "Imported")
+        let program = Compile(`package Consumer
+import Imported
+import System.Threading.Tasks
+public class Driver {
+    shared {
+        public async func Run() int32 {
+            let h = Holder()
+            var q = 0
+            await Task.Yield()
+            if q == 0 {
+                let box = Box[int32](&h.Number)
+                box.F, q = 4, 3
+            }
+            await Task.Yield()
+            return h.Number * 10 + q
+        }
+    }
+}`, directory, "Consumer", imported)
+        IlVerifier.Verify(program, []string{imported})
+        let run = EmittedFixture.LoadTogether(imported, program)[1].GetType("Consumer.Driver")!!.GetMethod("Run")!!
+        Assert.Equal(43, cast[System.Threading.Tasks.Task[int32]](run.Invoke(nil, nil)!!).GetAwaiter().GetResult())
+    }
+
+    @Fact
     func ImportedRefFieldMemberAndIndexerWritesKeepTheirAddressThroughProtectedBlocks() {
         let directory = NewDirectory()
         let imported = CompileCSharp(RefFields, directory, "Imported")

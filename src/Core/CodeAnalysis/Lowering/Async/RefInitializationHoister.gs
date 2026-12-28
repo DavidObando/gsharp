@@ -1464,6 +1464,7 @@ shared class RefInitializationHoister {
                         IsReconstructableStorage(conditional.WhenFalse)
                     case tuple is BoundTupleElementAccessExpression: IsReconstructableStorage(tuple.Receiver)
                     case addr is BoundAddressOfExpression: IsReconstructableStorage(addr.Operand)
+                    case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol}: false
                     case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: nil}: true
                     case BoundClrPropertyAccessExpression{
                         Member: FieldInfo,
