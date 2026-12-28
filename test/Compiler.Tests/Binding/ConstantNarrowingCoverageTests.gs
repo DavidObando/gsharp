@@ -52,7 +52,7 @@ func Call[T IConstantNarrowingSink](sink T) {
 
     @Fact
     func ConstrainedImportedInterfaceCall_OutOfRangeIntegerLiteral_IsRejected() {
-        AssertRejected("GS0159", `package constant_narrowing_constraint_bad
+        AssertRejected("GS0154", `package constant_narrowing_constraint_bad
 import GSharp.Compiler.Tests.Binding
 
 func Call[T IConstantNarrowingSink](sink T) {
