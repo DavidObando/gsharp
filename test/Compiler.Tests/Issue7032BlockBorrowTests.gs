@@ -43,7 +43,46 @@ func Probe() int32 {
     })[0]
     return alias
 }`, "(3,21,6,10): error GS0257:")
+    @InlineData(`import System
+class G { shared { var x int32 = 1 } }
+func Probe() int32 {
+    let f = () -> {
+        var p = &G.x
+        for value in []int32{7, 8} {
+            var local = value
+            if value == 7 { p = &local }
+        }
+        return *p
+    }
+    return f()
+}`, "(8,33,8,39): error GS0257:")
+    @InlineData(`import System
+class Box { var Value object = 1 }
+func Probe(b Box) int32 {
+    var s ReadOnlySpan[int32] = []int32{0}
+    {
+        if b is Box { Value: int32 v } { s = ReadOnlySpan[int32](in v) }
+    }
+    return s[0]
+}`, "(6,46,6,71): error GS0219:")
     func InnerLocalSlotCannotBeRetainedByAnOuterLocal(source string, diagnostic string) {
+        Reject(source, diagnostic, "/target:library")
+    }
+
+    @Fact
+    func EntryPointLocalCannotRetainBorrowOfLoopSlot() {
+        Reject(`import System
+var outer = 1
+var p = &outer
+for value in []int32{7, 8} {
+    var local = value
+    if value == 7 { p = &local }
+}
+Console.Write(*p)
+`, "(6,25,6,31): error GS0257:", "/target:exe")
+    }
+
+    private func Reject(source string, diagnostic string, target string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let input = Path.Combine(fixture.Directory, "Borrow.gs")
         let output = Path.Combine(fixture.Directory, "Borrow.dll")
@@ -51,7 +90,7 @@ func Probe() int32 {
         let (code, stdout, stderr) = ByteStringLanguageTests.RunDriver(
             "Compiler",
             "gsc.dll",
-            []string{"/target:library", "/targetframework:net10.0", "/out:" + output, input}
+            []string{target, "/targetframework:net10.0", "/out:" + output, input}
         )
         Assert.NotEqual(0, code)
         Assert.Contains(diagnostic, stdout + stderr, StringComparison.Ordinal)

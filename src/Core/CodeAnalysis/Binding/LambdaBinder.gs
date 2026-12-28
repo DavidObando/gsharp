@@ -1997,7 +1997,7 @@ internal class LambdaBinder {
             setCurrentFunction(outerFunction)
         }
         let bodyBlock = BoundBlockStatement(syntax.Body, bodyStatements.ToImmutable())
-        if StatementBinder.MayNeedByRefLikeEscapeAnalysis(bodyBlock, synthetic) {
+        if StatementBinder.MayNeedByRefLikeEscapeAnalysis(bodyBlock, synthetic, includeManagedPointers: true) {
             let loweredForEscape = BodyFacts.LowerLambdaBody(bodyBlock)
             StatementBinder.ValidateByRefLikeEscapes(
                 loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
