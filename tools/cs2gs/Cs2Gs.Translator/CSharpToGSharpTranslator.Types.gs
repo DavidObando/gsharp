@@ -3971,13 +3971,8 @@ partial class CSharpToGSharpTranslator {
             // The query's "scope" is the set of range variables in play, in
             // declaration order — the C# spec's transparent identifier (§12.19.3).
             // A lone `from` starts with one; a second `from`, a `let`, or a `join`
-            // grows it. scope.Count > 1 is threaded as a positional tuple — not
-            // because G# lacks anonymous types (it has had them since
-            // ADR-0146), but because a tuple is the lighter-weight, more
-            // appropriate carrier for this ephemeral, translator-internal
-            // value (ADR-0185, Alternative 3). See <see cref="BuildScopeParameter"/>,
-            // which (as of ADR-0185) emits that tuple as a DESTRUCTURING
-            // parameter under the real range-variable names directly.
+            // grows it. Use tuple destructuring for delegates and anonymous
+            // objects for quoted selectors, which cannot contain tuple expressions.
             let scope_ = List[(Name string, Type GTypeReference?, Symbol ISymbol?)]{
                 (from.Identifier.ValueText, rangeType, rangeSymbol)
             }
@@ -3988,13 +3983,36 @@ partial class CSharpToGSharpTranslator {
             // later, at G# bind time. Save/restore to stay correct for a
             // (rare) query nested inside this one's lambda bodies.
             let previousQueryNode QueryExpressionSyntax? = this.state.CurrentQueryNode
+            let previousQuotedScope = this.state.CurrentQueryUsesQuotedScope
             this.state.CurrentQueryNode = query
+            this.state.CurrentQueryUsesQuotedScope = this.QueryUsesQuotedScope(query.Body)
             try {
                 current = this.LowerQueryBody(query.Body, scope_, current)
             } finally {
                 this.state.CurrentQueryNode = previousQueryNode
+                this.state.CurrentQueryUsesQuotedScope = previousQuotedScope
             }
             return current
+        }
+
+        private func QueryUsesQuotedScope(body QueryBodySyntax) bool {
+            for clause in body.Clauses {
+                if clause is not(LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) {
+                    continue
+                }
+                if this.context.SemanticModel.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
+                    op.Parameters.Any(
+                        (parameter IParameterSymbol) -> IsExpressionTreeType(
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.OverloadResolution
+                            )
+                        )
+                    ) {
+                    return true
+                }
+            }
+            return body.Continuation is {} continuation && this.QueryUsesQuotedScope(continuation.Body)
         }
 
         // Determines a query range variable's element type. The emitted
@@ -4341,7 +4359,11 @@ partial class CSharpToGSharpTranslator {
             current GExpression?
         ) GExpression? {
             var current = current
+            let terminal = if this.state.CurrentQueryUsesQuotedScope { body.Clauses.LastOrDefault() } else { nil }
+            var fusedResultType ITypeSymbol? = nil
+            var fusedSelect = false
             for clause in body.Clauses {
+                let projection = if clause == terminal { body.SelectOrGroup as SelectClauseSyntax } else { nil }
                 switch clause {
                     case where is WhereClauseSyntax {
                         current = this.QueryCall(current, "Where", $scope, where.Condition)
@@ -4362,10 +4384,18 @@ partial class CSharpToGSharpTranslator {
                         current = this.LowerLetClause(let_, $scope, current)
                     }
                     case additionalFrom is FromClauseSyntax {
-                        current = this.LowerAdditionalFromClause(additionalFrom, $scope, current)
+                        current = this.LowerAdditionalFromClause(
+                            additionalFrom,
+                            $scope,
+                            current,
+                            projection,
+                            out fusedResultType
+                        )
+                        fusedSelect = projection != nil
                     }
                     case join is JoinClauseSyntax {
-                        current = this.LowerJoinClause(join, $scope, current)
+                        current = this.LowerJoinClause(join, $scope, current, projection, out fusedResultType)
+                        fusedSelect = projection != nil
                     }
                     default {
                         this.context.ReportUnsupported(
@@ -4411,7 +4441,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         break
                     }
-                    current = this.QueryCall(current, "Select", $scope, select_.Expression, out var effectiveSelectType)
+                    let effectiveSelectType = if fusedSelect {
+                        fusedResultType
+                    } else {
+                        current = this.QueryCall(current, "Select", $scope, select_.Expression, out var selectType)
+                        selectType
+                    }
                     resultTypeSymbol = effectiveSelectType ??
                         this.context.GetRawCSharpExpressionType(select_.Expression, RawRoslynTypeReason.SyntaxDispatch)
                     resultType = if resultTypeSymbol is {} projected {
@@ -4470,25 +4505,26 @@ partial class CSharpToGSharpTranslator {
                 $let.Expression,
                 prologue,
                 $scope,
-                out var effectiveLetType
+                out var effectiveLetType,
+                param
             )
             let letType GTypeReference? = if effectiveLetType is {} t {
                 this.typeMapper.Map(t, this.context, $let.GetLocation())
             } else {
                 cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
             }
-            let elements = $scope
-                .Select(
-                    (v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> cast[GExpression](
-                        IdentifierExpression(this.EmittedName(v.Symbol, v.Name))
-                    )
-                )
-                .ToList()
-            elements.Add(letValue!!)
-            prologue.Add(ReturnStatement(TupleLiteralExpression(elements)))
-            let lambda = LambdaExpression(List[Parameter]{param}, blockBody: BlockStatement(prologue))
+            let letBinding = ($let.Identifier.ValueText, letType, this.context.GetDeclaredSymbol($let))
+            let lambda = this.BuildQueryScopeProjection(
+                $scope,
+                param,
+                letBinding,
+                letValue!!,
+                []Parameter{param},
+                prologue,
+                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true
+            )
             current = InvocationExpression(MemberAccessExpression(current, "Select"), List[GExpression]{lambda})
-            $scope.Add(($let.Identifier.ValueText, letType, this.context.GetDeclaredSymbol($let)))
+            $scope.Add(letBinding)
             this.RecordProjectedQueryBinding($scope[^1].Symbol, effectiveLetType)
             return current
         }
@@ -4501,7 +4537,9 @@ partial class CSharpToGSharpTranslator {
         private func LowerAdditionalFromClause(
             from FromClauseSyntax,
             $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
-            current GExpression?
+            current GExpression?,
+            projection SelectClauseSyntax?,
+            out effectiveResultType ITypeSymbol?
         ) GExpression? {
             var current = current
             let collectionSelector = this.BuildScopeLambda($scope, from.Expression)
@@ -4517,7 +4555,12 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetDeclaredSymbol(from)
             )
             this.RecordProjectedQueryBinding(newVar.Symbol, newVarTypeSymbol)
-            let resultSelector = this.BuildTransparentResultSelector($scope, newVar)
+            let resultSelector = this.BuildTransparentResultSelector(
+                $scope,
+                newVar,
+                projection,
+                out effectiveResultType
+            )
             current = InvocationExpression(
                 MemberAccessExpression(current, "SelectMany"),
                 List[GExpression]{collectionSelector, resultSelector}
@@ -4533,7 +4576,9 @@ partial class CSharpToGSharpTranslator {
         private func LowerJoinClause(
             join JoinClauseSyntax,
             $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
-            current GExpression?
+            current GExpression?,
+            projection SelectClauseSyntax?,
+            out effectiveResultType ITypeSymbol?
         ) GExpression? {
             var current = current
             let inner GExpression? = this.TranslateExpression(join.InExpression)
@@ -4555,7 +4600,12 @@ partial class CSharpToGSharpTranslator {
                 join.RightExpression
             )
             if join.Into == nil {
-                let resultSelector = this.BuildTransparentResultSelector($scope, innerVar)
+                let resultSelector = this.BuildTransparentResultSelector(
+                    $scope,
+                    innerVar,
+                    projection,
+                    out effectiveResultType
+                )
                 current = InvocationExpression(
                     MemberAccessExpression(current, "Join"),
                     List[GExpression]{inner!!, outerKeySelector, innerKeySelector, resultSelector}
@@ -4585,7 +4635,12 @@ partial class CSharpToGSharpTranslator {
                 default(INamedTypeSymbol?)
             }
             this.RecordProjectedQueryBinding(groupVar.Item3, groupVarTypeSymbol)
-            let groupResultSelector = this.BuildTransparentResultSelector($scope, groupVar)
+            let groupResultSelector = this.BuildTransparentResultSelector(
+                $scope,
+                groupVar,
+                projection,
+                out effectiveResultType
+            )
             current = InvocationExpression(
                 MemberAccessExpression(current, "GroupJoin"),
                 List[GExpression]{inner!!, outerKeySelector, innerKeySelector, groupResultSelector}
@@ -4701,7 +4756,8 @@ partial class CSharpToGSharpTranslator {
             }
             // Casting before ThenBy would erase the IOrderedEnumerable returned
             // by the projected OrderBy call.
-            if sourceType is TupleTypeReference &&
+            if !this.state.CurrentQueryUsesQuotedScope &&
+                sourceType is TupleTypeReference &&
                 ContainsNullableLeaf(sourceType) &&
                 !method.StartsWith("ThenBy", StringComparison.Ordinal) &&
                 UsesSystemLinqEnumerable(lambdaBody) {
@@ -4742,7 +4798,13 @@ partial class CSharpToGSharpTranslator {
             // once per element inside the lambda. Left on the enclosing statement's
             // ambient seam it would instead be emitted before the whole query, where
             // the range variable it references is not in scope.
-            let body GExpression? = this.TranslateQueryLambdaBody(lambdaBody, prologue, $scope, out effectiveType)
+            let body GExpression? = this.TranslateQueryLambdaBody(
+                lambdaBody,
+                prologue,
+                $scope,
+                out effectiveType,
+                param
+            )
             if prologue.Count == 0 {
                 return LambdaExpression(List[Parameter]{param}, expressionBody: body)
             }
@@ -4762,10 +4824,19 @@ partial class CSharpToGSharpTranslator {
             lambdaBody Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             prologue List[GStatement],
             $scope IReadOnlyList[(Name string, Type GTypeReference?, Symbol ISymbol?)],
-            out effectiveType ITypeSymbol?
+            out effectiveType ITypeSymbol?,
+            parameter Parameter,
+            carrierWidth int32 = -1
         ) GExpression? {
+            let width = if carrierWidth < 0 { $scope.Count } else { carrierWidth }
             let addedNullableBindings = List[ISymbol]()
-            for (_, type, symbol) in $scope {
+            let addedScopeBindings = List[ISymbol]()
+            for var i = 0; i < $scope.Count; i++ {
+                let (_, type, symbol) = $scope[i]
+                if this.state.CurrentQueryUsesQuotedScope && width > 1 && i < width && symbol != nil {
+                    this.state.QueryScopeBindings.Add(symbol, this.ReadQuotedQueryBinding($scope, i, width, parameter))
+                    addedScopeBindings.Add(symbol)
+                }
                 if type!!.IsNullable &&
                     symbol != nil &&
                     this.effectiveTypes.TryGetProjectedQueryBindingType(symbol, out var bindingType) &&
@@ -4786,8 +4857,30 @@ partial class CSharpToGSharpTranslator {
                 for symbol in addedNullableBindings {
                     this.state.NullableForEachBindings.Remove(symbol)
                 }
+                for symbol in addedScopeBindings {
+                    this.state.QueryScopeBindings.Remove(symbol)
+                }
             }
         }
+
+        private func ReadQuotedQueryBinding(
+            $scope IReadOnlyList[(Name string, Type GTypeReference?, Symbol ISymbol?)],
+            index int32,
+            width int32,
+            carrier Parameter
+        ) GExpression {
+            var receiver GExpression = IdentifierExpression(carrier.Name)
+            for var i = width - 1; i > Math.Max(1, index); i-- {
+                receiver = MemberAccessExpression(receiver, PreviousQueryScopeName(this.QueryBindingName($scope[i])))
+            }
+            return MemberAccessExpression(receiver, this.QueryBindingName($scope[index]))
+        }
+
+        private func QueryBindingName(binding(Name string, Type GTypeReference?, Symbol ISymbol?)) string ->
+        this.EmittedName(binding.Symbol, binding.Name) ?? binding.Name
+
+        private func PreviousQueryScopeName(newBindingName string) string ->
+        if newBindingName == "__queryScope" { "__queryScope_" } else { "__queryScope" }
 
         // Builds the `(x1, x2) => new{x1, x2}` result-selector shape shared by
         // SelectMany/Join/GroupJoin (spec §12.19.3.3/.7/.8): one parameter for
@@ -4795,21 +4888,93 @@ partial class CSharpToGSharpTranslator {
         // returning the widened scope as a positional tuple.
         private func BuildTransparentResultSelector(
             leftScope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
-            rightVar(Name string, Type GTypeReference?, Symbol ISymbol?)
+            rightVar(Name string, Type GTypeReference?, Symbol ISymbol?),
+            projection SelectClauseSyntax?,
+            out effectiveResultType ITypeSymbol?
         ) LambdaExpression {
             let prologue = List[GStatement]()
             let leftParam = this.BuildScopeParameter(leftScope)
             let rightParam = Parameter(this.EmittedName(rightVar.Symbol, rightVar.Name), rightVar.Type)
-            let elements = leftScope
-                .Select(
-                    (v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> cast[GExpression](
-                        IdentifierExpression(this.EmittedName(v.Symbol, v.Name))
-                    )
+            let parameters = []Parameter{leftParam, rightParam}
+            if projection != nil {
+                let bindings = leftScope.ToList()
+                bindings.Add(rightVar)
+                let body = this.TranslateQueryLambdaBody(
+                    projection.Expression,
+                    prologue,
+                    bindings,
+                    out effectiveResultType,
+                    leftParam,
+                    leftScope.Count
                 )
-                .ToList()
-            elements.Add(IdentifierExpression(this.EmittedName(rightVar.Symbol, rightVar.Name)))
-            prologue.Add(ReturnStatement(TupleLiteralExpression(elements)))
-            return LambdaExpression(List[Parameter]{leftParam, rightParam}, blockBody: BlockStatement(prologue))
+                if prologue.Count == 0 {
+                    return LambdaExpression(parameters, expressionBody: body)
+                }
+                this.context.ReportUnsupported(projection, "a quoted query result selector cannot contain a statement.")
+                prologue.Add(ReturnStatement(body))
+                return LambdaExpression(parameters, blockBody: BlockStatement(prologue))
+            }
+            effectiveResultType = nil
+            return this.BuildQueryScopeProjection(
+                leftScope,
+                leftParam,
+                rightVar,
+                IdentifierExpression(rightParam.Name),
+                parameters,
+                prologue
+            )
+        }
+
+        private func BuildQueryScopeProjection(
+            leftScope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
+            leftParam Parameter,
+            rightVar(Name string, Type GTypeReference?, Symbol ISymbol?),
+            rightValue GExpression,
+            parameters IReadOnlyList[Parameter],
+            prologue List[GStatement],
+            inferQuotedMemberType bool = false
+        ) LambdaExpression {
+            if this.state.CurrentQueryUsesQuotedScope {
+                let rightName = this.QueryBindingName(rightVar)
+                let leftMember = if leftScope.Count == 1 {
+                    AnonymousClassMemberInitializer(
+                        this.QueryBindingName(leftScope[0]),
+                        leftScope[0].Type,
+                        IdentifierExpression(leftParam.Name)
+                    )
+                } else {
+                    AnonymousClassMemberInitializer(
+                        PreviousQueryScopeName(rightName),
+                        nil,
+                        IdentifierExpression(leftParam.Name)
+                    )
+                }
+                let projection = AnonymousClassLiteralExpression(
+                    []AnonymousClassMemberInitializer{
+                        leftMember,
+                        AnonymousClassMemberInitializer(
+                            rightName,
+                            if inferQuotedMemberType { nil } else { rightVar.Type },
+                            rightValue
+                        )
+                    }
+                )
+                if prologue.Count == 0 {
+                    return LambdaExpression(parameters, expressionBody: projection)
+                }
+                prologue.Add(ReturnStatement(projection))
+            } else {
+                let elements = leftScope
+                    .Select(
+                        (binding(Name string, Type GTypeReference?, Symbol ISymbol?)) -> cast[GExpression](
+                            IdentifierExpression(this.EmittedName(binding.Symbol, binding.Name))
+                        )
+                    )
+                    .ToList()
+                elements.Add(rightValue)
+                prologue.Add(ReturnStatement(TupleLiteralExpression(elements)))
+            }
+            return LambdaExpression(parameters, blockBody: BlockStatement(prologue))
         }
 
         // Builds the formal parameter a query-scope lambda binds to: a single
@@ -4826,6 +4991,9 @@ partial class CSharpToGSharpTranslator {
         private func BuildScopeParameter($scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)]) Parameter {
             if $scope.Count == 1 {
                 return Parameter(this.EmittedName($scope[0].Symbol, $scope[0].Name), $scope[0].Type)
+            }
+            if this.state.CurrentQueryUsesQuotedScope {
+                return Parameter(this.NewSpillName(), nil)
             }
             // Issue #1998: G#'s tuple family (mirroring the BCL's `ValueTuple`)
             // tops out at arity 7 — a query scope this wide (`from` plus 6+

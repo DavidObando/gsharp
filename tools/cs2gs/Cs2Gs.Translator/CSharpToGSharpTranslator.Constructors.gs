@@ -3485,40 +3485,53 @@ partial class CSharpToGSharpTranslator {
             body BlockStatement
         ) BlockStatement {
             let parameters = GetParameterShadowList(bodyOwner)
-            if parameters == nil || parameters.Count == 0 {
-                return body
-            }
             let shadows = List[GStatement]()
-            for parameter in parameters {
-                if this.context.GetDeclaredSymbol(parameter) is not IParameterSymbol symbol ||
-                    symbol.RefKind != RefKind.None {
-                    continue
-                }
-                if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
-                    if this.BuildSharedCaptureCellType(captureCell, parameter.GetLocation()) is {} cellType {
-                        let name string? = this.EmittedName(symbol, symbol.Name)
-                        shadows.Add(
-                            LocalDeclarationStatement(
-                                BindingKind.Let,
-                                captureCell.CellName,
-                                type: nil,
-                                BuildConstruction(cellType, []GExpression{IdentifierExpression(name)})
-                            )
-                        )
+            if parameters != nil {
+                for parameter in parameters {
+                    if this.context.GetDeclaredSymbol(parameter) is IParameterSymbol symbol {
+                        this.AddParameterShadow(symbol, parameter.GetLocation(), bodyOwner, shadows)
                     }
-                    continue
                 }
-                if !this.IsSymbolReassigned(symbol, bodyOwner) {
-                    continue
+            } else if bodyOwner is AccessorDeclarationSyntax accessor &&
+                this.context.GetDeclaredSymbol(accessor) is IMethodSymbol method {
+                for symbol in method.Parameters {
+                    if symbol.IsImplicitlyDeclared {
+                        this.AddParameterShadow(symbol, accessor.GetLocation(), bodyOwner, shadows)
+                    }
                 }
-                let name string? = this.EmittedName(symbol, symbol.Name)
-                shadows.Add(LocalDeclarationStatement(BindingKind.Var, name, type: nil, IdentifierExpression(name)))
             }
             if shadows.Count == 0 {
                 return body
             }
             shadows.AddRange(body.Statements)
             return BlockStatement(shadows, body.IsUnsafe)
+        }
+
+        private func AddParameterShadow(
+            symbol IParameterSymbol,
+            location Location,
+            bodyOwner Microsoft.CodeAnalysis.SyntaxNode,
+            shadows List[GStatement]
+        ) {
+            if symbol.RefKind != RefKind.None {
+                return
+            }
+            if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
+                if this.BuildSharedCaptureCellType(captureCell, location) is {} cellType {
+                    let name string? = this.EmittedName(symbol, symbol.Name)
+                    shadows.Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            captureCell.CellName,
+                            type: nil,
+                            BuildConstruction(cellType, []GExpression{IdentifierExpression(name)})
+                        )
+                    )
+                }
+            } else if this.IsSymbolReassigned(symbol, bodyOwner) {
+                let name string? = this.EmittedName(symbol, symbol.Name)
+                shadows.Add(LocalDeclarationStatement(BindingKind.Var, name, type: nil, IdentifierExpression(name)))
+            }
         }
 
         private func TranslateBodyCore(bodyOwner Microsoft.CodeAnalysis.SyntaxNode, description string) BlockStatement {

@@ -10716,6 +10716,11 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateAssignmentValue(assignment AssignmentExpressionSyntax) GExpression? {
+            if this.ImportedIndexerLiteralStoreType(assignment) is {} fixedType {
+                return DefaultValueExpression(
+                    this.typeMapper.Map(fixedType, this.context, assignment.Right.GetLocation())
+                )
+            }
             var value GExpression? = this.CoerceConstantToUnsigned(
                 assignment.Right,
                 this.TranslateExpression(assignment.Right)
@@ -10854,6 +10859,43 @@ partial class CSharpToGSharpTranslator {
                 reportedTarget: assignmentTarget,
                 fixedSink: inferredStorageIsNonNull
             )
+        }
+
+        private func ImportedIndexerLiteralStoreType(assignment AssignmentExpressionSyntax) ITypeSymbol? {
+            if !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                !IsNullOrSuppressedNull(assignment.Right) ||
+                this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(assignment.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) ||
+                Unparenthesize(assignment.Left) is not ElementAccessExpressionSyntax access ||
+                this.context.GetSymbolInfo(access).Symbol is not IPropertySymbol indexer ||
+                !this.TargetContractIsFrozenInMetadata(indexer) {
+                return nil
+            }
+            return this.FixedReferenceIndexerStoreType(access, indexer, assignment.Right)
+        }
+
+        private func FixedReferenceIndexerStoreType(
+            access ElementAccessExpressionSyntax,
+            indexer IPropertySymbol,
+            written ExpressionSyntax? = nil
+        ) ITypeSymbol? {
+            if indexer.SetMethod == nil ||
+                this.ElementStoreSlotAcceptsNil(access) ||
+                this.StoreTargetIsObliviousContainerElement(access) ||
+                this.CallSlotIsNullable(
+                    access,
+                    TranslationContext.GetRawCSharpPropertyType(
+                        indexer.OriginalDefinition,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                ) {
+                return nil
+            }
+            let type = this.GetAssignmentTargetType(access, indexer)
+            return if this.TargetWillRemainNonNullableReference(type, indexer, written) { type } else { nil }
         }
 
         // Expression nullability is absent when warnings are disabled, even
