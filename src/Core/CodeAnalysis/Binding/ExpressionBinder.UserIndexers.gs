@@ -1632,15 +1632,13 @@ internal partial class ExpressionBinder {
         // arguments when its extra trailing parameters all declare defaults,
         // exactly as a C# optional indexer parameter does.
         private func AcceptsIndexArgumentCount(candidate PropertySymbol, argumentCount int32) bool {
-            if !candidate.Parameters.IsEmpty && candidate.Parameters[^1].IsVariadic {
-                return argumentCount >= candidate.Parameters.Length - 1
-            }
-            if candidate.Parameters.Length < argumentCount {
+            let isVariadic = !candidate.Parameters.IsEmpty && candidate.Parameters[^1].IsVariadic
+            if !isVariadic && candidate.Parameters.Length < argumentCount {
                 return false
             }
-            for var i = argumentCount; i < candidate.Parameters.Length; i++ {
-                if !candidate.Parameters[i].HasExplicitDefaultValue &&
-                    !(i == candidate.Parameters.Length - 1 && candidate.Parameters[i].IsVariadic) {
+            let fixedCount = candidate.Parameters.Length - (if isVariadic { 1 } else { 0 })
+            for var i = argumentCount; i < fixedCount; i++ {
+                if !candidate.Parameters[i].HasExplicitDefaultValue {
                     return false
                 }
             }

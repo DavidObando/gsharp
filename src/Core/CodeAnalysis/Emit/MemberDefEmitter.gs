@@ -80,6 +80,7 @@ internal class MemberDefEmitter {
     ) -> void
     private let emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void
     private let emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void
+    private let emitVariadicParameterAttribute(ParameterHandle, ParameterSymbol) -> void
     private let emitNativeProtocolFeature(EntityHandle) -> void
     private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
 
@@ -103,6 +104,7 @@ internal class MemberDefEmitter {
         ) -> void,
         emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void,
         emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void,
+        emitVariadicParameterAttribute(ParameterHandle, ParameterSymbol) -> void,
         emitNativeProtocolFeature(EntityHandle) -> void,
         getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
@@ -123,6 +125,8 @@ internal class MemberDefEmitter {
         this.emitTupleElementNamesAttribute = emitTupleElementNamesAttribute ??
             throw ArgumentNullException("emitTupleElementNamesAttribute")
         this.emitUserAttributes = emitUserAttributes ?? throw ArgumentNullException("emitUserAttributes")
+        this.emitVariadicParameterAttribute = emitVariadicParameterAttribute ??
+            throw ArgumentNullException("emitVariadicParameterAttribute")
         this.emitNativeProtocolFeature = emitNativeProtocolFeature ??
             throw ArgumentNullException("emitNativeProtocolFeature")
         this.getSymbolEmitter = getSymbolEmitter
@@ -370,6 +374,7 @@ internal class MemberDefEmitter {
             if rows.Parameters[i].RefKind == RefKind.In {
                 this.EmitIsReadOnlyAttribute(rows.Rows[i])
             }
+            this.emitVariadicParameterAttribute(rows.Rows[i], rows.Parameters[i])
             this.emitUserAttributes(rows.Rows[i], rows.Parameters[i], AttributeTargetKind.Param)
         }
         this.emitMethodNullability(handle, rows.Nullability, rows.ReturnRow, rows.Rows)
