@@ -72,11 +72,11 @@ func DelegateElement[E](x (object) -> object) { let _ = List[Func[E, E]]{x} }
         Assert.Contains("imported-substituted-call-slots.gs(12,80,12,81): error GS0155:", output)
         Assert.Contains("imported-substituted-call-slots.gs(13,78,13,79): error GS0155:", output)
         Assert.Contains("imported-substituted-call-slots.gs(14,66,14,67): error GS0155:", output)
-        Assert.Contains("imported-substituted-call-slots.gs(15,66,15,67): error GS0156:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(15,66,15,67): error GS0155:", output)
         Assert.Contains("imported-substituted-call-slots.gs(16,76,16,77): error GS0490:", output)
         Assert.Contains("imported-substituted-call-slots.gs(17,71,17,72): error GS0154:", output)
-        Assert.Contains("imported-substituted-call-slots.gs(18,86,18,92): error GS0159:", output)
-        Assert.Contains("imported-substituted-call-slots.gs(19,74,19,77): error GS0159:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(18,91,18,92): error GS0154:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(19,74,19,75): error GS0154:", output)
 
         let dll = fixture.Compile(`import Contracts6055
 import System
@@ -110,6 +110,28 @@ Console.WriteLine(Forward[ChannelWriter[int32]](writer).TryWrite(42))
 `, "valid-substituted-call-slots", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
         Assert.Equal("42\n42\n43\n42\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ClosedSourceTypeArgumentsDoNotFallBackToUntypedCollectionStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+class A {}
+class B {}
+func AddDirect(a List[B]) { List[List[A]]().Add(a) }
+func AddView(a List[B]) { List[IEnumerable[A]]().Add(a) }
+func AddDictionary(a List[B]) { Dictionary[string, List[A]]().Add("k", a) }
+func ListEntry(a List[B]) { let _ = List[List[A]]{a} }
+func MapEntry(a List[B]) { let _ = Dictionary[string, List[A]]{"k": a} }
+`, "closed-source-collection-slot", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("closed-source-collection-slot.gs(4,49,4,50): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(5,54,5,55): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(6,72,6,73): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(7,51,7,52): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(8,69,8,70): error GS0154:", output)
+        Assert.Contains("List[A]", output)
+        Assert.Contains("List[B]", output)
     }
 
     @Fact

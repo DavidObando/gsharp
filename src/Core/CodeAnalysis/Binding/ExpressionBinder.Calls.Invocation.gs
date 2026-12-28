@@ -6992,7 +6992,8 @@ internal partial class ExpressionBinder {
             methodName,
             argumentNames,
             receiver?.Type ?? effectiveReceiverType,
-            requireSubstitutedParameter: effectiveReceiverClr.IsInterface,
+            requireSubstitutedParameter: effectiveReceiverClr.IsInterface ||
+                (methodName == "Add" && Conversion.NeedsSymbolicNominalProof(effectiveReceiverType)),
             diagnosticTypeArguments: typeArgSymbols
         ) {
             return BoundErrorExpression(nil)
