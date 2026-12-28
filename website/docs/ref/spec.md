@@ -684,10 +684,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -2420,6 +2420,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.
