@@ -8,6 +8,7 @@ import System
 import System.Linq
 import System.Text.RegularExpressions
 import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Tests
@@ -1408,7 +1409,7 @@ public static class ReachingStorage
         CompoundFieldStorage(replacement);
     }
 }`
-        let printed = Translate(source)
+        let printed = Translate(source, rejectedRef: "ref secondRefPair")
         Assert.Matches("\\b(let|var) directTupleMember T\\? =", printed)
         Assert.Matches("\\b(let|var) castTupleMember T\\? =", printed)
         Assert.Matches("\\b(let|var) refDeclarationLeft T\\? =", printed)
@@ -3234,7 +3235,11 @@ public static class Defaults
                 .Replace("(T, T)? nullablePair", "(T?, T?)? nullablePair")
         }
 
-        private func Translate(source string, outputKind OutputKind = OutputKind.DynamicallyLinkedLibrary) string {
+        private func Translate(
+            source string,
+            outputKind OutputKind = OutputKind.DynamicallyLinkedLibrary,
+            rejectedRef string? = nil
+        ) string {
             let project = Load(source, outputKind)
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -3243,12 +3248,22 @@ public static class Defaults
             // generic-store bridge; that report is expected here. Issue #6702: a
             // maybe-null C# value (`default`, `T?`, `[MaybeNull]`) that cs2gs asserts
             // into non-null storage is reported as an inserted null assertion.
-            Assert.DoesNotContain(
-                context.Diagnostics,
+            let unexpected = context.Diagnostics.Where(
                 (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
                     diagnostic.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
                     diagnostic.DiagnosticId != CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
             )
+            if rejectedRef == nil {
+                Assert.Empty(unexpected)
+            } else {
+                let diagnostic = Assert.Single(unexpected)
+                Assert.Equal(TranslationSeverity.Unsupported, diagnostic.Severity)
+                let artifact = TriageBuilder("test", "", nil, "deconstruction").TranslationUnsupported(diagnostic)
+                Assert.Equal("CS2GS-GAP", artifact.Diagnostic!!.Id)
+                let span = diagnostic.Location!!.SourceSpan
+                Assert.Equal(source.IndexOf(rejectedRef, StringComparison.Ordinal), span.Start)
+                Assert.Equal(rejectedRef.Length, span.Length)
+            }
             return printed
         }
 
