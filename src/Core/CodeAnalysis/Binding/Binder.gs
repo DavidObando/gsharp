@@ -3131,30 +3131,7 @@ partial class Binder {
     }
 
     private func CreateImportedAdapterContractMethod(method MethodInfo, owner TypeSymbol) FunctionSymbol {
-        let typeParameters = method
-            .GetGenericArguments()
-            .Select(
-                (parameter Type, index int32) -> TypeParameterSymbol(
-                    parameter.Name,
-                    index,
-                    TypeParameterConstraint.Any,
-                    TypeParameterVariance.None
-                ){IsMethodTypeParameter = true}
-            )
-            .ToImmutableArray()
-        if !typeParameters.IsDefaultOrEmpty {
-            ApplyImportedGenericConstraints(
-                method.GetGenericArguments(),
-                typeParameters,
-                CreateImportedMethodTypeParameterMap(
-                    method.GetGenericArguments(),
-                    typeParameters,
-                    method.DeclaringType,
-                    owner
-                ),
-                owner
-            )
-        }
+        let typeParameters = ImportMethodTypeParameters(method, owner)
         let parameters = method
             .GetParameters()
             .Select(
@@ -13995,6 +13972,38 @@ partial class Binder {
                 return structOwner.SubstituteMemberType(type) ?? type
             }
             return type
+        }
+
+        /// Creates the type parameters of an imported generic method with their constraints, or an empty array for a
+        /// method that is not generic. `owner` gives the type arguments of the declaring class.
+        internal func ImportMethodTypeParameters(method MethodInfo, owner TypeSymbol?) ImmutableArray[
+            TypeParameterSymbol
+        ] {
+            let typeParameters = method
+                .GetGenericArguments()
+                .Select(
+                    (parameter Type, index int32) -> TypeParameterSymbol(
+                        parameter.Name,
+                        index,
+                        TypeParameterConstraint.Any,
+                        TypeParameterVariance.None
+                    ){IsMethodTypeParameter = true}
+                )
+                .ToImmutableArray()
+            if !typeParameters.IsDefaultOrEmpty {
+                ApplyImportedGenericConstraints(
+                    method.GetGenericArguments(),
+                    typeParameters,
+                    CreateImportedMethodTypeParameterMap(
+                        method.GetGenericArguments(),
+                        typeParameters,
+                        method.DeclaringType,
+                        owner
+                    ),
+                    owner
+                )
+            }
+            return typeParameters
         }
 
         private func ApplyImportedGenericConstraints(
