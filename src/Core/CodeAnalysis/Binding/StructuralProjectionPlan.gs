@@ -224,6 +224,7 @@ internal shared class StructuralProjectionPlanner {
             !IsProjectionObjectType(source) ||
             !IsProjectionObjectType(target) ||
             target is InterfaceSymbol ||
+            !Conversion.HaveCompatibleOptionalContracts(source, target) ||
             Conversion.IsRejectedFixedArrayShapeMismatch(source, target) ||
             (
                 Conversion.ShareImportedGenericDefinition(source, target) &&

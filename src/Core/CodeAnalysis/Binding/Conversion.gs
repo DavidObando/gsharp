@@ -2359,6 +2359,11 @@ class Conversion {
                                         TypeSymbol.ContainsTypeParameter(to)
                                 ) &&
                                     HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)
+                            ) ||
+                            (
+                                from is SequenceTypeSymbol tupleSequence &&
+                                    tupleSequence.ElementType.IsTupleType &&
+                                    IsInterfaceLikeType(to)
                             )
                     ) &&
                     HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
