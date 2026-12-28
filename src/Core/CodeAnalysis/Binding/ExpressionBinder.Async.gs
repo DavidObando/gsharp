@@ -1603,6 +1603,9 @@ internal partial class ExpressionBinder {
         if IsCompletedSuspendingCall(operand) {
             return operand
         }
+        if operand.Type.StripTopLevelPlatform().IsValueTypeNullable {
+            return BindNullableValueAwait(syntax, operand)
+        }
         // ADR-0186 §4: awaiting requires a non-null awaitable. A platform
         // task (`Task[string]!`, routine from an ADR-0186 §9 oblivious scope)
         // is checked and unwrapped here, so a nil one fails attributably
@@ -1627,6 +1630,34 @@ internal partial class ExpressionBinder {
         // reports the await that survives — which is why this node carries its
         // syntax: that report needs the `await` keyword's own location.
         return BoundAwaitExpression(syntax, operand, element, TryGetAwaiterTypeSymbol(operand.Type))
+    }
+
+    private func BindNullableValueAwait(syntax AwaitExpressionSyntax, operand BoundExpression) BoundExpression {
+        // Resolve extensions on Nullable<T>, not on its underlying value.
+        let call = SynthesizeInstanceCall(syntax.Expression, "GetAwaiter", ImmutableArray[ExpressionSyntax].Empty)
+        let mark = Diagnostics.Count
+        let arguments = ImmutableArray[BoundExpression].Empty
+        let names = ImmutableArray[string].Empty
+        if (
+            TryBindExtensionFunctionOverload(operand, "GetAwaiter", arguments, call, names, out var awaiter) ||
+                TryBindImportedExtensionCall(operand, "GetAwaiter", arguments, call, out awaiter)
+        ) &&
+            awaiter is not BoundErrorExpression &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(awaiter.Type, $scope.References, out var clrAwaiter) &&
+            AwaitableShape.ResolveAwaiter(clrAwaiter) is {} shape {
+            let resultType = MemberLookup.GetClrMethodReturnTypeSymbol(awaiter.Type, shape.GetResultMethod)
+            let bound = BoundAwaitExpression(
+                syntax,
+                awaiter,
+                resultType,
+                awaiter.Type.StripTopLevelReferenceNullability()
+            )
+            bound.PreboundAwaiter = shape
+            return bound
+        }
+        Diagnostics.TruncateNonReboundSince(mark)
+        Diagnostics.ReportTypeIsNotAwaitable(syntax.Expression.Location, operand.Type)
+        return BoundErrorExpression(nil)
     }
 
     /// ADR-0174 D4: finishes a call to a suspending function. The call itself
@@ -1763,7 +1794,8 @@ internal partial class ExpressionBinder {
         // type R; a genuine nested await (`await (await f())` on a `Task[Task[T]]`)
         // yields a Task and is left to the ordinary path.
         private func IsCompletedSuspendingCall(operand BoundExpression) bool -> (
-            operand is BoundAwaitExpression && !TryGetTaskElementType(operand.Type, out _)
+            operand is BoundAwaitExpression{ImplicitCompletionOperand: not nil} &&
+                !TryGetTaskElementType(operand.Type, out _)
         ) ||
             (operand is BoundImportedCallExpression bridge && LockRegions.IsBlockingBridge(bridge))
 

@@ -127,6 +127,9 @@ internal shared class RuntimeAsyncEligibility {
     }
 
     private func CanEmitAwaitExpression(awaitExpr BoundAwaitExpression) bool {
+        if awaitExpr.PreboundAwaiter != nil {
+            return false
+        }
         let operandType = awaitExpr.Expression?.Type
         if operandType == nil {
             return false

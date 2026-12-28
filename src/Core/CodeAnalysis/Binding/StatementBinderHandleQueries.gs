@@ -1663,7 +1663,22 @@ internal shared class StatementBinderHandleQueries {
         }
         if !TryResolveHandleBackedDisposableShape(unwrappedType, isAsync: true, references, out var shape) ||
             shape == nil {
-            diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+            if MetadataTypeSymbolQueries.TryGetReflectionType(
+                unwrappedType,
+                references,
+                out var clr,
+                allowSymbolicErasure: true
+            ) &&
+                MemberLookup.SafeGetMethodIncludingSelfAndInterfaces(
+                    clr,
+                    "DisposeAsync",
+                    Type.EmptyTypes
+                ) is {} dispose &&
+                NullableLifting.IsValueTypeNullableClr(dispose.ReturnType) {
+                diagnostics.ReportTypeIsNotAwaitable(location, ClrNullability.GetReturnTypeSymbol(dispose))
+            } else {
+                diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+            }
             return true
         }
         if !shape.IsPatternBased {

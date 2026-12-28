@@ -826,6 +826,10 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     }
 
     private func CheckAwaitExpression(location TextLocation, node BoundAwaitExpression) {
+        if node.PreboundAwaiter is {} shape {
+            let _ = CheckAwaiterType(location, shape)
+            return
+        }
         let awaitableType = node.Expression.Type
         if StatementBinderHandleQueries.IsHandleBacked(awaitableType) {
             if BindingAuxHandleQueries.TryCheckMetadataAwaitableFeatures(awaitableType, out var metaUnsupported) {
@@ -856,6 +860,10 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             ReportOnce(location, unsupported)
             return true
         }
+        return CheckAwaiterType(location, shape)
+    }
+
+    private func CheckAwaiterType(location TextLocation, shape AwaitableShape) bool {
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(shape.AwaiterType, out var awaiterUnsupported) {
             ReportOnce(location, awaiterUnsupported)
             return true

@@ -2770,6 +2770,10 @@ ThrowExpr     = "throw" Expression .
 AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 ```
 
+A nullable value type does not inherit `GetAwaiter` from its underlying type.
+Await a proven non-nil value instead, or provide an applicable `GetAwaiter`
+extension on the nullable value type itself.
+
 ## Concurrency
 
 `go` launches concurrent function calls. The function value, the receiver, and each argument of `go f(args)` are evaluated once, in source order, on the spawning goroutine before the child starts, as in Go: `go Record(this.count)` passes the value that `count` has at the `go` statement. A value-type receiver is storage, so `go this.counter.Bump()` still mutates the field. The block form `go { … }` captures variables instead. Emitted code supports channels, `go`, `scope`, and `select` through lowering and CLR primitives. Outside `scope`, an unhandled exception in a launched goroutine terminates the process, like an unrecovered Go panic, unless a `GoroutineRuntime.UnhandledGoroutineException` handler marks it handled; inside `scope`, child tasks are registered and joined when the scope exits.

@@ -62,7 +62,7 @@ shared class AsyncIteratorRewriter {
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
+            let shape = node.ResolveOperandShape(references)
             if shape != nil {
                 AwaiterTypes.Add(
                     (

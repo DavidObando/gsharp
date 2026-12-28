@@ -31,7 +31,7 @@ class AwaitableShape {
         awaitableType Type,
         awaiterType Type,
         resultType Type,
-        getAwaiter MethodInfo,
+        getAwaiter MethodInfo?,
         isCompleted PropertyInfo,
         getResult MethodInfo,
         implementsCriticalNotifyCompletion bool
@@ -39,7 +39,7 @@ class AwaitableShape {
         AwaitableType = awaitableType
         AwaiterType = awaiterType
         ResultType = resultType
-        GetAwaiterMethod = getAwaiter
+        this.getAwaiter = getAwaiter
         IsCompletedProperty = isCompleted
         GetResultMethod = getResult
         ImplementsCriticalNotifyCompletion = implementsCriticalNotifyCompletion
@@ -62,10 +62,10 @@ class AwaitableShape {
         get;
     }
 
+    private let getAwaiter MethodInfo?
+
     /// Gets the resolved instance `GetAwaiter()` method.
-    prop GetAwaiterMethod MethodInfo {
-        get;
-    }
+    prop GetAwaiterMethod MethodInfo -> getAwaiter ?? throw InvalidOperationException("The awaiter is already bound.")
 
     /// Gets the resolved instance `IsCompleted` property
     /// getter.
@@ -97,7 +97,7 @@ class AwaitableShape {
         /// Resolves the awaitable shape for the given type symbol, or returns
         /// `null` if the type is not awaitable.
         internal func Resolve(awaitableType TypeSymbol?, references ReferenceResolver? = nil) AwaitableShape? {
-            if awaitableType == nil {
+            if awaitableType == nil || awaitableType.IsValueTypeNullable {
                 return nil
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(awaitableType, out var clrType) {
@@ -138,7 +138,7 @@ class AwaitableShape {
         /// Reports whether [`awaitableType`](paramref) satisfies the awaitable pattern,
         /// supporting both handle-backed metadata symbols and legacy reflection symbols.
         internal func IsAwaitable(awaitableType TypeSymbol?) bool {
-            if awaitableType == nil {
+            if awaitableType == nil || awaitableType.IsValueTypeNullable {
                 return false
             }
             if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
@@ -165,7 +165,14 @@ class AwaitableShape {
             if getAwaiter == nil || getAwaiter.ReturnType == nil || getAwaiter.ReturnType.IsSameAs(typeof(Void)) {
                 return nil
             }
-            let awaiterType = getAwaiter.ReturnType
+            return ResolveAwaiter(getAwaiter.ReturnType, awaitableType, getAwaiter)
+        }
+
+        internal func ResolveAwaiter(
+            awaiterType Type,
+            awaitableType Type? = nil,
+            getAwaiter MethodInfo? = nil
+        ) AwaitableShape? {
             let isCompleted PropertyInfo? = MemberLookup.SafeGetPropertyIncludingSelfAndInterfaces(
                 awaiterType,
                 "IsCompleted"
@@ -194,7 +201,7 @@ class AwaitableShape {
                 return nil
             }
             return AwaitableShape(
-                awaitableType,
+                awaitableType ?? awaiterType,
                 awaiterType,
                 getResult.ReturnType,
                 getAwaiter,

@@ -541,7 +541,7 @@ internal shared class MetadataPatternShapes {
             set,
             MetadataTypeSubstitution.NormalizeSourceLinkedType(set, awaitableType, context)
         )
-        if normAwaitable is MissingTypeSymbol {
+        if normAwaitable is MissingTypeSymbol || normAwaitable.IsValueTypeNullable {
             return false
         }
         let getAwaiter = FindPublicInstanceMethodIncludingInterfaces(set, normAwaitable, "GetAwaiter", 0, context)

@@ -256,7 +256,7 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 | GS0130 | Error | Undefined function. | A call to a function name that was never declared. |
 | GS0131 | Error | Name is not a function. | `x()` where `x` is an `int` variable. |
 | GS0132 | Error | `await` has no enclosing function to make suspending. | `await someTask` where no enclosing function exists. A plain `func` may await: the await is a suspension point that colours the awaiting function — see GS0574/GS0575/GS0576 for the positions that reject it. |
-| GS0133 | Error | Expression is not awaitable. | `await 42` — `int` is not a `Task` or `Task[T]`. |
+| GS0133 | Error | Expression is not awaitable. | Use an operand with an applicable `GetAwaiter`. For a nullable value type, unwrap or narrow the value, or provide a `GetAwaiter` extension that accepts the nullable type. |
 | GS0134 | Error | Expression is not async-enumerable. | `await for x in 42` — `int` does not implement `IAsyncEnumerable[T]`. |
 | GS0135 | Error | `async` modifier in a type clause is only valid before `sequence[T]`, `(T) -> R`, or `func(...)`. | `async int` in a type position. |
 | GS0136 | Error | `yield` outside an iterator function. | `yield return 1` in a function that returns `int`, not `sequence[int]`. |

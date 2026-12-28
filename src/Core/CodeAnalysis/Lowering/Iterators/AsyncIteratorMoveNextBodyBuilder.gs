@@ -640,7 +640,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 if !ctx.plan.AwaitStates.TryGetValue(awaitExpr, out var awaitState) {
                     throw InvalidOperationException("Await expression has no assigned state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
+                let shape = awaitExpr.ResolveOperandShape(ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
@@ -683,9 +683,11 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                         expression: "awaitExpr.Expression"
                     )
                 )
-                var getAwaiterReceiver BoundExpression
+                var getAwaiterReceiver = rewrittenOperand
                 let awaitableType = awaitExpr.Expression?.Type
-                if awaitableType != nil && MetadataTypeSymbolQueries.IsValueType(awaitableType) {
+                if awaitExpr.PreboundAwaiter == nil &&
+                    awaitableType != nil &&
+                    MetadataTypeSymbolQueries.IsValueType(awaitableType) {
                     let awaitableTypeSymbol = awaitableType.StripToBareShape()
                     let tempLocal = LocalVariableSymbol(
                         "<>awaitable_" + awaitState.ToString(),
@@ -694,16 +696,18 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     )
                     stmts.Add(BoundVariableDeclaration(nil, tempLocal, rewrittenOperand))
                     getAwaiterReceiver = BoundAddressOfExpression(nil, BoundVariableExpression(nil, tempLocal))
-                } else {
-                    getAwaiterReceiver = rewrittenOperand
                 }
-                let getAwaiterCall = BoundImportedInstanceCallExpression(
-                    nil,
-                    getAwaiterReceiver,
-                    shape.GetAwaiterMethod,
-                    awaiterTypeSymbol,
-                    ImmutableArray[BoundExpression].Empty
-                )
+                let getAwaiterCall = if awaitExpr.PreboundAwaiter != nil {
+                    rewrittenOperand
+                } else {
+                    BoundImportedInstanceCallExpression(
+                        nil,
+                        getAwaiterReceiver,
+                        shape.GetAwaiterMethod,
+                        awaiterTypeSymbol,
+                        ImmutableArray[BoundExpression].Empty
+                    )
+                }
                 let awaiterLocal = LocalVariableSymbol(
                     "<>awaiter_" + awaitState.ToString(),
                     isReadOnly: false,
