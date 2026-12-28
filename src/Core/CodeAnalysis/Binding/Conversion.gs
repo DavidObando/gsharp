@@ -2342,7 +2342,11 @@ class Conversion {
                 if allowExplicitReference &&
                     annotatedFrom != nil &&
                     annotatedTo != nil &&
-                    (to is FunctionTypeSymbol || HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)) &&
+                    (
+                        to is FunctionTypeSymbol ||
+                            (!NeedsSymbolicNominalProof(from) && !NeedsSymbolicNominalProof(to)) ||
+                            HasErasedCheckedReferenceOverlap(annotatedFrom, annotatedTo)
+                    ) &&
                     HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                     return Conversion.Explicit
                 }
@@ -3443,12 +3447,12 @@ class Conversion {
         }
 
         private func CheckedOverlapPreservesNestedNullability(source TypeSymbol, target TypeSymbol) bool ->
-        (
-            !TypeSymbol.ContainsReferenceNullableAnnotation(source) &&
-                !TypeSymbol.ContainsReferenceNullableAnnotation(target)
-        ) ||
+        (!HasNestedReferenceAnnotation(source) && !HasNestedReferenceAnnotation(target)) ||
             HasUnchangedProjectedContracts(source, target) ||
             HasUnchangedProjectedContracts(target, source)
+
+        private func HasNestedReferenceAnnotation(type TypeSymbol) bool ->
+        ConversionMetadataHelpers.GetElementPositions(type).Any(TypeSymbol.ContainsReferenceNullableAnnotation)
 
         private func HasUnchangedProjectedContracts(source TypeSymbol, target TypeSymbol) bool {
             let views = List[ImmutableArray[TypeSymbol]]()
@@ -3528,8 +3532,9 @@ class Conversion {
             if from == nil || to == nil || IsDelegateConformanceBoundary(from) || IsDelegateConformanceBoundary(to) {
                 return false
             }
-            if !TypeSymbol.ContainsReferenceNullableAnnotation(from) &&
-                !TypeSymbol.ContainsReferenceNullableAnnotation(to) {
+            if (NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) &&
+                !HasNestedReferenceAnnotation(from) &&
+                !HasNestedReferenceAnnotation(to) {
                 return false
             }
             if ClassifyCore(from, to, allowStructuralProjection: false, allowExplicitReference: false).IsImplicit {

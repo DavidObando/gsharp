@@ -5299,6 +5299,12 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                if !requireSubstitutedParameter &&
+                    !clrParameterType.IsByRef &&
+                    sourceType != TypeSymbol.Error &&
+                    ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                }
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 if (
                     requireSubstitutedParameter ||
@@ -5322,7 +5328,8 @@ internal partial class ExpressionBinder {
                 // beat an incompatible invariant container or wrong-result operator overload while still resolving a
                 // sole mismatched overload so argument lowering reports GS0154.
                 if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error {
-                    if ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                    if requireSubstitutedParameter &&
+                        ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
                         return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
                     }
                     if ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
