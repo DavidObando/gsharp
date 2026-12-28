@@ -4027,14 +4027,16 @@ internal class MemberLookup {
         /// @param candidates The collected candidates, in candidate order.
         /// @param clrType The receiver's CLR type; an interface receiver is exempt.
         /// @param receiverType The receiver's symbolic type.
-        /// @param argumentTypes The bound arguments' symbolic types, in source order.
+        /// @param arguments The bound arguments, in source order.
+        /// @param conversions The expression-aware argument classifier.
         /// @param argumentNames The per-source-index argument names; null entries are positional.
         /// @returns The candidates, less any unreachable widening member.
         func ExcludeUnreachableNonGenericInterfaceCandidates(
             candidates IReadOnlyList[MethodInfo]?,
             clrType Type?,
             receiverType TypeSymbol?,
-            argumentTypes IReadOnlyList[TypeSymbol?],
+            arguments IReadOnlyList[BoundExpression],
+            conversions ConversionClassifier,
             argumentNames IReadOnlyList[string?]? = nil
         ) IReadOnlyList[MethodInfo] {
             // An abstract member of a NON-GENERIC interface: the kind a class can
@@ -4062,12 +4064,12 @@ internal class MemberLookup {
                 TypeSymbol.ContainsSameCompilationUserType(receiverType) &&
                 (
                     !ConversionMetadataHelpers.IsCoreLibrarySymbol(receiverType) ||
-                        argumentTypes.Any((argumentType TypeSymbol?) -> argumentType is FunctionTypeSymbol)
+                        arguments.Any((argument BoundExpression) -> LambdaBinder.TryGetFunctionLiteral(argument, out _))
                 ) {
                 return candidates
             }
-            for argumentType in argumentTypes {
-                if argumentType == nil {
+            for argument in arguments {
+                if argument.Type == TypeSymbol.Error {
                     return candidates
                 }
             }
@@ -4078,7 +4080,7 @@ internal class MemberLookup {
                     continue
                 }
                 let parameters = own.GetParameters()
-                if parameters.Length != argumentTypes.Count {
+                if parameters.Length != arguments.Count {
                     continue
                 }
                 // Issue #4036 (review finding): the arguments arrive in SOURCE
@@ -4090,24 +4092,24 @@ internal class MemberLookup {
                 // and reported GS0159 for a call that is perfectly valid. Reorder
                 // through the resolver's OWN mapping, exactly as #4026 had to for
                 // symbolic type-argument recovery, so the two can never disagree.
-                if !TryMapSourceArgumentsToParameters(own, argumentTypes.Count, argumentNames, out var ownMapping) {
+                if !TryMapSourceArgumentsToParameters(own, arguments.Count, argumentNames, out var ownMapping) {
                     // The call names an argument this member does not declare, so
                     // this member genuinely cannot take the call.
                     continue
                 }
                 var accepts = true
                 for var i = 0; i < parameters.Length; i++ {
-                    let argumentType TypeSymbol? = argumentTypes[i]
+                    let argument = arguments[i]
+                    let argumentType = argument.Type
                     let parameterIndex = ownMapping?[i] ?? i
                     let parameterSymbol TypeSymbol? = if receiverType != nil {
                         GetClrMethodParameterTypeSymbol(receiverType, own, parameterIndex)
                     } else {
                         ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
                     }
-                    if argumentType == nil ||
-                        parameterSymbol == nil ||
+                    if parameterSymbol == nil ||
                         !(
-                            Conversion.Classify(argumentType, parameterSymbol).IsImplicit ||
+                            conversions.ClassifyArgumentConversion(argument, parameterSymbol).IsImplicit ||
                                 (
                                     (
                                         Conversion.NeedsSymbolicNominalProof(argumentType) ||

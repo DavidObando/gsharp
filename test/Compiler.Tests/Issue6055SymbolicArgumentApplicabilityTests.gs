@@ -10,6 +10,138 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func SourceCallsValidateConstructedAndInferredParameterTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+open class Box[T] { func Put(value T) {} }
+struct Pair[T] { func Put(value T) {} }
+class Derived[T] : Box[IEnumerable[T]] {}
+func ClassOwner[E](b Box[IEnumerable[E]], x []object) { b.Put(x) }
+func StructOwner[E](b Pair[IEnumerable[E]], x []object) { b.Put(x) }
+func BaseOwner[E](b Derived[E], x []object) { b.Put(x) }
+func Take[T](x IEnumerable[T], e T) {}
+func Inferred[E](x []object, e E) { Take(x, e) }
+func Id[T](x T) T -> x
+func FunctionValue[E](f (E) -> E) []E -> Id[[]E](f)
+`, "source-substituted-call-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("source-substituted-call-slots.gs(5,63,5,64): error GS0154:", output)
+        Assert.Contains("source-substituted-call-slots.gs(6,65,6,66): error GS0154:", output)
+        Assert.Contains("source-substituted-call-slots.gs(7,53,7,54): error GS0154:", output)
+        Assert.Contains("source-substituted-call-slots.gs(9,42,9,43): error GS0154:", output)
+        Assert.Contains("source-substituted-call-slots.gs(11,50,11,51): error GS0154:", output)
+        Assert.Contains("IEnumerable[E]", output)
+        Assert.Contains("[]object", output)
+    }
+
+    @Fact
+    func ImportedCallsValidateConstructedParameterTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`namespace Contracts6055;
+public class Slot<T> {
+    public Slot(int n, T value) {}
+    public static void Store(T value) {}
+    public static T Load(T value) => value;
+}`, "SubstitutedCallSlots")
+        let (code, output) = fixture.TryCompile(`import Contracts6055
+import System
+import System.Collections.Generic
+import System.Threading.Channels
+struct W { var Value int32 }
+class Values : List[W] {}
+func Static[E](x object) { Slot[E].Store(x) }
+func Construct(x Values) { let _ = Slot[IEnumerable[object]](1, x) }
+func ListMember(x Values, values List[IEnumerable[object]]) { values.Add(x) }
+func DictMember(x Values, values Dictionary[string, IEnumerable[object]]) { values.Add("k", x) }
+func ListInit(x Values) { let _ = List[IEnumerable[object]]{x} }
+func DictInit(x Values) { let _ = Dictionary[string, IEnumerable[object]]{"k": x} }
+func ChannelArray(x []chan[int32]) { Slot[IEnumerable[in chan[int32]]].Store(x) }
+func DelegateSlot(x (W) -> W) { Slot[Func[object, object]].Store(x) }
+func MapSlot(x map[string, W]) { Slot[map[string, object]].Store(x) }
+func WriterSlot[E](x ChannelWriter[E]) { Slot[ChannelWriter[object]].Store(x) }
+func ArrayEntry[E](x (E) -> E) { let _ = Dictionary[string, []W]{"k": x} }
+func DelegateEntry[E](x (object) -> object) { let _ = Dictionary[string, Func[E, E]]{"k": x} }
+func DelegateElement[E](x (object) -> object) { let _ = List[Func[E, E]]{x} }
+`, "imported-substituted-call-slots", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Contains("imported-substituted-call-slots.gs(7,42,7,43): error GS0156:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(8,65,8,66): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(9,74,9,75): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(10,93,10,94): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(11,61,11,62): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(12,80,12,81): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(13,78,13,79): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(14,66,14,67): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(15,66,15,67): error GS0156:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(16,76,16,77): error GS0490:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(17,71,17,72): error GS0154:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(18,86,18,92): error GS0159:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(19,74,19,77): error GS0159:", output)
+
+        let dll = fixture.Compile(`import Contracts6055
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Threading.Channels
+open class Box[T] { func Echo(value T) T -> value }
+class Sub[T] : Box[IEnumerable[T]] {}
+struct W { var Value int32 }
+class Values : List[W] {}
+func Relay[T](value IEnumerable[T], e T) IEnumerable[T] -> value
+func Use[E](value []E, e E) IEnumerable[E] -> Relay(Sub[E]().Echo(value), e)
+func Forward[E](x E) E -> Slot[E].Load(x)
+let value = W{Value: 42}
+let values = Values()
+values.Add(value)
+let sequenceView IEnumerable[W] = Forward[IEnumerable[W]](values)
+Console.WriteLine(sequenceView.Single().Value)
+Console.WriteLine(Use([]W{value}, value).Single().Value)
+let build Func[W, W] = (x W) -> W{Value: x.Value + 1}
+Console.WriteLine(Slot[Func[W, W]].Load(build)(value).Value)
+let items = map[string, W]{"k": value}
+Console.WriteLine(Slot[map[string, W]].Load(items)["k"].Value)
+let ch = chan[int32](1)
+let read in chan[int32] = ch
+let readers = []in chan[int32]{read}
+let projected = Slot[IEnumerable[in chan[int32]]].Load(readers)
+Console.WriteLine(object.ReferenceEquals(readers, projected))
+let writer = Channel.CreateUnbounded[int32]().Writer
+Console.WriteLine(Forward[ChannelWriter[int32]](writer).TryWrite(42))
+`, "valid-substituted-call-slots", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("42\n42\n43\n42\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func CheckedInterfaceCastsTestTheConstructedRuntimeType() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+class D {}
+func CastDelegate[E](x IList[Func[object]]) IList[Func[E]] -> cast[IList[Func[E]]](x)
+func CastSequence[E](x IList[IEnumerable[object]]) IList[IEnumerable[E]] -> cast[IList[IEnumerable[E]]](x)
+func CastDictionary[E](x IReadOnlyDictionary[string, IReadOnlyList[object]]) IReadOnlyDictionary[string, IReadOnlyList[E]] ->
+    cast[IReadOnlyDictionary[string, IReadOnlyList[E]]](x)
+func CastClosed(x IList[Func[object]]) IList[Func[D]] -> cast[IList[Func[D]]](x)
+let make Func[object] = () -> "hello"
+let delegates = List[Func[object]]{make}
+let values IEnumerable[object] = []object{"hello"}
+let sequences = List[IEnumerable[object]]{values}
+let items IReadOnlyList[object] = []object{"hello"}
+let dictionary = Dictionary[string, IReadOnlyList[object]]{"k": items}
+Console.WriteLine(object.ReferenceEquals(delegates, CastDelegate[object](delegates)))
+Console.WriteLine(object.ReferenceEquals(sequences, CastSequence[object](sequences)))
+Console.WriteLine(object.ReferenceEquals(dictionary, CastDictionary[object](dictionary)))
+try { let _ = CastDelegate[string](delegates) } catch (ex InvalidCastException) { Console.WriteLine("delegate") }
+try { let _ = CastSequence[string](sequences) } catch (ex InvalidCastException) { Console.WriteLine("sequence") }
+try { let _ = CastDictionary[string](dictionary) } catch (ex InvalidCastException) { Console.WriteLine("dictionary") }
+try { let _ = CastClosed(delegates) } catch (ex InvalidCastException) { Console.WriteLine("closed") }
+`, "checked-constructed-interface", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nTrue\ndelegate\nsequence\ndictionary\nclosed\n", fixture.Run(dll))
+    }
+
+    @Fact
     func CheckedDelegateCastsAndAnnotatedGenericInputsRetainMainBehavior() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System

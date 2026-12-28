@@ -2438,8 +2438,8 @@ internal partial class OverloadResolver {
             // resolved (substituted) out-parameter pointee type and leaks into
             // the enclosing block scope. This mirrors the free-function path
             // and the imported-method RebindInlineOutVarArguments helper, and
-            // must run BEFORE the open-type-parameter shortcut below so generic
-            // out-parameters (`func M[T](out result T)`) are handled too.
+            // must run before the argument conversion so generic out-parameters
+            // (`func M[T](out result T)`) are handled too.
             if permutedArguments[i] is BoundAddressOfExpression inlineOutAddr &&
                 inlineOutAddr.Operand.Type == TypeSymbol.Error {
                 let slotSyntax = if i < permutedSyntax.Length { permutedSyntax[i] } else { default(ExpressionSyntax?) }
@@ -2468,15 +2468,6 @@ internal partial class OverloadResolver {
                         targetedTuple
                     }
                 )
-                continue
-            }
-            // An argument bound to an open type parameter is left untouched —
-            // the emitter boxes value types at the call boundary (the parameter
-            // is encoded as System.Object under the type-erased model).
-            if paramType is TypeParameterSymbol &&
-                TypeSymbol.ContainsTypeParameter(expectedType) &&
-                (ce.TypeArgumentList == nil || permutedArguments[i].Type is FunctionTypeSymbol) {
-                convertedArgs.Add(permutedArguments[i])
                 continue
             }
             if substitution != nil && tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {

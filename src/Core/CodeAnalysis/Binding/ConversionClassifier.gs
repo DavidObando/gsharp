@@ -2678,6 +2678,23 @@ internal class ConversionClassifier {
                     if parameterTypeOverrides != nil {
                         parameterTypeOverrides.TryGetValue(paramIndex, out substituted)
                     }
+                    let selectedSlot = if method != nil {
+                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramIndex,
+                            symbolicMethodTypeArgs
+                        )
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if substituted == nil &&
+                        paramIndex != expandedParamsIndex &&
+                        selectedSlot != nil &&
+                        Conversion.NeedsSymbolicNominalProof(selectedSlot) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, selectedSlot) {
+                        substituted = selectedSlot
+                    }
                     if substituted == nil {
                         substituted = TrySubstituteParameterTypeFromReceiver(
                             method,
@@ -2929,12 +2946,7 @@ internal class ConversionClassifier {
                                         ExpressionBinder.IsSynthesizedCollectionAddCall(call)
                                 )
                         ) &&
-                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                            receiverType,
-                            method,
-                            paramIndex,
-                            symbolicMethodTypeArgs
-                        ) is {} nilTarget {
+                        selectedSlot is {} nilTarget {
                         substituted = nilTarget
                     }
                     let methodSlot TypeSymbol? = substituted ??
@@ -2951,25 +2963,10 @@ internal class ConversionClassifier {
                         methodSlot ??
                         GetClrParameterTargetType(argument.Type, parameters[paramIndex])
                     let rejectionTargetType = substituted ??
+                        selectedSlot ??
                         (
-                            if method != nil {
-                                MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                                    receiverType,
-                                    method,
-                                    paramIndex,
-                                    symbolicMethodTypeArgs
-                                ) ??
-                                    (
-                                        if receiverType != nil {
-                                            MemberLookup.GetClrMethodParameterTypeSymbol(
-                                                receiverType,
-                                                method,
-                                                paramIndex
-                                            )
-                                        } else {
-                                            default(TypeSymbol?)
-                                        }
-                                    )
+                            if method != nil && receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
                             } else {
                                 default(TypeSymbol?)
                             }
@@ -3020,10 +3017,10 @@ internal class ConversionClassifier {
                     } else {
                         PreserveImportedGenericReferenceInput(parameters[paramIndex], argument.Type, targetType)
                     }
-                    var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
+                    var parameterConversion = ClassifyArgumentConversion(argument, effectiveTargetType)
                     if !object.ReferenceEquals(rejectionTargetType, effectiveTargetType) &&
                         (!parameterConversion.IsImplicit || argument is BoundFunctionLiteralExpression) {
-                        let projectedConversion = Conversion.Classify(argument.Type, rejectionTargetType)
+                        let projectedConversion = ClassifyArgumentConversion(argument, rejectionTargetType)
                         if projectedConversion.IsImplicit ||
                             (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) &&
                             projectedConversion.Exists {
@@ -3218,14 +3215,14 @@ internal class ConversionClassifier {
                         // produced unverifiable IL at imported call sites.
                         rebound = udcArg
                     } else if substituted != nil &&
-                        argument.Type != targetType &&
-                        !IsNaturalStructuralDelegateTarget(argument.Type, targetType) &&
+                        argument.Type != effectiveTargetType &&
+                        !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
                         (
                             !(
                                 argument is BoundFunctionLiteralExpression ||
                                     ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
                             ) ||
-                                !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _)
+                                !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(effectiveTargetType, out _)
                         ) {
                         // Issue #2391: overload resolution necessarily sees the
                         // receiver's erased CLR signature, but conversion must
@@ -3240,7 +3237,7 @@ internal class ConversionClassifier {
                         } else {
                             call?.Location ?? default(TextLocation)
                         }
-                        rebound = BindConversion(location, argument, targetType)
+                        rebound = BindConversion(location, argument, effectiveTargetType)
                     } else if argument.Type != targetType &&
                         NeedsBindClrParameterConversion(argument.Type, parameterType, substituted) &&
                         ChannelTypeSymbol.TryGetChannelShape(argument.Type, out _, out _, out _) &&
@@ -3275,6 +3272,16 @@ internal class ConversionClassifier {
                             call?.Location ?? default(TextLocation)
                         }
                         rebound = BindConversion(channelLocation, argument, targetType)
+                    } else if argument.Type != rejectionTargetType &&
+                        (
+                            Conversion.NeedsSymbolicNominalProof(argument.Type) ||
+                                Conversion.NeedsSymbolicNominalProof(rejectionTargetType)
+                        ) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            argument.Type,
+                            rejectionTargetType
+                        ) {
+                        rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
                     }
                 }
             }

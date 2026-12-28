@@ -1039,6 +1039,11 @@ internal partial class ExpressionBinder {
                 openMethod,
                 effectiveMethodTypeArgs
             )
+            if symbolicParamType == TypeSymbol.Error {
+                Diagnostics.ReportUnableToFindFunction(ce.Location, staticFn.Name)
+                result = BoundErrorExpression(ce)
+                return true
+            }
             // Nominal identity remains on the explicit symbolicDelegateParam
             // conversion below; only the mapped Invoke shape is needed here.
             if LambdaBinder.TryGetFunctionLiteral(argument, out var functionLiteral) &&
@@ -1064,10 +1069,6 @@ internal partial class ExpressionBinder {
                 convertedArgs.Add(BoundConversionExpression(nil, symbolicDelegateParam, adapter))
                 continue
             }
-            if symbolicParamType is TypeParameterSymbol || symbolicParamType == TypeSymbol.Error {
-                convertedArgs.Add(argument)
-                continue
-            }
             let argLoc = if i < ce.Arguments.Count { ce.Arguments[i].Location } else { ce.Location }
             // Issue #4400: a plain argument at an `in T` slot is passed by
             // readonly reference to the symbolic pointee (`!0`), as in C#.
@@ -1090,13 +1091,18 @@ internal partial class ExpressionBinder {
                 )
                 continue
             }
-            let conversion = Conversion.Classify(argument.Type, symbolicParamType)
+            let conversionTarget = conversions.PreserveImportedGenericReferenceInput(
+                openParameters[i],
+                argument.Type,
+                symbolicParamType
+            )
+            let conversion = conversions.ClassifyArgumentConversion(argument, conversionTarget)
             convertedArgs.Add(
                 (
                     if conversion.IsExplicit &&
                         conversions.TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
-                            symbolicParamType,
+                            conversionTarget,
                             out var implicitArg
                         ) {
                         implicitArg
@@ -1105,14 +1111,14 @@ internal partial class ExpressionBinder {
                             if conversions.TryRejectClrPlatformContainerArgument(
                                 argument,
                                 openParameters[i],
-                                symbolicParamType,
+                                conversionTarget,
                                 argLoc,
                                 out var rejectedArgument,
                                 conversion
                             ) {
                                 rejectedArgument
                             } else {
-                                conversions.BindConversion(argLoc, argument, symbolicParamType)
+                                conversions.BindConversion(argLoc, argument, conversionTarget)
                             }
                         )
                     }
@@ -4643,7 +4649,7 @@ internal partial class ExpressionBinder {
                         out staticHandlerPrelude,
                         out _,
                         method: staticFn.Method,
-                        receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
+                        receiverType: staticCallReceiverType,
                         symbolicMethodTypeArgs: staticTypeArgSymbolsForCall,
                         isExpanded: staticIsExpanded
                     )
@@ -4652,7 +4658,7 @@ internal partial class ExpressionBinder {
                         staticDownstreamMapping,
                         staticParameters,
                         method: staticFn.Method,
-                        receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
+                        receiverType: staticCallReceiverType,
                         symbolicMethodTypeArgs: staticTypeArgSymbolsForCall,
                         callerInfo: CallerInfo.ForClrCall(
                             ce.Location,
@@ -5751,7 +5757,8 @@ internal partial class ExpressionBinder {
                     .ToList(),
                 clrType,
                 effectiveReceiverType,
-                arguments.Select((argument BoundExpression) -> argument.Type).ToList(),
+                arguments,
+                conversions,
                 if argumentNames.IsDefault {
                     default(IReadOnlyList[string?]?)
                 } else {
