@@ -388,7 +388,8 @@ partial class CSharpToGSharpTranslator {
                             () -> this.TranslateConditionalAccessWithLocalAssignmentSeam(conditionalAccess)
                         )
                     }
-                    if this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) ||
+                    if this.ConditionalContinuationNeedsReceiverCopy(conditionalAccess.WhenNotNull) ||
+                        this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) ||
                         this.ContainsCallCoupledInterpolatedStringHandler(conditionalAccess.WhenNotNull) ||
                         (
                             this.context.GetRawCSharpExpressionType(
@@ -874,11 +875,7 @@ partial class CSharpToGSharpTranslator {
                 conditionalAccess.Expression,
                 "a conditional-access expression here has no enclosing evaluation seam to capture its receiver once."
             )
-            let guardedReceiver = if staticallyNonNull {
-                receiver
-            } else {
-                cast[GExpression](NonNullAssertionExpression(receiver))
-            }
+            let guardedReceiver = this.ConditionalGuardedReceiver(conditionalAccess, receiver, staticallyNonNull)
             let previousReceiver GExpression? = this.state.ConditionalReceiverReplacement
             this.state.ConditionalReceiverReplacement = guardedReceiver
             var whenNotNull GExpression
@@ -914,6 +911,39 @@ partial class CSharpToGSharpTranslator {
                     DefaultValueExpression(nullableType)
                 )
             )
+        }
+
+        private func ConditionalContinuationNeedsReceiverCopy(continuation ExpressionSyntax) bool {
+            var current = FindLeadingConditionalBinding(continuation)
+            while current != nil {
+                if this.ClassifyConstrainedReceiver(current).Copy ||
+                    current is ConditionalAccessExpressionSyntax nested &&
+                    this.ConditionalContinuationNeedsReceiverCopy(nested.WhenNotNull) {
+                    return true
+                }
+                if current == continuation {
+                    break
+                }
+                current = current.Parent as ExpressionSyntax
+            }
+            return false
+        }
+
+        private func ConditionalGuardedReceiver(
+            conditionalAccess ConditionalAccessExpressionSyntax,
+            receiver GExpression?,
+            staticallyNonNull bool
+        ) GExpression? {
+            if staticallyNonNull ||
+                receiver is IdentifierExpression &&
+                this.context.GetRawCSharpExpressionType(
+                    conditionalAccess.Expression,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+            is {IsReferenceType: true} && this.ConditionalContinuationNeedsReceiverCopy(conditionalAccess.WhenNotNull) {
+                return receiver
+            }
+            return NonNullAssertionExpression(receiver)
         }
 
         private func TranslateNonNullableConditionalIndex(
@@ -7525,24 +7555,35 @@ partial class CSharpToGSharpTranslator {
             }
 
             private func FindLeadingElementBinding(expression ExpressionSyntax) ElementBindingExpressionSyntax? ->
-            FindLeadingConditionalBinding(expression) as ElementBindingExpressionSyntax
+            FindLeadingConditionalBinding(expression, followSuppression: false) as ElementBindingExpressionSyntax
 
             private func FindLeadingConditionalBinding(
-                expression ExpressionSyntax
+                expression ExpressionSyntax,
+                followSuppression bool = true
             ) ExpressionSyntax? -> switch expression {
                 case ElementBindingExpressionSyntax or MemberBindingExpressionSyntax: expression
                 case parenthesized is ParenthesizedExpressionSyntax: FindLeadingConditionalBinding(
-                    parenthesized.Expression
+                    parenthesized.Expression,
+                    followSuppression
                 )
-                case invocation is InvocationExpressionSyntax: FindLeadingConditionalBinding(invocation.Expression)
+                case invocation is InvocationExpressionSyntax: FindLeadingConditionalBinding(
+                    invocation.Expression,
+                    followSuppression
+                )
+                case postfix is PostfixUnaryExpressionSyntax when followSuppression &&
+                    postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                FindLeadingConditionalBinding(postfix.Operand, followSuppression)
                 case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingConditionalBinding(
-                    conditionalAccess.Expression
+                    conditionalAccess.Expression,
+                    followSuppression
                 )
                 case memberAccess is MemberAccessExpressionSyntax: FindLeadingConditionalBinding(
-                    memberAccess.Expression
+                    memberAccess.Expression,
+                    followSuppression
                 )
                 case elementAccess is ElementAccessExpressionSyntax: FindLeadingConditionalBinding(
-                    elementAccess.Expression
+                    elementAccess.Expression,
+                    followSuppression
                 )
                 default: default(ExpressionSyntax?)
             }

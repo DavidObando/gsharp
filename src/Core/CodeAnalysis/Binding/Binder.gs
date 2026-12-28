@@ -9203,6 +9203,7 @@ partial class Binder {
             // snapshot is taken.
             let topLevelBlock = BoundBlockStatement(nil, statements.ToImmutable())
             MethodGroupDiagnostics.ReportUnresolved(topLevelBlock, binder.Diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(topLevelBlock, binder.Diagnostics)
             // Issue #4453: top-level statements do not pass through
             // AnalyzeFunctionBody either; check their member accesses too.
             ProtectedReceiverDiagnostics.Report(topLevelBlock, synthesizedEntryPoint, binder.Diagnostics)
@@ -11487,6 +11488,7 @@ partial class Binder {
             CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics, references)
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
+            LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
             if function.IsAsyncOrSuspending {
                 NativeSliceSuspensionAnalyzer(diagnostics).Visit(body)
@@ -11588,6 +11590,7 @@ partial class Binder {
                     binder.Diagnostics
                 )
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
+                LambdaBinder.ReportUnmaterializedNilLambdas(combined, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())
                 if parentScope.GetBindingServices().BodyBindingOptions.IsFork &&
                     SymbolMemberOverlayContext.Active is {} activeOverlay {
