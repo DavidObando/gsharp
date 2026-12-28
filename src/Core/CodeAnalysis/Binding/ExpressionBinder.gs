@@ -4288,11 +4288,11 @@ internal partial class ExpressionBinder {
         if resolvedFrom is FunctionPointerTypeSymbol {
             return CanConvertViaAsCore(TypeSymbol.NInt, targetType, substitutions)
         }
-        if Conversion.HasErasedCheckedReferenceOverlap(resolvedFrom, resolvedTo) {
-            return true
-        }
         if Conversion.HasIncompatibleCheckedReferenceContract(resolvedFrom, resolvedTo) {
             return false
+        }
+        if Conversion.HasErasedCheckedReferenceOverlap(resolvedFrom, resolvedTo) {
+            return true
         }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) ||
             Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {

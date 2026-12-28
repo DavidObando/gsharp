@@ -4060,7 +4060,10 @@ internal class MemberLookup {
             // An erased delegate argument still needs contextual binding (#2918).
             if receiverType != nil &&
                 TypeSymbol.ContainsSameCompilationUserType(receiverType) &&
-                argumentTypes.Any((argumentType TypeSymbol?) -> argumentType is FunctionTypeSymbol) {
+                (
+                    !ConversionMetadataHelpers.IsCoreLibrarySymbol(receiverType) ||
+                        argumentTypes.Any((argumentType TypeSymbol?) -> argumentType is FunctionTypeSymbol)
+                ) {
                 return candidates
             }
             for argumentType in argumentTypes {

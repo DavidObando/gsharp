@@ -25,10 +25,10 @@ func AddLambda[E](target ICollection[Func[IEnumerable[E]]], value []object) { ta
 class D {}
 func NoCopy() List[D] -> List[int32]{42}`, "symbolic-type-arguments", executable: false)
         Assert.NotEqual(0, code)
-        Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0156:", output)
+        Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0155:", output)
         Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0156:", output)
-        Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0156:", output)
-        Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0156:", output)
+        Assert.Contains("symbolic-type-arguments.gs(5,65,5,70): error GS0490:", output)
+        Assert.Contains("symbolic-type-arguments.gs(6,70,6,75): error GS0155:", output)
         Assert.Contains("symbolic-type-arguments.gs(7,78,7,83): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(8,82,8,87): error GS0154:", output)
         Assert.Contains("symbolic-type-arguments.gs(9,92,9,102): error GS0154:", output)
@@ -77,16 +77,16 @@ func Take[T](g Func[int32, T]) {}
 func ExplicitCall(g Func[int32, string]) { Take[V](g) }
 func OpenResult[T](g Func[int32, string]) Func[int32, T] -> g`, "constructed-delegate-variance", executable: false)
         Assert.NotEqual(0, code)
-        Assert.Contains("constructed-delegate-variance.gs(5,60,5,61): error GS0156:", output)
-        Assert.Contains("constructed-delegate-variance.gs(6,59,6,60): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(5,60,5,61): error GS0155:", output)
+        Assert.Contains("constructed-delegate-variance.gs(6,59,6,60): error GS0155:", output)
         Assert.Contains("constructed-delegate-variance.gs(7,58,7,59): error GS0155:", output)
-        Assert.Contains("constructed-delegate-variance.gs(8,63,8,64): error GS0156:", output)
-        Assert.Contains("constructed-delegate-variance.gs(9,64,9,65): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(8,63,8,64): error GS0155:", output)
+        Assert.Contains("constructed-delegate-variance.gs(9,64,9,65): error GS0155:", output)
         Assert.DoesNotContain("constructed-delegate-variance.gs(10,", output)
         Assert.Contains("constructed-delegate-variance.gs(11,62,11,63): error GS0155:", output)
-        Assert.Contains("constructed-delegate-variance.gs(12,67,12,68): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(12,67,12,68): error GS0155:", output)
         Assert.Contains("constructed-delegate-variance.gs(14,52,14,53): error GS0154:", output)
-        Assert.Contains("constructed-delegate-variance.gs(15,61,15,62): error GS0156:", output)
+        Assert.Contains("constructed-delegate-variance.gs(15,61,15,62): error GS0155:", output)
     }
 
     @Fact
@@ -97,12 +97,59 @@ import System.Collections.Generic
 class D {}
 func OpenCopy[E](values HashSet[int32]) List[E] -> values
 func ClosedCopy(values HashSet[int32]) List[D] -> values
-func AddFactory[E](values ICollection[Func[List[E]]], items List[int32]) { values.Add(() -> items) }`, "lossy-symbolic-collection-projection", executable: false)
+func AddFactory[E](values ICollection[Func[List[E]]], items List[int32]) { values.Add(() -> items) }
+func SameElement() List[int32] -> HashSet[int32]{42}
+func Legacy() List[D] -> System.Collections.ArrayList(){D()}`, "lossy-symbolic-collection-projection", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("lossy-symbolic-collection-projection.gs(4,52,4,58): error GS0490:", output)
         Assert.Contains("lossy-symbolic-collection-projection.gs(5,51,5,57): error GS0490:", output)
         Assert.Contains("lossy-symbolic-collection-projection.gs(6,93,6,98): error GS0490:", output)
+        Assert.Contains("lossy-symbolic-collection-projection.gs(7,35,7,53): error GS0490:", output)
+        Assert.Contains("lossy-symbolic-collection-projection.gs(8,26,8,61): error GS0490:", output)
         Assert.Contains("would discard collection elements", output)
+    }
+
+    @Fact
+    func ExplicitSourceSlotsAndImportedArrayArgumentsRejectErasedMatches() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+struct S {}
+func Id[T](x T) T -> x
+func Consume[T](x IEnumerable[T]) {}
+class Receiver { func Id[T](x T) T -> x }
+func Free[E](x []object) IEnumerable[E] -> Id[IEnumerable[E]](x)
+func Instance[E](a Receiver, x []object) IEnumerable[E] -> a.Id[IEnumerable[E]](x)
+func Explicit[E](x []object) { Consume[E](x) }
+func AddArray(l List[[]object], x []S) { l.Add(x) }
+func AddReadOnly(l List[IReadOnlyList[object]], x []S) { l.Add(x) }`, "symbolic-source-and-imported-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(6,63,6,64): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(7,81,7,82): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(8,43,8,44): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(9,48,9,49): error GS0154:", output)
+        Assert.Contains("symbolic-source-and-imported-slots.gs(10,64,10,65): error GS0154:", output)
+    }
+
+    @Fact
+    func ObliviousImportedSlotsKeepMatchingNullableGenericReferences() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let lib = fixture.CompileCSharp(`#nullable disable
+namespace Probe;
+public static class Mk {
+    public static bool IsNil<T>(T v) => v is null;
+    public static T Id<T>(T v) => v;
+}`, "ObliviousSlots")
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import Probe
+func A[E](v List[E]?) bool -> Mk.IsNil[List[E]](v)
+func B[E](o object) bool -> Mk.IsNil[List[E]](o as List[E])
+func C[E](v List[E]?) List[E]? -> Mk.Id[List[E]](v)
+Console.WriteLine(A[int32](nil))
+Console.WriteLine(B[int32]("other"))
+Console.WriteLine(C[int32](nil) == nil)`, "oblivious-generic-slots", executable: true, "/r:" + lib)
+        IlVerifier.Verify(dll, []string{lib})
+        Assert.Equal("True\nTrue\nTrue\n", fixture.Run(dll))
     }
 
     @Fact
@@ -162,6 +209,8 @@ func FromArrays(value [][]object) IEnumerable[IEnumerable[D]] -> cast[IEnumerabl
 func ToArrays(value IEnumerable[IEnumerable[D]]) [][]object -> cast[[][]object](value)
 func AsSegment[F struct](value ArraySegment[string]) IEnumerable[F]? -> value as IEnumerable[F]
 func AsImmutable[F struct](value ImmutableArray[string]) IEnumerable[F]? -> value as IEnumerable[F]
+func CastDictionaryView[E](value IReadOnlyList[IReadOnlyDictionary[string, E]]) []IReadOnlyDictionary[string, object] ->
+    cast[[]IReadOnlyDictionary[string, object]](value)
 let source = [][]D{[]D{D()}}
 let view = cast[[][]object](source)
 let sequenceView IEnumerable[IEnumerable[D]] = source
@@ -169,9 +218,11 @@ Console.WriteLine(object.ReferenceEquals(source, FromArrays(view)))
 Console.WriteLine(object.ReferenceEquals(source, ToArrays(sequenceView)))
 try { let wrong = FromArrays([][]object{[]object{"x"}}) } catch (ex InvalidCastException) { Console.WriteLine("checked") }
 Console.WriteLine(AsSegment[int64](ArraySegment[string]([]string{"s"})) == nil)
-Console.WriteLine(AsImmutable[int64](ImmutableArray.Create[string]("s")) == nil)`, "nested-checked-array", executable: true)
+Console.WriteLine(AsImmutable[int64](ImmutableArray.Create[string]("s")) == nil)
+let dictionaries = []IReadOnlyDictionary[string, object]{Dictionary[string, object]()}
+Console.WriteLine(object.ReferenceEquals(dictionaries, CastDictionaryView[object](dictionaries)))`, "nested-checked-array", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("True\nTrue\nchecked\nTrue\nTrue\n", fixture.Run(dll))
+        Assert.Equal("True\nTrue\nchecked\nTrue\nTrue\nTrue\n", fixture.Run(dll))
     }
 
     @Fact

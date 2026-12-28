@@ -3591,13 +3591,18 @@ internal partial class OverloadResolver {
             // threw `NullReferenceException` when the callee read `m.Count`.
             if argument.Type != expectedType &&
                 (
-                    !TypeSymbol.ContainsTypeParameter(
-                        Invariant.Required(
-                            expectedType,
-                            "an argument conversion has a target type",
-                            expression: "expectedType"
-                        )
+                    (
+                        substitution != nil &&
+                            syntax.TypeArgumentList != nil &&
+                            structuralArgumentType is not FunctionTypeSymbol
                     ) ||
+                        !TypeSymbol.ContainsTypeParameter(
+                            Invariant.Required(
+                                expectedType,
+                                "an argument conversion has a target type",
+                                expression: "expectedType"
+                            )
+                        ) ||
                         argument.Type == TypeSymbol.Null ||
                         IsNullableReferenceGateRejected(
                             argument.Type,
@@ -3766,6 +3771,7 @@ internal partial class OverloadResolver {
                 !(
                     substitution != nil &&
                         parameter.Type is TypeParameterSymbol &&
+                        (syntax.TypeArgumentList == nil || structuralArgumentType is FunctionTypeSymbol) &&
                         TypeSymbol.ContainsTypeParameter(
                             Invariant.Required(
                                 expectedType,

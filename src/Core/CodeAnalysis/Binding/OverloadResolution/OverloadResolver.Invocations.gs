@@ -2473,7 +2473,9 @@ internal partial class OverloadResolver {
             // An argument bound to an open type parameter is left untouched —
             // the emitter boxes value types at the call boundary (the parameter
             // is encoded as System.Object under the type-erased model).
-            if paramType is TypeParameterSymbol && TypeSymbol.ContainsTypeParameter(expectedType) {
+            if paramType is TypeParameterSymbol &&
+                TypeSymbol.ContainsTypeParameter(expectedType) &&
+                (ce.TypeArgumentList == nil || permutedArguments[i].Type is FunctionTypeSymbol) {
                 convertedArgs.Add(permutedArguments[i])
                 continue
             }

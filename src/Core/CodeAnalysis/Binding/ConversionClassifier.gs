@@ -3014,12 +3014,18 @@ internal class ConversionClassifier {
                     // Invoke signature, the same way it already does for a
                     // user-defined generic function's method-group argument.
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
-                    var effectiveTargetType = if isMethodGroupTarget { rejectionTargetType } else { targetType }
+                    var effectiveTargetType = if isMethodGroupTarget {
+                        rejectionTargetType
+                    } else {
+                        PreserveObliviousGenericReferenceInput(parameters[paramIndex], argument.Type, targetType)
+                    }
                     var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
                     if !object.ReferenceEquals(rejectionTargetType, effectiveTargetType) &&
-                        (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) {
+                        (!parameterConversion.IsImplicit || argument is BoundFunctionLiteralExpression) {
                         let projectedConversion = Conversion.Classify(argument.Type, rejectionTargetType)
-                        if projectedConversion.Exists {
+                        if projectedConversion.IsImplicit ||
+                            (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) &&
+                            projectedConversion.Exists {
                             effectiveTargetType = rejectionTargetType
                             parameterConversion = projectedConversion
                         }
@@ -5789,6 +5795,22 @@ internal class ConversionClassifier {
             return bindInterpolatedStringAsFormattable(interpolation, target)
         }
         return BindParamsElementConversion(location, value, parameter, target)
+    }
+
+    internal func PreserveObliviousGenericReferenceInput(
+        parameter ParameterInfo,
+        source TypeSymbol,
+        target TypeSymbol
+    ) TypeSymbol {
+        if source.TryGetReferenceNullableUnderlying(out var sourceBase) &&
+            !target.IsStatedNullable &&
+            ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericMethodParameter &&
+            ClrNullability.GetParameterDeclaredState(parameter) == ClrNullabilityState.Oblivious &&
+            Conversion.HaveIdenticalTypeArgumentContracts(sourceBase, target.StripToBareShape()) &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceBase, target) {
+            return NullabilityImportRule.ApplyAllowNullInput(target.StripToBareShape())
+        }
+        return target
     }
 
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an

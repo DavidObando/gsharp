@@ -5162,6 +5162,13 @@ internal partial class ExpressionBinder {
                 if nativeTarget == nil {
                     return nil
                 }
+                if nativeConversions != nil && !clrParameterType.IsByRef && !isExpandedParams {
+                    nativeTarget = nativeConversions.PreserveObliviousGenericReferenceInput(
+                        parameter,
+                        sourceType,
+                        nativeTarget
+                    )
+                }
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
@@ -5313,9 +5320,12 @@ internal partial class ExpressionBinder {
                                 Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget) ||
                                     ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                             ) &&
+                                !(boundArguments[argIndex] is BoundFunctionLiteralExpression) &&
+                                !ChannelTypeSymbol.TryGetChannelShape(sourceType, out _, out _, out _) &&
+                                sourceType.StripToBareShape() is not MapTypeSymbol &&
                                 (
-                                    TypeSymbol.ContainsTypeParameter(sourceType) ||
-                                        TypeSymbol.ContainsTypeParameter(nativeTarget)
+                                    Conversion.NeedsSymbolicNominalProof(sourceType) ||
+                                        Conversion.NeedsSymbolicNominalProof(nativeTarget)
                                 )
                         )
                 ) &&
@@ -6013,7 +6023,8 @@ internal partial class ExpressionBinder {
             // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
             // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
             // inner nullability against the real explicit/inferred type arguments.
-            return !Conversion.Classify(sourceType, targetType).Exists &&
+            return !Conversion.ClassifyNonStructural(sourceType, targetType).IsImplicit &&
+                !Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) &&
                 !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
                 !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
         }

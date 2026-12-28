@@ -1829,10 +1829,10 @@ and returns. It constructs a new value; it is not a cast, does not use runtime
 reflection, and never reads non-public state or writes non-public target
 storage.
 
-An object projection between imported collections cannot change the element
-type and silently discard the elements. To build a collection of another
-element type, convert the elements explicitly and use a collection initializer
-or a constructor that consumes them.
+Object projection does not copy collection elements and is not available
+between imported collection types. Use a collection initializer or a
+constructor that consumes the elements. Convert the elements explicitly when
+their types differ.
 
 A named target literal makes the projection explicit with one leading spread:
 

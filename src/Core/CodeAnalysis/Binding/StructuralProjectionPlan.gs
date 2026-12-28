@@ -8,7 +8,6 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
-import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata.Ecma335
@@ -224,7 +223,15 @@ internal shared class StructuralProjectionPlanner {
             NativeSliceTypes.TryGetElement(target, out _, out _) ||
             !IsProjectionObjectType(source) ||
             !IsProjectionObjectType(target) ||
-            Conversion.IsInterfaceLikeType(target) ||
+            target is InterfaceSymbol ||
+            Conversion.IsRejectedFixedArrayShapeMismatch(source, target) ||
+            (
+                Conversion.ShareImportedGenericDefinition(source, target) &&
+                    Conversion.HasDifferentChannelDirections(source, target)
+            ) ||
+            (
+                MapTypeSymbol.TryGetMapShape(source, out _, out _) && MapTypeSymbol.TryGetMapShape(target, out _, out _)
+            ) ||
             target is TypeParameterSymbol {
             return false
         }
@@ -236,9 +243,9 @@ internal shared class StructuralProjectionPlanner {
         }
         // A member projection does not copy the elements of an imported collection.
         let enumerable = SequenceTypeSymbol.Get(TypeSymbol.Object)
-        if TryGetEnumerableElement(source, enumerable, out var sourceElement) &&
-            TryGetEnumerableElement(target, enumerable, out var targetElement) &&
-            !Conversion.HaveIdenticalTypeArgumentContracts(sourceElement, targetElement) {
+        if !Conversion.IsInterfaceLikeType(target) &&
+            IsImportedCollection(source, enumerable) &&
+            IsImportedCollection(target, enumerable) {
             failure = "A projection from '$source' to '$target' would discard collection elements. Convert the elements explicitly."
             return false
         }
@@ -820,26 +827,15 @@ internal shared class StructuralProjectionPlanner {
     private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool ->
     BindingAuxHandleQueries.IsDistinctConstructionOfSameImportedGeneric(source, target)
 
-    private func TryGetEnumerableElement(
-        type TypeSymbol,
-        enumerable SequenceTypeSymbol,
-        @NotNullWhen(true) out element TypeSymbol?
-    ) bool {
-        element = nil
-        if MemberLookup.GetProjectionReceiverImportedType(type) == nil ||
-            !Conversion.TryProjectTypeArgumentsToSupertype(
-                type,
-                enumerable,
-                out var projected,
-                out _,
-                includeAllPositions: true
-            ) ||
-            projected.Length != 1 {
-            return false
-        }
-        element = projected[0]
-        return true
-    }
+    private func IsImportedCollection(type TypeSymbol, enumerable SequenceTypeSymbol) bool ->
+    MemberLookup.GetProjectionReceiverImportedType(type) != nil &&
+        (
+            Conversion.TryProjectTypeArgumentsToSupertype(type, enumerable, out _, out _, includeAllPositions: true) ||
+                (
+                    MetadataTypeSymbolQueries.TryGetReflectionType(type, nil, out var declaredType) &&
+                        ClrTypeUtilities.IsAssignableByName(typeof(System.Collections.IEnumerable), declaredType)
+                )
+        )
 
     /// Issue #4014, Copilot review on PR #4029: true when the two
     /// constructions' public member surfaces THEMSELVES differ — i.e. at least
