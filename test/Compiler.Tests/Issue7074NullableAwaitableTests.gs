@@ -97,9 +97,11 @@ async func Narrowed(v ValueTask[int32]?) int32 {
 async func Ref(v Task[int32]?) int32 -> await v
 async func VoidRef(v Task?) { await v }
 async func I1() int32 -> 8
+async func NI() int32? -> 6
 Console.Write(await (await Task.FromResult(3)))
 Console.Write(await await I1())
 Console.Write(await await ValueTask[int32](5))
+Console.Write(await (await NI()) ?? 0)
 Console.Write(await Checked(ValueTask[int32](4)))
 Console.Write(await Narrowed(ValueTask[int32](2)))
 Console.Write(await Ref(Task.FromResult(7)))
@@ -110,6 +112,6 @@ let absent ValueTask[int32]? = nil
 Console.Write(absent?.AsTask() == nil)
 `, "Accept", true, refs)
         IlVerifier.Verify(app)
-        Assert.Equal("385427nilTrue", fixture.Run(app))
+        Assert.Equal("3856427nilTrue", fixture.Run(app))
     }
 }
