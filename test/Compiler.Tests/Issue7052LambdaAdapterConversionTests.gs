@@ -10,6 +10,36 @@ import Xunit
 
 class Issue7052LambdaAdapterConversionTests {
     @Fact
+    func AsyncVoidAdaptersPreserveTheExistingConversionBoundary() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostic) = fixture.TryCompile(`import System
+import System.Threading.Tasks
+let f Action[int32] = async (x int32) -> { await Task.Yield() }
+`, "AsyncVoidRejection7052", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,23,3,64): error GS0155:", diagnostic, StringComparison.Ordinal)
+
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+class Q { func Invoke[T](x T, f(T) -> void) { f(x) } }
+let completed = TaskCompletionSource[int32]()
+Q().Invoke(3, async (x int32) -> {
+    await Task.Yield()
+    completed.SetResult(x)
+})
+Console.WriteLine(completed.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult())
+let collected = TaskCompletionSource[int32]()
+List[int32]{4}.ForEach(async (x int32) -> {
+    await Task.Yield()
+    collected.SetResult(x)
+})
+Console.WriteLine(collected.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult())
+`, "AsyncVoidExecution7052", true)
+        Assert.Equal("3\n4\n", fixture.Run(program))
+    }
+
+    @Fact
     func ExactDelegateParametersAreAdaptedToTheirWrittenType() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

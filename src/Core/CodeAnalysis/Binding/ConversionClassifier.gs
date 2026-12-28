@@ -1674,6 +1674,14 @@ internal class ConversionClassifier {
                 voidTargetFnType.ReturnType == TypeSymbol.Void &&
                 voidTargetFnType.Arity == voidCandidateFnType.Arity &&
                 !object.ReferenceEquals(type, voidCandidateFnType) {
+                if LambdaBinder.IsUnadaptedAsyncVoidLiteral(voidCandidateLiteral, voidTargetFnType) {
+                    if callParameter == nil {
+                        Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                    } else {
+                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                    }
+                    return BoundErrorExpression.WithFailedOperands(expression)
+                }
                 let voidized = createErasedFunctionLiteralAdapter(voidCandidateLiteral, voidTargetFnType, false)
                 if !object.ReferenceEquals(voidized, voidCandidateLiteral) {
                     return BindConversion(diagnosticLocation, voidized, type, allowExplicit, callParameter)

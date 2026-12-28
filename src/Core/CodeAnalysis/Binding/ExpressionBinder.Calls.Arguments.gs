@@ -3875,7 +3875,19 @@ internal partial class ExpressionBinder {
                         () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
                     )
                 } else if literal.FunctionType != targetFunctionType {
-                    rebound = lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType)
+                    rebound = if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) {
+                        argument
+                    } else {
+                        let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                            parameterTargetSymbol,
+                            out _
+                        ) {
+                            LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
+                        } else {
+                            targetFunctionType
+                        }
+                        lambdas.CreateErasedFunctionLiteralAdapter(literal, adapterTarget)
+                    }
                 }
             }
             if rebound != argument && builder == nil {
