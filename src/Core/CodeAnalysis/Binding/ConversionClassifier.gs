@@ -3302,7 +3302,17 @@ internal class ConversionClassifier {
                             argument.Type,
                             rejectionTargetType
                         ) {
-                        rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
+                        // CLR argument applicability admits nominal array covariance.
+                        let covariantArray = Conversion.IsCovariantArrayUpcast(
+                            argument.Type.StripReferenceNullability(deep: true),
+                            unifiedBranchyTarget.StripReferenceNullability(deep: true)
+                        )
+                        rebound = BindConversion(
+                            rejectionLocation,
+                            argument,
+                            unifiedBranchyTarget,
+                            allowExplicit: covariantArray
+                        )
                     }
                 }
             }

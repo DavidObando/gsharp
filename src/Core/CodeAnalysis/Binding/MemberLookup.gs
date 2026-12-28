@@ -4024,7 +4024,7 @@ internal class MemberLookup {
         /// An argument with no bound type at all (an un-inferred lambda, a
         /// method group) makes the whole judgement unavailable, so the candidates
         /// are returned untouched: this filter never removes on ignorance.
-        /// @param candidates The collected candidates, in candidate order.
+        /// @param inputCandidates The collected candidates, in candidate order.
         /// @param clrType The receiver's CLR type; an interface receiver is exempt.
         /// @param receiverType The receiver's symbolic type.
         /// @param arguments The bound arguments, in source order.
@@ -4032,7 +4032,7 @@ internal class MemberLookup {
         /// @param argumentNames The per-source-index argument names; null entries are positional.
         /// @returns The candidates, less any unreachable widening member.
         func ExcludeUnreachableNonGenericInterfaceCandidates(
-            candidates IReadOnlyList[MethodInfo]?,
+            inputCandidates IReadOnlyList[MethodInfo]?,
             clrType Type?,
             receiverType TypeSymbol?,
             arguments IReadOnlyList[BoundExpression],
@@ -4046,8 +4046,27 @@ internal class MemberLookup {
             let IsWidening = func(candidate MethodInfo) bool {
                 return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
             }
-            if candidates == nil || candidates.Count == 0 || clrType == nil || clrType.IsInterface {
-                return candidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
+            if inputCandidates == nil || inputCandidates.Count == 0 || clrType == nil || clrType.IsInterface {
+                return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
+            }
+            var candidates IReadOnlyList[MethodInfo] = inputCandidates
+            if candidates[0].Name == "Add" {
+                // The explicit non-generic Add does not expose a typed collection slot.
+                candidates = candidates
+                    .Where(
+                        (method MethodInfo) -> !IsWidening(method) ||
+                            (
+                                !ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) &&
+                                    !ClrTypeUtilities.AreSame(
+                                        method.DeclaringType,
+                                        typeof(System.Collections.IDictionary)
+                                    )
+                            )
+                    )
+                    .ToArray()
+                if candidates.Count == 0 {
+                    return candidates
+                }
             }
             var hasWideningInterfaceCandidate = false
             for candidate in candidates {

@@ -123,6 +123,8 @@ func AddView(a List[B]) { List[IEnumerable[A]]().Add(a) }
 func AddDictionary(a List[B]) { Dictionary[string, List[A]]().Add("k", a) }
 func ListEntry(a List[B]) { let _ = List[List[A]]{a} }
 func MapEntry(a List[B]) { let _ = Dictionary[string, List[A]]{"k": a} }
+func AddClass(a B) { List[A]().Add(a) }
+func AddClassValue(a B) { Dictionary[string, A]().Add("k", a) }
 `, "closed-source-collection-slot", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("closed-source-collection-slot.gs(4,49,4,50): error GS0154:", output)
@@ -130,8 +132,46 @@ func MapEntry(a List[B]) { let _ = Dictionary[string, List[A]]{"k": a} }
         Assert.Contains("closed-source-collection-slot.gs(6,72,6,73): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(7,51,7,52): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(8,69,8,70): error GS0154:", output)
+        Assert.Contains("closed-source-collection-slot.gs(9,36,9,37): error GS0155:", output)
+        Assert.Contains("closed-source-collection-slot.gs(10,60,10,61): error GS0155:", output)
+        Assert.Contains("Cannot convert type 'B' to 'A'", output)
         Assert.Contains("List[A]", output)
         Assert.Contains("List[B]", output)
+    }
+
+    @Fact
+    func TupleLiteralResultsCannotUseUntypedCollectionStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+class A {}
+class B {}
+func Literal[E]() { let _ = List[(Func[int32, E], int32)]{((x int32) -> "s", 1)} }
+func ListCall(list List[(Func[int32, A], int32)]) { list.Add(((x int32) -> B(), 1)) }
+func MapCall(items Dictionary[string, (Func[int32, A], int32)]) { items.Add("k", ((x int32) -> B(), 1)) }
+`, "tuple-lambda-collection-slot", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("tuple-lambda-collection-slot.gs(5,73,5,76): error GS0155:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(6,76,6,79): error GS0155:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(7,96,7,99): error GS0155:", output)
+        Assert.Contains("Cannot convert type 'string' to 'E'", output)
+        Assert.Contains("Cannot convert type 'B' to 'A'", output)
+
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+func Run[E](result E, other E) E {
+    let list = List[(Func[int32, E], int32)]{((x int32) -> result, 1)}
+    let dict = Dictionary[string, (Func[int32, E], int32)]()
+    dict.Add("k", ((x int32) -> other, 2))
+    let (f, n) = list[0]
+    let (g, k) = dict["k"]
+    Console.WriteLine(f(n))
+    return g(k)
+}
+Console.WriteLine(Run[int32](42, 43))
+`, "valid-tuple-lambda-collection-slot", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("42\n43\n", fixture.Run(dll))
     }
 
     @Fact
