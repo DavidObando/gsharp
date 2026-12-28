@@ -128,10 +128,8 @@ class Reader {
         Assert.False(resolver.TryGetMemberLookupType(typeof(CollectionExtensions), out _))
     }
 
-    /// A type the host fallback supplies only to resolve a dependency's signature (here
-    /// `System.DateOnly` out of `System.Private.CoreLib`, from a dependency built for the
-    /// host runtime) is not part of the netstandard2.0 surface: binding a member on it
-    /// reports GS0546 instead of referencing the host's member.
+    /// A host-built dependency exposes `System.DateOnly` from `System.Private.CoreLib`.
+    /// Reject the incompatible dependency before binding a member of that type.
     @Fact
     func HostFallbackReceiver_FromADependency_IsNotBound() {
         let directory = Directory.CreateTempSubdirectory("gs_4924_").FullName
@@ -156,11 +154,10 @@ class Use {
 }
 `)
             Assert.Null(image)
-            Assert.Contains(
-                diagnostics,
-                (d Diagnostic) -> d.Id == "GS0546" &&
-                    d.Message.Contains("System.DateOnly.AddDays", StringComparison.Ordinal)
-            )
+            let diagnostic = Assert.Single(diagnostics.Where((d Diagnostic) -> d.IsError))
+            Assert.Equal("GS0658", diagnostic.Id)
+            Assert.Contains("'Dep'", diagnostic.Message, StringComparison.Ordinal)
+            Assert.Contains("'System.Private.CoreLib'", diagnostic.Message, StringComparison.Ordinal)
         } finally {
             Directory.Delete(directory, recursive: true)
         }
