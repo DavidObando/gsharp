@@ -5840,7 +5840,8 @@ internal partial class ExpressionBinder {
                     argumentNames,
                     nil,
                     requireSubstitutedParameter: true,
-                    getCandidateOwner: (method MethodInfo) -> GetOwner(method)
+                    getCandidateOwner: (method MethodInfo) -> GetOwner(method),
+                    diagnosticTypeArguments: typeArgSymbols
                 ) {
                 result = BoundErrorExpression(ce)
                 return true
