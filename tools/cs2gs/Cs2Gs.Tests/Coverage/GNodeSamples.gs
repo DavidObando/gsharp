@@ -179,6 +179,14 @@ shared class GNodeSamples {
         ),
         [typeof(ConditionalReceiverExpression)] = ConditionalAccessSample,
         [typeof(ConditionalAccessExpression)] = ConditionalAccessSample,
+        [typeof(ConditionalLocationExpression)] = () -> Stmts(
+            ExpressionStatement(
+                InvocationExpression(
+                    Id("M"),
+                    List[GExpression](UnaryExpression("in ", ConditionalLocationExpression(Id("c"), Id("a"), Id("b"))))
+                )
+            )
+        ),
         [typeof(ThrowExpression)] = () -> Expr(
             BinaryExpression(
                 Id("y"),

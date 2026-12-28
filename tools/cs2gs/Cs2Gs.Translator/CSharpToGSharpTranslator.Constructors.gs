@@ -3485,40 +3485,53 @@ partial class CSharpToGSharpTranslator {
             body BlockStatement
         ) BlockStatement {
             let parameters = GetParameterShadowList(bodyOwner)
-            if parameters == nil || parameters.Count == 0 {
-                return body
-            }
             let shadows = List[GStatement]()
-            for parameter in parameters {
-                if this.context.GetDeclaredSymbol(parameter) is not IParameterSymbol symbol ||
-                    symbol.RefKind != RefKind.None {
-                    continue
-                }
-                if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
-                    if this.BuildSharedCaptureCellType(captureCell, parameter.GetLocation()) is {} cellType {
-                        let name string? = this.EmittedName(symbol, symbol.Name)
-                        shadows.Add(
-                            LocalDeclarationStatement(
-                                BindingKind.Let,
-                                captureCell.CellName,
-                                type: nil,
-                                BuildConstruction(cellType, []GExpression{IdentifierExpression(name)})
-                            )
-                        )
+            if parameters != nil {
+                for parameter in parameters {
+                    if this.context.GetDeclaredSymbol(parameter) is IParameterSymbol symbol {
+                        this.AddParameterShadow(symbol, parameter.GetLocation(), bodyOwner, shadows)
                     }
-                    continue
                 }
-                if !this.IsSymbolReassigned(symbol, bodyOwner) {
-                    continue
+            } else if bodyOwner is AccessorDeclarationSyntax accessor &&
+                this.context.GetDeclaredSymbol(accessor) is IMethodSymbol method {
+                for symbol in method.Parameters {
+                    if symbol.IsImplicitlyDeclared {
+                        this.AddParameterShadow(symbol, accessor.GetLocation(), bodyOwner, shadows)
+                    }
                 }
-                let name string? = this.EmittedName(symbol, symbol.Name)
-                shadows.Add(LocalDeclarationStatement(BindingKind.Var, name, type: nil, IdentifierExpression(name)))
             }
             if shadows.Count == 0 {
                 return body
             }
             shadows.AddRange(body.Statements)
             return BlockStatement(shadows, body.IsUnsafe)
+        }
+
+        private func AddParameterShadow(
+            symbol IParameterSymbol,
+            location Location,
+            bodyOwner Microsoft.CodeAnalysis.SyntaxNode,
+            shadows List[GStatement]
+        ) {
+            if symbol.RefKind != RefKind.None {
+                return
+            }
+            if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
+                if this.BuildSharedCaptureCellType(captureCell, location) is {} cellType {
+                    let name string? = this.EmittedName(symbol, symbol.Name)
+                    shadows.Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            captureCell.CellName,
+                            type: nil,
+                            BuildConstruction(cellType, []GExpression{IdentifierExpression(name)})
+                        )
+                    )
+                }
+            } else if this.IsSymbolReassigned(symbol, bodyOwner) {
+                let name string? = this.EmittedName(symbol, symbol.Name)
+                shadows.Add(LocalDeclarationStatement(BindingKind.Var, name, type: nil, IdentifierExpression(name)))
+            }
         }
 
         private func TranslateBodyCore(bodyOwner Microsoft.CodeAnalysis.SyntaxNode, description string) BlockStatement {
@@ -5554,6 +5567,21 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{this.TranslateForStatement(forStatement)}
                 }
                 case forEach is ForEachStatementSyntax {
+                    if IsRefForEach(forEach) {
+                        if !IsInsideIterator(forEach) {
+                            return []GStatement{this.TranslateRefForEach(forEach)}
+                        }
+                        if !this.CanSnapshotIteratorRefLoop(forEach) {
+                            return []GStatement{
+                                ThrowStatement(
+                                    this.RejectRefOperation(
+                                        forEach.Type,
+                                        "G# iterators cannot declare ref aliases; this loop cannot safely read copies."
+                                    )
+                                )
+                            }
+                        }
+                    }
                     // The iterable receiver gets the same nullable-narrowing `!!`
                     // treatment as a member/element-access receiver: a declared-
                     // nullable (or #1072-promoted) field/property iterated inside a
@@ -5700,6 +5728,187 @@ partial class CSharpToGSharpTranslator {
                     return []GStatement{cast[GStatement](RawStatement("// unsupported: ${statement.Kind()}"))}
                 }
             }
+        }
+
+        private func CanSnapshotIteratorRefLoop(loop ForEachStatementSyntax) bool {
+            if this.context.GetDeclaredSymbol(loop) is not ILocalSymbol local ||
+                local.RefKind != RefKind.RefReadOnly ||
+                this.context.GetSymbolInfo(loop.Expression).Symbol is not IMethodSymbol selected {
+                return false
+            }
+            let method = selected.ReducedFrom ?? selected
+            // Array elements do not alias ordinary local slots. Other spans can.
+            if method.Name != "AsSpan" ||
+                !SymbolEqualityComparer.Default.Equals(
+                    method.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.MemoryExtensions")
+                ) ||
+                method.Parameters.Length == 0 ||
+                TranslationContext.GetRawCSharpParameterType(
+                    method.Parameters[0],
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is not IArrayTypeSymbol {
+                return false
+            }
+            let body = this.context.SemanticModel.GetOperation(loop.Statement)
+            return CanSnapshotIteratorRefLoopBody(body) &&
+                body!!
+                    .DescendantsAndSelf()
+                    .OfType[ILocalReferenceOperation]()
+                    .Count(
+                        (reference ILocalReferenceOperation) -> SymbolEqualityComparer.Default.Equals(
+                            reference.Local,
+                            local
+                        )
+                    ) <= 1
+        }
+
+        private func TranslateRefForEach(loop ForEachStatementSyntax) GStatement {
+            let info = this.context.SemanticModel.GetForEachStatementInfo(loop)
+            let collectionType = this.context.GetRawCSharpExpressionType(
+                loop.Expression,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) as INamedTypeSymbol
+            let isSpan = collectionType != nil &&
+                collectionType.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                (
+                    SymbolEqualityComparer.Default.Equals(
+                        collectionType.OriginalDefinition,
+                        this.context.Compilation.GetTypeByMetadataName("System.Span`1")
+                    ) ||
+                        SymbolEqualityComparer.Default.Equals(
+                            collectionType.OriginalDefinition,
+                            this.context.Compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")
+                        )
+                )
+            let getEnumerator = info.GetEnumeratorMethod
+            let moveNext = info.MoveNextMethod
+            let current = info.CurrentProperty
+            let dispose = info.DisposeMethod
+            let enumeratorType INamedTypeSymbol? = if getEnumerator == nil {
+                nil
+            } else {
+                TranslationContext.GetRawCSharpReturnType(getEnumerator, RawRoslynTypeReason.SyntaxDispatch) as
+                INamedTypeSymbol
+            }
+            let valueTypeDispose = if dispose != nil && dispose.ContainingType.TypeKind == TypeKind.Interface {
+                enumeratorType?.FindImplementationForInterfaceMember(dispose) as IMethodSymbol
+            } else {
+                dispose
+            }
+            let directPattern = getEnumerator != nil &&
+                !getEnumerator.IsStatic &&
+                getEnumerator.ReducedFrom == nil &&
+                getEnumerator.Parameters.Length == 0 &&
+                getEnumerator.ContainingType.TypeKind != TypeKind.Interface &&
+                moveNext != nil &&
+                current != nil &&
+                enumeratorType != nil &&
+                (
+                    !enumeratorType.IsValueType ||
+                        dispose == nil ||
+                        valueTypeDispose is {
+                            DeclaredAccessibility: Accessibility.Public,
+                            MethodKind: MethodKind.Ordinary
+                        }
+                )
+            if loop.AwaitKeyword.RawKind != 0 ||
+                (!isSpan && !directPattern) ||
+                this.context.GetDeclaredSymbol(loop) is not ILocalSymbol local {
+                return ThrowStatement(
+                    this.RejectRefOperation(loop.Type, "G# cannot preserve this ref foreach enumerator pattern.")
+                )
+            }
+            let name = this.EmittedName(local, loop.Identifier.ValueText)
+            let isReadOnly = local.RefKind == RefKind.RefReadOnly
+            let isScoped = loop.Type is ScopedTypeSyntax
+            let receiver = this.TranslateReceiverWithNullForgiveness(loop.Expression)
+            let storageName = this.AllocateScopedSynthesizedLocalName(
+                if isSpan { "__span" } else { "__enumerator" },
+                loop
+            )
+            let storage = IdentifierExpression(storageName)
+            var indexName string? = nil
+            var element GExpression
+            if isSpan {
+                indexName = this.AllocateScopedSynthesizedLocalName("__index", loop)
+                element = IndexExpression(storage, IdentifierExpression(indexName))
+            } else {
+                element = MemberAccessExpression(storage, this.EmittedName(current, current!!.Name))
+            }
+            let binding = LocalDeclarationStatement(
+                BindingKind.Let,
+                name,
+                initializer: element,
+                isRefAlias: true,
+                isReadOnlyRefAlias: isReadOnly
+            ){IsScoped = isScoped}
+            let statements = List[GStatement]{binding}
+            statements.AddRange(this.TranslateStatementAsBlock(loop.Statement).Statements)
+            let body = BlockStatement(statements)
+            if isSpan {
+                let index = IdentifierExpression(indexName)
+                return BlockStatement(
+                    []GStatement{
+                        LocalDeclarationStatement(BindingKind.Let, storageName, initializer: receiver),
+                        ForStatement(
+                            LocalDeclarationStatement(
+                                BindingKind.Var,
+                                indexName,
+                                initializer: LiteralExpression.Int("0")
+                            ),
+                            BinaryExpression(index, "<", MemberAccessExpression(storage, "Length")),
+                            IncrementDecrementStatement(index, "++"),
+                            body
+                        )
+                    }
+                )
+            }
+            let initialize = InvocationExpression(
+                MemberAccessExpression(receiver, this.EmittedName(getEnumerator, getEnumerator!!.Name))
+            )
+            let iterate = WhileStatement(
+                InvocationExpression(MemberAccessExpression(storage, this.EmittedName(moveNext, moveNext!!.Name))),
+                body
+            )
+            let cursor = enumeratorType!!
+            var cleanup GStatement
+            if cursor.IsValueType && valueTypeDispose != nil {
+                let finish = InvocationExpression(
+                    MemberAccessExpression(storage, this.EmittedName(valueTypeDispose, valueTypeDispose.Name))
+                )
+                cleanup = ExpressionStatement(finish)
+            } else if !cursor.IsValueType && (!cursor.IsSealed || dispose != nil) {
+                let disposable = this.AllocateScopedSynthesizedLocalName("__disposable", loop)
+                cleanup = IfStatement(
+                    PatternTestExpression(
+                        storage,
+                        TypePattern(disposable, NamedTypeReference("System.IDisposable"), designationAfterType: true)
+                    ),
+                    BlockStatement(
+                        []GStatement{
+                            ExpressionStatement(
+                                InvocationExpression(
+                                    MemberAccessExpression(IdentifierExpression(disposable), "Dispose")
+                                )
+                            )
+                        }
+                    )
+                )
+            } else {
+                return BlockStatement(
+                    []GStatement{
+                        LocalDeclarationStatement(BindingKind.Var, storageName, initializer: initialize),
+                        iterate
+                    }
+                )
+            }
+            return BlockStatement(
+                []GStatement{
+                    LocalDeclarationStatement(BindingKind.Var, storageName, initializer: initialize),
+                    TryStatement(BlockStatement([]GStatement{iterate}), nil, BlockStatement([]GStatement{cleanup}))
+                }
+            )
         }
 
         private func GetProjectedForEachElementType(
@@ -6069,6 +6278,57 @@ partial class CSharpToGSharpTranslator {
                     ?.DescendantNodes((n Microsoft.CodeAnalysis.SyntaxNode) -> !(n is LocalFunctionStatementSyntax))
                     .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]()
                     .Any() == true
+            }
+
+            private func IsIteratorBoundary(node Microsoft.CodeAnalysis.SyntaxNode) bool -> node is
+            BaseMethodDeclarationSyntax or
+                AccessorDeclarationSyntax or
+                LocalFunctionStatementSyntax or
+                AnonymousFunctionExpressionSyntax
+
+            private func IsInsideIterator(loop ForEachStatementSyntax) bool {
+                let body = switch loop.Ancestors().FirstOrDefault(IsIteratorBoundary) {
+                    case method is BaseMethodDeclarationSyntax: method.Body
+                    case accessor is AccessorDeclarationSyntax: accessor.Body
+                    case local is LocalFunctionStatementSyntax: local.Body
+                    default: default(BlockSyntax?)
+                }
+                return body != nil &&
+                    body
+                        .DescendantNodes((node Microsoft.CodeAnalysis.SyntaxNode) -> !IsIteratorBoundary(node))
+                        .OfType[YieldStatementSyntax]()
+                        .Any()
+            }
+
+            private func CanSnapshotIteratorRefLoopBody(operation IOperation?) bool {
+                // Exclude calls, indirect stores and user-defined operators.
+                if TranslationContext
+                    .GetRawCSharpOpType(operation, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind == TypeKind.Dynamic {
+                    return false
+                }
+                switch operation {
+                    case IBlockOperation,
+                    IExpressionStatementOperation,
+                    ILocalReferenceOperation,
+                    IParameterReferenceOperation,
+                    ILiteralOperation { }
+                    case assignment is ICompoundAssignmentOperation when assignment.OperatorMethod == nil &&
+                        assignment.InConversion.MethodSymbol == nil &&
+                        assignment.OutConversion.MethodSymbol == nil &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
+                    case assignment is ISimpleAssignmentOperation when !assignment.IsRef &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
+                    case binary is IBinaryOperation when binary.OperatorMethod == nil { }
+                    case unary is IUnaryOperation when unary.OperatorMethod == nil { }
+                    case conversion is IConversionOperation when conversion.Conversion.MethodSymbol == nil { }
+                    default {
+                        return false
+                    }
+                }
+                return operation!!.ChildOperations.All(CanSnapshotIteratorRefLoopBody)
             }
 
             private func CountTranslatedControlTransferReferences(
