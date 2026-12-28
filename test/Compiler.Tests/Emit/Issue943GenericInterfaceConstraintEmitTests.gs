@@ -320,6 +320,41 @@ func Main() {
     }
 
     @Fact
+    func ConstrainedComparersUseNominalArrayCovariance() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package P
+import System
+import System.Collections.Generic
+open class B {}
+class D : B {}
+class Comparer : IComparer[[]B] {
+    public func Compare(a []?B, b []?B) int32 -> object.ReferenceEquals(a, b) ? 1 : 0
+}
+class NullableComparer : IComparer[[]?B] {
+    public func Compare(a []?B, b []?B) int32 -> object.ReferenceEquals(a, b) ? 1 : 0
+}
+func Compare[T IComparer[[]B]](c T, a []D) int32 -> c.Compare(a, a)
+func CompareNullable[T IComparer[[]?B]](c T, a []D) int32 -> c.Compare(a, a)
+let comparer = Comparer()
+let values = []D{D()}
+Console.WriteLine(Compare[Comparer](comparer, values))
+Console.WriteLine(CompareNullable[NullableComparer](NullableComparer(), values))`, "nominal-array-covariance", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("1\n1\n", fixture.Run(dll))
+
+        let (code, output) = fixture.TryCompile(`package P
+import System.Collections.Generic
+class D {}
+func Nested[E](c IComparer[[]IEnumerable[E]], a [][]string) int32 -> c.Compare(a, a)
+func NullableNested[E](c IComparer[[]?IEnumerable[E]], a [][]object) int32 -> c.Compare(a, a)
+func ListElement[E](c IComparer[[]IEnumerable[E]], a []List[object]) int32 -> c.Compare(a, a)
+func Closed(c IComparer[[]IEnumerable[D]], a [][]object) int32 -> c.Compare(a, a)`, "no-erased-array-covariance", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(8, output.Split("error GS0154:").Length - 1)
+        Assert.Contains("no-erased-array-covariance.gs(4,80,4,81): error GS0154:", output)
+    }
+
+    @Fact
     func RejectedArrayAndValueTypeViewsReportEveryBadArgument() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`package P

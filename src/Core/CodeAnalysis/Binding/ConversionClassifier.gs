@@ -3037,7 +3037,10 @@ internal class ConversionClassifier {
                         rejectionTargetType
                     }
                     if parameterTypeOverrides != nil &&
-                        Conversion.IsCovariantArrayUpcast(argument.Type, rejectionTargetType) {
+                        Conversion.IsCovariantArrayUpcast(
+                            argument.Type,
+                            rejectionTargetType.StripReferenceNullability(deep: false)
+                        ) {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: true)
                     } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
