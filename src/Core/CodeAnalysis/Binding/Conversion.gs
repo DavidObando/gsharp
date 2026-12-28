@@ -3028,12 +3028,7 @@ class Conversion {
                 ConversionMetadataHelpers.IsHandleBackedType(targetShape) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceShape, targetShape)
             }
-            // A nongeneric target cannot depend on erased source arguments.
-            let targetIsNonGeneric = !NeedsSymbolicNominalProof(targetShape) &&
-                OneDimensionalArrayElement(targetShape) == nil &&
-                targetShape is not RectangularArrayTypeSymbol &&
-                ConversionMetadataHelpers.GetElementPositions(targetShape).IsDefaultOrEmpty
-            return if (!needsSymbolicProof || targetIsNonGeneric) &&
+            return if !needsSymbolicProof &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceShape, out var sourceClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(targetShape, out var targetClr) {
                 ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
@@ -3498,11 +3493,19 @@ class Conversion {
                 !ArrayElementConvertsToInterfaceSymbolically(positions[0], bare.StripToBareShape(), nominalOnly: true) {
                 return nil
             }
+            if !CheckedOverlapPreservesNestedNullability(array.StripReferenceNullability(deep: false), bare) {
+                return false
+            }
             let interfaceElement = positions[0]
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(arrayElement, interfaceElement) ||
                 ProvesNominalReference(arrayElement, interfaceElement) ||
                 ProvesNominalReference(interfaceElement, arrayElement) {
                 return true
+            }
+            let nestedOverlap = ClassifyCheckedArrayInterfaceOverlap(arrayElement, interfaceElement) ??
+                ClassifyCheckedArrayInterfaceOverlap(interfaceElement, arrayElement)
+            if nestedOverlap is {} overlap {
+                return overlap
             }
             let arrayParameter = arrayElement.StripToBareShape() is TypeParameterSymbol
             let interfaceParameter = interfaceElement.StripToBareShape() is TypeParameterSymbol

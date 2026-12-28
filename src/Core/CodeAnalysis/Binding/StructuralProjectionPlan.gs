@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata.Ecma335
@@ -231,6 +232,14 @@ internal shared class StructuralProjectionPlanner {
         if IsDistinctConstructionOfTheSameClrGeneric(source, target) &&
             !MemberSurfaceCarriesTheDifference(sourceMembers, target, references) {
             failure = "Type '$target' is another construction of the same generic type as '$source', and the two expose an identical public member surface, so a projection between them would silently discard the state the type argument names."
+            return false
+        }
+        // A member projection does not copy the elements of an imported collection.
+        let enumerable = SequenceTypeSymbol.Get(TypeSymbol.Object)
+        if TryGetEnumerableElement(source, enumerable, out var sourceElement) &&
+            TryGetEnumerableElement(target, enumerable, out var targetElement) &&
+            !Conversion.HaveIdenticalTypeArgumentContracts(sourceElement, targetElement) {
+            failure = "A projection from '$source' to '$target' would discard collection elements. Convert the elements explicitly."
             return false
         }
         if sourceMembers.Count == 0 {
@@ -810,6 +819,27 @@ internal shared class StructuralProjectionPlanner {
     /// @returns `true` when the pair must not project.
     private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool ->
     BindingAuxHandleQueries.IsDistinctConstructionOfSameImportedGeneric(source, target)
+
+    private func TryGetEnumerableElement(
+        type TypeSymbol,
+        enumerable SequenceTypeSymbol,
+        @NotNullWhen(true) out element TypeSymbol?
+    ) bool {
+        element = nil
+        if MemberLookup.GetProjectionReceiverImportedType(type) == nil ||
+            !Conversion.TryProjectTypeArgumentsToSupertype(
+                type,
+                enumerable,
+                out var projected,
+                out _,
+                includeAllPositions: true
+            ) ||
+            projected.Length != 1 {
+            return false
+        }
+        element = projected[0]
+        return true
+    }
 
     /// Issue #4014, Copilot review on PR #4029: true when the two
     /// constructions' public member surfaces THEMSELVES differ — i.e. at least

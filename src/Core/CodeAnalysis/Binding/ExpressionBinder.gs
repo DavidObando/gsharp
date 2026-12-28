@@ -4785,7 +4785,21 @@ internal partial class ExpressionBinder {
         if Conversion.Classify(valueType, referenceType).IsImplicit {
             return true
         }
-        return hasTypeParameter && ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions)
+        return hasTypeParameter &&
+            (
+                ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions) ||
+                    (
+                        !TypeSymbol.ContainsReferenceNullableAnnotation(valueType) &&
+                            !TypeSymbol.ContainsReferenceNullableAnnotation(referenceType) &&
+                            Conversion.TryProjectTypeArgumentsToSupertype(
+                                valueType,
+                                referenceType,
+                                out _,
+                                out _,
+                                includeAllPositions: true
+                            )
+                    )
+            )
     }
 
     private func CanOpenValueTypesMatchForAs(

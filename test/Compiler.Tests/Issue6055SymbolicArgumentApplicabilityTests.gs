@@ -90,6 +90,22 @@ func OpenResult[T](g Func[int32, string]) Func[int32, T] -> g`, "constructed-del
     }
 
     @Fact
+    func ProjectionCannotDiscardImportedCollectionElements() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+class D {}
+func OpenCopy[E](values HashSet[int32]) List[E] -> values
+func ClosedCopy(values HashSet[int32]) List[D] -> values
+func AddFactory[E](values ICollection[Func[List[E]]], items List[int32]) { values.Add(() -> items) }`, "lossy-symbolic-collection-projection", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("lossy-symbolic-collection-projection.gs(4,52,4,58): error GS0490:", output)
+        Assert.Contains("lossy-symbolic-collection-projection.gs(5,51,5,57): error GS0490:", output)
+        Assert.Contains("lossy-symbolic-collection-projection.gs(6,93,6,98): error GS0490:", output)
+        Assert.Contains("would discard collection elements", output)
+    }
+
+    @Fact
     func ConstructorSpellingKeepsTheCheckedSymbolicCast() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System
@@ -133,6 +149,29 @@ Console.WriteLine(AsInterface[int64]([]object{"x"}) == nil)
 try { let bad = CastInterface[D]([]object{"x"}) } catch (ex InvalidCastException) { Console.WriteLine("checked") }`, "checked-array-interface", executable: true)
         IlVerifier.Verify(dll)
         Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\nTrue\nchecked\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func CheckedNestedArrayAndBoxedInterfaceViewsUseExactRuntimeTypes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Collections.Immutable
+class D {}
+func FromArrays(value [][]object) IEnumerable[IEnumerable[D]] -> cast[IEnumerable[IEnumerable[D]]](value)
+func ToArrays(value IEnumerable[IEnumerable[D]]) [][]object -> cast[[][]object](value)
+func AsSegment[F struct](value ArraySegment[string]) IEnumerable[F]? -> value as IEnumerable[F]
+func AsImmutable[F struct](value ImmutableArray[string]) IEnumerable[F]? -> value as IEnumerable[F]
+let source = [][]D{[]D{D()}}
+let view = cast[[][]object](source)
+let sequenceView IEnumerable[IEnumerable[D]] = source
+Console.WriteLine(object.ReferenceEquals(source, FromArrays(view)))
+Console.WriteLine(object.ReferenceEquals(source, ToArrays(sequenceView)))
+try { let wrong = FromArrays([][]object{[]object{"x"}}) } catch (ex InvalidCastException) { Console.WriteLine("checked") }
+Console.WriteLine(AsSegment[int64](ArraySegment[string]([]string{"s"})) == nil)
+Console.WriteLine(AsImmutable[int64](ImmutableArray.Create[string]("s")) == nil)`, "nested-checked-array", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nTrue\nchecked\nTrue\nTrue\n", fixture.Run(dll))
     }
 
     @Fact
