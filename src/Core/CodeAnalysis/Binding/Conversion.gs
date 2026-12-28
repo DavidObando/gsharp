@@ -1226,7 +1226,7 @@ class Conversion {
                     object.ReferenceEquals(fromTuple.WithoutNames(), toTuple.WithoutNames()) {
                     return Conversion.Identity
                 }
-                if fromTuple.Arity != toTuple.Arity {
+                if fromTuple.Arity != toTuple.Arity || !ProvesSymbolicTupleElementConversions(fromTuple, toTuple) {
                     return Conversion.None
                 }
                 var allCrossContextIdentical = true
@@ -2180,11 +2180,6 @@ class Conversion {
                     ConversionMetadataHelpers.IsElementIndependentArrayInterface(to) {
                     return Conversion.Implicit
                 }
-                if MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var rectTargetClr) &&
-                    MemberLookup.TryProjectErasedClrType(symbolicRectangular, out var erasedRectangular) &&
-                    ClrTypeUtilities.IsAssignableByName(rectTargetClr, erasedRectangular) {
-                    return Conversion.Implicit
-                }
             }
             if (from is SliceTypeSymbol || from is MetadataArrayTypeSymbol) &&
                 ConversionMetadataHelpers.IsArrayBaseType(to) {
@@ -2192,7 +2187,9 @@ class Conversion {
             }
             if from is SliceTypeSymbol sliceForIface && ConversionMetadataHelpers.IsInterfaceType(to) {
                 if (
-                    !RequiresSymbolicTypeArgumentIdentity(to) &&
+                    !NeedsSymbolicNominalProof(sliceForIface) &&
+                        !NeedsSymbolicNominalProof(to) &&
+                        !RequiresSymbolicTypeArgumentIdentity(to) &&
                         MetadataTypeSymbolQueries.HasLegacyClrType(sliceForIface) &&
                         SliceImplementsInterface(sliceForIface, to)
                 ) ||
@@ -2365,8 +2362,10 @@ class Conversion {
                 return Conversion.Implicit
             }
             if !RequiresSymbolicTypeArgumentIdentity(to) &&
+                !NeedsSymbolicNominalProof(to) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromUpcastClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toUpcastClr) &&
+                (!NeedsSymbolicNominalProof(from) || !toUpcastClr.IsGenericType && !toUpcastClr.IsArray) &&
                 !ClrTypeUtilities.SafeIsValueType(fromUpcastClr) &&
                 !ClrTypeUtilities.SafeIsValueType(toUpcastClr) &&
                 !fromUpcastClr.IsPointer &&
@@ -2997,6 +2996,24 @@ class Conversion {
                 ) {
                 return TryClassifyConstructedImportedReferenceConversion(sourceShape, targetShape, nominalOnly: true)
             }
+            // A nongeneric base or interface is independent of the source type arguments.
+            if needsSymbolicProof &&
+                !NeedsSymbolicNominalProof(targetShape) &&
+                MetadataTypeSymbolQueries.TryGetReflectionType(targetShape, nil, out var fixedTarget) &&
+                !fixedTarget.IsGenericType &&
+                !fixedTarget.IsArray {
+                if TryGetConstructedGenericShape(sourceShape, out var declaredOpen, out _) {
+                    return ClrTypeUtilities.IsAssignableByName(fixedTarget, declaredOpen)
+                }
+                if ConversionMetadataHelpers.TryGetMetadataConstructedShape(
+                    sourceShape,
+                    out var declaredMetadata,
+                    out _
+                ) &&
+                    MetadataTypeSymbolQueries.TryGetReflectionType(declaredMetadata, nil, out var metadataOpen) {
+                    return ClrTypeUtilities.IsAssignableByName(fixedTarget, metadataOpen)
+                }
+            }
             if ConversionMetadataHelpers.IsHandleBackedType(sourceShape) ||
                 ConversionMetadataHelpers.IsHandleBackedType(targetShape) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceShape, targetShape)
@@ -3010,7 +3027,7 @@ class Conversion {
             }
         }
 
-        private func NeedsSymbolicNominalProof(type TypeSymbol) bool ->
+        internal func NeedsSymbolicNominalProof(type TypeSymbol) bool ->
         TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type)
 
         internal func ShareImportedGenericDefinition(source TypeSymbol, target TypeSymbol) bool {
@@ -3033,7 +3050,7 @@ class Conversion {
                 ClrTypeUtilities.AreSame(sourceOpen, legacyOpen)
         }
 
-        internal func ProvesSymbolicTupleElementConversions(source TypeSymbol, target TypeSymbol) bool {
+        private func ProvesSymbolicTupleElementConversions(source TypeSymbol, target TypeSymbol) bool {
             if !TupleTypeSymbol.TryGetTupleShape(source, out var sourceElements) ||
                 !TupleTypeSymbol.TryGetTupleShape(target, out var targetElements) {
                 return true
@@ -4030,6 +4047,9 @@ class Conversion {
             if HasIncompatibleCheckedUpcastView(sourceElement, targetElement) ||
                 HasIncompatibleCheckedDowncastView(targetElement, sourceElement) {
                 return false
+            }
+            if NeedsSymbolicNominalProof(sourceElement) || NeedsSymbolicNominalProof(targetElement) {
+                return ProvesNominalReference(sourceElement, targetElement)
             }
             // The relationship must be a genuine CLR REFERENCE widening, not merely
             // "some implicit conversion exists". When both elements are CLR-backed,
@@ -8684,9 +8704,10 @@ class Conversion {
                     return false
                 }
             }
-            if from is ImportedTypeSymbol &&
-                RequiresSymbolicTypeArgumentIdentity(from) &&
-                TryGetConstructedGenericShape(to, out _, out _) {
+            if from != nil &&
+                to != nil &&
+                (NeedsSymbolicNominalProof(from) || NeedsSymbolicNominalProof(to)) &&
+                IsConstructedImportedReferenceTarget(to) {
                 return TryClassifyConstructedImportedReferenceConversion(from, to)
             }
             if from != nil &&

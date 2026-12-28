@@ -5466,15 +5466,8 @@ internal partial class ExpressionBinder {
                 }
             }
             if conversion.IsImplicit {
-                if !Conversion.ProvesSymbolicTupleElementConversions(source, target) {
-                    return ClrOverloadResolution.ImplicitConversionKind.None
-                }
                 if conversion.IsStructuralProjection {
-                    return if Conversion.ShareImportedGenericDefinition(source, target) {
-                        ClrOverloadResolution.ImplicitConversionKind.None
-                    } else {
-                        ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
-                    }
+                    return ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
                 }
                 let referenceTarget = target.StripReferenceNullability(deep: false)
                 if Conversion.OneDimensionalArrayElement(source) is {} element &&

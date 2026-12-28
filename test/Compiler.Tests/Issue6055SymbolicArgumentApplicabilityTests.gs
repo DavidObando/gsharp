@@ -21,7 +21,9 @@ func InterfaceReturn[E](value IEnumerable[object]) IEnumerable[E] -> value
 func SetIndex[E](target IList[IEnumerable[E]], value []object) { target[0] = value }
 func Add[E](target List[IEnumerable[object]], value IEnumerable[E]) { target.Add(value) }
 func AddTuple[E](target ICollection[(IEnumerable[E], int32)], value []object) { target.Add((value, 1)) }
-func AddLambda[E](target ICollection[Func[IEnumerable[E]]], value []object) { target.Add(() -> value) }`, "symbolic-type-arguments", executable: false)
+func AddLambda[E](target ICollection[Func[IEnumerable[E]]], value []object) { target.Add(() -> value) }
+class D {}
+func NoCopy() List[D] -> List[int32]{42}`, "symbolic-type-arguments", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("symbolic-type-arguments.gs(3,51,3,56): error GS0156:", output)
         Assert.Contains("symbolic-type-arguments.gs(4,58,4,63): error GS0156:", output)
@@ -31,6 +33,7 @@ func AddLambda[E](target ICollection[Func[IEnumerable[E]]], value []object) { ta
         Assert.Contains("symbolic-type-arguments.gs(8,82,8,87): error GS0154:", output)
         Assert.Contains("symbolic-type-arguments.gs(9,92,9,102): error GS0154:", output)
         Assert.Contains("symbolic-type-arguments.gs(10,96,10,101): error GS0156:", output)
+        Assert.Contains("symbolic-type-arguments.gs(12,26,12,41): error GS0490:", output)
     }
 
     @Fact

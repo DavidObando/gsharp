@@ -795,24 +795,12 @@ internal shared class StructuralProjectionPlanner {
     /// closing only the conversion arm leaves the other two open, which is
     /// literally the #4006 shape.
     ///
-    /// Deliberately scoped to pairs whose CLOSED CLR types are BOTH GENUINE and
-    /// DIFFER, and — see (cref:MemberSurfaceCarriesTheDifference), which
-    /// the caller ands with this — whose member surfaces do NOT expose the
-    /// difference. Two exclusions are load-bearing here, and both were measured
-    /// rather than assumed:
+    /// Compare the actual type arguments before testing whether the public member
+    /// surface exposes their difference (cref:MemberSurfaceCarriesTheDifference).
     ///
     /// - <b>Identical closed types are not touched</b> — that is identity, not a projection.
-    /// - <b>An ADR-0004 ERASURE SURROGATE is not a closed type.</b> A constructed generic over a
-    /// same-compilation element has no CLR identity while binding, so its `ClrType` is a surrogate: #2889's
-    /// `List[Mode]` over a same-compilation enum presents as `List<object>` while the `Action[List[Mode]]`
-    /// slot it must reach presents as `List<int>`. Those two closed types differ for a reason that has
-    /// nothing to do with the values — the SYMBOLIC arguments are the same type. Comparing closed types
-    /// alone refused that pair (measured: `GS0131`, the whole `Issue2889LambdaThunkNestedGenericTests` row
-    /// went red), so the rule additionally requires that NEITHER side carries a type argument the CLR type
-    /// does not: an argument whose own `ClrType` is null is exactly the erasure this cannot see through.
-    /// Note this is a SHAPE test on the symbols — it does not call `Conversion.Classify`, because #4006
-    /// measured that narrowing a projection callback that way breaks the same #2889 row for a second,
-    /// independent reason.
+    /// - <b>A reflection surrogate cannot decide identity.</b> Compare retained symbolic arguments even
+    ///   when they differ from the reflection types for the same construction (#2889).
     /// - <b>A same-compilation G# generic is untouched</b> — its own `ClrType` is null. Measured: a user
     /// `class Box[T]` projects `Box[int32]` to `Box[int64]` and CARRIES the value, because a G# class's
     /// public fields ARE its state. Refusing that would break a faithful conversion for no soundness
