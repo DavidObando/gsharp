@@ -2517,10 +2517,12 @@ internal partial class OverloadResolver {
                         )
                         return BoundErrorExpression(ce)
                     }
-                    permutedArguments = permutedArguments.SetItem(
-                        i,
-                        createErasedFunctionLiteralAdapter(literal, targetShape)
-                    )
+                    let mark = Diagnostics.Count
+                    let adapted = createErasedFunctionLiteralAdapter(literal, targetShape)
+                    if Diagnostics.HasErrorSince(mark) {
+                        return BoundErrorExpression(ce)
+                    }
+                    permutedArguments = permutedArguments.SetItem(i, adapted)
                 }
             }
             let argSyntaxForLocation ExpressionSyntax? = if i < permutedSyntax.Length {

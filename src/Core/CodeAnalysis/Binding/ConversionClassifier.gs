@@ -9053,6 +9053,30 @@ internal class ConversionClassifier {
         /// @param expression The converted expression.
         /// @param target The conversion target.
         /// @returns `false` when the conversion needs a new function body.
+        internal func HaveExactDelegateSignatures(source TypeSymbol, target TypeSymbol) bool {
+            if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(source, out var left) ||
+                !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var right) ||
+                left.Arity != right.Arity ||
+                !left.IsVariadic.SequenceEqual(right.IsVariadic) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left.ReturnType, right.ReturnType) {
+                return false
+            }
+            let leftKinds = GetMethodGroupTargetRefKinds(source, left.Arity, out var leftReturn)
+            let rightKinds = GetMethodGroupTargetRefKinds(target, right.Arity, out var rightReturn)
+            if leftReturn != rightReturn || !leftKinds.SequenceEqual(rightKinds) {
+                return false
+            }
+            for var i = 0; i < left.Arity; i++ {
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    left.ParameterTypes[i],
+                    right.ParameterTypes[i]
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+
         internal func KeepsConvertedDelegate(
             expression BoundExpression,
             target TypeSymbol

@@ -1217,13 +1217,8 @@ internal class LambdaBinder {
         )
         let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
         let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
-            parameterType is FunctionTypeSymbol writtenFunctionType &&
-            !(targetParameterType is FunctionTypeSymbol) &&
-            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                targetParameterType,
-                out var targetDelegateFunctionType
-            ) &&
-            Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
+            refKind == RefKind.None &&
+            ConversionClassifier.HaveExactDelegateSignatures(targetParameterType, parameterType)
         let compatible = runtimeEquivalent ||
             structurallyCompatibleDelegate ||
             (
@@ -1245,7 +1240,7 @@ internal class LambdaBinder {
             Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, getOwningCall())
             return false
         }
-        requiresAdapter = !runtimeEquivalent && !structurallyCompatibleDelegate
+        requiresAdapter = !runtimeEquivalent
         return true
     }
 
@@ -2108,6 +2103,13 @@ internal class LambdaBinder {
             Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
             return literal
         }
+        let targetReturnType = targetFunctionType.ReturnType
+        if literal.Function.Type == TypeSymbol.Void &&
+            targetReturnType != TypeSymbol.Void &&
+            !literal.Function.IsAsync {
+            Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
+            return literal
+        }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](literal.Function.Parameters.Length)
         let observableParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
             literal.Function.Parameters.Length - closedParamOffset
@@ -2141,7 +2143,11 @@ internal class LambdaBinder {
                         i < exactTargetParameterSlots.Length &&
                         exactTargetParameterSlots[i]
                 )
-            let adapterParameterType = if original.RefKind != RefKind.None {
+            let adapterParameterType = if original.RefKind != RefKind.None ||
+                (
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(original.Type, targetSlot) &&
+                        !Conversion.Classify(targetSlot, original.Type).RequiresPlatformNilCheck
+                ) {
                 original.Type
             } else if useExactTargetParameterType {
                 targetSlot
@@ -2159,10 +2165,17 @@ internal class LambdaBinder {
             observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
             let paramConversion = Conversion.Classify(adapterParameterType, original.Type)
-            let bindConvertedLocal = (
-                useExactTargetParameterType &&
-                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(adapterParameterType, original.Type)
-            ) ||
+            let exactDelegateView = original.RefKind == RefKind.None &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(adapterParameterType, original.Type) &&
+                ConversionClassifier.HaveExactDelegateSignatures(adapterParameterType, original.Type)
+            let bindConvertedLocal = exactDelegateView ||
+                (
+                    useExactTargetParameterType &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            adapterParameterType,
+                            original.Type
+                        )
+                ) ||
                 paramConversion.RequiresPlatformNilCheck ||
                 conversions.HasUserDefinedImplicitConversion(adapterParameterType, original.Type) ||
                 (original.RefKind == RefKind.None && nestedCaptures.Contains(original))
@@ -2170,7 +2183,17 @@ internal class LambdaBinder {
                 literal.Syntax?.Location ??
                 default(TextLocation)
             if bindConvertedLocal {
-                let converted = conversions.BindConversion(parameterLocation, adapterRead, original.Type)
+                let converted BoundExpression = if exactDelegateView {
+                    let checkedRead = if adapterParameterType.TryGetPlatformUnderlying(out var underlying) &&
+                        original.Type.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                        conversions.BindConversion(parameterLocation, adapterRead, underlying)
+                    } else {
+                        cast[BoundExpression](adapterRead)
+                    }
+                    BoundConversionExpression(nil, original.Type, checkedRead)
+                } else {
+                    conversions.BindConversion(parameterLocation, adapterRead, original.Type)
+                }
                 let declaringSyntax = original.DeclaringSyntax ??
                     Invariant.Required(
                         literal.Syntax,
@@ -2209,24 +2232,36 @@ internal class LambdaBinder {
                 }
             )
         }
-        let targetReturnType = targetFunctionType.ReturnType
         var adapterResultType = adapterReturnType
         var adapterDelegateReturnType = adapterReturnType
         var asyncReturnsValueTask = literal.Function.AsyncReturnsValueTask
         var logicalResultType = targetReturnType
-        if literal.Function.IsAsync && targetReturnType != TypeSymbol.Void {
+        if !exactSourceSlots &&
+            !literal.DeferredExpressionTreeReturnValidation &&
+            !literal.Function.IsAsync &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(literal.Function.Type, targetReturnType) {
+            // A finalized natural body keeps the return contract inferred after narrowing.
+            logicalResultType = literal.Function.Type
+            adapterResultType = logicalResultType
+        } else if literal.Function.IsAsync && targetReturnType != TypeSymbol.Void {
             // Bind the value against the awaited result, not against the task wrapper.
-            if !AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
+            if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
                 targetReturnType,
                 out var awaited,
                 out asyncReturnsValueTask
-            ) ||
-                ((awaited == TypeSymbol.Void) != (literal.Function.Type == TypeSymbol.Void)) {
+            ) &&
+                ((awaited == TypeSymbol.Void) == (literal.Function.Type == TypeSymbol.Void)) {
+                logicalResultType = awaited
+                adapterResultType = awaited
+            } else if literal.FunctionType is FunctionTypeSymbol observable &&
+                Conversion.IsRepresentationPreservingImplicit(observable.ReturnType, targetReturnType) {
+                logicalResultType = literal.Function.Type
+                adapterResultType = logicalResultType
+                asyncReturnsValueTask = literal.Function.AsyncReturnsValueTask
+            } else {
                 Diagnostics.ReportCannotConvert(literalLocation, literal.FunctionType, targetFunctionType)
                 return literal
             }
-            logicalResultType = awaited
-            adapterResultType = awaited
             adapterDelegateReturnType = targetReturnType
         }
         // ADR-0102 follow-up / issue #818: preserve the target's variadic
@@ -6634,7 +6669,7 @@ internal class LambdaBinder {
                     return false
                 }
             }
-            let literalReturn = literal.Function.Type ?? TypeSymbol.Void
+            let literalReturn = (literal.FunctionType as FunctionTypeSymbol)?.ReturnType ?? literal.Function.Type
             let targetReturn = target.ReturnType ?? TypeSymbol.Void
             return object.ReferenceEquals(literalReturn, targetReturn)
         }
