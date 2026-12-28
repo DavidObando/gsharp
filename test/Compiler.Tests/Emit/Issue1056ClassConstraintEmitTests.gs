@@ -53,6 +53,56 @@ open class Box2[T Box2[T]] { }`
         TryCleanup(dllPath)
     }
 
+    /// The members that the bound inherits from an imported class: reads, writes and calls, through a
+    /// second source class, a constructed generic class and a nilable receiver. Members of the source class
+    /// and extension functions come before them, as for a receiver of the class itself.
+    @Theory
+    @InlineData("Fault", "T", "Fault(\"x\")", "Console.WriteLine(value.Message)", "x")
+    @InlineData("NamedFault", "T", "NamedFault(\"x\")", "Console.WriteLine(value.Message)", "x")
+    @InlineData("Fault", "T", "Fault(\"x\")", "value.Source = \"here\"\nConsole.WriteLine(value.Source)", "here")
+    @InlineData("Fault", "T", "Fault(\"x\")", "Console.WriteLine(value.GetBaseException().Message)", "x")
+    @InlineData("Fault", "T?", "Fault(\"x\")", "Console.WriteLine(value?.Message)", "x")
+    @InlineData("Fault", "T?", "Fault(\"x\")", "Console.WriteLine(value?.GetBaseException()?.Message)", "x")
+    @InlineData("Bag[string]", "T", "Bag[string]()", "value.Add(\"a\")\nConsole.WriteLine(value.Count)", "1")
+    @InlineData("Bag[Item]", "T", "Bag[Item]()", "value.Add(Item(\"a\"))\nConsole.WriteLine(value[0].Name)", "a")
+    @InlineData("Fault?", "T", "Fault(\"x\")", "Console.WriteLine(value?.Message)", "x")
+    @InlineData("Fault", "T", "Fault(\"x\")", "let read = () -> value.Message\nConsole.WriteLine(read())", "x")
+    @InlineData("Loud", "T", "Loud()", "Console.WriteLine(value.Message)", "loud")
+    @InlineData("Extended", "T", "Extended()", "Console.WriteLine(value.GetBaseException())", "extension")
+    @InlineData("Extended", "T?", "Extended()", "Console.WriteLine(value?.GetBaseException())", "extension")
+    @InlineData("Holder", "T", "Holder()", "Console.WriteLine(value.GetBaseException())", "own")
+    @InlineData("Holder", "T?", "Holder()", "Console.WriteLine(value?.GetBaseException())", "own")
+    func EndToEnd_BaseClassConstraint_HasMembersOfTheImportedBase(
+        bound string,
+        type string,
+        argument string,
+        statements string,
+        expected string
+    ) {
+        const declarations = `package p
+import System
+import System.Collections.Generic
+open class Fault : Exception {
+    init(message string) : base(message) { }
+}
+class NamedFault : Fault {
+    init(message string) : base(message) { }
+}
+class Item(Name string) { }
+open class Bag[E] : List[E] { }
+open class Loud : Exception {
+    override prop Message string -> "loud"
+}
+open class Extended : Exception { }
+func (e Extended) GetBaseException() string { return "extension" }
+open class Holder : Exception {
+    let GetBaseException () -> string = () -> "own"
+}
+`
+        let use = "func Use[T ${bound}](value ${type}) {\n${statements}\n}\nfunc Main() { Use[${bound}](${argument}) }"
+        Assert.Equal("${expected}${Environment.NewLine}", CompileAndRun(declarations + use))
+    }
+
     shared {
         private func CompileLibrary(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1056_lib_").FullName

@@ -101,6 +101,14 @@ class TypeParameterSymbol : TypeSymbol {
         ClassConstraint as StructSymbol
     }
 
+    /// Gets the imported class whose members a value of this type parameter has: the class constraint
+    /// itself, or the imported base that a source class constraint inherits from. `nil` when there is none.
+    internal prop ImportedClassConstraint TypeSymbol? -> if UnwrappedClassConstraintStruct is {} sourceClass {
+        TypeMemberModel.GetNearestImportedBase(sourceClass)
+    } else {
+        ClassConstraint
+    }
+
     /// Gets or sets the DEPENDENT bound — another type parameter this one must
     /// derive from, satisfy, or equal (issue #4043). Mirrors C#'s
     /// `where TDerived : TBase`, spelled `[TBase, TDerived TBase]` in

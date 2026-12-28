@@ -5239,13 +5239,21 @@ internal partial class ExpressionBinder {
                     return defaultIfaceCallResult
                 }
             }
+            // The source class that bounds a type parameter: its callable members and its imported base
+            // keep the order that they have for a receiver of the class itself.
+            let boundClass StructSymbol? = if receiver?.Type is TypeParameterSymbol tpBounded &&
+                HasProvenNonNullTypeParameterReceiver(receiver, tpBounded) {
+                tpBounded.UnwrappedClassConstraintStruct
+            } else {
+                nil
+            }
             // Issues #527, #2925, and #3523: source struct/class and interface
             // callable members are invokable before their CLR types exist.
             if receiver != nil &&
-                (receiver.Type is StructSymbol or InterfaceSymbol) &&
+                (boundClass != nil || receiver.Type is StructSymbol or InterfaceSymbol) &&
                 TryBindUserCallableMemberInvocation(
                     receiver,
-                    receiver.Type,
+                    boundClass ?? receiver.Type,
                     methodName,
                     arguments,
                     ce,
@@ -5350,6 +5358,22 @@ internal partial class ExpressionBinder {
                 ) {
                     return inheritedDelegateCall
                 }
+            }
+            if boundClass != nil &&
+                TryBindImportedInterfaceOrConstraintCall(
+                    receiver!!,
+                    receiver!!.Type as TypeParameterSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    out var boundBaseCall,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols,
+                    hasUnresolvedTypeArguments: hasUnresolvedTypeArguments,
+                    boundClass: boundClass
+                ) {
+                return boundBaseCall
             }
             // Issue #1218: an enum value is a CLR value type whose base chain is
             // System.Enum -> System.ValueType -> System.Object. Its inherited
@@ -7872,10 +7896,11 @@ internal partial class ExpressionBinder {
                     Diagnostics.TruncateTo(diagnosticMark)
                 }
             }
-            if (underlyingType is StructSymbol || underlyingType is InterfaceSymbol) &&
+            let boundClass = (underlyingType as TypeParameterSymbol)?.UnwrappedClassConstraintStruct
+            if (boundClass != nil || underlyingType is StructSymbol || underlyingType is InterfaceSymbol) &&
                 TryBindUserCallableMemberInvocation(
                     narrowedReceiver,
-                    underlyingType,
+                    boundClass ?? underlyingType,
                     methodName,
                     arguments,
                     ce,
@@ -7922,6 +7947,21 @@ internal partial class ExpressionBinder {
                         IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
                 ) {
                 return Succeeded(inheritedCall)
+            }
+            if boundClass != nil &&
+                TryBindImportedInterfaceOrConstraintCall(
+                    narrowedReceiver,
+                    underlyingType as TypeParameterSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    out var boundBaseCall,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols,
+                    boundClass: boundClass
+                ) {
+                return Succeeded(boundBaseCall)
             }
             if underlyingType is EnumSymbol &&
                 TryBindInheritedClrInstanceCall(
@@ -8511,7 +8551,7 @@ internal partial class ExpressionBinder {
         }
         if receiverType is TypeParameterSymbol tp {
             if MemberLookupHandleQueries.TryGetReflectionType(
-                tp.ClrInterfaceConstraint ?? tp.ClassConstraint,
+                tp.ClrInterfaceConstraint ?? tp.ImportedClassConstraint,
                 $scope.References,
                 out var constraintClr,
                 allowSymbolicErasure: true

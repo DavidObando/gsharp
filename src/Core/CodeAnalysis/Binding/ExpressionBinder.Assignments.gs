@@ -1851,9 +1851,8 @@ internal partial class ExpressionBinder {
                     effectiveInterface
                 )
             }
-            let tpImportedConstraint TypeSymbol? = tpVarType.ClrInterfaceConstraint ?? tpVarType.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpVarType.ClrInterfaceConstraint ?? tpVarType.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
                     tpImportedConstraint,
                     binderCtx.References,
@@ -5859,9 +5858,9 @@ internal partial class ExpressionBinder {
                     effectiveInterface
                 )
             }
-            let tpImportedConstraint TypeSymbol? = tpReceiver.ClrInterfaceConstraint ?? tpReceiver.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpReceiver.ClrInterfaceConstraint ??
+                tpReceiver.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
                     tpImportedConstraint,
                     binderCtx.References,
