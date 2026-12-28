@@ -1542,6 +1542,7 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) ref result BoundExpression?,
         conversionTarget TypeSymbol? = nil
     ) bool {
+        let constructedType = conversionTarget
         var conversionTarget = conversionTarget
         if noApplicableOverload &&
             MemberLookupHandleQueries.TryGetReflectionType(
@@ -1616,7 +1617,9 @@ internal partial class ExpressionBinder {
             // the unnested `SomeEnum(2)`. Gated on an existing conversion, so a
             // genuinely unconvertible argument still falls through to the
             // not-found/overload diagnostics rather than a new one.
-            if argument.Type is {} sourceType &&
+            if ClassifyConversionOfWaitingArgument(boundArguments, conversionTarget) !=
+            ClrOverloadResolution.ImplicitConversionKind.None ||
+                argument.Type is {} sourceType &&
                 sourceType != TypeSymbol.Error &&
                 Conversion.Classify(sourceType, conversionTarget).Exists {
                 result = conversions.BindConversion(
@@ -1638,9 +1641,181 @@ internal partial class ExpressionBinder {
         if !noApplicableOverload {
             return false
         }
-        Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, typeName)
+        ReportNoApplicableClrConstructor(syntax, typeName, constructedType, boundArguments)
         result = BoundErrorExpression(syntax)
         return true
+    }
+
+    /// Issue #6933: reports that no constructor of an imported type accepts the arguments. The error is that of
+    /// a waiting argument when there is one to report, as in a method call, and otherwise GS0267.
+    /// @param candidates The constructors that the call can mean, or nil for all accessible ones.
+    private func ReportNoApplicableClrConstructor(
+        syntax CallExpressionSyntax,
+        typeName string,
+        constructedType TypeSymbol?,
+        arguments ImmutableArray[BoundExpression],
+        candidates []?ConstructorInfo = nil
+    ) {
+        overloads.TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames)
+        if arguments.Any(IsDeferredBranchyClrArgumentPlaceholder) &&
+            constructedType is {} type &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+                type,
+                $scope.References,
+                out var clrType,
+                allowSymbolicErasure: true
+            ) {
+            // A constructor that another argument rules out does not say what a waiting argument has to be.
+            let fitting = ConstructorsForOrdinaryArguments(
+                syntax,
+                type,
+                candidates ?? AccessibleClrConstructors(clrType),
+                arguments,
+                argumentNames
+            )
+            if TryReportDeferredBranchyClrCallFailure(
+                fitting,
+                arguments,
+                syntax,
+                argumentNames,
+                type,
+                default(ImmutableArray[TypeSymbol])
+            ) ||
+                TryReportErrorsInsideWaitingArguments(arguments) {
+                return
+            }
+        }
+        Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, typeName)
+    }
+
+    /// Issue #6933: returns the constructors that take every argument with a type of its own. A `default` without a
+    /// type fits every parameter, so it stands for the waiting arguments, and for lambdas, which get their type from
+    /// the parameter as well. O(n) resolutions of one constructor.
+    private func ConstructorsForOrdinaryArguments(
+        syntax CallExpressionSyntax,
+        constructedType TypeSymbol,
+        constructors []ConstructorInfo,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string]
+    ) []ConstructorInfo {
+        let ordinary = arguments
+            .Select(
+                (argument BoundExpression) -> if IsDeferredBranchyClrArgumentPlaceholder(argument) ||
+                    argument is BoundFunctionLiteralExpression {
+                    BoundDefaultExpression(argument.Syntax, TypeSymbol.Error)
+                } else {
+                    argument
+                }
+            )
+            .ToImmutableArray()
+        let types = [ordinary.Length]Type?
+        for var i = 0; i < types.Length; i++ {
+            types[i] = if TryGetInlineOutVarArgument(syntax, i, out _) {
+                ClrOverloadResolution.InlineOutVarArgumentType
+            } else if ordinary[i].Type == TypeSymbol.Error {
+                ClrOverloadResolution.DefaultLiteralArgumentType
+            } else {
+                GetEffectiveArgumentClrTypeForOverloadResolution(ordinary[i].Type)
+            }
+        }
+        return constructors
+            .Where(
+                (constructor ConstructorInfo) -> ClrOverloadResolution
+                    .Resolve[ConstructorInfo](
+                        []ConstructorInfo{constructor},
+                        types,
+                        interpolatedStringArgs: ComputeInterpolatedStringArgFlags(syntax.Arguments, types.Length),
+                        argumentNames: if argumentNames.IsDefault {
+                            default(IReadOnlyList[string?]?)
+                        } else {
+                            cast[IReadOnlyList[string?]](argumentNames)
+                        },
+                        supplementaryInterfaceCheck: (source Type, target Type) ->
+                        IsUserClassAssignableToInterfaceFromArgs(ordinary, types, source, target),
+                        constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(ordinary),
+                        structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
+                            ordinary,
+                            nativeConversions: conversions
+                        ),
+                        erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(ordinary),
+                        delegateArgumentCheck: MakeDelegateArgumentCheck(ordinary),
+                        symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
+                            ordinary,
+                            nativeConversions: conversions,
+                            receiverType: constructedType
+                        ),
+                        symbolicParameterType: (
+                            method MethodBase,
+                            index int32,
+                            isExpanded bool
+                        ) -> MemberLookup.GetClrMethodParameterTypeSymbol(constructedType, method, index),
+                        anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(ordinary),
+                        boundArguments: ordinary
+                    )
+                    .Outcome == ClrOverloadResolution
+                    .ResolutionOutcome
+                    .Resolved
+            )
+            .ToArray()
+    }
+
+    /// Issue #6933: classifies the conversion that `T(x)` makes from a waiting argument to `T`, or None when a
+    /// branch of `x` does not convert.
+    private func ClassifyConversionOfWaitingArgument(
+        arguments IReadOnlyList[BoundExpression],
+        target TypeSymbol
+    ) ClrOverloadResolution
+        .ImplicitConversionKind {
+        return if arguments.Count == 1 {
+            ClassifyDeferredBranches(arguments[0], target, conversions)
+        } else {
+            ClrOverloadResolution.ImplicitConversionKind.None
+        }
+    }
+
+    /// Issue #6933: returns whether a best constructor would round an integer that the type also takes exactly:
+    /// `Decimal(c ? i : u)` finds `float32`, the best parameter that takes both int32 and uint64, and loses digits,
+    /// although `Decimal(i)` and `Decimal(u)` keep them. `BigInteger` finds `float32` and `decimal`, which is ambiguous.
+    /// @param best The best constructors, more than one when the call is ambiguous.
+    /// @param name The name of the only argument, or nil. Only constructors with such a parameter count.
+    private func RoundsWaitingInteger(
+        best ImmutableArray[ConstructorInfo],
+        constructors []ConstructorInfo,
+        name string?
+    ) bool {
+        let ParameterType = func(constructor ConstructorInfo) TypeSymbol {
+            let parameters = constructor.GetParameters()
+            let index = if name == nil { 0 } else { FindClrParameterIndex(parameters, name) }
+            return if index >= 0 && index < parameters.Length {
+                ClrNullability.GetParameterTypeSymbol(parameters[index])
+            } else {
+                TypeSymbol.Error
+            }
+        }
+        return best.Any(
+            (constructor ConstructorInfo) -> ParameterType(constructor) == TypeSymbol.Float32 ||
+                ParameterType(constructor) == TypeSymbol.Float64
+        ) &&
+            constructors.Any(
+                (constructor ConstructorInfo) -> constructor.GetParameters().Length == 1 &&
+                    IsIntegerType(ParameterType(constructor))
+            )
+    }
+
+    /// Returns the constructors of an imported type that this compilation can call.
+    private func AccessibleClrConstructors(clrType Type) []ConstructorInfo {
+        let canAccessInternal = $scope.CanAccessInternalMembers(clrType.Assembly)
+        var flags = BindingFlags.Public | BindingFlags.Instance
+        if canAccessInternal {
+            flags |= BindingFlags.NonPublic
+        }
+        return ClrTypeUtilities
+            .SafeGetConstructors(clrType, flags)
+            .Where(
+                (constructor ConstructorInfo) -> constructor.IsPublic ||
+                    (canAccessInternal && (constructor.IsAssembly || constructor.IsFamilyOrAssembly))
+            )
+            .ToArray()
     }
 
     /// Issue #671: resolves the type arguments on a CLR generic construction
@@ -1900,18 +2075,7 @@ internal partial class ExpressionBinder {
         // and fails to match the `Func<...>` parameter; the call then misroutes
         // to the single-arg conversion path and reports the misleading GS0162
         // "named arguments are only supported for data-struct .copy(...)".
-        let canAccessInternalConstructors = $scope.CanAccessInternalMembers(clrType.Assembly)
-        var constructorFlags = BindingFlags.Public | BindingFlags.Instance
-        if canAccessInternalConstructors {
-            constructorFlags |= BindingFlags.NonPublic
-        }
-        var ctors = ClrTypeUtilities
-            .SafeGetConstructors(clrType, constructorFlags)
-            .Where(
-                (constructor ConstructorInfo) -> constructor.IsPublic ||
-                    (canAccessInternalConstructors && (constructor.IsAssembly || constructor.IsFamilyOrAssembly))
-            )
-            .ToArray()
+        var ctors = AccessibleClrConstructors(clrType)
         if ctors.Length > 0 && CallCandidateRecorder.IsEnabled {
             let constructedType = resultTypeOverride ??
                 (
@@ -2088,6 +2252,8 @@ internal partial class ExpressionBinder {
         // "better function member" resolver. Ambiguity surfaces a hard
         // binder diagnostic and the call falls back to the surrounding
         // pipeline (which will diagnose a missing match).
+        let constructedType = () -> resultTypeOverride ??
+            BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs)
         let argTypes = [boundArguments.Count]Type?
         var argsAllTyped = true
         var hasUserClassArg = false
@@ -2098,6 +2264,12 @@ internal partial class ExpressionBinder {
             }
             if boundArguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
                 argTypes[i] = ClrOverloadResolution.DefaultLiteralArgumentType
+                continue
+            }
+            // Issue #6933: a branchy argument without a common type waits for the
+            // type of the parameter, as in imported method calls (#6480).
+            if IsDeferredBranchyClrArgumentPlaceholder(boundArguments[i]) {
+                argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                 continue
             }
             // Issue #530: use GetEffectiveArgumentClrType (see instance method path).
@@ -2194,7 +2366,16 @@ internal partial class ExpressionBinder {
                 anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments),
                 boundArguments: boundArguments
             )
-            switch resolution.Outcome {
+            // Issue #6933: a constructor goes before a conversion, as with an ordinary argument, unless it would
+            // round. Then no constructor is chosen, and the failure path converts the argument.
+            let best = if resolution.Best is {} only { ImmutableArray.Create(only) } else { resolution.Ambiguous }
+            let converts = !best.IsDefaultOrEmpty &&
+                boundArguments.Count == 1 &&
+                IsDeferredBranchyClrArgumentPlaceholder(boundArguments[0]) &&
+                RoundsWaitingInteger(best, ctors, if argumentNames.IsDefault { nil } else { argumentNames[0] }) &&
+                ClassifyConversionOfWaitingArgument(boundArguments, constructedType()) !=
+            ClrOverloadResolution.ImplicitConversionKind.None
+            switch if converts { ClrOverloadResolution.ResolutionOutcome.NoneApplicable } else { resolution.Outcome } {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
                     bestCtor = Invariant.Required(
                         resolution.Best,
@@ -2270,7 +2451,12 @@ internal partial class ExpressionBinder {
                     boundArguments[index] is BoundAddressOfExpression{Operand: {Type: var operandType}} &&
                     operandType == TypeSymbol.Error
             )
-            let hasErrorArgument = boundArguments.Any((argument BoundExpression) -> argument.Type == TypeSymbol.Error)
+            // Issue #6933: a waiting argument has the error type too, but nothing
+            // was reported for it, so it must not silence the failure of this call.
+            let hasErrorArgument = boundArguments.Any(
+                (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
+                    !IsDeferredBranchyClrArgumentPlaceholder(argument)
+            )
             if TryReportClrConstructorInlineOutTypeMismatch(
                 syntax,
                 inlineOutArguments,
@@ -2378,7 +2564,13 @@ internal partial class ExpressionBinder {
                 return true
             }
             if inlineOutArguments.Count > 0 {
-                Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, clrType.Name)
+                ReportNoApplicableClrConstructor(
+                    syntax,
+                    clrType.Name,
+                    constructedType(),
+                    boundArguments.ToImmutable(),
+                    ctors
+                )
                 DeclareClrConstructorInlineOutLocals(
                     syntax,
                     inlineOutArguments,
