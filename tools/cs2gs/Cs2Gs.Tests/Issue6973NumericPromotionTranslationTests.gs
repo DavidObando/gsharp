@@ -551,6 +551,53 @@ public class Probe {
         Assert.DoesNotContain("value.Change()", printed)
     }
 
+    @Theory
+    @InlineData("")
+    @InlineData("where T : struct")
+    func ReadonlyGenericReceivers_CopyForVirtualObjectOverrides(constraint string) {
+        let printed = Render(`
+using System;
+public struct Slot {
+    public int Seen;
+    public override string ToString() => (++Seen).ToString();
+    public override int GetHashCode() => ++Seen;
+    public override bool Equals(object other) => ++Seen == 1;
+}
+public class Box<T> CONSTRAINT {
+    public readonly T RO;
+    public Box(T value) { RO = value; }
+    public void Run(Box<T> next) {
+        Console.WriteLine(RO.ToString());
+        Console.WriteLine(RO.GetHashCode());
+        Console.WriteLine(RO.Equals(null));
+        Console.WriteLine(next?.RO.ToString());
+    }
+}
+public struct Wrapper<T> CONSTRAINT {
+    public T Field;
+    public readonly void Run() {
+        Console.WriteLine($"{Field.ToString()}:{Field.GetHashCode()}:{Field.Equals(null)}");
+    }
+}
+public static class Probe {
+    public static void Run() {
+        var box = new Box<Slot>(new Slot());
+        box.Run(box);
+        Console.WriteLine(box.RO.Seen);
+        var wrapper = new Wrapper<Slot>();
+        wrapper.Run();
+        Console.WriteLine(wrapper.Field.Seen);
+    }
+}
+`.Replace("CONSTRAINT", constraint))
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "1\n1\nTrue\n1\n0\n1:1:True\n0",
+            rejectRedundantAssertions: true
+        )
+    }
+
     @Fact
     func SimpleGenericReceivers_KeepNativeMutationSpelling() {
         let printed = Render(`

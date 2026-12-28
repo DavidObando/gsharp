@@ -3538,10 +3538,13 @@ partial class CSharpToGSharpTranslator {
                         []GExpression{UnaryExpression("in ", value)}
                     )
                 } else {
-                    this.context.ReportUnsupported(
-                        storage,
-                        "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
-                    )
+                    if this.context.SemanticModel.GetOperation(storage) is not IFieldReferenceOperation field ||
+                        !this.IsStaticFieldInitializerReceiver(field, storage.SpanStart) {
+                        this.context.ReportUnsupported(
+                            storage,
+                            "this mutation of a readonly field during initialization requires System.Runtime.CompilerServices.Unsafe."
+                        )
+                    }
                     result = value
                 }
             } else if value != nil && copy {
@@ -3617,11 +3620,14 @@ partial class CSharpToGSharpTranslator {
             }
             let mayMutate = !method.IsReadOnly &&
                 method.ContainingType?.IsReadOnly != true &&
-                method
-                    .ContainingType
-                    ?.SpecialType is not(
-                        SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
-                    )
+                (
+                    genericReceiver ||
+                        method
+                            .ContainingType
+                            ?.SpecialType is not(
+                                SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
+                            )
+                )
             var storage = Unparenthesize(recv) ?? recv
             var suppressed = false
             while storage is PostfixUnaryExpressionSyntax suppression &&
