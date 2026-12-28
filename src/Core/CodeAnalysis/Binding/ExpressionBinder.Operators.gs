@@ -5356,8 +5356,13 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
                     Conversion.IsConstructedImportedReferenceTarget(receiverType)
+                // A literal may need the real delegate signature even when its natural CLR type was erased.
+                let needsCollectionLiteralTarget = parameter.Member.Name == "Add" &&
+                    ownerHasTypeArguments &&
+                    LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _)
                 if (
                     requireSubstitutedParameter ||
+                        needsCollectionLiteralTarget ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(

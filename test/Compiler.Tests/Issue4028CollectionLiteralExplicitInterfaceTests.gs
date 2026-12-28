@@ -94,7 +94,7 @@ import Xunit
 /// hole, on the reading that keeping the member for an erased receiver waves it
 /// through. It does not: such a receiver binds its own `Add` through the
 /// SYMBOLIC member path, where the argument is converted against the real
-/// element type, so the wrong element is refused with `GS0154` before any
+/// element type, so the wrong element is refused with `GS0155` before any
 /// widening member is reached — in the literal form and the author-written form
 /// alike, and on `main` as well as here. Rows below pin it for an enum, a
 /// class and an author-written call.
@@ -222,7 +222,7 @@ Console.WriteLine(d.Count)`, "GS0154"}
             // not: a `List[Mode]` / `List[Thing]` / `List[Celsius]` receiver binds
             // its own `Add` through the SYMBOLIC member path, where the argument is
             // converted against the real element type, so a wrong element is
-            // refused in both forms. GS0154 names the parameter and both types.
+            // refused in both forms. GS0155 names both types.
             yield []object{"a-literal-of-a-same-compilation-enum-refuses-a-wrong-element", `package P
 import System
 import System.Collections.Generic
@@ -230,7 +230,7 @@ import System.Collections.Generic
 enum Mode { First }
 
 let xs = List[Mode]{"x"}
-Console.WriteLine(xs.Count)`, "GS0154: Parameter 'item' requires a value of type 'Mode' but was given a value of type 'string'"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Mode'"}
             yield []object{"a-literal-of-a-same-compilation-class-refuses-a-wrong-element", `package P
 import System
 import System.Collections.Generic
@@ -239,7 +239,7 @@ class Thing {
 }
 
 let xs = List[Thing]{"x"}
-Console.WriteLine(xs.Count)`, "GS0154: Parameter 'item' requires a value of type 'Thing' but was given a value of type 'string'"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Thing'"}
             yield []object{"an-author-written-add-of-a-same-compilation-element-refuses-it-too", `package P
 import System
 import System.Collections.Generic
@@ -248,7 +248,7 @@ enum Mode { First }
 
 let xs = List[Mode]()
 xs.Add("x")
-Console.WriteLine(xs.Count)`, "GS0154: Parameter 'item' requires a value of type 'Mode' but was given a value of type 'string'"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Mode'"}
             // GREEN BEFORE (already refused by #4013). The author-written control
             // this issue's Expected section measures itself against: the literal
             // must now report what this reports.

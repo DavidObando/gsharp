@@ -75,8 +75,8 @@ func DelegateElement[E](x (object) -> object) { let _ = List[Func[E, E]]{x} }
         Assert.Contains("imported-substituted-call-slots.gs(15,66,15,67): error GS0155:", output)
         Assert.Contains("imported-substituted-call-slots.gs(16,76,16,77): error GS0490:", output)
         Assert.Contains("imported-substituted-call-slots.gs(17,71,17,72): error GS0154:", output)
-        Assert.Contains("imported-substituted-call-slots.gs(18,91,18,92): error GS0154:", output)
-        Assert.Contains("imported-substituted-call-slots.gs(19,74,19,75): error GS0154:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(18,91,18,92): error GS0155:", output)
+        Assert.Contains("imported-substituted-call-slots.gs(19,74,19,75): error GS0155:", output)
 
         let dll = fixture.Compile(`import Contracts6055
 import System
@@ -87,9 +87,14 @@ open class Box[T] { func Echo(value T) T -> value }
 class Sub[T] : Box[IEnumerable[T]] {}
 struct W { var Value int32 }
 class Values : List[W] {}
+open class Root {}
+class Leaf : Root {}
 func Relay[T](value IEnumerable[T], e T) IEnumerable[T] -> value
 func Use[E](value []E, e E) IEnumerable[E] -> Relay(Sub[E]().Echo(value), e)
 func Forward[E](x E) E -> Slot[E].Load(x)
+func AddNonNil(value Leaf?, entries HashSet[Root]) {
+    if value != nil { entries.Add(value) }
+}
 let value = W{Value: 42}
 let values = Values()
 values.Add(value)
@@ -107,9 +112,12 @@ let projected = Slot[IEnumerable[in chan[int32]]].Load(readers)
 Console.WriteLine(object.ReferenceEquals(readers, projected))
 let writer = Channel.CreateUnbounded[int32]().Writer
 Console.WriteLine(Forward[ChannelWriter[int32]](writer).TryWrite(42))
+let roots = HashSet[Root]()
+AddNonNil(Leaf(), roots)
+Console.WriteLine(roots.Count)
 `, "valid-substituted-call-slots", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
-        Assert.Equal("42\n42\n43\n42\nTrue\nTrue\n", fixture.Run(dll))
+        Assert.Equal("42\n42\n43\n42\nTrue\nTrue\n1\n", fixture.Run(dll))
     }
 
     @Fact
@@ -132,9 +140,9 @@ func AddClassValue(a B) { Dictionary[string, A]().Add("k", a) }
         Assert.Contains("closed-source-collection-slot.gs(6,72,6,73): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(7,51,7,52): error GS0154:", output)
         Assert.Contains("closed-source-collection-slot.gs(8,69,8,70): error GS0154:", output)
-        Assert.Contains("closed-source-collection-slot.gs(9,36,9,37): error GS0154:", output)
-        Assert.Contains("closed-source-collection-slot.gs(10,60,10,61): error GS0154:", output)
-        Assert.Contains("a value of type 'A' but was given a value of type 'B'", output)
+        Assert.Contains("closed-source-collection-slot.gs(9,36,9,37): error GS0155:", output)
+        Assert.Contains("closed-source-collection-slot.gs(10,60,10,61): error GS0155:", output)
+        Assert.Contains("Cannot convert type 'B' to 'A'", output)
         Assert.Contains("List[A]", output)
         Assert.Contains("List[B]", output)
     }
@@ -151,11 +159,11 @@ func ListCall(list List[(Func[int32, A], int32)]) { list.Add(((x int32) -> B(), 
 func MapCall(items Dictionary[string, (Func[int32, A], int32)]) { items.Add("k", ((x int32) -> B(), 1)) }
 `, "tuple-lambda-collection-slot", executable: false)
         Assert.NotEqual(0, code)
-        Assert.Contains("tuple-lambda-collection-slot.gs(5,59,5,80): error GS0154:", output)
-        Assert.Contains("tuple-lambda-collection-slot.gs(6,62,6,83): error GS0154:", output)
-        Assert.Contains("tuple-lambda-collection-slot.gs(7,82,7,103): error GS0154:", output)
-        Assert.Contains("Func[int32, A]", output)
-        Assert.Contains("(int32) -> B", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(5,73,5,76): error GS0155:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(6,76,6,79): error GS0155:", output)
+        Assert.Contains("tuple-lambda-collection-slot.gs(7,96,7,99): error GS0155:", output)
+        Assert.Contains("Cannot convert type 'string' to 'E'", output)
+        Assert.Contains("Cannot convert type 'B' to 'A'", output)
 
         let dll = fixture.Compile(`import System
 import System.Collections.Generic

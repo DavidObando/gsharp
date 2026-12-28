@@ -6284,7 +6284,7 @@ internal partial class ExpressionBinder {
                         nativeConversions: conversions,
                         receiverType: effectiveReceiverType,
                         explicitMethodTypeArguments: typeArgSymbols,
-                        requireSubstitutedParameter: requireSubstitutedParameter
+                        requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                     ),
                     anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
                     boundArguments: if retryMixedInStorage { arguments } else { nil }
@@ -6353,7 +6353,7 @@ internal partial class ExpressionBinder {
                                 nativeConversions: conversions,
                                 receiverType: effectiveReceiverType,
                                 explicitMethodTypeArguments: typeArgSymbols,
-                                requireSubstitutedParameter: requireSubstitutedParameter
+                                requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                             ),
                             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
                             boundArguments: if retryMixedInStorage { arguments } else { nil }
