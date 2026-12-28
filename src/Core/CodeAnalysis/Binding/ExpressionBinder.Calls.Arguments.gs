@@ -3801,8 +3801,11 @@ internal partial class ExpressionBinder {
                     out var symbolicTarget
                 ) {
                     targetFunctionType = symbolicTarget
-                } else if TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
-                    TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType) {
+                } else if call?.TypeArgumentList == nil &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
+                            TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType)
+                    ) {
                     // Issue #1502 (ctor path): no method-generic recovery applies
                     // (this is a constructor call, or a non-generic/erasure-free
                     // method), yet the literal's bound function type already
@@ -3836,17 +3839,17 @@ internal partial class ExpressionBinder {
                         () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
                     )
                 } else if literal.FunctionType != targetFunctionType {
-                    rebound = if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) {
-                        argument
+                    let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                        parameterTargetSymbol,
+                        out _
+                    ) {
+                        LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
                     } else {
-                        let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
-                            parameterTargetSymbol,
-                            out _
-                        ) {
-                            LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
-                        } else {
-                            targetFunctionType
-                        }
+                        targetFunctionType
+                    }
+                    rebound = if call?.TypeArgumentList != nil || TypeSymbol.ContainsTypeParameter(adapterTarget) {
+                        lambdas.AdaptFunctionLiteralToSourceTarget(literal, adapterTarget)
+                    } else {
                         lambdas.CreateErasedFunctionLiteralAdapter(literal, adapterTarget)
                     }
                 }

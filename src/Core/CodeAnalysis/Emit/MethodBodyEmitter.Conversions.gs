@@ -27,6 +27,14 @@ import System.Reflection.Metadata.Ecma335
 internal partial class MethodBodyEmitter {
     private func EmitConversion(conv BoundConversionExpression) {
         RejectExpressionTreeStorageMismatch(conv.Expression, conv.Type, conv.Syntax)
+        if conv.Expression is BoundFunctionLiteralExpression literal &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(literal.FunctionType, out var supplied) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(conv.Type, out var required) &&
+            !Conversion.KeepsFunctionSlotReferences(supplied, required) {
+            throw InvalidOperationException(
+                "Delegate construction from '${supplied.Name}' to '${conv.Type.Name}' requires a compatible method signature."
+            )
+        }
         if conv.Expression.Type == TypeSymbol.Never {
             this.EmitExpression(conv.Expression)
             return

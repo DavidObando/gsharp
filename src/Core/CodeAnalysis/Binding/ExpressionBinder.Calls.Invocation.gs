@@ -1065,7 +1065,7 @@ internal partial class ExpressionBinder {
                 // accepts. The classifier would reject this (the erased
                 // `Comparison<object>` Invoke shape differs from the TResult
                 // literal), so build the conversion node directly.
-                let adapter = lambdas.CreateErasedFunctionLiteralAdapter(functionLiteral, symbolicDelegateTarget)
+                let adapter = lambdas.AdaptFunctionLiteralToSourceTarget(functionLiteral, symbolicDelegateTarget)
                 convertedArgs.Add(BoundConversionExpression(nil, symbolicDelegateParam, adapter))
                 continue
             }
@@ -5768,6 +5768,44 @@ internal partial class ExpressionBinder {
             if ClrTypeUtilities.SafeIsValueType(nullableInnerVt) &&
                 this.memberLookup.TryGetNullableConstructedType(nullableInnerVt!!, out var nullableConstructed) {
                 clrType = nullableConstructed
+            }
+        }
+        if IsSynthesizedCollectionAddCall(ce) && clrType is {} addOwner {
+            let addMethods = MemberLookup
+                .SafeGetMethodsIncludingSelfAndInterfaces(addOwner, methodName)
+                .Where(
+                    (candidate MethodInfo) -> !candidate.IsGenericMethod &&
+                        candidate.GetParameters().Length == arguments.Length
+                )
+                .ToArray()
+            for var slot = 0; slot < arguments.Length; slot++ {
+                if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(arguments[slot].Type, out _) {
+                    continue
+                }
+                var agreed TypeSymbol? = nil
+                for candidate in addMethods {
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, candidate, slot)
+                    if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out _) ||
+                        (
+                            agreed != nil &&
+                                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(agreed, target)
+                        ) {
+                        agreed = nil
+                        break
+                    }
+                    agreed = target
+                }
+                if agreed != nil {
+                    let converted = conversions.BindSelectedDelegateValue(
+                        ce.Arguments[slot].Location,
+                        arguments[slot],
+                        agreed
+                    )
+                    if converted is BoundErrorExpression {
+                        return converted
+                    }
+                    arguments = arguments.SetItem(slot, converted)
+                }
             }
         }
         // Issue #529: use interface-aware method enumeration so that
