@@ -1216,19 +1216,12 @@ internal class LambdaBinder {
             parameterType
         )
         let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-        let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
-            refKind == RefKind.None &&
-            ConversionClassifier.HaveExactDelegateSignatures(targetParameterType, parameterType)
-        let compatible = runtimeEquivalent ||
-            structurallyCompatibleDelegate ||
-            (
-                refKind == RefKind.None &&
-                    (
-                        conversion.IsImplicit ||
-                            conversions.HasUserDefinedImplicitConversion(targetParameterType, parameterType)
-                    )
-            )
-        if !compatible {
+        if !ConversionClassifier.CanAdaptLiteralParameter(
+            targetParameterType,
+            parameterType,
+            refKind,
+            allowStructurallyCompatibleDelegate
+        ) {
             requiresAdapter = false
             let parameterMark = Diagnostics.Count
             if conversion.Exists {
@@ -2153,6 +2146,17 @@ internal class LambdaBinder {
                 targetSlot
             } else {
                 GetAdapterSlotType(original.Type, targetSlot)
+            }
+            if original.RefKind == RefKind.None &&
+                !ConversionClassifier.CanAdaptLiteralParameter(adapterParameterType, original.Type, original.RefKind) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(adapterParameterType, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(original.Type, out _) {
+                Diagnostics.ReportCannotConvert(
+                    original.DeclaringSyntax?.Location ?? literalLocation,
+                    adapterParameterType,
+                    original.Type
+                )
+                return literal
             }
             let adapterParameter = ParameterSymbol(original, adapterParameterType, original.DeclaringSyntax)
             if original.HasExplicitDefaultValue &&
@@ -3634,6 +3638,11 @@ internal class LambdaBinder {
             return
         }
         let trailingLocation = (syntax.Body as BlockExpressionSyntax)?.Expression?.Location ?? syntax.Body.Location
+        if trailing.Type == TypeSymbol.Void {
+            Diagnostics.ReportCannotConvert(trailingLocation, trailing.Type, returnType)
+            bodyStatements.Add(BoundReturnStatement(syntax.Body, BoundErrorExpression(syntax.Body)))
+            return
+        }
         let trailingConverted = if trailing.Type == returnType {
             trailing
         } else if (

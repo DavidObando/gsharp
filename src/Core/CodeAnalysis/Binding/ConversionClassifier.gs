@@ -1636,93 +1636,28 @@ internal class ConversionClassifier {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type)
             return BoundErrorExpression(expression.Syntax)
         }
-        if expression is BoundFunctionLiteralExpression literal &&
-            type is FunctionTypeSymbol targetFunctionType &&
-            TypeSymbol.ContainsTypeParameter(targetFunctionType) {
-            return createErasedFunctionLiteralAdapter(literal, targetFunctionType, false)
-        }
-        // Issue #2716: a throw-expression lambda naturally has a `never`
-        // result. Shape its synthesized method to the target result type; the
-        // body still throws and therefore needs no value conversion.
-        if expression is BoundFunctionLiteralExpression neverCandidateLiteral {
-            let neverCandidateFnType FunctionTypeSymbol? = neverCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if neverCandidateFnType != nil &&
-                neverCandidateFnType.ReturnType == TypeSymbol.Never &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var neverTargetFnType) &&
-                !object.ReferenceEquals(neverTargetFnType.ReturnType, TypeSymbol.Never) &&
-                Conversion.Classify(neverCandidateFnType, neverTargetFnType).IsImplicit {
-                let shaped = createErasedFunctionLiteralAdapter(neverCandidateLiteral, neverTargetFnType, true)
-                if !object.ReferenceEquals(shaped, neverCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, shaped, type, allowExplicit, callParameter)
-                }
+        if !isUserMethodGroupSource &&
+            expression is BoundFunctionLiteralExpression literal &&
+            literal.FunctionType is FunctionTypeSymbol sourceFunction &&
+            sourceFunction.ReturnType != TypeSymbol.Error &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(type!!, out var targetFunctionType) &&
+            targetFunctionType.ReturnType != TypeSymbol.Error &&
+            !HaveExactDelegateSignatures(sourceFunction, targetFunctionType) {
+            if callParameter != nil &&
+                !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
+                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
-        }
-        // Issue #889: a `func`/arrow literal whose natural return type carries a
-        // value (e.g. `() -> called = called + 1`, inferred as `() -> int32`)
-        // converts to a void-returning delegate target (System.Action, a named
-        // void delegate, or a `(...) -> void` function type) by discarding the
-        // trailing value — mirroring the `func() { ... }` statement-body form
-        // that already yields void. Void-ize the literal through the erased
-        // adapter (which now drops the return value), then continue the
-        // conversion against the real delegate target.
-        if expression is BoundFunctionLiteralExpression voidCandidateLiteral {
-            let voidCandidateFnType FunctionTypeSymbol? = voidCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if voidCandidateFnType != nil &&
-                voidCandidateFnType.ReturnType != TypeSymbol.Void &&
-                voidCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var voidTargetFnType) &&
-                voidTargetFnType.ReturnType == TypeSymbol.Void &&
-                voidTargetFnType.Arity == voidCandidateFnType.Arity &&
-                !object.ReferenceEquals(type, voidCandidateFnType) {
-                let voidized = createErasedFunctionLiteralAdapter(voidCandidateLiteral, voidTargetFnType, false)
-                if !object.ReferenceEquals(voidized, voidCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, voidized, type, allowExplicit, callParameter)
-                }
+            let mark = Diagnostics.Count
+            let adapted = createErasedFunctionLiteralAdapter(
+                literal,
+                targetFunctionType,
+                !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
+            )
+            if Diagnostics.HasErrorSince(mark) {
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
-        }
-        // Issue #1150: a `func`/arrow literal whose natural numeric return type
-        // implicitly, losslessly widens to the target delegate's return type
-        // (e.g. `(x int32) -> uint16(x)` flowing into a `Func<int32,int64>`
-        // slot) is reshaped through the erased adapter so the produced delegate
-        // is created over a method whose return type already matches the target
-        // — inserting the widening conversion in the adapter body. This mirrors
-        // C#'s implicit numeric conversion of a lambda body to an expected
-        // delegate return type. Without it the literal would materialize as a
-        // narrower-returning delegate flowing into a wider delegate slot.
-        if expression is BoundFunctionLiteralExpression widenCandidateLiteral {
-            let widenCandidateFnType FunctionTypeSymbol? = widenCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if widenCandidateFnType != nil &&
-                widenCandidateFnType.ReturnType != TypeSymbol.Void &&
-                widenCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var widenTargetFnType) &&
-                widenTargetFnType.ReturnType != TypeSymbol.Void &&
-                widenTargetFnType.ReturnType != TypeSymbol.Error &&
-                widenTargetFnType.Arity == widenCandidateFnType.Arity &&
-                !object.ReferenceEquals(widenCandidateFnType.ReturnType, widenTargetFnType.ReturnType) &&
-                IsNumericReturnWideningCore(widenCandidateFnType.ReturnType, widenTargetFnType.ReturnType) {
-                let widened = createErasedFunctionLiteralAdapter(widenCandidateLiteral, widenTargetFnType, false)
-                if !object.ReferenceEquals(widened, widenCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, widened, type, allowExplicit, callParameter)
-                }
-            }
-        }
-        if expression is BoundFunctionLiteralExpression adaptedCandidateLiteral {
-            let adaptedCandidateFnType FunctionTypeSymbol? = adaptedCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if adaptedCandidateFnType != nil &&
-                adaptedCandidateFnType.ReturnType != TypeSymbol.Void &&
-                adaptedCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var adaptedTargetFnType) &&
-                adaptedTargetFnType.ReturnType != TypeSymbol.Void &&
-                adaptedTargetFnType.ReturnType != TypeSymbol.Error &&
-                adaptedTargetFnType.Arity == adaptedCandidateFnType.Arity &&
-                !object.ReferenceEquals(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType) &&
-                !IsNumericReturnWideningCore(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType) &&
-                Conversion.Classify(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType).IsImplicit {
-                let adapted = createErasedFunctionLiteralAdapter(adaptedCandidateLiteral, adaptedTargetFnType, true)
-                if !object.ReferenceEquals(adapted, adaptedCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, adapted, type, allowExplicit, callParameter)
-                }
-            }
+            expression = adapted
         }
         // Issues #3518/#4741: lift a same-compilation value conversion S -> T
         // to S? -> T?, including reference results. The conversion node owns
@@ -9072,6 +9007,26 @@ internal class ConversionClassifier {
             return true
         }
 
+        internal func CanAdaptLiteralParameter(
+            incoming TypeSymbol,
+            written TypeSymbol,
+            refKind RefKind,
+            allowExactDelegateView bool = true
+        ) bool {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(incoming, written) {
+                return true
+            }
+            if refKind != RefKind.None {
+                return false
+            }
+            if MemberLookup.TryGetDelegateFunctionTypeFromSymbol(incoming, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(written, out _) {
+                return allowExactDelegateView && HaveExactDelegateSignatures(incoming, written)
+            }
+            return Conversion.ClassifyNonStructural(incoming, written).IsImplicit ||
+                HasUserDefinedImplicitConversionForTypes(incoming, written)
+        }
+
         /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every
         /// other function value keeps its delegate, which emission can reuse or bind again but cannot convert.
         /// @param expression The converted expression.
@@ -9335,28 +9290,7 @@ internal class ConversionClassifier {
                 } else {
                     RefKind.None
                 }
-                let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    targetParameterType,
-                    parameterType
-                )
-                let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-                let structurallyCompatibleDelegate = parameterType is FunctionTypeSymbol writtenFunctionType &&
-                    !(targetParameterType is FunctionTypeSymbol) &&
-                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                        targetParameterType,
-                        out var targetDelegateFunctionType
-                    ) &&
-                    Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
-                let compatible = runtimeEquivalent ||
-                    structurallyCompatibleDelegate ||
-                    (
-                        refKind == RefKind.None &&
-                            (
-                                conversion.IsImplicit ||
-                                    HasUserDefinedImplicitConversionForTypes(targetParameterType, parameterType)
-                            )
-                    )
-                if !compatible {
+                if !CanAdaptLiteralParameter(targetParameterType, parameterType, refKind) {
                     return false
                 }
             }

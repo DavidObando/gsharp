@@ -3840,8 +3840,11 @@ internal partial class ExpressionBinder {
                     out var symbolicTarget
                 ) {
                     targetFunctionType = symbolicTarget
-                } else if TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
-                    TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType) {
+                } else if call?.TypeArgumentList == nil &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
+                            TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType)
+                    ) {
                     // Issue #1502 (ctor path): no method-generic recovery applies
                     // (this is a constructor call, or a non-generic/erasure-free
                     // method), yet the literal's bound function type already
@@ -3875,7 +3878,11 @@ internal partial class ExpressionBinder {
                         () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
                     )
                 } else if literal.FunctionType != targetFunctionType {
-                    rebound = lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType)
+                    rebound = if call?.TypeArgumentList != nil {
+                        lambdas.AdaptFunctionLiteralToSourceTarget(literal, targetFunctionType)
+                    } else {
+                        lambdas.CreateErasedFunctionLiteralAdapter(literal, targetFunctionType)
+                    }
                 }
             }
             if rebound != argument && builder == nil {

@@ -1,0 +1,56 @@
+// <copyright file="Issue7072FunctionConversionTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests
+
+import System
+import Xunit
+
+class Issue7072FunctionConversionTests {
+    @Fact
+    func CallableConversionsDoNotChangeIncompatibleSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+func St(v object, f Func[object, int32]) int32 -> f(v)
+open class C { var N int32 = 4 }
+func Nop() { }
+enum E { A = 0, B = 1 }
+func P(fs ...Func[int32, E]) E -> fs[0](3)
+func V() int32 -> 1
+class Q { prop this[f Func[int32, E]] E { get -> f(3) } }
+Console.WriteLine(St("text", (y int32) -> y))
+let f Func[int32, C] = func(x int32) int32 { return x }
+let g Func[int32, object] = (x int32) -> Nop()
+Console.WriteLine(P((x int32) -> V()))
+Console.WriteLine(Q()[(x int32) -> V()])
+`, "Invalid7072", true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(9,30,9,44): error GS0154:", output, StringComparison.Ordinal)
+        Assert.Contains(": error GS0155: Cannot convert type 'int32' to 'C'.", output, StringComparison.Ordinal)
+        Assert.Contains(": error GS0155: Cannot convert type 'void' to 'object'.", output, StringComparison.Ordinal)
+        Assert.Contains("(12,34,12,37): error GS0156:", output, StringComparison.Ordinal)
+        Assert.Contains("(13,36,13,39): error GS0156:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ClosedDelegateTypesReceiveBuiltValuesWithTheRightRepresentation() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+namespace Imported7072;
+public class Api<T> { public R M<R>(Func<T, R> f) => f(default); }
+`, "Imported7072")
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+import Imported7072
+struct V { var X int32 }
+func Box[T](x T, f Func[T, object]) object -> f(x)
+let use = (f Func[int32, Task[int64]]) -> f(3).GetAwaiter().GetResult()
+Console.WriteLine(Box(3, func(x int32) int32 { return x }))
+Console.WriteLine(use(async (x int32) -> x - 4))
+Console.WriteLine(cast[V](Api[int32]().M[object]((x int32) -> V{X: 1})).X)
+`, "Representations7072", true, "/r:" + api)
+        Assert.Equal("3\n-1\n1\n", fixture.Run(program))
+    }
+}
