@@ -5517,7 +5517,11 @@ internal partial class ExpressionBinder {
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
-            if Conversion.IsCovariantArrayUpcast(source, target) {
+            let arrayTarget = target.StripReferenceNullability(deep: false)
+            if Conversion.IsCovariantArrayUpcast(source, arrayTarget) &&
+                Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
+                Conversion.OneDimensionalArrayElement(arrayTarget) is {} targetElement &&
+                Conversion.ProvesNominalReference(sourceElement, targetElement) {
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
             if conversions != nil &&
