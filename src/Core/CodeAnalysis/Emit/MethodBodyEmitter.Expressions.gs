@@ -2328,13 +2328,13 @@ internal partial class MethodBodyEmitter {
         this.EmitExpression(node.Condition)
         this.il.Branch(ILOpCode.Brfalse, falseLabel)
         this.EmitExpression(node.WhenTrue)
-        this.EmitReferenceMergeCastIfNeeded(node.WhenTrue, node.Type)
+        this.EmitReferenceMergeCastIfNeeded(node.WhenTrue, node.Type, node.WhenFalse)
         if node.WhenTrue.Type != TypeSymbol.Never {
             this.il.Branch(ILOpCode.Br, doneLabel)
         }
         this.il.MarkLabel(falseLabel)
         this.EmitExpression(node.WhenFalse)
-        this.EmitReferenceMergeCastIfNeeded(node.WhenFalse, node.Type)
+        this.EmitReferenceMergeCastIfNeeded(node.WhenFalse, node.Type, node.WhenTrue)
         this.il.MarkLabel(doneLabel)
     }
 
@@ -2343,9 +2343,22 @@ internal partial class MethodBodyEmitter {
     /// The cast does not change the referenced value. Skip branches that produce nil or never return.
     /// @param branch The bound branch expression.
     /// @param resultType The conditional/coalesce result type.
-    private func EmitReferenceMergeCastIfNeeded(branch BoundExpression, resultType TypeSymbol) {
+    /// @param otherBranch The other branch, if this join can have a delegate result.
+    private func EmitReferenceMergeCastIfNeeded(
+        branch BoundExpression,
+        resultType TypeSymbol,
+        otherBranch BoundExpression? = nil
+    ) {
         let castTarget = if resultType.TryGetStatedNullableUnderlying(out var nrt) { nrt } else { resultType }
-        if !IsInterfaceTargetType(castTarget) && !MethodBodyHandleQueries.IsAnyDelegateType(castTarget) {
+        if !IsInterfaceTargetType(castTarget) &&
+            (
+                otherBranch == nil ||
+                    !MethodBodyHandleQueries.IsAnyDelegateType(castTarget) ||
+                    (
+                        HasExactDelegateMergeType(branch, castTarget) &&
+                            HasExactDelegateMergeType(otherBranch, castTarget)
+                    )
+            ) {
             return
         }
         let branchType = branch?.Type
@@ -2354,6 +2367,19 @@ internal partial class MethodBodyEmitter {
         }
         this.il.OpCode(ILOpCode.Castclass)
         this.il.Token(this.ResolveElementTypeToken(castTarget))
+    }
+
+    private func HasExactDelegateMergeType(branch BoundExpression, target TypeSymbol) bool {
+        var value = branch
+        while true {
+            if value is BoundConversionExpression conversion {
+                value = conversion.Expression
+            } else if value is BoundBlockExpression block {
+                value = block.Expression
+            } else {
+                return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(value.Type, target)
+            }
+        }
     }
 
     /// ADR-0039: Emits a dereference (load indirect) from a managed pointer.

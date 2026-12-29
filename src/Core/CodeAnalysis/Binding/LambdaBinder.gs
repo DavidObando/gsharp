@@ -1833,13 +1833,24 @@ internal class LambdaBinder {
         // body lambda with explicit `return` statements, the void trailing
         // produced by the body-binding pipeline is replaced by the common
         // type of all return-statement expressions.
+        let inferenceMark = Diagnostics.Count
         var returnType = InferLambdaReturnType(
             boundBody,
             syntax,
             if inferReturnTypeFromBody { default(FunctionTypeSymbol?) } else { targetFunctionType },
             isAsync,
-            Scope
+            Scope,
+            returnDiagnostics: if targetFunctionType == nil &&
+                GetOwningCallLocation(syntax) == nil &&
+                !Diagnostics.HasErrorSince(startMark) {
+                Diagnostics
+            } else {
+                nil
+            }
         )
+        if Diagnostics.HasErrorSince(inferenceMark) {
+            return InvalidLambdaReturnBody(boundBody)
+        }
         if defersReturnConversion {
             // Issue #5569: convert the returns as an eager target bind does. When a return or the trailing value
             // does not convert, the literal keeps its natural type only if no other error occurred and another
@@ -6353,7 +6364,8 @@ internal class LambdaBinder {
             syntax LambdaExpressionSyntax,
             targetFunctionType FunctionTypeSymbol?,
             isAsync bool,
-            boundScope BoundScope
+            boundScope BoundScope,
+            returnDiagnostics DiagnosticBag? = nil
         ) TypeSymbol {
             if boundBody is BoundErrorExpression {
                 return TypeSymbol.Error
@@ -6547,7 +6559,18 @@ internal class LambdaBinder {
             if result == nil {
                 result = candidates[0]
                 for var i = 1; i < candidates.Count; i++ {
-                    result = ComputeLambdaCommonType(result, candidates[i])
+                    let candidate = candidates[i]
+                    let previous = result
+                    result = ComputeLambdaCommonType(previous, candidate)
+                    if result == nil &&
+                        returnDiagnostics != nil &&
+                        previous != nil &&
+                        previous != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Error {
+                        returnDiagnostics.ReportCannotConvert(syntax.ArrowToken.Location, candidate, previous)
+                        return TypeSymbol.Error
+                    }
                     if result == TypeSymbol.Error {
                         return TypeSymbol.Error
                     }

@@ -499,13 +499,13 @@ internal partial class MethodBodyEmitter {
             }
             let resultType = b.Type
             this.EmitExpression(b.Left)
-            this.EmitReferenceMergeCastIfNeeded(b.Left, resultType)
+            this.EmitReferenceMergeCastIfNeeded(b.Left, resultType, b.Right)
             this.il.OpCode(ILOpCode.Dup)
             let done = this.il.DefineLabel()
             this.il.Branch(ILOpCode.Brtrue, done)
             this.il.OpCode(ILOpCode.Pop)
             this.EmitExpression(b.Right)
-            this.EmitReferenceMergeCastIfNeeded(b.Right, resultType)
+            this.EmitReferenceMergeCastIfNeeded(b.Right, resultType, b.Left)
             this.il.MarkLabel(done)
             return
         }

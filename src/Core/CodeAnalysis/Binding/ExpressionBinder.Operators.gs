@@ -2840,7 +2840,8 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
                 boundLeft = narrowedLeft.Operand
             }
-            if Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+            if boundLeft.Type is TupleTypeSymbol ||
+                Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
                 (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
@@ -3641,9 +3642,9 @@ internal partial class ExpressionBinder {
         if leftUnderlying == TypeSymbol.Null {
             return false
         }
-        let leftOk = BoundBinaryOperator.HasImplicitCoalesceConversion(leftUnderlying, target) ||
+        let leftOk = BoundBinaryOperator.HasImplicitCoalesceConversion(leftUnderlying, target, boundLeft) ||
             ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundLeft, target)
-        let rightOk = BoundBinaryOperator.HasImplicitCoalesceConversion(boundRight.Type, target) ||
+        let rightOk = BoundBinaryOperator.HasImplicitCoalesceConversion(boundRight.Type, target, boundRight) ||
             ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundRight, target)
         if leftOk && rightOk {
             op = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, target)
@@ -3673,7 +3674,13 @@ internal partial class ExpressionBinder {
         leftLocation TextLocation,
         rightLocation TextLocation
     ) BoundBinaryOperator? {
-        var boundOperator BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
+        var boundOperator BoundBinaryOperator? = BoundBinaryOperator.Bind(
+            operatorKind,
+            boundLeft.Type,
+            boundRight.Type,
+            boundLeft,
+            boundRight
+        )
         if boundOperator == nil &&
             TryBindDelegateCombinationOperator(
                 operatorKind,

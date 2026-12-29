@@ -187,6 +187,101 @@ Console.WriteLine(Invoke(nil, right))`
         Assert.Equal("left\nright\n".ReplaceLineEndings(Environment.NewLine), output)
     }
 
+    @Theory
+    @InlineData("let r object = l ?? g\nConsole.WriteLine(r is Func[int32])", "True")
+    @InlineData("let r Delegate = l ?? g\nConsole.WriteLine(r is Func[int32])", "True")
+    @InlineData("Print(l ?? g)", "True")
+    @InlineData("Print(cast[object](l ?? g))", "True")
+    @InlineData("Console.WriteLine(l ?? g)", "System.Func`1[System.Int32]")
+    @InlineData("Console.WriteLine((l ?? g) is Func[int32])", nil)
+    func IncompatibleFunctionValues_UseAnApplicableTarget(statement string, expected string?) {
+        let source = `package P
+import System
+func Print(value object) -> Console.WriteLine(value is Func[int32])
+let l (() -> int32)? = () -> 1
+let g () -> object = () -> cast[object]("text")
+` + statement
+        if expected != nil {
+            Assert.Equal("$expected${Environment.NewLine}", CompileAndRun(source))
+        } else {
+            let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+            Assert.NotEqual(0, exitCode)
+            let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+            Assert.Contains(".gs(6,22,6,24): error GS0129:", error)
+        }
+    }
+
+    @Fact
+    func CallableJoin_DoesNotReconstructAnExistingDelegate() {
+        const source = `package P
+import System
+delegate Named() object;
+let l (() -> string)? = () -> "left"
+let g Named = () -> "right"
+let r object = l ?? g
+Console.WriteLine(r is Func[string])`
+        Assert.Equal("True${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
+    func CallableJoin_StillConvertsTheFallbackToTheLeftDelegateType() {
+        const source = `package P
+import System
+delegate Named() object;
+let l Named? = nil
+let g () -> string = () -> "right"
+let r = l ?? g
+Console.WriteLine(r is Named)
+Console.WriteLine(r())`
+        Assert.Equal("True\nright\n".ReplaceLineEndings(Environment.NewLine), CompileAndRun(source))
+    }
+
+    @Fact
+    func CallableJoin_StillConvertsAFreshLambda() {
+        const source = `package P
+import System
+let l (() -> int64)? = nil
+let r = l ?? (() -> 1)
+Console.WriteLine(r())`
+        Assert.Equal("1${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
+    func NullableValueTarget_DoesNotMakeNilCoalesceWithABareValue() {
+        const source = `package P
+let r int64? = nil ?? 5`
+        let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exitCode)
+        let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,20,2,22): error GS0129:", error)
+    }
+
+    @Fact
+    func NonNullableTupleWithOwnType_ReportsOperatorError() {
+        const source = `package P
+class Item {}
+let t = (Item(), 1)
+let _ = t ?? t`
+        let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exitCode)
+        let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(4,11,4,13): error GS0129:", error)
+    }
+
+    @Fact
+    func IncompatibleInferredLambdaReturns_ReportOneError() {
+        const source = `package P
+func Check() bool -> true
+let _ = () -> {
+    if Check() { return 1 }
+    return "text"
+}`
+        let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exitCode)
+        let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(3,12,3,14): error GS0155:", error)
+    }
+
     @Fact
     func PresentOperand_InvokesImplicitConversionOnce() {
         const source = `package P

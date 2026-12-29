@@ -118,7 +118,16 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @param leftType The left type symbol.
         /// @param rightType The right type symbol.
         /// @returns A bound unary operator.
-        func Bind(syntaxKind SyntaxKind, leftType TypeSymbol, rightType TypeSymbol) BoundBinaryOperator? {
+        func Bind(syntaxKind SyntaxKind, leftType TypeSymbol, rightType TypeSymbol) BoundBinaryOperator? ->
+        Bind(syntaxKind, leftType, rightType, nil, nil)
+
+        internal func Bind(
+            syntaxKind SyntaxKind,
+            leftType TypeSymbol,
+            rightType TypeSymbol,
+            leftOperand BoundExpression?,
+            rightOperand BoundExpression?
+        ) BoundBinaryOperator? {
             for op in supportedOperators {
                 if op.SyntaxKind == syntaxKind && op.LeftType == leftType && op.RightType == rightType {
                     return op
@@ -402,9 +411,14 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     leftType != TypeSymbol.Error &&
                     rightType != TypeSymbol.Error {
                     var common TypeSymbol? = nil
-                    if HasImplicitCoalesceConversion(rightUnderlying, leftUnderlying) {
+                    if HasImplicitCoalesceConversion(rightUnderlying, leftUnderlying, rightOperand) {
                         common = leftUnderlying
-                    } else if HasImplicitCoalesceConversion(leftUnderlying, rightUnderlying) {
+                    } else if HasImplicitCoalesceConversion(
+                        leftUnderlying,
+                        rightUnderlying,
+                        leftOperand,
+                        preserveDelegateReference: true
+                    ) {
                         common = rightUnderlying
                     }
                     if common != nil {
@@ -450,10 +464,24 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             return nil
         }
 
-        internal func HasImplicitCoalesceConversion(source TypeSymbol, target TypeSymbol) bool {
+        internal func HasImplicitCoalesceConversion(
+            source TypeSymbol,
+            target TypeSymbol,
+            operand BoundExpression? = nil,
+            preserveDelegateReference bool = false
+        ) bool {
             let conversion = Conversion.Classify(source, target)
             if conversion.IsImplicit && !conversion.IsStructuralProjection {
-                return true
+                if operand is BoundFunctionLiteralExpression {
+                    return true
+                }
+                // Inference can reuse the present left delegate but must not reconstruct it.
+                if preserveDelegateReference &&
+                    source is FunctionTypeSymbol &&
+                    ConversionMetadataHelpers.IsDelegateType(target) {
+                    return Conversion.ReusesFunctionValueDelegate(source, target)
+                }
+                return Conversion.KeepsFunctionValueDelegate(source, target)
             }
             if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target) {
                 return true
