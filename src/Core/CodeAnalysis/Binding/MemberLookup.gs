@@ -372,6 +372,16 @@ internal class MemberLookup {
             }
             hasSetOnlyIndexer |= visibleGetter == nil
         }
+        // The released binder failed to materialize expanded nullable-value arrays for indexers.
+        let hasUnsupportedReleasedExpansion = properties.Any(
+            property -> {
+                let parameters = property.GetIndexParameters()
+                return parameters.Length > 0 &&
+                    ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
+                    parameters[^1].ParameterType.GetElementType() is {} element &&
+                    NullableLifting.IsValueTypeNullableClr(element)
+            }
+        )
         if hasSymbolicArgument || hasSetOnlyIndexer {
             let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]()
             var missingSymbolicArg MissingAssemblyReferenceInfo? = nil
@@ -517,15 +527,49 @@ internal class MemberLookup {
                     }
                     return nil
                 }
-                let normal = applicable.Where(candidate -> !candidate.IsExpanded).ToList()
-                let released = if normal.Count > 0 {
-                    normal
+                let releasedApplicable = applicable
+                    .Where(
+                        candidate -> {
+                            if candidate.IsExpanded &&
+                                !candidate.Property.GetIndexParameters()[^1].ParameterType.IsArray {
+                                return false
+                            }
+                            for var i = 0; i < boundArguments.Length; i++ {
+                                let source = boundArguments[i]
+                                let target = candidate.ParameterTypes[i]
+                                let sourceClr = NullableLifting.GetEffectiveClrType(source.Type)
+                                let targetClr = NullableLifting.GetEffectiveClrType(target)
+                                if sourceClr != nil &&
+                                    targetClr != nil &&
+                                    !ClrOverloadResolution.HasReleasedDelegateReturnConversion(
+                                        targetClr,
+                                        sourceClr,
+                                        candidate.IsExpanded,
+                                        ExpressionBinder.IsAnonymousFunctionArgument(source)
+                                    ) {
+                                    return false
+                                }
+                                let element = if target.TryGetValueNullableUnderlying(out var underlying) {
+                                    underlying
+                                } else {
+                                    target
+                                }
+                                if ConversionMetadataHelpers.TryGetEnumUnderlyingType(element, out _) &&
+                                    ExpressionBinder.IsImplicitConstantNarrowingArgument(source, target) {
+                                    return false
+                                }
+                            }
+                            return true
+                        }
+                    )
+                    .ToList()
+                // The released symbolic path compares both forms of array indexers.
+                let winnerProperty = if hasUnsupportedReleasedExpansion ||
+                    boundArguments.Any(ClrOverloadResolution.RequiresContextualOverloadRanking) {
+                    Rank(applicable)
                 } else {
-                    applicable
-                        .Where(candidate -> candidate.Property.GetIndexParameters()[^1].ParameterType.IsArray)
-                        .ToList()
+                    Rank(releasedApplicable) ?? Rank(applicable)
                 }
-                let winnerProperty = Rank(released) ?? Rank(applicable)
                 if winnerProperty != nil {
                     indexer = winnerProperty
                     let winParams = indexer!!.GetIndexParameters()
@@ -625,7 +669,8 @@ internal class MemberLookup {
                     return byRefClassifier(argumentIndex, clrParameterType, parameter, inferredMethodTypeArguments)
                 }
             },
-            boundArguments: boundArguments
+            boundArguments: boundArguments,
+            contextualProbe: hasUnsupportedReleasedExpansion
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
             if resolution.MissingAssemblyReference is {} missingIndexerRef {

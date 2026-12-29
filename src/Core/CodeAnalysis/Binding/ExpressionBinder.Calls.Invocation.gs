@@ -1425,7 +1425,8 @@ internal partial class ExpressionBinder {
                 explicitTypeArgs,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: deferredArgumentNames,
-                symbolicArgumentConversionClassifier: symbolicArgumentClassifier
+                symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                contextualProbe: true
             )
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                 resolution.Best is not{} probeMethod {
@@ -1845,7 +1846,8 @@ internal partial class ExpressionBinder {
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
                 anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
-                    deferredIndices.Contains(index - offset)
+                    deferredIndices.Contains(index - offset),
+                contextualProbe: true
             )
         }
         let survivorShapes = List[MethodInfo]()
@@ -6298,7 +6300,8 @@ internal partial class ExpressionBinder {
                         requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                     ),
                     anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-                    boundArguments: if retryMixedInStorage { arguments } else { nil }
+                    boundArguments: if retryMixedInStorage { arguments } else { nil },
+                    contextualProbe: ClrOverloadResolution.CallRequiresContextualOverloadRanking(ce)
                 )
                 // Issue #3745: a user-declared class argument erases to
                 // `System.Object`, which gives an imported generic method no
@@ -6367,7 +6370,8 @@ internal partial class ExpressionBinder {
                                 requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                             ),
                             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-                            boundArguments: if retryMixedInStorage { arguments } else { nil }
+                            boundArguments: if retryMixedInStorage { arguments } else { nil },
+                            contextualProbe: ClrOverloadResolution.CallRequiresContextualOverloadRanking(ce)
                         )
                         if projectedResolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                             resolution = projectedResolution

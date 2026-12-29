@@ -787,6 +787,22 @@ Console.WriteLine(Contracts.CarrierBreaksArrayTie(Value()))
     }
 
     @Fact
+    func CarrierExpansionCanSupplyALambdaTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ContextualCarrier((x) -> x))
+`, "span\n")
+    }
+
+    @Fact
+    func IndexerFallsBackWhenReleasedArrayCannotBeMaterialized() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(NullableArrayIndex()[typeof(int32)])
+`, "collection\n")
+    }
+
+    @Fact
     func OptionalArgumentsBeatArrayExpansion() {
         AssertRuntime(`import System
 import Probe
@@ -1620,7 +1636,13 @@ namespace Probe {
   public IEnumerator<int> GetEnumerator() { yield break; }
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
+ public class NullableArrayIndex {
+  public string this[Type type, params IEnumerable<int> items] => "collection";
+  public string this[object type, object other = null, params int?[] items] => "array";
+ }
  public static class Contracts {
+  public static string ContextualCarrier(params object[] items) => "array";
+  public static string ContextualCarrier(Func<int, object> f, params ReadOnlySpan<int> items) => "span";
   public static string ReleasedCarrier<T>(T value, params int?[] items) => "array";
   public static string ReleasedCarrier<T>(T value, params List<int> items) => "list";
   public static string CarrierBreaksArrayTie(params IComparable[] items) => "comparable";
