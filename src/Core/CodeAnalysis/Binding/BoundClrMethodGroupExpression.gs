@@ -115,6 +115,36 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
         get;
     }
 
+    internal func WithUnresolvedReceiver(
+        receiver BoundExpression?,
+        declaringTypeSymbol TypeSymbol?,
+        preferredGroups ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression])
+    ) BoundClrMethodGroupExpression {
+        var groups = if preferredGroups.IsDefault { PreferredGroups } else { preferredGroups }
+        if (receiver != Receiver || !preferredGroups.IsDefault) && !groups.IsDefaultOrEmpty {
+            let rewritten = groups.ToBuilder()
+            for var i = 0; i < rewritten.Count; i++ {
+                if rewritten[i] is BoundClrMethodGroupExpression clr && clr.Receiver != receiver {
+                    rewritten[i] = clr.WithUnresolvedReceiver(receiver, clr.DeclaringTypeSymbol)
+                } else if rewritten[i] is BoundMethodGroupExpression source && source.Receiver != receiver {
+                    rewritten[i] = BoundMethodGroupExpression(
+                        source.Syntax,
+                        receiver,
+                        source.Candidates,
+                        source.StaticOwnerType
+                    ){
+                        ForceNonVirtualDispatch = source.ForceNonVirtualDispatch,
+                        HasTargetDelegateType = source.HasTargetDelegateType
+                    }
+                }
+            }
+            groups = rewritten.ToImmutable()
+        }
+        return BoundClrMethodGroupExpression(Syntax, receiver, DeclaringType, MethodName, Candidates, groups){
+            DeclaringTypeSymbol = declaringTypeSymbol
+        }
+    }
+
     /// Gets the overload selected for the target delegate, or `null` while unresolved.
     prop ResolvedMethod MethodInfo? {
         get;

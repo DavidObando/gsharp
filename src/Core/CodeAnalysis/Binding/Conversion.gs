@@ -855,7 +855,12 @@ class Conversion {
                     }
                     return Conversion.Identity
                 }
-                if !(RequiresSymbolicTypeArgumentIdentity(from) || RequiresSymbolicTypeArgumentIdentity(to)) ||
+                if !(
+                    RequiresSymbolicTypeArgumentIdentity(from) ||
+                        RequiresSymbolicTypeArgumentIdentity(to) ||
+                        NeedsSymbolicNominalProof(from) ||
+                        NeedsSymbolicNominalProof(to)
+                ) ||
                     (
                         if TypeSymbol.ContainsFunctionPointer(from) || TypeSymbol.ContainsFunctionPointer(to) {
                             HaveIdenticalTypeArgumentContracts(from, to)
@@ -1963,6 +1968,8 @@ class Conversion {
                 !(to is ArrayTypeSymbol) &&
                 !RequiresSymbolicTypeArgumentIdentity(sliceSrc.ElementType) &&
                 !RequiresSymbolicTypeArgumentIdentity(to) &&
+                !NeedsSymbolicNominalProof(sliceSrc.ElementType) &&
+                !NeedsSymbolicNominalProof(to) &&
                 !(TypeSymbol.ContainsFunctionPointer(from) || TypeSymbol.ContainsFunctionPointer(to)) {
                 if to is MetadataArrayTypeSymbol{IsVector: true} metaTargetArray &&
                     AreTypeArgumentsEquivalent(metaTargetArray.ElementType, sliceSrc.ElementType) &&
@@ -1979,11 +1986,16 @@ class Conversion {
                     }
                 }
             }
-            if from is SliceTypeSymbol sliceSrcSym && !MetadataTypeSymbolQueries.HasLegacyClrType(sliceSrcSym) {
+            if from is SliceTypeSymbol sliceSrcSym &&
+                (
+                    !MetadataTypeSymbolQueries.HasLegacyClrType(sliceSrcSym) ||
+                        NeedsSymbolicNominalProof(sliceSrcSym) ||
+                        NeedsSymbolicNominalProof(to)
+                ) {
                 let targetElementSym TypeSymbol? = switch to {
                     case toSlice is SliceTypeSymbol: toSlice.ElementType
-                    case toMetaArr is MetadataArrayTypeSymbol when toMetaArr.IsVector: toMetaArr.ElementType
-                    default: default(TypeSymbol?)
+                    case _ is ArrayTypeSymbol: default(TypeSymbol?)
+                    default: OneDimensionalArrayElement(to)
                 }
                 if targetElementSym != nil &&
                     AreTypeArgumentsEquivalent(targetElementSym, sliceSrcSym.ElementType) &&
@@ -2251,6 +2263,7 @@ class Conversion {
                 if (
                     !TypeSymbol.RequiresSymbolicProjection(elementSym) &&
                         !RequiresSymbolicTypeArgumentIdentity(to) &&
+                        !NeedsSymbolicNominalProof(to) &&
                         MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toIfaceClr) &&
                         ClrTypeUtilities.ImplementsInterfaceByName(importedArrayForIface, toIfaceClr)
                 ) ||

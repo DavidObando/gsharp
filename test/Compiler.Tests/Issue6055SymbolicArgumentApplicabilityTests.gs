@@ -10,6 +10,140 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func CallableCarriersRetainNominalTypeArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let shapes = []string{
+            "@T@",
+            "[](@T@)",
+            "[2](@T@)",
+            "[][](@T@)",
+            "[,](@T@)",
+            "[]?(@T@)",
+            "map[string, (@T@)]",
+            "sequence[(@T@)]",
+            "chan[(@T@)]",
+            "((@T@), int32)",
+            "List[[](@T@)]",
+            "[]List[(@T@)]",
+            "Dictionary[string, [](@T@)]",
+            "IEnumerable[[](@T@)]",
+            "Func[[](@T@)]"
+        }
+        let header = `import System
+import System.Collections.Generic
+class Item {}
+`
+        let pairs = [](Source string, Target string, Compatible bool){
+            ("() -> List[Item]", "() -> List[Item]", true),
+            ("() -> List[object]", "() -> List[Item]", false),
+            ("(List[Item]) -> int64", "(List[object]) -> int64", false),
+            ("() -> List[object]", "() -> List[string]", false)
+        }
+        for var p = 0; p < pairs.Length; p++ {
+            let pair = pairs[p]
+            let name = "callable-carriers-${p}"
+            let source = StringBuilder(header)
+            for var i = 0; i < shapes.Length; i++ {
+                let fromType = shapes[i].Replace("@T@", pair.Source)
+                let toType = shapes[i].Replace("@T@", pair.Target)
+                source.AppendLine("func Case${i}(x ${fromType}) { let y ${toType} = x }")
+            }
+            let (code, diagnostics) = fixture.TryCompile(source.ToString(), name, executable: false)
+            if pair.Compatible {
+                Assert.True(code == 0, diagnostics)
+            } else {
+                Assert.NotEqual(0, code)
+                let errors = diagnostics.Split(": error ")
+                Assert.Equal(shapes.Length, errors.Length - 1)
+                for var i = 0; i < shapes.Length; i++ {
+                    Assert.Contains("${name}.gs(${i + 4},", errors[i])
+                    Assert.Matches("^(GS015[56]: Cannot convert type|GS0490: Cannot project type)", errors[i + 1])
+                }
+            }
+        }
+    }
+
+    @Fact
+    func CallableSliceConversionsRejectMismatchesInEveryAssignmentContext() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `import System.Collections.Generic
+class Item {}
+class Slots {
+    var Field []() -> List[Item] = []() -> List[Item]{}
+    prop this[i int32] []() -> List[Item] {
+        get { return Field }
+        set { Field = value }
+    }
+}
+func Take(x []() -> List[Item]) {}
+func Let(x []() -> List[object]) { let y []() -> List[Item] = x }
+func Return(x []() -> List[object]) []() -> List[Item] -> x
+func Argument(x []() -> List[object]) { Take(x) }
+func StoreField(x []() -> List[object], s Slots) { s.Field = x }
+func StoreIndex(x []() -> List[object], s Slots) { s[0] = x }
+func Tuple(x []() -> List[object]) { let y ([]() -> List[Item], int32) = (x, 0) }
+func Lambda(x []() -> List[object]) { let y () -> []() -> List[Item] = () -> x }
+func If(x []() -> List[object], flag bool) { let y []() -> List[Item] = if flag { x } else { []() -> List[Item]{} } }
+func Nested(x [][]() -> List[object]) { let y [][]() -> List[Item] = x }
+func Parameter(x [](List[Item]) -> int64) [](List[object]) -> int64 -> x
+func Open[T](x []() -> List[object]) []() -> List[T] -> x
+func FixedLength(x []sequence[[2]int32]) { let y []sequence[[3]int32] = x }
+`
+        let (code, diagnostics) = fixture.TryCompile(source, "callable-slice-contexts", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(12, diagnostics.Split(": error ").Length - 1)
+        for var line = 11; line <= 21; line++ {
+            let id = if line == 13 { "GS0154" } else { "GS0156" }
+            Assert.Matches("callable-slice-contexts\\.gs\\(${line},[0-9]+,${line},[0-9]+\\): error ${id}:", diagnostics)
+        }
+        Assert.Contains("callable-slice-contexts.gs(22,73,22,74): error GS0155:", diagnostics)
+    }
+
+    @Fact
+    func CallableSlicesPreserveMatchingDelegatesAndCheckExplicitCasts() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+class Item { var Value int32 = 42 }
+func Echo[T](f []() -> List[T]) []() -> List[T] -> f
+func CastParameters(x [](List[Item]) -> int64) [](List[object]) -> int64 -> cast[[](List[object]) -> int64](x)
+let values = []() -> List[Item]{() -> List[Item]{Item()}}
+let delegates []Func[List[Item]] = values
+let again []() -> List[Item] = delegates
+Console.WriteLine(Echo[Item](again)[0]()[0].Value)
+let other = []() -> List[object]{() -> List[object]{"other"}}
+try { Console.WriteLine(cast[[]() -> List[Item]](other).Length) }
+catch (ex InvalidCastException) { Console.WriteLine("checked return") }
+let parameters = [](List[Item]) -> int64{(items List[Item]) -> int64(items.Count)}
+try { Console.WriteLine(CastParameters(parameters).Length) }
+catch (ex InvalidCastException) { Console.WriteLine("checked parameter") }
+Console.WriteLine(List[List[Item]]{List[Item]{Item()}}[0][0].Value)
+Console.WriteLine(Dictionary[string, List[Item]]{"key": List[Item]{Item()}}["key"][0].Value)
+let readers = []in chan[Item]{}
+Console.WriteLine(List[IEnumerable[in chan[Item]]]{readers}.Count)
+`, "matching-callable-carriers", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("42\nchecked return\nchecked parameter\n42\n42\n1\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func CollectionInitializersDoNotFallBackToUntypedCollectionSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System.Collections.Generic
+class Item {}
+class Other {}
+func InList() { let values = List[List[Item]]{List[Other]()} }
+func InDictionary() { let values = Dictionary[string, List[Item]]{"key": List[Other]()} }
+func InChannels(x []chan[Item]) { let values = List[IEnumerable[in chan[Item]]]{x} }
+`, "reject-untyped-initializers", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(3, diagnostics.Split(": error ").Length - 1)
+        Assert.Contains("reject-untyped-initializers.gs(4,47,4,60): error GS0154:", diagnostics)
+        Assert.Contains("reject-untyped-initializers.gs(5,74,5,87): error GS0154:", diagnostics)
+        Assert.Contains("reject-untyped-initializers.gs(6,81,6,82): error GS0155:", diagnostics)
+    }
+
+    @Fact
     func ArrayCallsUseTypedMethodsRatherThanExplicitListSlots() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let dll = fixture.Compile(`import System

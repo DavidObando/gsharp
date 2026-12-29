@@ -5873,6 +5873,22 @@ internal partial class ExpressionBinder {
             cast[IReadOnlyList[MethodInfo]](
                 members.Where((candidate MethodInfo) -> !IsExplicitOnly(candidate)).ToArray()
             )
+        } else if isSynthesizedCollectionAdd && members.Any((candidate MethodInfo) -> !IsExplicitOnly(candidate)) {
+            // Keep other explicit Add slots, but not the object slots of IList and IDictionary.
+            cast[IReadOnlyList[MethodInfo]](
+                members
+                    .Where(
+                        (candidate MethodInfo) -> !IsExplicitOnly(candidate) ||
+                            (
+                                !ClrTypeUtilities.AreSame(candidate.DeclaringType, typeof(System.Collections.IList)) &&
+                                    !ClrTypeUtilities.AreSame(
+                                        candidate.DeclaringType,
+                                        typeof(System.Collections.IDictionary)
+                                    )
+                            )
+                    )
+                    .ToArray()
+            )
         } else {
             members
         }
