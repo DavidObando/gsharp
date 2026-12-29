@@ -5392,8 +5392,15 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
                     Conversion.IsConstructedImportedReferenceTarget(receiverType)
+                // A direct owner slot can erase a source class to object and compete with a real overload.
+                let erasedNominalConstructorSlot = parameter.Member is ConstructorInfo &&
+                    !clrParameterType.IsByRef &&
+                    bareNativeTarget is StructSymbol{IsClass: true} &&
+                    sourceType != TypeSymbol.Null &&
+                    ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
                 if (
                     requireSubstitutedParameter ||
+                        erasedNominalConstructorSlot ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(

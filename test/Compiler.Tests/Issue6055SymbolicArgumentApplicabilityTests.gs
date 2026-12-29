@@ -881,11 +881,11 @@ func Constructor(x []() -> object) Box[Item] -> Box[Item](x)
         Assert.NotEqual(0, code)
         Assert.Equal(3, output.Split(": error ").Length - 1)
         Assert.Contains("mismatched-clr-params-callables.gs(3,", output)
-        Assert.Contains("error GS0156:", output)
+        Assert.Equal(2, output.Split(": error GS0156:").Length - 1)
         Assert.Contains("mismatched-clr-params-callables.gs(4,", output)
         Assert.Contains("error GS0154:", output)
         Assert.Contains("mismatched-clr-params-callables.gs(5,", output)
-        Assert.Contains("error GS0267:", output)
+        Assert.Contains("System.Func[Item]", output)
 
         let dll = fixture.Compile(`import System
 import CallableParams
