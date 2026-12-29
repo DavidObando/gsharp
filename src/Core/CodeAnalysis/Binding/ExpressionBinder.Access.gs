@@ -314,10 +314,15 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        // The later steps can succeed only when the prefix is a type, or when the program declares a type of the called
-        // name. Each nested call that fails is bound twice, so the second try is left out where it cannot help.
+        // Each nested call that fails is bound twice, so there is a second try only when the prefix is a type, or when
+        // the program declares a type of its first name, whose fields can have the other names, or of the called name.
         if !$scope.TryResolveType(prefix, out _) &&
-            !TryLookupSourceTypeWithImportPrecedence(prefix, preferredArity: -1, syntax.LeftPart, out _) &&
+            !TryLookupSourceTypeWithImportPrecedence(
+                prefix.Split('.')[0],
+                preferredArity: -1,
+                syntax.LeftPart,
+                out _
+            ) &&
             !TryLookupSourceTypeWithImportPrecedence(
                 call.Identifier.ValueText,
                 preferredArity: -1,
@@ -333,6 +338,7 @@ internal partial class ExpressionBinder {
         }
         // The code behind a rejected call uses the variables and the narrowing that the import has left.
         let importVariables = $scope.GetDeclaredVariables()
+        let importPatternNames = binderCtx.PatternVariableNames.ToArray()
         let importNarrowing = CaptureNarrowingBindSnapshot()
         Diagnostics.TruncateTo(mark)
         $scope.RemoveVariablesDeclaredInSpan(call.SyntaxTree, call.Span)
@@ -348,7 +354,15 @@ internal partial class ExpressionBinder {
         }
         Diagnostics.TruncateTo(mark)
         Diagnostics.AddRange(importErrors)
-        $scope.RemoveVariablesDeclaredInSpan(call.SyntaxTree, call.Span)
+        // The code behind the call is bound again, but an ambiguous name is reported once for each place.
+        Diagnostics.AddRange(
+            errors.Where(
+                (error Diagnostic) -> error.Location.Span.Start >= callEnd &&
+                    error.Id == DiagnosticDescriptors.AmbiguousImportedTypeReference.Id
+            )
+        )
+        $scope.RemoveVariablesDeclaredInSpan(syntax.SyntaxTree, syntax.Span)
+        binderCtx.PatternVariableNames.IntersectWith(importPatternNames)
         for variable in importVariables {
             $scope.TryDeclareVariable(variable)
         }

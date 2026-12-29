@@ -316,6 +316,48 @@ Console.WriteLine(Environment.SpecialFolder("x", Timer.ActiveCount.CompareTo(0L)
         Assert.Equal("GS0267 GS0547", string.Join(" ", ids))
     }
 
+    /// The program declares only the first name of the call: a field of that type leads to the function that takes the
+    /// call. A call that the import accepts stays with the import.
+    /// @param argument The argument of the call.
+    /// @param expected The printed text.
+    @Theory
+    @InlineData("5", "own")
+    @InlineData("\"ab\"", "System.IO.StringReader")
+    func FieldOfProgramTypeWithFirstName_TakesTheCallThatTheImportRejects(argument string, expected string) {
+        let result = EmittedOracle.Evaluate(`package P
+import System
+
+class Factory { func StringReader(value int32) string { return "own" } }
+class System { shared { var IO Factory = Factory() } }
+
+Console.WriteLine(System.IO.StringReader(` + argument + "))")
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("$expected${Environment.NewLine}", result.Output)
+    }
+
+    /// The second try of a rejected call leaves nothing behind: a mistake after the call is reported as it is after a
+    /// call without a second try, such as the one of `StringBuilder`.
+    /// @param call The rejected call.
+    /// @param postfix What follows the call, with one mistake.
+    /// @param id The ID of the error of the postfix.
+    @Theory
+    @InlineData("Environment.SpecialFolder", "[Timer.ActiveCount.CompareTo(0L)]", "GS0547")
+    @InlineData("Text.StringBuilder", "[Timer.ActiveCount.CompareTo(0L)]", "GS0547")
+    @InlineData("Environment.SpecialFolder", `[found][int32.TryParse("1", out var found)]`, "GS0125")
+    @InlineData("Text.StringBuilder", `[found][int32.TryParse("1", out var found)]`, "GS0125")
+    @InlineData("Environment.SpecialFolder", "[found][(item is string found) ? 1 : 2]", "GS0125")
+    @InlineData("Text.StringBuilder", "[found][(item is string found) ? 1 : 2]", "GS0125")
+    func MistakeBehindARejectedCall_IsReportedBesideTheError(call string, postfix string, id string) {
+        let ids = Errors(`package P
+import System
+import System.Threading
+import System.Timers
+
+let item object = "x"
+let value = System.` + call + "(true, true, true)" + postfix).Select((diagnostic Diagnostic) -> diagnostic.Id).Order()
+        Assert.Equal(string.Join(" ", []string{"GS0267", id}.Order()), string.Join(" ", ids))
+    }
+
     /// A call that the constructor of a referenced type rejects goes to the member of the same qualified name.
     /// @param name The name of the case, for its folder.
     /// @param libraries The sources of the referenced libraries, separated by a line with a dash.
