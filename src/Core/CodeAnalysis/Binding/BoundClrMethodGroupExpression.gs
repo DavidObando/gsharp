@@ -36,13 +36,23 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
     /// imported free functions with no single declaring type.
     /// @param methodName The method-group name.
     /// @param candidates All name-matching overloads.
-    init(
+    convenience init(
+        syntax SyntaxNode?,
+        receiver BoundExpression?,
+        declaringType Type?,
+        methodName string,
+        candidates ImmutableArray[MethodInfo]
+    ) {
+        init(syntax, receiver, declaringType, methodName, candidates, default(ImmutableArray[BoundExpression]))
+    }
+
+    internal init(
         syntax SyntaxNode?,
         receiver BoundExpression?,
         declaringType Type?,
         methodName string,
         candidates ImmutableArray[MethodInfo],
-        preferredGroups ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression])
+        preferredGroups ImmutableArray[BoundExpression]
     ) : base(syntax) {
         Receiver = receiver
         DeclaringType = declaringType
