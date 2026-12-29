@@ -48,6 +48,7 @@ public class VirtualBase {
     public static string F(int x, int y) => "static";
 }
 public class VirtualMiddle : VirtualBase { public override string F(object x) => "override"; }
+public class ImportedInstance { public string F(object x, params object[] tail) => "imported"; }
 }
 `, "BareLookup")
         let program = fixture.Compile(`import System
@@ -72,6 +73,11 @@ class FromOut : Mixed {
 class FromOptional : HidesOptional { func Go() string -> F() }
 class FromHidden : HideLeaf { func Go() string -> F("a", 1) }
 class FromOverride : VirtualMiddle { func Go() string -> F("a") }
+open class SourceHider : ImportedInstance {
+    protected func F(x int64) string -> "source instance"
+    shared { func F(x string) string -> "source static" }
+}
+class FromSourceHider : SourceHider { func Go() string -> F(x: "s") }
 open class SourceBase : MemoryStream {
     shared {
         func Equals(a string, b string) bool -> true
@@ -97,13 +103,13 @@ Console.WriteLine(SourceDerived().Go() && SourceDerived().Group())
 Console.WriteLine(SourceDerived().WriteIt())
 Console.WriteLine(Outer.Inner().Go())
 Console.WriteLine(FromOverride().Go())
+Console.WriteLine(FromSourceHider().Go())
 `, "BareLookupReview", true, "/r:" + api)
         IlVerifier.Verify(program, []string{api})
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "static/static/static\nout9out\noptional/leaf\nTrue\nWa\nFalse\noverride\n".ReplaceLineEndings(
-                    Environment.NewLine
-                )
+                "static/static/static\nout9out\noptional/leaf\nTrue\nWa\nFalse\noverride\nsource static\n"
+                    .ReplaceLineEndings(Environment.NewLine)
             ),
             fixture.RunBytes(program)
         )

@@ -1900,9 +1900,12 @@ internal partial class OverloadResolver {
             return nil
         }
         let name = syntax.Identifier.ValueText
-        let BindSource = func(level StructSymbol, staticOnly bool) BoundExpression? {
+        let SelectSource = func(level StructSymbol, includeInstance bool)(
+            Status UserCandidateMatchStatus,
+            Method FunctionSymbol?
+        ) {
             let candidates = TypeMemberModel
-                .GetMethods(level, name, MemberQuery(!staticOnly, staticOnly, false, MemberKinds.Method))
+                .GetMethods(level, name, MemberQuery(includeInstance, true, false, MemberKinds.Method))
                 .Where(
                     (fn FunctionSymbol) -> !fn.IsOverride &&
                         AccessibilityChecker.IsAccessible(fn.Accessibility, level, getCurrentFunction())
@@ -1919,12 +1922,9 @@ internal partial class OverloadResolver {
                 out var selected,
                 out _
             )
-            if status == UserCandidateMatchStatus.NoApplicableCandidate {
-                return nil
-            }
-            if selected is not{} winner {
-                return BoundErrorExpression(syntax)
-            }
+            return (status, selected)
+        }
+        let BindSource = func(level StructSymbol, winner FunctionSymbol) BoundExpression? {
             if winner.IsStatic {
                 return bindUserTypeStaticCall?(level, syntax, arguments, preArgumentsNarrowing, winner)
             }
@@ -1934,12 +1934,23 @@ internal partial class OverloadResolver {
                 nil
             }
         }
-        if receiver != nil {
-            for level in owner.GetHierarchy() {
-                if BindSource(level, false) is {} source {
-                    return source
-                }
+        var sourceStatic(Owner StructSymbol, Method FunctionSymbol)? = nil
+        // A nearer applicable source declaration hides farther imported methods.
+        for level in owner.GetHierarchy() {
+            let (status, method) = SelectSource(level, receiver != nil)
+            if status == UserCandidateMatchStatus.NoApplicableCandidate {
+                continue
             }
+            if method == nil {
+                return BoundErrorExpression(syntax)
+            }
+            if !method.IsStatic {
+                return BindSource(level, method)
+            }
+            sourceStatic = (level, method)
+            break
+        }
+        if receiver != nil && sourceStatic == nil {
             if tryBindInheritedClrInstanceCall(
                 BoundVariableExpression(nil, receiver),
                 importedBase,
@@ -1958,15 +1969,16 @@ internal partial class OverloadResolver {
         }
         if TypeMemberModel.GetMethods(owner, name, MemberQuery(true, true, false, MemberKinds.Method)).IsEmpty {
             for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
-                if level is StructSymbol enclosing && BindSource(enclosing, true) is {} outer {
-                    return outer
+                if level is StructSymbol enclosing {
+                    let (status, method) = SelectSource(enclosing, false)
+                    if status != UserCandidateMatchStatus.NoApplicableCandidate {
+                        return if method != nil { BindSource(enclosing, method) } else { BoundErrorExpression(syntax) }
+                    }
                 }
             }
         }
-        for level in owner.GetHierarchy() {
-            if BindSource(level, true) is {} source {
-                return source
-            }
+        if sourceStatic is {} source {
+            return BindSource(source.Owner, source.Method)
         }
         // A rejected package call must not fall through to an unrelated imported static.
         if hasPackageFunction &&
@@ -2005,8 +2017,11 @@ internal partial class OverloadResolver {
             .GetStaticImportTypes()
             .Where((type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name))
             .ToArray()
-        if sourceImports.Length == 1 && BindSource(sourceImports[0], true) is {} importedSource {
-            return importedSource
+        if sourceImports.Length == 1 {
+            let (status, method) = SelectSource(sourceImports[0], false)
+            if status != UserCandidateMatchStatus.NoApplicableCandidate {
+                return if method != nil { BindSource(sourceImports[0], method) } else { BoundErrorExpression(syntax) }
+            }
         }
         let clrImports = Scope
             .EnumerateStaticImportClrTypes()
