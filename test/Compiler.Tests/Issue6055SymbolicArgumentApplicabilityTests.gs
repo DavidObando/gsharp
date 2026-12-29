@@ -252,6 +252,36 @@ Console.WriteLine(Memory[List[A]](items).Span[0][0].N)
     @Theory
     @InlineData("mlc")
     @InlineData("handles")
+    func CompositeArrayIndexOfUsesTheApplicableExtension(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Linq
+class Id : IEquatable[Id] {
+    var X int32
+    func Equals(other Id?) bool -> other != nil && other.X == X
+}
+func Find(items [](Id, int32), value (Id, int32)) int32 -> items.IndexOf(value)
+func FindNested(items [][]Id, value []Id) int32 -> items.IndexOf(value)
+let items = [](Id, int32){(Id{X: 1}, 1)}
+let equal = (Id{X: 1}, 1)
+Console.WriteLine(items.Contains(equal))
+Console.WriteLine(Find(items, equal))
+let inner = []Id{Id{X: 1}}
+Console.WriteLine(FindNested([][]Id{inner}, inner))
+`, "tuple-array-index", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\n0\n0\n", fixture.Run(dll))
+        Assert.Equal(typeof(MemoryExtensions), Assert.Single(ReadNamedCalls(dll, "Find", "IndexOf")).DeclaringType)
+        Assert.Equal(
+            typeof(MemoryExtensions),
+            Assert.Single(ReadNamedCalls(dll, "FindNested", "IndexOf")).DeclaringType
+        )
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
     func ExpressionTreeCollectionInitializersUseNominalAdd(mode string) {
         using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()

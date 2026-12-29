@@ -101,6 +101,8 @@ Overload resolution considers imported methods, constructors, conversion operato
 
 G# receiver functions are declared with `func (receiver T) Name(...) ...`. Imported CLR extension methods marked with `[Extension]` can also dispatch through instance syntax when their containing namespace is imported.
 
+For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
+
 ```gsharp
 import System
 import System.Linq
