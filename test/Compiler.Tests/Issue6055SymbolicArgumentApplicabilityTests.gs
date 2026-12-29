@@ -34,12 +34,14 @@ let tree Expression[Func[Pt, bool]] = (value Pt) -> items.Contains(value)
 let call = cast[MethodCallExpression](tree.Body)
 Console.WriteLine(call.Method.DeclaringType?.Name)
 Console.WriteLine(tree.Compile()(equal))
+let contains Func[Pt, bool] = items.Contains
+Console.WriteLine(contains(equal))
 let typed IList[Pt] = items
 Console.WriteLine(typed.Contains(equal))
 Console.WriteLine(typed.IndexOf(equal))
 `, "array-typed-collection-dispatch", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\n1\n", fixture.Run(dll))
+        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\nTrue\n1\n", fixture.Run(dll))
 
         let (code, output) = fixture.TryCompile(`import System
 class Item {}

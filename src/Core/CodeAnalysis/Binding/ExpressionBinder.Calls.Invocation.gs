@@ -6022,20 +6022,8 @@ internal partial class ExpressionBinder {
                 candidates.RemoveAll((candidate MethodInfo) -> WidensBranchySlotToObject(candidate))
             }
         }
-        // Issue #4036: the filter above decided WHICH candidates survive. This
-        // decides what happens to the argument once one does. When the widening
-        // member was kept because the receiver's own surface would have taken
-        // the call through a user-defined implicit conversion, the conversion
-        // was never actually APPLIED: the erased argument still presented as
-        // `object`, which is an identity match for `IList.Add(object)` and no
-        // match for `Add(double)`, so the widening member won and
-        // `List[float64]().Add(someCelsius)` threw at run time — while
-        // `List[float64](){ ...someCelsiusSlice }` printed the value, because
-        // the spread lowering converts the item to the collection's element
-        // type BEFORE binding `Add`. Apply the conversion here so the ordinary
-        // call agrees with the spread form. The widening member is still
-        // collected and still applicable — #4028 keeps it here on purpose — it
-        // simply stops winning, because a real `double` beats a boxed one.
+        // A synthesized Add can still see an explicit collection slot.
+        // Apply the element conversion before ranking that call.
         let conversionRepairTargets = MemberLookup.FindUserDefinedConversionRepairTargets(
             candidates,
             clrType,

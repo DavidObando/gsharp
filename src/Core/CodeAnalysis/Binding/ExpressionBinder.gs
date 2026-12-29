@@ -4001,11 +4001,9 @@ internal partial class ExpressionBinder {
             includeInternal
         )
         let candidates = ImmutableArray.CreateBuilder[MethodInfo]()
-        // Issue #529: use interface-aware method enumeration so that
-        // methods declared on a base interface are included in the
-        // method group for delegate conversions / member access.
         for method in ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(declaringType, flags) {
             if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) ||
+                (!wantStatic && !MemberLookup.IsInterfaceMethodOnReceiver(declaringType, method, false)) ||
                 !ClrMemberVisibility.IsVisible(method, CanAccessInternalsOf(method.DeclaringType)) {
                 continue
             }

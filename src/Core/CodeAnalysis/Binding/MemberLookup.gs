@@ -1998,13 +1998,12 @@ internal class MemberLookup {
                 }
             }
             // Walk transitive interfaces for DIMs not surfaced by the concrete type.
-            let receiverIsInterface = clrType.IsInterface
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
                 for m in ClrTypeUtilities.SafeGetMethods(iface, BindingFlags.Public | BindingFlags.Instance) {
                     if !ClrTypeUtilities.EmittedMemberNameMatches(m, name) {
                         continue
                     }
-                    if receiverIsInterface || (includeExplicitInterfaceMembers && !clrType.IsArray) || !m.IsAbstract {
+                    if IsInterfaceMethodOnReceiver(clrType, m, includeExplicitInterfaceMembers) {
                         if !IsMethodHiddenByExisting(result, m) {
                             result.Add(m)
                         }
@@ -2013,6 +2012,12 @@ internal class MemberLookup {
             }
             return result
         }
+
+        internal func IsInterfaceMethodOnReceiver(receiver Type, method MethodInfo, includeExplicit bool) bool ->
+        method.DeclaringType?.IsInterface != true ||
+            receiver.IsInterface ||
+            !method.IsAbstract ||
+            (includeExplicit && !receiver.IsArray)
 
         /// Issue #4013: the interface declaring an abstract instance member named
         /// [`name`](paramref) that [`clrType`](paramref) — a class —
