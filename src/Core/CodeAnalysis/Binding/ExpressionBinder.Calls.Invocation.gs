@@ -5012,6 +5012,7 @@ internal partial class ExpressionBinder {
             }
             if ce.TypeArgumentList is {} staticTypeArgumentList &&
                 TryHandleFailedClrMethodTypeArguments(
+                    ce,
                     classSymbol.GetVisibleStaticCandidateMethods(methodName),
                     default(IReadOnlyList[MethodInfo]?),
                     staticTypeArgumentList,
@@ -5601,6 +5602,7 @@ internal partial class ExpressionBinder {
                 receiver != nil &&
                 CollectSymbolicPathClrCandidates(receiver.Type, methodName) is {} symbolicClrCandidates &&
                 TryHandleFailedClrMethodTypeArguments(
+                    ce,
                     symbolicClrCandidates,
                     CollectApplicableExtensionTypeArgumentCandidates(
                         receiver.Type,
@@ -6872,6 +6874,7 @@ internal partial class ExpressionBinder {
         if ce.TypeArgumentList is {} instanceTypeArgumentList &&
             WithInterfaceObjectFallbackCandidates(clrType, candidates, methodName) is {} instanceTypeArgCandidates &&
             TryHandleFailedClrMethodTypeArguments(
+                ce,
                 instanceTypeArgCandidates,
                 CollectApplicableExtensionTypeArgumentCandidates(
                     effectiveReceiverType,
@@ -8443,11 +8446,14 @@ internal partial class ExpressionBinder {
                     } else {
                         firstGenericArity
                     }
-                    Diagnostics.ReportWrongTypeArgumentCount(
-                        typeArgList.Location,
-                        methodName,
-                        expectedArity,
-                        explicitArity
+                    Diagnostics.ReportInapplicableCall(
+                        ce,
+                        () -> Diagnostics.ReportWrongTypeArgumentCount(
+                            typeArgList.Location,
+                            methodName,
+                            expectedArity,
+                            explicitArity
+                        )
                     )
                 }
                 result = BoundErrorExpression(nil)
@@ -8615,6 +8621,7 @@ internal partial class ExpressionBinder {
     /// generic (#6203). Suppresses GS0159 when a matching-arity generic candidate exists after GS0113
     /// (#6200, #6201).
     private func TryHandleFailedClrMethodTypeArguments(
+        call CallExpressionSyntax,
         directCandidates IReadOnlyList[MethodInfo]?,
         extensionCandidates IReadOnlyList[MethodInfo]?,
         typeArgumentList TypeArgumentListSyntax,
@@ -8676,11 +8683,14 @@ internal partial class ExpressionBinder {
             } else {
                 firstGenericArity
             }
-            Diagnostics.ReportWrongTypeArgumentCount(
-                typeArgumentList.Location,
-                methodName,
-                expectedArity,
-                explicitArity
+            Diagnostics.ReportInapplicableCall(
+                call,
+                () -> Diagnostics.ReportWrongTypeArgumentCount(
+                    typeArgumentList.Location,
+                    methodName,
+                    expectedArity,
+                    explicitArity
+                )
             )
             return true
         }
