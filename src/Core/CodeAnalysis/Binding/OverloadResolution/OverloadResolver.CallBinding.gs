@@ -1925,7 +1925,8 @@ internal partial class OverloadResolver {
             )
             return (
                 status != UserCandidateMatchStatus.NoApplicableCandidate ||
-                    (staticRecoveryContext && !applicable.IsEmpty),
+                    (staticRecoveryContext && !applicable.IsEmpty) ||
+                    WouldBypassNilSafety(candidates, arguments, argumentNames, syntax),
                 selected
             )
         }

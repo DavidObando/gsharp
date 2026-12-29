@@ -959,6 +959,7 @@ internal partial class OverloadResolver {
         if overloads.IsDefaultOrEmpty {
             return false
         }
+
         let candidates = List[FunctionSymbol](overloads.Length)
         for cand in overloads {
             candidates.Add(cand)
@@ -996,6 +997,51 @@ internal partial class OverloadResolver {
             )
         )
         return true
+    }
+
+    // Test the shape without changing the source argument or its diagnostic.
+    private func WouldBypassNilSafety(
+        candidates ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        names ImmutableArray[string],
+        syntax CallExpressionSyntax
+    ) bool {
+        for candidate in candidates {
+            if candidate.IsGeneric || !IsApplicableUserCallable(candidate, arguments.Length, names) {
+                continue
+            }
+            var probe ImmutableArray[BoundExpression].Builder? = nil
+            for var index = 0; index < arguments.Length; index++ {
+                let slot = MapArgumentIndexToParameterSlot(candidate, names, index, 0, candidate.Parameters.Length)
+                if slot < 0 || slot >= candidate.Parameters.Length {
+                    continue
+                }
+                let parameter = candidate.Parameters[slot]
+                let argument = arguments[index]
+                if parameter.RefKind == RefKind.None &&
+                    !parameter.IsVariadic &&
+                    (
+                        IsNullableReferenceGateRejected(argument.Type, parameter.Type) ||
+                            (
+                                argument.Type == TypeSymbol.Null &&
+                                    IsReferenceLikeType(parameter.Type) &&
+                                    !conversions.ClassifyArgumentConversion(argument, parameter.Type).IsImplicit
+                            )
+                    ) {
+                    if probe == nil {
+                        probe = arguments.ToBuilder()
+                    }
+                    if probe is {} builder {
+                        builder[index] = BoundDefaultExpression(nil, parameter.Type)
+                    }
+                }
+            }
+            if probe != nil &&
+                IsConvertibilityApplicable(candidate, arguments.Length, names, probe, callSyntax: syntax) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Checks whether a source callable member signature accepts the call arguments without emitting

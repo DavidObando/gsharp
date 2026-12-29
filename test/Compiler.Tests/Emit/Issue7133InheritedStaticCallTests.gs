@@ -267,4 +267,23 @@ class SourceChild : Other {
         Assert.NotEqual(0, code)
         Assert.Equal(2, output.Split("error GS0130", StringSplitOptions.None).Length - 1)
     }
+
+    @Fact
+    func RecoveryDoesNotBypassTheNearerNullSafetyDiagnostic() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+namespace BareLookup {
+public class Imported { public static string F(string? value) => "imported"; }
+}
+`, "BareLookup")
+        let (code, output) = fixture.TryCompile(`import BareLookup
+class Derived : Imported {
+    func F() string -> "instance"
+    shared { func F(value string, tail ...string) string -> "source" }
+    func Go() string -> F(nil)
+}
+`, "UnsafeNullArgument", false, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0154", output)
+    }
 }
