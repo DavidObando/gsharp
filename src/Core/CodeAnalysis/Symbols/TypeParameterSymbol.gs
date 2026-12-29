@@ -216,15 +216,21 @@ class TypeParameterSymbol : TypeSymbol {
 
     /// Gets the next step of the chain of class bounds. The overridden method decides about an override, as in C#,
     /// where an override does not state its constraints.
-    internal prop Bound TypeSymbol? -> InheritedBound ?? ClassConstraint ?? TypeParameterBound
+    internal prop Bound TypeSymbol? -> InheritedBound ?? DeclaredBound
+
+    /// Gets the class bound that this type parameter states itself. Every call and the emitted metadata enforce it, unlike
+    /// (cref:InheritedBound).
+    internal prop DeclaredBound TypeSymbol? -> ClassConstraint ?? TypeParameterBound
 
     /// Gets or sets whether the class bound of this type parameter is unknown because of an error or a warning that is
     /// reported elsewhere. The named constraint did not bind, it binds to a type that cannot be a constraint (GS0153),
-    /// or it closes a cycle (GS0581). A type parameter of an override has it from the overridden method too, also when
-    /// a constraint there needs an assembly that was not supplied, or when there is no method to override. A check that
-    /// would read the empty constraint slots as "no bound" stays silent then, as the exception test of a `catch` clause
-    /// does.
+    /// or it closes a cycle (GS0581). A check that would read the empty constraint slots as "no bound" stays silent then,
+    /// as the exception test of `throw` and of a `catch` clause does.
     internal prop HasInvalidConstraint bool
+
+    /// Gets or sets whether (cref:InheritedBound) is unknown: the overridden method has an invalid constraint, or one that
+    /// needs an assembly that was not supplied, or there is no method to override.
+    internal prop HasUnknownInheritedBound bool
 
     /// Gets or sets whether this type parameter declares `allows ref struct` (`GenericParameterAttributes.AllowByRefLike`).
     internal prop AllowsByRefLike bool

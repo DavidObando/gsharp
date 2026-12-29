@@ -2783,7 +2783,8 @@ positions:
 The surrounding `??` / conditional takes the **sibling** operand's type
 (`s ?? throw e` has the type of `s`'s underlying type; `cond ? a : throw e` has
 the type of `a`). The thrown operand must be a `System.Exception` (or derived),
-or a value of a type parameter whose class constraint or bound is such a type,
+or a value of a type parameter that declares such a type as its class constraint or
+bound (an override has to state it again, because an inherited one does not count),
 exactly as for the throw statement; otherwise `GS0155` ("cannot convert … to
 System.Exception") is reported. The emitter lowers a throw-expression to the
 operand followed by CIL `throw`; because that never returns, the code after it

@@ -667,26 +667,31 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
-    /// Tells whether `throw` accepts a value of [`type`](paramref) and a `catch` clause can name it (C# CS0155):
-    /// an exception type, by (cref:IsAssignableToExceptionType), or a type parameter whose
-    /// (cref:TypeParameterSymbol.Bound) leads to one. Such a bound proves that every type argument derives
-    /// from `System.Exception`. A constraint on the chain that has an error
-    /// (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the bound unknown, so the type is accepted.
-    /// So is an imported type whose hierarchy needs an assembly that was not supplied, which is only a warning
-    /// (GS9100).
+    /// Tells whether `throw` accepts a value of [`type`](paramref), or a `catch` clause can name it (C# CS0155):
+    /// an exception type, by (cref:IsAssignableToExceptionType), or a type parameter whose chain of bounds leads to
+    /// one. A constraint on the chain that has an error (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the
+    /// bound unknown, so the type is accepted. So is an imported type with a base class in an assembly that was not
+    /// supplied, which is only a warning (GS9100).
     /// O(d) for a chain of d bounds, plus the base walk of the final type.
-    internal func IsExceptionType(type TypeSymbol?, exceptionType TypeSymbol, references ReferenceResolver?) bool {
+    /// @param inheritedBounds Whether the bound that an override inherits counts. Calls of an override do not enforce
+    /// it, so it proves nothing about a value that is thrown. A clause that never matches does no harm.
+    internal func IsExceptionType(
+        type TypeSymbol?,
+        exceptionType TypeSymbol,
+        references ReferenceResolver?,
+        inheritedBounds bool = false
+    ) bool {
         var current TypeSymbol? = type
         // The chain ends: the declaration binder clears a cyclic dependent bound
         // when it reports GS0581.
         while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) is TypeParameterSymbol parameter {
-            if parameter.HasInvalidConstraint {
+            if parameter.HasInvalidConstraint || (inheritedBounds && parameter.HasUnknownInheritedBound) {
                 return true
             }
-            current = parameter.Bound
+            current = if inheritedBounds { parameter.Bound } else { parameter.DeclaredBound }
         }
         return IsAssignableToExceptionType(current, exceptionType, references) ||
-            DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(current, references, out _)
+            DeclarationBinderHandleQueries.MayDeriveFrom(current, typeof(Exception), references)
     }
 
     /// Tells whether an earlier unfiltered `catch (handler)` already catches `thrown` (ADR-0177 D).

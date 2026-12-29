@@ -466,7 +466,12 @@ internal partial class StatementBinder {
                     catchType = declared
                 }
                 catchTypeValid = declared != nil && declared != TypeSymbol.Error
-                if !StatementBinderHandleQueries.IsExceptionType(catchType, exceptionType, binderCtx.References) {
+                if !StatementBinderHandleQueries.IsExceptionType(
+                    catchType,
+                    exceptionType,
+                    binderCtx.References,
+                    inheritedBounds: true
+                ) {
                     Diagnostics.ReportCatchTypeNotException(typeClause.Location, catchType)
                     catchTypeValid = false
                 }
