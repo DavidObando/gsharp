@@ -1349,7 +1349,9 @@ internal partial class DeclarationBinder {
         if importedBaseType != nil {
             structSymbol.SetImportedBaseType(importedBaseType)
         }
-        structSymbol.HasInvalidBaseClause = (baseClassSymbol ?? importedBaseType) == nil &&
+        // The base clause of a struct names only interfaces, so a struct with an error there has no unknown base.
+        structSymbol.HasInvalidBaseClause = structSymbol.IsClass &&
+            (baseClassSymbol ?? importedBaseType) == nil &&
             Diagnostics.HasErrorSince(clauseStart)
         // Header identities include declared interfaces and the compiler-owned data equality contract.
         if structSymbol.IsData && !DataEqualityMemberModel.ListsSelfEquatable(structSymbol, implementedClrInterfaces) {
@@ -2061,6 +2063,7 @@ internal partial class DeclarationBinder {
                         let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)
                         var baseMethod FunctionSymbol? = nil
                         var baseSignatureMatch FunctionSymbol? = nil
+                        var overloadIsKnown = false
                         for candidate in baseOverloads {
                             baseMethod ??= candidate
                             let candidateTypeArgSubst = WithMethodTypeParameterSubstitution(
@@ -2068,6 +2071,8 @@ internal partial class DeclarationBinder {
                                 candidate,
                                 methodTypeParameters
                             )
+                            overloadIsKnown = overloadIsKnown ||
+                                IsSameOverload(candidate, methodTypeParameters, methodParameters, candidateTypeArgSubst)
                             if SignaturesMatch(
                                 candidate,
                                 methodParameters,
@@ -2135,6 +2140,9 @@ internal partial class DeclarationBinder {
                                     DeclaringBase(structSymbol, baseSignatureMatch)
                                 )
                             }
+                        } else if structSymbol.HasUnknownBase && !overloadIsKnown {
+                            // The unknown base can declare the overload that is overridden here, and its error is
+                            // reported at the base clause. The same overload in a known class would hide it.
                         } else if !baseMethod.IsOpen {
                             Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
                         } else {
@@ -2730,7 +2738,12 @@ internal partial class DeclarationBinder {
                             indexerParameters,
                             out var baseProp
                         ) {
-                        if !baseProp.IsVirtual && !baseProp.IsOverride {
+                        if isIndexer &&
+                            structSymbol.HasUnknownBase &&
+                            !HaveSameIndexerSignature(baseProp.Parameters, indexerParameters, baseTypeSubst) {
+                            // As for a method: the unknown base can declare the indexer that is overridden here, also when
+                            // the known member is a property named `Item`.
+                        } else if !baseProp.IsVirtual && !baseProp.IsOverride {
                             Diagnostics.ReportOverrideOfSealedMethod(propSyntax.Identifier.Location, propName)
                         } else if isIndexer != baseProp.IsIndexer ||
                             (
