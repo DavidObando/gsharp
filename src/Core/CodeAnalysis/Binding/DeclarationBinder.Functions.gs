@@ -1154,6 +1154,7 @@ internal partial class DeclarationBinder {
                 symbol.HasDefaultConstructorConstraint = false
                 symbol.HasUnmanagedConstraint = false
                 symbol.HasInvalidConstraint = false
+                symbol.HasUnknownInheritedBound = false
                 symbol.InheritedBound = nil
             }
             return existingSymbols
@@ -2333,13 +2334,8 @@ internal partial class DeclarationBinder {
             isAsync bool,
             isAsyncVoid bool
         ) bool {
-            let inherited = if DeclaringBase(derived, baseMethod) is {} declaring {
-                SubstituteInstanceMethodForOwner(declaring, baseMethod)
-            } else {
-                baseMethod
-            }
             return SignaturesMatch(
-                inherited,
+                InheritedMethod(derived, baseMethod),
                 parameters,
                 returnType,
                 returnRefKind,
@@ -2347,6 +2343,40 @@ internal partial class DeclarationBinder {
                 isAsync,
                 isAsyncVoid
             )
+        }
+
+        /// Whether a base method is the same overload as a new method of its name (ADR-0063 §1): the number of type
+        /// parameters, and the types and ref-kinds of the parameters, but not the return type.
+        /// O(d + p) for d ancestors and p parameters.
+        /// @param derived The class that declares the new method.
+        /// @param baseMethod The base method.
+        /// @param typeParameters The type parameters of the new method.
+        /// @param parameters The parameters of the new method.
+        /// @returns `true` when the new method cannot be an overload beside the base method.
+        private func IsSameOverload(
+            derived StructSymbol,
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol]
+        ) bool {
+            let baseArity = if baseMethod.TypeParameters.IsDefault { 0 } else { baseMethod.TypeParameters.Length }
+            let arity = if typeParameters.IsDefault { 0 } else { typeParameters.Length }
+            // Indexers are overloaded by the same rule for their parameters.
+            return baseArity == arity &&
+                HaveSameIndexerSignature(
+                    GetCallableParameters(InheritedMethod(derived, baseMethod)),
+                    parameters,
+                    TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters)
+                )
+        }
+
+        /// The base method as [`derived`](paramref) inherits it: with the type arguments of the class that declares
+        /// it and of the classes around that class. O(d) for d ancestors.
+        private func InheritedMethod(derived StructSymbol, baseMethod FunctionSymbol) FunctionSymbol {
+            if DeclaringBase(derived, baseMethod) is {} declaring {
+                return SubstituteInstanceMethodForOwner(declaring, baseMethod)
+            }
+            return baseMethod
         }
 
         /// Gives each type parameter of an override the bound of the type parameter at the same place of the overridden
@@ -2372,7 +2402,8 @@ internal partial class DeclarationBinder {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
                     overridden.Contains(parameter) {
-                    overriding[i].HasInvalidConstraint |= parameter.HasInvalidConstraint
+                    overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
+                        parameter.HasUnknownInheritedBound
                     bound = parameter.Bound
                 }
                 overriding[i].InheritedBound = if bound is {} end {
@@ -2413,7 +2444,7 @@ internal partial class DeclarationBinder {
 
         private func MarkBoundsUnknown(typeParameters ImmutableArray[TypeParameterSymbol]) {
             for parameter in typeParameters {
-                parameter.HasInvalidConstraint = true
+                parameter.HasUnknownInheritedBound = true
             }
         }
 

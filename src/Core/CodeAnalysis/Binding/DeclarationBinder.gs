@@ -685,6 +685,7 @@ internal partial class DeclarationBinder {
                     // lookup, the emitter, etc.) terminate. Binding already
                     // failed, so the program will not be emitted.
                     currentDef.SetBaseClass(nil)
+                    currentDef.HasInvalidBaseClause = true
                     break
                 }
                 if acyclic.Contains(currentDef) {

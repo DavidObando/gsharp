@@ -1148,6 +1148,7 @@ internal partial class DeclarationBinder {
         // implemented by this class. A base class, if present, must be the
         // first identifier of its part. All same-compilation type shells are already
         // declared, and the global binder orders class bodies base-first.
+        let clauseStart = Diagnostics.Count
         var baseClassSymbol StructSymbol? = nil
         var importedBaseType TypeSymbol? = nil
         var baseClassClause TypeClauseSyntax? = nil
@@ -1348,6 +1349,10 @@ internal partial class DeclarationBinder {
         if importedBaseType != nil {
             structSymbol.SetImportedBaseType(importedBaseType)
         }
+        // The base clause of a struct names only interfaces, so a struct with an error there has no unknown base.
+        structSymbol.HasInvalidBaseClause = structSymbol.IsClass &&
+            (baseClassSymbol ?? importedBaseType) == nil &&
+            Diagnostics.HasErrorSince(clauseStart)
         // Header identities include declared interfaces and the compiler-owned data equality contract.
         if structSymbol.IsData && !DataEqualityMemberModel.ListsSelfEquatable(structSymbol, implementedClrInterfaces) {
             implementedClrInterfaces.Add(DataEqualityMemberModel.CreateSelfEquatable(structSymbol))
@@ -1361,6 +1366,26 @@ internal partial class DeclarationBinder {
             implementedInterfaces,
             implementedClrInterfaces
         )
+    }
+
+    /// Reports why an override matches no member of the imported base; silent when the base is unknown,
+    /// because its error is reported at the base clause.
+    private func ReportFailedOverride[T MemberInfo](
+        derived StructSymbol,
+        match ExternalClrOverrideResolver.MatchResult[T],
+        location TextLocation,
+        memberName string
+    ) {
+        if derived.HasUnknownBase {
+            return
+        }
+        if match.IsSealed {
+            Diagnostics.ReportOverrideOfSealedMethod(location, memberName)
+        } else if match.SawName {
+            Diagnostics.ReportOverrideSignatureMismatch(location, memberName)
+        } else {
+            Diagnostics.ReportNoBaseMethodToOverride(location, memberName)
+        }
     }
 
     private func IsComImportClass(symbol StructSymbol) bool -> symbol.IsClass && IsComImportType(symbol)
@@ -2037,8 +2062,11 @@ internal partial class DeclarationBinder {
                             ImmutableArray[FunctionSymbol].Empty
                         var baseMethod FunctionSymbol? = nil
                         var baseSignatureMatch FunctionSymbol? = nil
+                        var overloadIsKnown = false
                         for candidate in baseOverloads {
                             baseMethod ??= candidate
+                            overloadIsKnown = overloadIsKnown ||
+                                IsSameOverload(structSymbol, candidate, methodTypeParameters, methodParameters)
                             if MatchesBaseMethod(
                                 structSymbol,
                                 candidate,
@@ -2088,15 +2116,13 @@ internal partial class DeclarationBinder {
                                         unsupportedOverride.FeatureName
                                     )
                                 }
-                            } else if externalMatch.IsSealed {
-                                Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
-                            } else if externalMatch.SawName {
-                                Diagnostics.ReportOverrideSignatureMismatch(
+                            } else {
+                                ReportFailedOverride(
+                                    structSymbol,
+                                    externalMatch,
                                     methodSyntax.Identifier.Location,
                                     methodName
                                 )
-                            } else {
-                                Diagnostics.ReportNoBaseMethodToOverride(methodSyntax.Identifier.Location, methodName)
                             }
                         } else if baseSignatureMatch != nil {
                             if !baseSignatureMatch.IsOpen {
@@ -2109,6 +2135,9 @@ internal partial class DeclarationBinder {
                                     DeclaringBase(structSymbol, baseSignatureMatch)
                                 )
                             }
+                        } else if structSymbol.HasUnknownBase && !overloadIsKnown {
+                            // The unknown base can declare the overload that is overridden here, and its error is
+                            // reported at the base clause. The same overload in a known class would hide it.
                         } else if !baseMethod.IsOpen {
                             Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
                         } else {
@@ -2699,7 +2728,12 @@ internal partial class DeclarationBinder {
                             indexerParameters,
                             out var baseProp
                         ) {
-                        if !baseProp.IsVirtual && !baseProp.IsOverride {
+                        if isIndexer &&
+                            structSymbol.HasUnknownBase &&
+                            !HaveSameIndexerSignature(baseProp.Parameters, indexerParameters, baseTypeSubst) {
+                            // As for a method: the unknown base can declare the indexer that is overridden here, also when
+                            // the known member is a property named `Item`.
+                        } else if !baseProp.IsVirtual && !baseProp.IsOverride {
                             Diagnostics.ReportOverrideOfSealedMethod(propSyntax.Identifier.Location, propName)
                         } else if isIndexer != baseProp.IsIndexer ||
                             (
@@ -2802,12 +2836,8 @@ internal partial class DeclarationBinder {
                                     unsupportedPropOverride.FeatureName
                                 )
                             }
-                        } else if externalMatch.IsSealed {
-                            Diagnostics.ReportOverrideOfSealedMethod(propSyntax.Identifier.Location, propName)
-                        } else if externalMatch.SawName {
-                            Diagnostics.ReportOverrideSignatureMismatch(propSyntax.Identifier.Location, propName)
                         } else {
-                            Diagnostics.ReportNoBaseMethodToOverride(propSyntax.Identifier.Location, propName)
+                            ReportFailedOverride(structSymbol, externalMatch, propSyntax.Identifier.Location, propName)
                         }
                     }
                 }
@@ -3100,12 +3130,13 @@ internal partial class DeclarationBinder {
                                     unsupportedEventOverride.FeatureName
                                 )
                             }
-                        } else if externalMatch.IsSealed {
-                            Diagnostics.ReportOverrideOfSealedMethod(eventSyntax.Identifier.Location, eventName)
-                        } else if externalMatch.SawName {
-                            Diagnostics.ReportOverrideSignatureMismatch(eventSyntax.Identifier.Location, eventName)
                         } else {
-                            Diagnostics.ReportNoBaseMethodToOverride(eventSyntax.Identifier.Location, eventName)
+                            ReportFailedOverride(
+                                structSymbol,
+                                externalMatch,
+                                eventSyntax.Identifier.Location,
+                                eventName
+                            )
                         }
                     }
                 }
