@@ -4,8 +4,6 @@
 
 package GSharp.Formatting.Tests
 
-import GSharp.Core.CodeAnalysis.Text
-import GSharp.Formatting
 import Xunit
 
 /// Issue #6615: the parameter list of a function literal, and the operands
@@ -14,7 +12,7 @@ import Xunit
 class Issue6615LayoutTests {
     @Fact
     func Format_WritesNoSpaceBetweenFuncAndTheParametersOfAFunctionLiteral() {
-        AssertFormats(`var increment Func[int32, int32] = func (x int32) int32 {
+        FormatterAssertions.Formats(`var increment Func[int32, int32] = func (x int32) int32 {
     return x + 1
 }
 var greet Action = func () {
@@ -31,7 +29,7 @@ var greet Action = func() {
 
     @Fact
     func Format_KeepsTheSpaceBeforeAReceiverClause() {
-        AssertFormats(`func (p Point) Twice() int32 {
+        FormatterAssertions.Formats(`func (p Point) Twice() int32 {
     return p.X * 2
 }
 `, `func (p Point) Twice() int32 {
@@ -42,7 +40,7 @@ var greet Action = func() {
 
     @Fact
     func Format_NestsTheArgumentsOfAQualifiedCallThatContinuesAnAndExpression() {
-        AssertFormats(`func Matches(value object, arrayElementType TypeSymbol) bool {
+        FormatterAssertions.Formats(`func Matches(value object, arrayElementType TypeSymbol) bool {
     return value is Array array && array.GetType().GetElementType() is {} runtimeElementType && DeclarationBinderHandleQueries.TryResolveRuntimeContainerElementType(arrayElementType, out var declaredRuntimeElementType) && !runtimeElementType.IsSameAs(declaredRuntimeElementType)
 }
 `, `func Matches(value object, arrayElementType TypeSymbol) bool {
@@ -61,7 +59,7 @@ var greet Action = func() {
     // stays together with its argument list, so the expression breaks at its operators.
     @Fact
     func Format_BreaksAtTheOperatorsBeforeTheArgumentsOfAQualifiedCall() {
-        AssertFormats(`func Check(slots []Slot) {
+        FormatterAssertions.Formats(`func Check(slots []Slot) {
     for slot in slots {
         if slot.IsDeclared {
             if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(slotParam) && !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
@@ -87,7 +85,7 @@ var greet Action = func() {
 
     @Fact
     func Format_NestsTheArgumentsOfACallThatContinuesACoalescingExpression() {
-        AssertFormats(`func Name(a string?, b string) string {
+        FormatterAssertions.Formats(`func Name(a string?, b string) string {
     return a ?? Join(b, "a fairly long literal argument number one", "a fairly long literal argument two that makes the line far too long to fit", b)
 }
 `, `func Name(a string?, b string) string {
@@ -104,7 +102,7 @@ var greet Action = func() {
 
     @Fact
     func Format_NestsTheArgumentsOfACallThatContinuesAConcatenation() {
-        AssertFormats(`func Name(a string, b string) string {
+        FormatterAssertions.Formats(`func Name(a string, b string) string {
     return a + Join(b, "a fairly long literal argument number one", "a fairly long literal argument two that makes the line far too long to fit", a)
 }
 `, `func Name(a string, b string) string {
@@ -121,7 +119,7 @@ var greet Action = func() {
 
     @Fact
     func Format_BreaksALongForHeaderBetweenClausesAndKeepsThePostClauseWhole() {
-        AssertFormats(`func Run(count int32, ready bool, items []string) {
+        FormatterAssertions.Formats(`func Run(count int32, ready bool, items []string) {
     for var index = 0; index < count && ready && items.Length > index && items[index] != "a very long stop marker"; index = index + 1 {
         Console.WriteLine(index)
     }
@@ -145,7 +143,7 @@ var greet Action = func() {
     @Fact
     func Format_NestsABrokenOperandInsideAForClauseUnderTheClause() {
         // The header at ClrOverloadResolution.gs:4574-4575, at a depth where its condition does not fit.
-        AssertFormats(`func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
+        FormatterAssertions.Formats(`func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
     if ready {
         if ready {
             if ready {
@@ -193,7 +191,7 @@ var greet Action = func() {
     // Issue4962IfExpressionInitializerEmitTests.gs:48, with arguments that do not fit on one line.
     @Fact
     func Format_NestsAWrappedCallInAnIfConditionUnderTheCondition() {
-        AssertFormats(`func Run(a int32) {
+        FormatterAssertions.Formats(`func Run(a int32) {
     if var b = Tick("b", a * 2); Check("b", b, "a fairly long literal argument number one", "a fairly long literal argument two that makes the line too long") {
         Console.WriteLine(b)
     }
@@ -214,7 +212,7 @@ var greet Action = func() {
 
     @Fact
     func Format_KeepsAShortIfInitializerHeaderOnOneLine() {
-        AssertFormats(`func Run(a int32) {
+        FormatterAssertions.Formats(`func Run(a int32) {
     if var b = Tick("b", a * 2); Check("b", b, 4) {
         Console.WriteLine(b)
     }
@@ -230,7 +228,7 @@ var greet Action = func() {
     // Binder.gs: the arguments of a call that follows a broken assignment target indent from the line of its `(`.
     @Fact
     func Format_IndentsTheArgumentsOfACallAfterABrokenAssignmentTarget() {
-        AssertFormats(`func F() {
+        FormatterAssertions.Formats(`func F() {
     binder.binderCtx.Services.AttributeUseSiteContexts = CreateUseSiteContexts(structs, interfaces, functions, binder.$scope.GetDeclaredDelegates(), enums, variables)
 }
 `, `func F() {
@@ -252,7 +250,7 @@ var greet Action = func() {
     // An indexer `[` at the end of a broken assignment target.
     @Fact
     func Format_IndentsTheArgumentsOfACallAfterABrokenIndexedAssignmentTarget() {
-        AssertFormats(`func F() {
+        FormatterAssertions.Formats(`func F() {
     binder.binderCtx.Services.AttributeUseSiteContexts[key] = CreateUseSiteContexts(structs, interfaces, functions, delegates, enums, variables)
 }
 `, `func F() {
@@ -274,7 +272,7 @@ var greet Action = func() {
     // A type name with type arguments before the `(`.
     @Fact
     func Format_IndentsTheArgumentsOfAGenericTypeNameAfterABrokenAssignmentTarget() {
-        AssertFormats(`func F() {
+        FormatterAssertions.Formats(`func F() {
     binder.binderCtx.Services.AttributeUseSiteContextsByName = Dictionary[string, AttributeUseSiteContext](StringComparer.Ordinal, capacity: initialCapacity)
 }
 `, `func F() {
@@ -292,7 +290,7 @@ var greet Action = func() {
     // ExpressionBinder.SwitchExpr.gs: the `[` of a chain link indents its contents from the link line.
     @Fact
     func Format_IndentsTheTypeArgumentsOfABrokenChainLink() {
-        AssertFormats(`func F() {
+        FormatterAssertions.Formats(`func F() {
     let builders = ImmutableArray.CreateBuilder[(Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)]()
 }
 `, `func F() {
@@ -307,7 +305,7 @@ var greet Action = func() {
     // BoundNullConditionalAccessExpression.gs: the blocks and the broken condition of an `if` operand nest under the `if`.
     @Fact
     func Format_NestsTheBlocksAndConditionOfAnIfOperandUnderTheIf() {
-        AssertFormats(`class C {
+        FormatterAssertions.Formats(`class C {
     init() {
         ResultSlot = resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol {
             LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
@@ -333,7 +331,7 @@ var greet Action = func() {
     // The `else if` blocks and condition of an operand nest under the first `if` of the chain.
     @Fact
     func Format_NestsAnElseIfChainOperandUnderItsFirstIf() {
-        AssertFormats(`class C {
+        FormatterAssertions.Formats(`class C {
     init() {
         ResultSlot = resultSlot ?? if first.IsSomethingVeryLongIndeed(out var firstValueWithAVeryLongName) && firstValueWithAVeryLongName != nil { firstValueWithAVeryLongName } else if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol { nullableUnderlying } else { fallback }
     }
@@ -358,7 +356,7 @@ var greet Action = func() {
     // RefCapabilities.gs: the arms of a `switch` operand of a broken `||` nest under the `switch`.
     @Fact
     func Format_NestsTheArmsOfASwitchOperandUnderTheSwitch() {
-        AssertFormats(`func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) || IsOtherRefReturningCall(expression) || switch expression {
+        FormatterAssertions.Formats(`func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) || IsOtherRefReturningCall(expression) || switch expression {
     case call is BoundFunctionPointerInvocationExpression: call.ReturnRefKind != RefKind.None
     default: false
 }
@@ -374,7 +372,7 @@ var greet Action = func() {
     // An `if` that continues a broken `&&` nests its condition and blocks under the `if`.
     @Fact
     func Format_NestsTheBlocksOfAnIfOperandOfAnAndExpression() {
-        AssertFormats(`func F() bool {
+        FormatterAssertions.Formats(`func F() bool {
     return isEnabledForThisParticularCompilationUnit && if type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol {
         true
     } else {
@@ -397,7 +395,7 @@ var greet Action = func() {
     // from the `{` of the enclosing block after a wrapped condition.
     @Fact
     func Format_IndentsAStandaloneBlockFromItsOwnBraceAfterAWrappedCondition() {
-        AssertFormats(`func F() {
+        FormatterAssertions.Formats(`func F() {
     if returnType is ArrayTypeSymbol && invokedMethodWithALongName.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax declaration {
         var mapped int32
         {
@@ -424,7 +422,7 @@ var greet Action = func() {
 
     @Fact
     func Format_NestsTheBlocksOfAConditionalOperandUnderTheConditional() {
-        AssertFormats(`func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
+        FormatterAssertions.Formats(`func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
     return resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol {
         LocalVariableSymbol("_result", isReadOnly: false, type)
     } else {
@@ -445,7 +443,7 @@ var greet Action = func() {
 
     @Fact
     func Format_KeepsAConditionalOperandThatFitsOnTheLineOfItsOperator() {
-        AssertFormats(`func Slot(slot string?, ready bool) string {
+        FormatterAssertions.Formats(`func Slot(slot string?, ready bool) string {
     return slot ?? if ready { "ready" } else { "waiting" }
 }
 `, `func Slot(slot string?, ready bool) string {
@@ -456,7 +454,7 @@ var greet Action = func() {
 
     @Fact
     func Format_NestsTheArgumentsOfAnUnbrokenCalleeAfterAnEarlierWrappedCall() {
-        AssertFormats(`func Matches(ready bool) bool {
+        FormatterAssertions.Formats(`func Matches(ready bool) bool {
     return ready && Compare("a fairly long literal argument number one", "a fairly long literal argument number two", "three") == Service.Check("a fairly long literal argument number four", "a fairly long literal argument number five", "six")
 }
 `, `func Matches(ready bool) bool {
@@ -477,7 +475,7 @@ var greet Action = func() {
     // The guard continuations of an `if let` operand nest under the `if let`, as an `if` operand's do.
     @Fact
     func Format_NestsTheGuardOfAnIfLetOperandUnderTheIfLet() {
-        AssertFormats(`class C {
+        FormatterAssertions.Formats(`class C {
     init() {
         ResultSlot = resultSlot ?? if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() && underlying is TypeParameterSymbol {
             LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
@@ -498,13 +496,5 @@ var greet Action = func() {
     }
 }
 `)
-    }
-
-    private func AssertFormats(input string, expected string) {
-        let result = GSharpFormatter.Format(SourceText.From(input))
-        Assert.Empty(result.Diagnostics)
-        let text = result.Text!!.ToString()
-        Assert.Equal(expected, text)
-        Assert.Equal(text, GSharpFormatter.Format(result.Text!!).Text!!.ToString())
     }
 }

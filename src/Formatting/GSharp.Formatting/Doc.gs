@@ -18,7 +18,7 @@ internal abstract class Doc {
 
     private data struct RenderItem(Indentation int32, Mode RenderMode, Document Doc) : IEquatable[RenderItem] { }
 
-    private class TextDoc : Doc {
+    private open class TextDoc : Doc {
         init(text string) {
             Value = text
         }
@@ -26,6 +26,11 @@ internal abstract class Doc {
         prop Value string {
             get;
         }
+    }
+
+    // The text of a line comment, or the blank before it, that does not count in Fits.
+    private class CommentDoc : TextDoc {
+        init(text string) : base(text) { }
     }
 
     private class LineDoc : Doc {
@@ -187,6 +192,10 @@ internal abstract class Doc {
         }
 
         func Text(text string) Doc -> if string.IsNullOrEmpty(text) { Empty } else { cast[Doc](TextDoc(text)) }
+
+        // Comment is text of a line comment that does not count when a group is measured: breaking the
+        // code before the comment cannot make it shorter.
+        func Comment(text string) Doc -> CommentDoc(text)
 
         func Concat(documents IEnumerable[Doc]) Doc {
             var result = Empty
@@ -383,6 +392,7 @@ internal abstract class Doc {
                 let item = pending.Pop()
                 endsAtNewline = endsAtNewline || object.ReferenceEquals(item.Document, measuredThrough)
                 switch item.Document {
+                    case CommentDoc { }
                     case text is TextDoc {
                         let newline = text.Value.LastIndexOf('\n')
                         if newline >= 0 {

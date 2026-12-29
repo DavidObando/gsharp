@@ -14,7 +14,7 @@ import Xunit
 class Issue6584LayoutTests {
     @Fact
     func Format_NestsTheWrappedArgumentsOfAChainLinkUnderTheLink() {
-        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim()).Where((entry string) -> entry.Length > 0).Aggregate((left string, right string) -> left + ", " + right + " and some more text to make this argument list wrap", (all string) -> all.Trim())
+        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim()).Where((entry string) -> entry.Length > 0).Aggregate((left string, right string) -> left + ", " + right + " and some more text to make this argument list wrap", (all string) -> all.Trim())
 `, `func Index(entries IEnumerable[string]) string -> entries
     .Select((entry string) -> entry.Trim())
     .Where((entry string) -> entry.Length > 0)
@@ -27,7 +27,7 @@ class Issue6584LayoutTests {
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstCallWrapsLinkByLink() {
-        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough").Aggregate((left string, right string) -> left + ", " + right)
+        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough").Aggregate((left string, right string) -> left + ", " + right)
 `, `func Index(entries IEnumerable[string]) string -> entries
     .Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough")
     .Aggregate((left string, right string) -> left + ", " + right)
@@ -36,7 +36,7 @@ class Issue6584LayoutTests {
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstGenericCallWrapsLinkByLink() {
-        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
 `, `func Index(entries IEnumerable[string]) string -> entries
     .Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long")
     .Aggregate((left string, right string) -> left + ", " + right)
@@ -45,7 +45,7 @@ class Issue6584LayoutTests {
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstNullableGenericCallWrapsLinkByLink() {
-        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
 `, `func Index(entries IEnumerable[string]) string -> entries
     .Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long")
     .Aggregate((left string, right string) -> left + ", " + right)
@@ -54,7 +54,7 @@ class Issue6584LayoutTests {
 
     @Fact
     func Format_SeparatesANameFromItsArrayTypeButNotIndexesGenericsOrLiterals() {
-        AssertFormats(`class Stock(Items[]Item, Lookup map[string, []int32], Pairs List[[]int32])
+        FormatterAssertions.Formats(`class Stock(Items[]Item, Lookup map[string, []int32], Pairs List[[]int32])
 
 func Count(names[]string, parts[]int32)[]int32 {
     let local[]string = []string{"a"}
@@ -75,7 +75,7 @@ func Count(names []string, parts []int32) []int32 {
 
     @Fact
     func Format_PadsTheUpdateListOfAWithExpression() {
-        AssertFormats(`data class Point(X int32, Y int32)
+        FormatterAssertions.Formats(`data class Point(X int32, Y int32)
 
 func Move(p Point) Point -> p with{X = 10}
 
@@ -101,7 +101,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheReceiverOfAShortChainThatEndsInACall() {
-        AssertFormats(`func Push(child Child, method Method) int32 {
+        FormatterAssertions.Formats(`func Push(child Child, method Method) int32 {
     let labelsPushed = child.Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(method.Declaration!!.Body), PrefixPremise.RestOfBody, more)
     return labelsPushed
 }
@@ -118,7 +118,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheArgumentsOfAChainReceiverCallUnderTheCall() {
-        AssertFormats(`let platformNilChecks = ChoiceOption("platform-nil-checks", "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).", "on", "off", "true", "false", "+", "-").WithOptionalValue().WithAliases("platformnilchecks")
+        FormatterAssertions.Formats(`let platformNilChecks = ChoiceOption("platform-nil-checks", "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).", "on", "off", "true", "false", "+", "-").WithOptionalValue().WithAliases("platformnilchecks")
 `, `let platformNilChecks = ChoiceOption(
     "platform-nil-checks",
     "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).",
@@ -136,7 +136,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheLinksOfAChainThatWrapsAfterACoalescingOperator() {
-        AssertFormats(`func Report(operand Operand, cases []Case, i int32, symbol Symbol) {
+        FormatterAssertions.Formats(`func Report(operand Operand, cases []Case, i int32, symbol Symbol) {
     Diagnostics.ReportSelectChannelSentAndReceived(operand.Syntax?.Location ?? Invariant.Required(cases[i].Body.Syntax, "a select arm has a body", expression: "cases[i].Body.Syntax").Location, symbol.Name)
 }
 `, `func Report(operand Operand, cases []Case, i int32, symbol Symbol) {
@@ -153,7 +153,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheContentsOfAParenthesizedOperandThatWrapsAfterAnOperator() {
-        AssertFormats(`func Joins(previous LayoutToken, current LayoutToken) int32 {
+        FormatterAssertions.Formats(`func Joins(previous LayoutToken, current LayoutToken) int32 {
     if previous.Token.Kind == SyntaxKind.CloseBraceToken && (current.Token.Kind is SyntaxKind.ElseKeyword or SyntaxKind.CatchKeyword or SyntaxKind.FinallyKeyword or SyntaxKind.WhileKeyword) {
         return 0
     }
@@ -178,7 +178,7 @@ func Literal() []int32 -> []int32{1, 2}
     // a prefix that fits stays on one line, and one that breaks at its dots nests the arguments.
     @Fact
     func Format_NestsTheArgumentsOfAGroupedPrefixWithABlockArgumentWhenThePrefixBreaks() {
-        AssertFormats(`func Build() {
+        FormatterAssertions.Formats(`func Build() {
     BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(0, (p ParametersEncoder) -> {
         p.AddParameter().Type().Int32()
     })
@@ -207,7 +207,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheArgumentsOfAnOverWideTwoLinkPrefixThatBreaks() {
-        AssertFormats(`func Report() {
+        FormatterAssertions.Formats(`func Report() {
     binderContextForTheSelectStatement.DiagnosticsOfTheEnclosingFunctionBody.ReportSelectChannelSentAndReceivedForOperand(operandLocationOfTheSelectArm, symbolNameOfTheChannelThatTheArmUses)
 }
 `, `func Report() {
@@ -223,7 +223,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheArgumentsOfAnUnbrokenCalleeUnderTheDeclarationWhoseParametersWrap() {
-        AssertFormats(`class Runs {
+        FormatterAssertions.Formats(`class Runs {
     private func AssertRuns(source string, expected string) string -> Issue5626ConstantPatternNarrowingTests.AssertRunsLikeCSharp(source, expected, rejectRedundantAssertions: true)
 }
 `, `class Runs {
@@ -241,7 +241,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheArgumentsOfAQualifiedCallUnderTheOperandThatWraps() {
-        AssertFormats(`func Matches(receiver ITypeSymbol, binder ILocalSymbol) bool {
+        FormatterAssertions.Formats(`func Matches(receiver ITypeSymbol, binder ILocalSymbol) bool {
     return receiver.OriginalDefinition.SpecialType == SpecialType.NullableValue && SymbolEqualityComparer.Default.Equals(receiver.TypeArguments[0], TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch))
 }
 `, `func Matches(receiver ITypeSymbol, binder ILocalSymbol) bool {
@@ -256,7 +256,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheArgumentsOfAnElseIfConditionUnderItWhenTheFirstConditionWraps() {
-        AssertFormats(`func Report(call CallExpression, location TextLocation) {
+        FormatterAssertions.Formats(`func Report(call CallExpression, location TextLocation) {
     if theCallHasAnUnsupportedFeatureInItsDeclaringAssembly && theCallHasAnUnsupportedFeatureInItsReceiverType && isEnabled {
         Report(location)
     } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(call.MethodOfTheReceiver, out var unsupportedFeature) {
@@ -280,7 +280,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheArgumentsOfACallAfterACommentUnderTheCall() {
-        AssertFormats(`func Matches(ready bool) bool {
+        FormatterAssertions.Formats(`func Matches(ready bool) bool {
     return ready ||
         // Issue #5536: whether a function value keeps its delegate is decidable on an open target type as well as on a closed one.
         ConversionClassifier.KeepsConvertedDelegate("a fairly long literal argument number one", "a fairly long literal argument")
@@ -288,17 +288,17 @@ func Literal() []int32 -> []int32{1, 2}
 `, `func Matches(ready bool) bool {
     return ready ||
         // Issue #5536: whether a function value keeps its delegate is decidable on an open target type as well as on a closed one.
-    ConversionClassifier.KeepsConvertedDelegate(
-        "a fairly long literal argument number one",
-        "a fairly long literal argument"
-    )
+        ConversionClassifier.KeepsConvertedDelegate(
+            "a fairly long literal argument number one",
+            "a fairly long literal argument"
+        )
 }
 `)
     }
 
     @Fact
     func Format_NestsAnOperandOnlyWhenTheBreakBeforeItIsUsed() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Text(name string) string {\n    return `first\n` + strings.Of(name).Select((item string) -> item.Trim()).Where((item string) -> item.Length > 0).Aggregate(name, (left string, right string) -> left + right)\n}\n",
             "func Text(name string) string {\n    return `first\n` + strings\n        .Of(name)\n        .Select((item string) -> item.Trim())\n        .Where((item string) -> item.Length > 0)\n        .Aggregate(name, (left string, right string) -> left + right)\n}\n"
         )
@@ -306,7 +306,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheArgumentsOfACallAfterAQualifiedPatternTypeUnderItsLine() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when stringConcatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression): true\n        default: false\n    }\n}\n",
             "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft\n            .CodeAnalysis\n            .CSharp\n            .Syntax\n            .BinaryExpressionSyntax when stringConcatenation.IsKind(\n                Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression\n            ): true\n        default: false\n    }\n}\n"
         )
@@ -314,7 +314,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheArgumentsOfAnAssignedCallUnderTheLineOfItsTarget() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Bind(binder Binder) {\n    binder.binderCtx.Services.AttributeUseSiteContexts = CreateUseSiteContexts(boundStructures, boundInterfaces, boundFunctions, boundEnums, boundVariables)\n}\n",
             "func Bind(binder Binder) {\n    binder\n        .binderCtx\n        .Services\n        .AttributeUseSiteContexts = CreateUseSiteContexts(\n            boundStructures,\n            boundInterfaces,\n            boundFunctions,\n            boundEnums,\n            boundVariables\n        )\n}\n"
         )
@@ -322,7 +322,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_NestsTheArgumentsAfterAMultiLineStringUnderTheStatement() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(fixture Fixture) {\n    let dll = fixture.Compile(`first\nsecond`.Replace(\"CURRENT_MEMBER\", theReplacementOfTheCurrentMember, StringComparison.Ordinal, theReplacementOfTheFieldUpdate), true)\n}\n",
             "func Run(fixture Fixture) {\n    let dll = fixture.Compile(`first\nsecond`.Replace(\n        \"CURRENT_MEMBER\",\n        theReplacementOfTheCurrentMember,\n        StringComparison.Ordinal,\n        theReplacementOfTheFieldUpdate\n    ), true)\n}\n"
         )
@@ -331,7 +331,7 @@ func Literal() []int32 -> []int32{1, 2}
     // Issue #6731: the list stays on the line of its `(`, so the lines after the string do not nest under a break.
     @Fact
     func Format_IndentsTheLinesAfterAMultiLineStringInAnUnbrokenListFromTheStatement() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "class InterfaceAdaptationLanguageTests {\n    @Fact\n    func ReferenceAssemblyExposesOnlyTheRequestedInterfaceContract() {\n        using let fixture = NativeSliceLanguageTests.Fixture()\n        let reference = Path.Combine(fixture.Directory, \"AdapterApi.ref.dll\")\n        let implementation = fixture.Compile(`package AdapterApi\npublic interface Reader { func Read() int32; }\npublic class Source(Value int32) { public func Read() int32 -> Value }\npublic func Make() Reader { return adapt[Reader](Source(42)) }`, \"AdapterApi\", executable: false, \"/refout:\" +\n                reference)\n    }\n}\n",
             "class InterfaceAdaptationLanguageTests {\n    @Fact\n    func ReferenceAssemblyExposesOnlyTheRequestedInterfaceContract() {\n        using let fixture = NativeSliceLanguageTests.Fixture()\n        let reference = Path.Combine(fixture.Directory, \"AdapterApi.ref.dll\")\n        let implementation = fixture.Compile(`package AdapterApi\npublic interface Reader { func Read() int32; }\npublic class Source(Value int32) { public func Read() int32 -> Value }\npublic func Make() Reader { return adapt[Reader](Source(42)) }`, \"AdapterApi\", executable: false, \"/refout:\" +\n            reference)\n    }\n}\n"
         )
@@ -340,7 +340,7 @@ func Literal() []int32 -> []int32{1, 2}
     // Defect 4: an if-expression that fits on its line stays on it, like any other group.
     @Fact
     func Format_KeepsAShortIfExpressionOnOneLine() {
-        AssertFormats(`func Sample(property string) string -> if property == "Features" {
+        FormatterAssertions.Formats(`func Sample(property string) string -> if property == "Features" {
     "runtime-async=on"
 } else {
     "true"
@@ -352,7 +352,7 @@ func Literal() []int32 -> []int32{1, 2}
     // An `else if` chain is one layout: all on one line when it fits, every block broken otherwise.
     @Fact
     func Format_LaysOutAnElseIfChainAsOneUnit() {
-        AssertFormats(`func Name(n int32) string {
+        FormatterAssertions.Formats(`func Name(n int32) string {
     let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
     let long = if n == 0 { "zero with a much longer text" } else if n == 1 { "one with a much longer text too" } else { "many" }
     return short + long
@@ -374,7 +374,7 @@ func Literal() []int32 -> []int32{1, 2}
     // A block with a statement, a comment or a function literal keeps its lines; an argument stays inline.
     @Fact
     func Format_BreaksAnIfExpressionWhoseBlocksCannotBeFlat() {
-        AssertFormats(`func F(n int32) int32 {
+        FormatterAssertions.Formats(`func F(n int32) int32 {
     let a = if n > 0 {
         Log()
         n
@@ -420,7 +420,7 @@ func Literal() []int32 -> []int32{1, 2}
     @Fact
     func Format_KeepsAnIfExpressionOnOneLineOnlyWhenItsWholeLineFits() {
         // 120 columns.
-        AssertFormats(`func F(c bool) string -> if c {
+        FormatterAssertions.Formats(`func F(c bool) string -> if c {
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 } else {
     ""
@@ -434,9 +434,9 @@ func Literal() []int32 -> []int32{1, 2}
     ""
 }
 `
-        AssertFormats(broken, broken)
+        FormatterAssertions.Formats(broken, broken)
         // 120 columns with `.Length`.
-        AssertFormats(`func F(c bool) int32 -> if c {
+        FormatterAssertions.Formats(`func F(c bool) int32 -> if c {
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 } else {
     ""
@@ -451,8 +451,8 @@ func Literal() []int32 -> []int32{1, 2}
     ""
 }.Length
 `
-        AssertFormats(brokenWithSuffix, brokenWithSuffix)
-        AssertFormats(`func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+        FormatterAssertions.Formats(brokenWithSuffix, brokenWithSuffix)
+        FormatterAssertions.Formats(`func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
 `, brokenWithSuffix)
     }
 
@@ -465,7 +465,7 @@ func Literal() []int32 -> []int32{1, 2}
         }
         source = "func F(c bool) int32 -> " + source + "\n"
         Assert.Equal(30, GSharpFormatter.CountIfExpressionTrials(SourceText.From(source)))
-        AssertFormats(source, "func F(c bool) int32 -> " + BrokenNest(30, 0) + "\n")
+        FormatterAssertions.Formats(source, "func F(c bool) int32 -> " + BrokenNest(30, 0) + "\n")
     }
 
     // The broken layout of levels nested if-expressions, `if c { G(…) } else { 0 }`, at indentation.
@@ -482,7 +482,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallAfterAMultiLineStringOnItsOwnLineWhenALaterCallHoldsABlock() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func RenderHover(others int32) {\n    sb.Append(`\n\n*(+ `).Append(others).Append(if others == 1 { Log()\n\" overload)*\" } else { \" overloads)*\" })\n}\n",
             "func RenderHover(others int32) {\n    sb\n        .Append(`\n\n*(+ `)\n        .Append(others)\n        .Append(\n            if others == 1 {\n                Log()\n                \" overload)*\"\n            } else {\n                \" overloads)*\"\n            }\n        )\n}\n"
         )
@@ -490,7 +490,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheyDoNotFit() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n",
             "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n"
         )
@@ -498,7 +498,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsAShortChainOnAMultiLineStringOnItsLine() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n",
             "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n"
         )
@@ -506,7 +506,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsAChainWhoseLastCallHoldsTheMultiLineStringOnItsLine() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n",
             "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n"
         )
@@ -514,7 +514,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallOnAMultiLineStringThatIsAnOperandOnItsOwnLine() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n",
             "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n"
         )
@@ -522,7 +522,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstDoesNotFitBeforeABlock() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`.Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal).Replace(\"KIND\", if others == 1 { Log()\n\"one\" } else { \"many\" })\n}\n",
             "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`\n        .Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal)\n        .Replace(\n            \"KIND\",\n            if others == 1 {\n                Log()\n                \"one\"\n            } else {\n                \"many\"\n            }\n        )\n}\n"
         )
@@ -530,7 +530,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
             "func Bad(source string, parameter bool, local string) {\n    let text = source\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
         )
@@ -538,7 +538,7 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
             "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
         )
@@ -546,17 +546,9 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheReceiverOfTwoCallsWhoseLastHoldsABlock() {
-        AssertFormats(
+        FormatterAssertions.Formats(
             "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n",
             "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n"
         )
-    }
-
-    private func AssertFormats(input string, expected string) {
-        let result = GSharpFormatter.Format(SourceText.From(input))
-        Assert.Empty(result.Diagnostics)
-        let text = result.Text!!.ToString()
-        Assert.Equal(expected, text)
-        Assert.Equal(text, GSharpFormatter.Format(result.Text!!).Text!!.ToString())
     }
 }
