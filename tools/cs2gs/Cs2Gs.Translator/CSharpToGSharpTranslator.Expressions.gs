@@ -3852,7 +3852,7 @@ partial class CSharpToGSharpTranslator {
                         )
                 ) ||
                 // ADR-0160: `as` produces a nullable G# local even in oblivious C#.
-            (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
+                (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
         }
 
         // Issue #4555: a conditional, switch or `??` composition is nilable when
@@ -14842,7 +14842,7 @@ partial class CSharpToGSharpTranslator {
                         NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
                             parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T ||
                             // Issue #6702: a parameter the translation widens to `T?`.
-                        this.ShouldPromoteToNullableReference(argParam)
+                            this.ShouldPromoteToNullableReference(argParam)
                     )
             )
 
@@ -27358,8 +27358,8 @@ partial class CSharpToGSharpTranslator {
             if !(call is InvocationExpressionSyntax) ||
                 !this.IsAnnotationsContextWithoutFlowAnalysis(call) ||
                 // A user-defined conversion has its own input and result contracts, which
-            // the conversion bridge in `ForgiveNullableReferenceValueCore` decides.
-            this.FlowsThroughUserDefinedConversion(value) {
+                // the conversion bridge in `ForgiveNullableReferenceValueCore` decides.
+                this.FlowsThroughUserDefinedConversion(value) {
                 return false
             }
             // G# narrows a guarded argument, and the call then returns it non-null.

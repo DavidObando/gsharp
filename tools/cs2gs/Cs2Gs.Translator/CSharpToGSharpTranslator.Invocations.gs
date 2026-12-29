@@ -2179,10 +2179,10 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpParameterType(boundParameter, RawRoslynTypeReason.OverloadResolution)
                 ) &&
                 // GS0612 also reports nested differences, which the top-level flow state does not prove away.
-            SymbolEqualityComparer.IncludeNullability.Equals(
-                NullabilityImportAdapter.WithDeclaredNonNull(storageType),
-                TranslationContext.GetRawCSharpParameterType(boundParameter, RawRoslynTypeReason.OverloadResolution)
-            ) &&
+                SymbolEqualityComparer.IncludeNullability.Equals(
+                    NullabilityImportAdapter.WithDeclaredNonNull(storageType),
+                    TranslationContext.GetRawCSharpParameterType(boundParameter, RawRoslynTypeReason.OverloadResolution)
+                ) &&
                 this.context.IsFlowNonNull(operand) &&
                 !this.GSharpExpressionIsStaticallyNonNull(operand)
         }
@@ -4641,7 +4641,7 @@ partial class CSharpToGSharpTranslator {
                     valueExpression
                 ) ||
                 // A member whose arms are already asserted (issue #5516) is non-null as a whole.
-            this.GSharpExpressionIsStaticallyNonNull(valueExpression, translatedValue) {
+                this.GSharpExpressionIsStaticallyNonNull(valueExpression, translatedValue) {
                 return translatedValue
             }
             // Issue #3676: in a nullable-ENABLED compilation the promoted value

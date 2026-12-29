@@ -8776,7 +8776,7 @@ partial class CSharpToGSharpTranslator {
             if !(target is ElementAccessExpressionSyntax) ||
                 this.ElementStoreSlotAcceptsNil(target) ||
                 // Issue #5537: the element of oblivious container storage is `T?`.
-            this.StoreTargetIsObliviousContainerElement(target) {
+                this.StoreTargetIsObliviousContainerElement(target) {
                 return false
             }
             let leftSymbol ISymbol? = this.GetProjectedAssignmentTarget(

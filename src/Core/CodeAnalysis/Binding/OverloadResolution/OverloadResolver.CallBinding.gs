@@ -3955,14 +3955,14 @@ internal partial class OverloadResolver {
                             )
                         ) ||
                         // Issue #5536: whether a function value keeps its delegate is decidable on an open target too.
-                    !ConversionClassifier.KeepsConvertedDelegate(
-                        argument,
-                        Invariant.Required(
-                            expectedType,
-                            "an argument conversion has a target type",
-                            expression: "expectedType"
-                        )
-                    ) ||
+                        !ConversionClassifier.KeepsConvertedDelegate(
+                            argument,
+                            Invariant.Required(
+                                expectedType,
+                                "an argument conversion has a target type",
+                                expression: "expectedType"
+                            )
+                        ) ||
                         MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _)
                 ) &&
                 (

@@ -5513,16 +5513,16 @@ internal shared class ObliviousNullabilityAnalyzer {
                         complete.Contains(candidate) &&
                         reads.TryGetValue(candidate, out var candidateReads) &&
                         // Keep initializer-only storage pinned when it has no reads or incoming handoffs.
-                    (
-                        candidate.StartsWith("element:", StringComparison.Ordinal) ||
-                            hierarchy.ContainsKey(candidate) ||
-                            !seeds.Contains(candidate) ||
-                            writeSeeds.Contains(candidate) ||
-                            candidateReads.Count != 0 ||
-                            forwardedTargets.Contains(candidate) ||
-                            !declarations.TryGetValue(candidate, out var storageDeclarations) ||
-                            !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
-                    ) &&
+                        (
+                            candidate.StartsWith("element:", StringComparison.Ordinal) ||
+                                hierarchy.ContainsKey(candidate) ||
+                                !seeds.Contains(candidate) ||
+                                writeSeeds.Contains(candidate) ||
+                                candidateReads.Count != 0 ||
+                                forwardedTargets.Contains(candidate) ||
+                                !declarations.TryGetValue(candidate, out var storageDeclarations) ||
+                                !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
+                        ) &&
                         candidateReads.All(
                             (read(Kind NullArgumentReadKind, Slot string?)) -> NullArgumentReadTakesNull(read, widened)
                         )
@@ -8590,7 +8590,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
                     NullArgumentCollectionStorageTarget(creation, model) is {} collectionTarget &&
                     // Main already projects literal-null local initializers; they are not new seeds.
-                collectionTarget is not ILocalSymbol && IsNullArgumentCollectionElementCandidate(collectionTarget) {
+                    collectionTarget is not ILocalSymbol && IsNullArgumentCollectionElementCandidate(collectionTarget) {
                     for element in initializer.Expressions {
                         if ArgumentWritesNullValue(model, element) {
                             for key in NullArgumentCollectionElementKeys(collectionTarget) {
