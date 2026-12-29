@@ -764,6 +764,7 @@ internal partial class OverloadResolver {
     /// @param hasUnresolvedTypeArguments Whether an explicit type argument failed to resolve.
     /// @param selected The selected candidate on match, or `null`.
     /// @param receiverPrepended Whether `arguments[0]` holds a prepended extension receiver.
+    /// @param staticRecoveryContext Rank only static candidates; still return the applicable tier.
     /// @returns Whether a unique candidate matched, candidates were ambiguous, or none applied.
     internal func TrySelectApplicableInstanceOverload(
         overloads ImmutableArray[FunctionSymbol],
@@ -775,7 +776,8 @@ internal partial class OverloadResolver {
         hasUnresolvedTypeArguments bool,
         out selected FunctionSymbol?,
         out applicableCandidates ImmutableArray[FunctionSymbol],
-        receiverPrepended bool = false
+        receiverPrepended bool = false,
+        staticRecoveryContext bool = false
     ) UserCandidateMatchStatus {
         selected = nil
         applicableCandidates = ImmutableArray[FunctionSymbol].Empty
@@ -902,12 +904,20 @@ internal partial class OverloadResolver {
             return UserCandidateMatchStatus.NoApplicableCandidate
         }
         applicableCandidates = applicable.ToImmutable()
-        if applicableCandidates.Length == 1 || hasUnresolvedTypeArguments {
-            selected = applicableCandidates[0]
+        let pool = if staticRecoveryContext {
+            applicableCandidates.Where((fn FunctionSymbol) -> fn.IsStatic).ToImmutableArray()
+        } else {
+            applicableCandidates
+        }
+        if pool.IsEmpty {
+            return UserCandidateMatchStatus.NoApplicableCandidate
+        }
+        if pool.Length == 1 || hasUnresolvedTypeArguments {
+            selected = pool[0]
             return UserCandidateMatchStatus.Matched
         }
         let best FunctionSymbol? = SelectBestUserOverloadCore(
-            applicableCandidates,
+            pool,
             argumentCount,
             argumentNames,
             builder,

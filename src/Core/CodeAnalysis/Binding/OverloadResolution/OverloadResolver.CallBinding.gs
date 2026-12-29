@@ -1900,8 +1900,8 @@ internal partial class OverloadResolver {
             return nil
         }
         let name = syntax.Identifier.ValueText
-        let SelectSource = func(level StructSymbol, includeInstance bool)(
-            Status UserCandidateMatchStatus,
+        let SelectSource = func(level StructSymbol, includeInstance bool, staticRecoveryContext bool)(
+            HasApplicableTier bool,
             Method FunctionSymbol?
         ) {
             let candidates = TypeMemberModel
@@ -1920,9 +1920,14 @@ internal partial class OverloadResolver {
                 typeSymbols,
                 false,
                 out var selected,
-                out _
+                out var applicable,
+                staticRecoveryContext: staticRecoveryContext
             )
-            return (status, selected)
+            return (
+                status != UserCandidateMatchStatus.NoApplicableCandidate ||
+                    (staticRecoveryContext && !applicable.IsEmpty),
+                selected
+            )
         }
         let BindSource = func(level StructSymbol, winner FunctionSymbol) BoundExpression? {
             if winner.IsStatic {
@@ -1937,8 +1942,8 @@ internal partial class OverloadResolver {
         var sourceStatic(Owner StructSymbol, Method FunctionSymbol)? = nil
         // A nearer applicable source declaration hides farther imported methods.
         for level in owner.GetHierarchy() {
-            let (status, method) = SelectSource(level, receiver != nil)
-            if status == UserCandidateMatchStatus.NoApplicableCandidate {
+            let (hasTier, method) = SelectSource(level, true, receiver == nil)
+            if !hasTier {
                 continue
             }
             if method == nil {
@@ -1967,11 +1972,11 @@ internal partial class OverloadResolver {
                 return instanceCall
             }
         }
-        if TypeMemberModel.GetMethods(owner, name, MemberQuery(true, true, false, MemberKinds.Method)).IsEmpty {
+        if owner.ContainingType != nil && CanRecoverEnclosingStatic(owner, importedBase, name) {
             for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
                 if level is StructSymbol enclosing {
-                    let (status, method) = SelectSource(enclosing, false)
-                    if status != UserCandidateMatchStatus.NoApplicableCandidate {
+                    let (hasTier, method) = SelectSource(enclosing, false, false)
+                    if hasTier {
                         return if method != nil { BindSource(enclosing, method) } else { BoundErrorExpression(syntax) }
                     }
                 }
@@ -1998,6 +2003,7 @@ internal partial class OverloadResolver {
             ) != UserCandidateMatchStatus.NoApplicableCandidate {
             return nil
         }
+
         if tryBindInheritedClrInstanceCall(
             BoundDefaultExpression(nil, owner),
             importedBase,
@@ -2018,8 +2024,8 @@ internal partial class OverloadResolver {
             .Where((type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name))
             .ToArray()
         if sourceImports.Length == 1 {
-            let (status, method) = SelectSource(sourceImports[0], false)
-            if status != UserCandidateMatchStatus.NoApplicableCandidate {
+            let (hasTier, method) = SelectSource(sourceImports[0], false, false)
+            if hasTier {
                 return if method != nil { BindSource(sourceImports[0], method) } else { BoundErrorExpression(syntax) }
             }
         }
@@ -2048,6 +2054,29 @@ internal partial class OverloadResolver {
             }
         }
         return nil
+    }
+
+    private func CanRecoverEnclosingStatic(owner StructSymbol, importedBase Type, name string) bool {
+        if !TypeMemberModel.GetMethods(owner, name, MemberQuery(true, true, true, MemberKinds.Method)).IsEmpty {
+            return false
+        }
+        // The released lookup can continue to an enclosing type past an Object member.
+        // Other inherited declarations keep their name in the class scope.
+        for var level Type? = importedBase;
+            level != nil && !level.IsSameAs(typeof(object));
+            level = ClrTypeUtilities.SafeGetBaseType(level) {
+            let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.Static | BindingFlags.Instance
+            if ClrTypeUtilities
+                .SafeGetMethods(level, flags)
+                .Any(
+                    (method MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(method, name) &&
+                        (method.IsPublic || method.IsFamily || method.IsFamilyOrAssembly)
+                ) {
+                return false
+            }
+        }
+        return true
     }
 
     private func BindCallExpressionAfterArguments(

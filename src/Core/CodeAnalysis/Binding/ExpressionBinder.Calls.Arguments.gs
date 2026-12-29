@@ -2052,15 +2052,15 @@ internal partial class ExpressionBinder {
         name string,
         wantStatic bool,
         family bool,
-        includeStaticWhenInstance bool = false
+        bothKinds bool = false
     ) List[MethodInfo] {
         let candidates = List[MethodInfo]()
         let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
         (
-            if wantStatic {
-                BindingFlags.Static
-            } else if includeStaticWhenInstance {
+            if bothKinds {
                 BindingFlags.Static | BindingFlags.Instance
+            } else if wantStatic {
+                BindingFlags.Static
             } else {
                 BindingFlags.Instance
             }
@@ -2187,7 +2187,7 @@ internal partial class ExpressionBinder {
                 methodName,
                 statics,
                 allowProtectedInherited,
-                includeStaticWhenInstance: true
+                bothKinds: allowProtectedInherited
             )
         } else {
             CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
@@ -2227,7 +2227,8 @@ internal partial class ExpressionBinder {
             mapEnumArgumentsToBaseClr,
             allowProtectedInherited: allowProtectedInherited,
             recoverBareCall: recoveryStatic != nil,
-            preferRecoveredInstance: recoveryStatic is false
+            preferRecoveredInstance: recoveryStatic is false,
+            staticRecoveryContext: recoveryStatic is true
         )
         result = recoveredCall
         return success
@@ -2280,7 +2281,8 @@ internal partial class ExpressionBinder {
         nonVirtualBaseTargetType TypeSymbol? = nil,
         reportInterfaceAbstractAsGS0340 bool = false,
         recoverBareCall bool = false,
-        preferRecoveredInstance bool = false
+        preferRecoveredInstance bool = false,
+        staticRecoveryContext bool = false
     ) bool {
         result = nil
         var candidates = candidates
@@ -2463,7 +2465,8 @@ internal partial class ExpressionBinder {
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
             preferDerivedDeclaringType: recoverBareCall,
-            boundArguments: arguments
+            boundArguments: arguments,
+            staticRecoveryContext: staticRecoveryContext
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {

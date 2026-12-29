@@ -246,4 +246,25 @@ Console.WriteLine(Derived().Go())
         IlVerifier.Verify(output, []string{api})
         Assert.Equal(Encoding.UTF8.GetBytes("3" + Environment.NewLine), fixture.RunBytes(output))
     }
+
+    @Fact
+    func NearerInstanceTierDoesNotExposeAFartherStatic() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`namespace BareLookup {
+public class Root { public static string F(double x) => "static"; }
+public class Middle : Root {}
+public class Near : Middle { public string F(object x) => "instance"; }
+public class Other : Middle { public string F(string x, int y) => "other"; }
+}
+`, "BareLookup")
+        let (code, output) = fixture.TryCompile(`import BareLookup
+class ImportedChild : Near { shared { func Go() string -> F(2.5) } }
+class SourceChild : Other {
+    func F(x object) string -> "instance"
+    shared { func Go() string -> F(2.5) }
+}
+`, "UnavailableReceiver", false, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Equal(2, output.Split("error GS0130", StringSplitOptions.None).Length - 1)
+    }
 }
