@@ -4315,6 +4315,13 @@ class Conversion {
                 ConversionMetadataHelpers.GetElementPositions(type) is {Length: 1} positions {
                 return positions[0]
             }
+            // Read the symbolic element below the annotation before falling back to erased CLR storage.
+            if type != nil && type.IsStatedNullable {
+                let bare = type.StripReferenceNullability(deep: false)
+                if !bare.IsStatedNullable {
+                    return OneDimensionalArrayElement(bare)
+                }
+            }
             let unwrapped = ConversionMetadataHelpers.StripModifiers(type)
             return switch unwrapped {
                 case slice is SliceTypeSymbol: slice.ElementType

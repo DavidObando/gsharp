@@ -1,10 +1,15 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
+import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Reflection
+import System.Reflection.Emit
 import System.Text
 import Xunit
 
@@ -192,6 +197,101 @@ func Insert(items [1]Item) { items.Insert(0, Item()) }
 `, "array-explicit-collection-members", executable: false)
         Assert.NotEqual(0, code)
         Assert.Equal(3, output.Split(": error GS0577:").Length - 1)
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func NullableArrayAndSpanConversionsRejectDifferentElementTypes(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System
+import System.Collections.Generic
+class A {}
+struct Entry { var N int32 }
+enum Tag { First, Second }
+class Holder { var Slot []?List[A] = nil }
+func Take(x []?List[A]) {}
+func Return(x []List[object]) []?List[A] { return x }
+func Let(x []List[object]) { let y []?List[A] = x }
+func Field(x []List[object], holder Holder) { holder.Slot = x }
+func Argument(x []List[object]) { Take(x) }
+func StructArray(x []List[object]) []?List[Entry] { return x }
+func EnumArray(x []List[int32]) []?List[Tag] { return x }
+func SpanConstructor(x []List[object]) { let span = ReadOnlySpan[List[A]](x) }
+`, "nullable-array-element", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(7, diagnostics.Split(": error ").Length - 1)
+        for var line = 8; line <= 14; line++ {
+            let id = if line == 11 { "GS0154" } else { "GS0155" }
+            Assert.Matches("nullable-array-element\\.gs\\(${line},[0-9]+,${line},[0-9]+\\): error ${id}:", diagnostics)
+        }
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func NullableArrayAndSpanConversionsKeepMatchingElementTypes(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+class A { var N int32 = 42 }
+func Lift(x []List[A]) []?List[A] { return x }
+func Empty() []?List[A] { return nil }
+let items = []List[A]{List[A]{A()}}
+Console.WriteLine(Lift(items)!![0][0].N)
+Console.WriteLine(Empty() == nil)
+Console.WriteLine(ReadOnlySpan[List[A]](items)[0][0].N)
+Console.WriteLine(Memory[List[A]](items).Span[0][0].N)
+`, "matching-nullable-array-element", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("42\nTrue\n42\n42\n", fixture.Run(dll))
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func ExpressionTreeCollectionInitializersUseNominalAdd(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Collections.ObjectModel
+import System.Linq.Expressions
+class C { var N int32 }
+func BuildTrees() List[Expression[Func[C, bool]]] ->
+    List[Expression[Func[C, bool]]]{ (c C) -> c.N == 1, (c) -> c.N == 2 }
+let one = C{N: 1}
+let two = C{N: 2}
+let trees = BuildTrees()
+Console.WriteLine(trees[0].Compile()(one))
+Console.WriteLine(trees[1].Compile()(one))
+let compare = List[Expression[Func[C, int32, bool]]]{
+    (c C, n int32) -> c.N == n,
+    (c, n) -> c.N > n
+}
+Console.WriteLine(compare[0].Compile()(two, 2))
+Console.WriteLine(compare[1].Compile()(one, 2))
+let nested = List[List[Expression[Func[C, bool]]]]{
+    BuildTrees(),
+    List[Expression[Func[C, bool]]]{ (c) -> c.N == 2 }
+}
+Console.WriteLine(nested[1][0].Compile()(two))
+let collection = Collection[Expression[Func[C, bool]]]{
+    (c C) -> c.N == 2,
+    (c) -> c.N == 1
+}
+Console.WriteLine(collection[0].Compile()(one))
+Console.WriteLine(collection[1].Compile()(one))
+`, "expression-tree-collection-add", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nFalse\nTrue\nFalse\nTrue\nFalse\nTrue\n", fixture.Run(dll))
+        let adds = ReadNamedCalls(dll, "BuildTrees", "Add")
+        Assert.Equal(2, adds.Length)
+        for add in adds {
+            Assert.Equal(typeof(List[_]), add.DeclaringType!!.GetGenericTypeDefinition())
+        }
     }
 
     @Fact
@@ -1699,6 +1799,26 @@ enum Failure { Suspension }
     }
 
     shared {
+        private func ReadNamedCalls(path string, methodName string, calleeName string) []MethodBase {
+            let method = EmittedFixture
+                .Load(path)
+                .GetTypes()
+                .SelectMany(
+                    (t Type) -> t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                )
+                .Single((m MethodInfo) -> m.Name == methodName)
+            let calls = List[MethodBase]()
+            for instruction in IlInstructionReader.Read(method.GetMethodBody()!!.GetILAsByteArray()) {
+                if instruction.MetadataToken is {} token &&
+                    (instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) &&
+                    method.Module.ResolveMethod(token) is {} call &&
+                    call.Name == calleeName {
+                    calls.Add(call)
+                }
+            }
+            return calls.ToArray()
+        }
+
         private func AssertNativeRejects(target string, arguments string, contract string) {
             let source = `using System;
 using System.Collections.Generic;
