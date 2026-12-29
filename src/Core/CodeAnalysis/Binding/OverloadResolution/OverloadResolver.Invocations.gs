@@ -2079,7 +2079,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 method.Name,
-                typeArgumentsBound: typeArgumentsAlreadyBound
+                typeArgumentsBound: typeArgumentsAlreadyBound,
+                rejectedCall: ce
             )
             return BoundErrorExpression(nil)
         }
@@ -2129,16 +2130,29 @@ internal partial class OverloadResolver {
         }
         if isVariadic {
             if arguments.Length < requiredFixedCallableParamCount {
-                Diagnostics.ReportTooFewArgumentsForVariadic(
-                    ce.Identifier.Location,
-                    method.Name,
-                    requiredFixedCallableParamCount,
-                    arguments.Length
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportTooFewArgumentsForVariadic(
+                        ce.Identifier.Location,
+                        method.Name,
+                        requiredFixedCallableParamCount,
+                        arguments.Length
+                    ),
+                    method
                 )
                 return BoundErrorExpression(nil)
             }
         } else if arguments.Length < requiredCallableParamCount || arguments.Length > callableParameterCount {
-            Diagnostics.ReportWrongArgumentCount(ce.Location, method.Name, callableParameterCount, arguments.Length)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportWrongArgumentCount(
+                    ce.Location,
+                    method.Name,
+                    callableParameterCount,
+                    arguments.Length
+                ),
+                method
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #343: reorder named arguments into the method's parameter
@@ -2599,7 +2613,8 @@ internal partial class OverloadResolver {
                     finalizedInstanceArg,
                     expectedType,
                     method.Parameters[i + parameterOffset],
-                    i + 1
+                    i + 1,
+                    rejection: (Call: ce, Candidate: cast[object](method))
                 )
             )
         }

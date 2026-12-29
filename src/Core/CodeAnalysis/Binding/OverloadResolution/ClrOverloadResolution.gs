@@ -871,7 +871,8 @@ internal shared class ClrOverloadResolution {
         preferDerivedDeclaringType bool = false,
         boundArguments IReadOnlyList[BoundExpression]? = nil,
         boundArgumentOffset int32 = 0,
-        requireUniqueApplicable bool = false
+        requireUniqueApplicable bool = false,
+        staticRecoveryContext bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1164,7 +1165,8 @@ internal shared class ClrOverloadResolution {
                             relaxDefaultConstructorConstraint,
                             anonymousFunctionArgumentCheck,
                             preferDerivedDeclaringType: preferDerivedDeclaringType,
-                            requireUniqueApplicable: mixed
+                            requireUniqueApplicable: mixed,
+                            staticRecoveryContext: staticRecoveryContext
                         )
                         if retry.Outcome == ResolutionOutcome.Resolved {
                             return retry
@@ -1209,7 +1211,8 @@ internal shared class ClrOverloadResolution {
                     symbolicParameterType,
                     relaxDefaultConstructorConstraint: true,
                     preferDerivedDeclaringType: preferDerivedDeclaringType,
-                    requireUniqueApplicable: requireUniqueApplicable
+                    requireUniqueApplicable: requireUniqueApplicable,
+                    staticRecoveryContext: staticRecoveryContext
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1300,10 +1303,19 @@ internal shared class ClrOverloadResolution {
             }
         }
         // Collection Add hides applicable base methods before comparing conversions.
-        let pool = if preferDerivedDeclaringType {
+        let derived = if preferDerivedDeclaringType {
             FilterToMostDerivedDeclaringType(applicable, useBaseSlotOwners: true)
         } else {
             applicable
+        }
+        // An instance can hide a farther tier, but cannot win a static call.
+        let pool = if staticRecoveryContext {
+            derived.Where(candidate -> candidate.Method.IsStatic).ToList()
+        } else {
+            derived
+        }
+        if pool.Count == 0 {
+            return Result[T].NoneApplicable()
         }
         if pool.Count == 1 {
             let only = pool[0]

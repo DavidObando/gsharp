@@ -46,7 +46,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 methodName,
-                typeArgumentsBound: typeArgumentsAlreadyBound
+                typeArgumentsBound: typeArgumentsAlreadyBound,
+                rejectedCall: ce
             )
             return nil
         }
@@ -91,32 +92,37 @@ internal partial class OverloadResolver {
         if selected != nil {
             return selected
         }
-        if nullSafetyFailure != nil {
-            let syntaxIndex = if receiverPrepended { nullSafetyFailure.Index - 1 } else { nullSafetyFailure.Index }
+        if nullSafetyFailure is {} failure {
+            let syntaxIndex = if receiverPrepended { failure.Index - 1 } else { failure.Index }
             let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
                 ce.Arguments[syntaxIndex].Location
             } else {
                 ce.Identifier.Location
             }
-            Diagnostics.ReportWrongArgumentType(
-                argLoc,
-                nullSafetyFailure.ParamName,
-                nullSafetyFailure.ParamType,
-                nullSafetyFailure.ArgType,
-                DiagnosticBag.CallDiagnosticContext(
-                    callText: ce.Location.Text,
-                    callSpan: ce.Location.Span,
-                    calleeName: methodName,
-                    calleeFunction: nullSafetyFailure.Candidate,
-                    functionCandidates: overloads,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                    receiverType: receiverType,
-                    sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
-                        TryBuildReceiverSubstitution(receiverType)
-                    } else {
-                        default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
-                    }
-                )
+            let context = DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: methodName,
+                calleeFunction: failure.Candidate,
+                functionCandidates: overloads,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                receiverType: receiverType,
+                sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
+                    TryBuildReceiverSubstitution(receiverType)
+                } else {
+                    default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                }
+            )
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportWrongArgumentType(
+                    argLoc,
+                    failure.ParamName,
+                    failure.ParamType,
+                    failure.ArgType,
+                    context
+                ),
+                failure.Candidate
             )
         } else if ambiguous {
             if TryGetUnconstrainedNullableIteratorTypeParameter(
@@ -165,7 +171,10 @@ internal partial class OverloadResolver {
                 receiverType,
                 receiverPrepended
             ) {
-            Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            )
         }
         return nil
     }
@@ -764,6 +773,7 @@ internal partial class OverloadResolver {
     /// @param hasUnresolvedTypeArguments Whether an explicit type argument failed to resolve.
     /// @param selected The selected candidate on match, or `null`.
     /// @param receiverPrepended Whether `arguments[0]` holds a prepended extension receiver.
+    /// @param staticRecoveryContext Rank only static candidates; still return the applicable tier.
     /// @returns Whether a unique candidate matched, candidates were ambiguous, or none applied.
     internal func TrySelectApplicableInstanceOverload(
         overloads ImmutableArray[FunctionSymbol],
@@ -775,7 +785,8 @@ internal partial class OverloadResolver {
         hasUnresolvedTypeArguments bool,
         out selected FunctionSymbol?,
         out applicableCandidates ImmutableArray[FunctionSymbol],
-        receiverPrepended bool = false
+        receiverPrepended bool = false,
+        staticRecoveryContext bool = false
     ) UserCandidateMatchStatus {
         selected = nil
         applicableCandidates = ImmutableArray[FunctionSymbol].Empty
@@ -902,12 +913,20 @@ internal partial class OverloadResolver {
             return UserCandidateMatchStatus.NoApplicableCandidate
         }
         applicableCandidates = applicable.ToImmutable()
-        if applicableCandidates.Length == 1 || hasUnresolvedTypeArguments {
-            selected = applicableCandidates[0]
+        let pool = if staticRecoveryContext {
+            applicableCandidates.Where((fn FunctionSymbol) -> fn.IsStatic).ToImmutableArray()
+        } else {
+            applicableCandidates
+        }
+        if pool.IsEmpty {
+            return UserCandidateMatchStatus.NoApplicableCandidate
+        }
+        if pool.Length == 1 || hasUnresolvedTypeArguments {
+            selected = pool[0]
             return UserCandidateMatchStatus.Matched
         }
         let best FunctionSymbol? = SelectBestUserOverloadCore(
-            applicableCandidates,
+            pool,
             argumentCount,
             argumentNames,
             builder,
@@ -949,6 +968,7 @@ internal partial class OverloadResolver {
         if overloads.IsDefaultOrEmpty {
             return false
         }
+
         let candidates = List[FunctionSymbol](overloads.Length)
         for cand in overloads {
             candidates.Add(cand)
@@ -986,6 +1006,51 @@ internal partial class OverloadResolver {
             )
         )
         return true
+    }
+
+    // Test the shape without changing the source argument or its diagnostic.
+    private func WouldBypassNilSafety(
+        candidates ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        names ImmutableArray[string],
+        syntax CallExpressionSyntax
+    ) bool {
+        for candidate in candidates {
+            if candidate.IsGeneric || !IsApplicableUserCallable(candidate, arguments.Length, names) {
+                continue
+            }
+            var probe ImmutableArray[BoundExpression].Builder? = nil
+            for var index = 0; index < arguments.Length; index++ {
+                let slot = MapArgumentIndexToParameterSlot(candidate, names, index, 0, candidate.Parameters.Length)
+                if slot < 0 || slot >= candidate.Parameters.Length {
+                    continue
+                }
+                let parameter = candidate.Parameters[slot]
+                let argument = arguments[index]
+                if parameter.RefKind == RefKind.None &&
+                    !parameter.IsVariadic &&
+                    (
+                        IsNullableReferenceGateRejected(argument.Type, parameter.Type) ||
+                            (
+                                argument.Type == TypeSymbol.Null &&
+                                    IsReferenceLikeType(parameter.Type) &&
+                                    !conversions.ClassifyArgumentConversion(argument, parameter.Type).IsImplicit
+                            )
+                    ) {
+                    if probe == nil {
+                        probe = arguments.ToBuilder()
+                    }
+                    if probe is {} builder {
+                        builder[index] = BoundDefaultExpression(nil, parameter.Type)
+                    }
+                }
+            }
+            if probe != nil &&
+                IsConvertibilityApplicable(candidate, arguments.Length, names, probe, callSyntax: syntax) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Checks whether a source callable member signature accepts the call arguments without emitting

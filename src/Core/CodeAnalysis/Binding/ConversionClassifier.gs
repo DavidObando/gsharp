@@ -109,6 +109,7 @@ internal class ConversionClassifier {
     }
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
+    private let recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)?
     private let isFormattableStringTargetType(TypeSymbol) -> bool
     private let bindInterpolatedStringAsFormattable(InterpolatedStringExpressionSyntax, TypeSymbol) -> BoundExpression
     private let createErasedFunctionLiteralAdapter(
@@ -470,7 +471,8 @@ internal class ConversionClassifier {
                 BoundExpression?,
                 (() -> BoundExpression)?
             ) -> BoundExpression?
-        )? = nil
+        )? = nil,
+        recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)? = nil
     ) {
         this.binderCtx = binderCtx ?? throw ArgumentNullException("binderCtx")
         this.getCurrentFunction = getCurrentFunction
@@ -478,6 +480,7 @@ internal class ConversionClassifier {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
+        this.recoverBareMethodGroup = recoverBareMethodGroup
         this.isFormattableStringTargetType = isFormattableStringTargetType ??
             throw ArgumentNullException("isFormattableStringTargetType")
         this.bindInterpolatedStringAsFormattable = bindInterpolatedStringAsFormattable ??
@@ -674,7 +677,8 @@ internal class ConversionClassifier {
         type TypeSymbol?,
         allowExplicit bool = false,
         callParameter ParameterSymbol? = nil,
-        trackNarrowing bool = true
+        trackNarrowing bool = true,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         var expression = expression
         if tryGetReboundSibling != nil && tryGetReboundSibling!!(expression) is {} reboundSibling {
@@ -687,8 +691,20 @@ internal class ConversionClassifier {
             type,
             allowExplicit,
             callParameter,
-            trackNarrowing
+            trackNarrowing,
+            rejection
         )
+        if result is BoundErrorExpression &&
+            type != nil &&
+            expression is BoundErrorExpression{
+                Syntax: NameExpressionSyntax name,
+                RecoverableNameDiagnostic: {} missing
+            } &&
+            recoverBareMethodGroup?(name, type) is {} recovered &&
+            recovered is not BoundErrorExpression {
+            Diagnostics.SuppressRecoveredDiagnostic(missing)
+            result = recovered
+        }
         if result is BoundErrorExpression conversionError {
             result = PreserveFailedConversionOperand(conversionError, expression)
         }
@@ -1079,7 +1095,8 @@ internal class ConversionClassifier {
         type TypeSymbol?,
         allowExplicit bool,
         callParameter ParameterSymbol?,
-        trackNarrowing bool
+        trackNarrowing bool,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         var expression = expression
         var type = ConversionMetadataHelpers.CanonicalizeValueNullable(type)
@@ -1618,7 +1635,13 @@ internal class ConversionClassifier {
             if callParameter == nil {
                 Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
             } else {
-                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                ReportCallArgumentConversionFailure(
+                    diagnosticLocation,
+                    callParameter,
+                    type!!,
+                    expression.Type,
+                    rejection
+                )
             }
             return BoundErrorExpression(expression.Syntax)
         }
@@ -1664,7 +1687,13 @@ internal class ConversionClassifier {
                 if callParameter == nil {
                     Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
                 } else {
-                    ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                    ReportCallArgumentConversionFailure(
+                        diagnosticLocation,
+                        callParameter,
+                        type!!,
+                        expression.Type,
+                        rejection
+                    )
                 }
                 return BoundErrorExpression.WithFailedOperands(expression)
             }
@@ -1680,7 +1709,13 @@ internal class ConversionClassifier {
                     if callParameter == nil {
                         Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
                     } else {
-                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                        ReportCallArgumentConversionFailure(
+                            diagnosticLocation,
+                            callParameter,
+                            type!!,
+                            expression.Type,
+                            rejection
+                        )
                     }
                 }
                 return BoundErrorExpression.WithFailedOperands(expression)
@@ -1925,7 +1960,13 @@ internal class ConversionClassifier {
                     if callParameter == nil {
                         Diagnostics.ReportCannotConvert(diagnosticLocation, sourceType, targetType)
                     } else {
-                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, targetType, sourceType)
+                        ReportCallArgumentConversionFailure(
+                            diagnosticLocation,
+                            callParameter,
+                            targetType,
+                            sourceType,
+                            rejection
+                        )
                     }
                 }
             }
@@ -1947,7 +1988,13 @@ internal class ConversionClassifier {
             if callParameter == nil {
                 Diagnostics.ReportCannotConvertImplicitly(diagnosticLocation, expression.Type, type!!)
             } else {
-                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                ReportCallArgumentConversionFailure(
+                    diagnosticLocation,
+                    callParameter,
+                    type!!,
+                    expression.Type,
+                    rejection
+                )
             }
         }
         if conversion.IsIdentity {
@@ -4619,7 +4666,8 @@ internal class ConversionClassifier {
         argument BoundExpression,
         expectedType TypeSymbol,
         parameter ParameterSymbol?,
-        argumentIndex int32
+        argumentIndex int32,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         let argument = if parameter != nil {
             ByRefStorageMatching.ResolveExplicitInArgument(argument, expectedType, parameter.RefKind)
@@ -4691,7 +4739,7 @@ internal class ConversionClassifier {
             } else if argument is BoundInterpolatedStringExpression && argument.Handler != nil {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.
-                return BindConversion(location, argument, expectedType, callParameter: parameter)
+                return BindConversion(location, argument, expectedType, callParameter: parameter, rejection: rejection)
             } else if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 // Issue #4400: an `in` parameter given a plain argument (no
                 // call-site modifier) is passed by readonly reference.
@@ -4711,7 +4759,7 @@ internal class ConversionClassifier {
                 return BoundErrorExpression.WithFailedOperands(argument)
             }
         }
-        return BindConversion(location, argument, expectedType, callParameter: parameter)
+        return BindConversion(location, argument, expectedType, callParameter: parameter, rejection: rejection)
     }
 
     /// Issue #4422: the by-reference argument gate for a G# callee. The
@@ -5169,8 +5217,19 @@ internal class ConversionClassifier {
         location TextLocation,
         parameter ParameterSymbol,
         expectedType TypeSymbol,
-        actualType TypeSymbol
-    ) -> Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType)
+        actualType TypeSymbol,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
+    ) {
+        if rejection is {} failed {
+            Diagnostics.ReportInapplicableCall(
+                failed.Call,
+                () -> Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType),
+                failed.Candidate
+            )
+        } else {
+            Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType)
+        }
+    }
 
     // The selected interop slot supplies the actual delegate type, not its CLR erasure.
     internal func BindSelectedDelegateValue(
