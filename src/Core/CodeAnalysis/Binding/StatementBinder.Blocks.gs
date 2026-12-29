@@ -454,8 +454,8 @@ internal partial class StatementBinder {
             // ADR-0177 A: a bare `catch { … }` carries no type clause and means
             // `catch (System.Exception)`, exactly as in C#.
             var catchType = exceptionType
-            // An unresolved clause type already has GS0113, and keeps the type
-            // System.Exception for the test below. A type that is no exception
+            // A clause type that does not bind already has its error, such as
+            // GS0113 or GS0627, and gets no second one. A type that is no exception
             // gets GS0706. Neither takes part in the GS0573 coverage check: the
             // real type of the first is unknown, and the second already has its
             // error, so a later clause that its type would cover gets none.
@@ -465,8 +465,17 @@ internal partial class StatementBinder {
                 if declared != nil {
                     catchType = declared
                 }
-                catchTypeValid = declared != nil && declared != TypeSymbol.Error
-                if !StatementBinderHandleQueries.IsExceptionType(catchType, exceptionType, binderCtx.References) {
+                // The type decides, not the errors reported for it: a lambda body
+                // can be bound twice, and its repeated errors are not added again.
+                catchTypeValid = declared != nil &&
+                    MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declared) != TypeSymbol.Error
+                if catchTypeValid &&
+                    !StatementBinderHandleQueries.IsExceptionType(
+                        catchType,
+                        exceptionType,
+                        binderCtx.References,
+                        inheritedBounds: true
+                    ) {
                     Diagnostics.ReportCatchTypeNotException(typeClause.Location, catchType)
                     catchTypeValid = false
                 }
