@@ -2047,30 +2047,6 @@ internal partial class ExpressionBinder {
         return candidates
     }
 
-    private func CollectBareInheritedClrMethods(importedBase Type, name string) List[MethodInfo] {
-        let candidates = List[MethodInfo]()
-        var level Type? = importedBase
-        while level != nil {
-            for method in ClrTypeUtilities.SafeGetMethods(
-                level,
-                BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
-                BindingFlags.Static | BindingFlags.Instance
-            ) {
-                if method.Name == name &&
-                    ClrMemberVisibility.IsVisibleFromDerived(method, CanAccessInternalsOf(method.DeclaringType)) {
-                    candidates.Add(method)
-                }
-            }
-            level = ClrTypeUtilities.SafeGetBaseType(level)
-        }
-        for method in CollectInheritedClrMethodCandidates(importedBase, name) {
-            if !MemberLookup.HasSameSignature(candidates, method) {
-                candidates.Add(method)
-            }
-        }
-        return candidates
-    }
-
     /// Issue #6794: binds the call syntax with [`receiver`](paramref) as its
     /// receiver through the member-call path when the receiver's G# class
     /// inherits an instance method of that name from an imported base, so its
@@ -2130,8 +2106,7 @@ internal partial class ExpressionBinder {
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         mapEnumArgumentsToBaseClr bool = false,
-        allowProtectedInherited bool = false,
-        unqualified bool = false
+        allowProtectedInherited bool = false
     ) bool {
         result = nil
         if receiver.Type is InterfaceSymbol &&
@@ -2167,11 +2142,7 @@ internal partial class ExpressionBinder {
         // implicit/explicit `this`). Otherwise `TryResolveAndBindClrInstanceCall`
         // below rejects the resolved protected candidate with a GS0379
         // accessibility diagnostic instead of silently binding it.
-        let candidates = if unqualified {
-            CollectBareInheritedClrMethods(importedBaseClr, methodName)
-        } else {
-            CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
-        }
+        let candidates = CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
@@ -2190,45 +2161,19 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        var callArguments = arguments
-        if unqualified {
-            let deferred = List[int32]()
-            for var i = 0; i < arguments.Length; i++ {
-                if arguments[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax} {
-                    deferred.Add(i)
-                }
-            }
-            if deferred.Count != 0 {
-                let rebound = arguments.ToArray()
-                ResolveDeferredArrowLambdaArgumentsWithProbes(
-                    List[MemberLookup.ImportedMethodProbe]{
-                        MemberLookup.ImportedMethodProbe(candidates, receiverParameterOffset: 0)
-                    },
-                    receiver.Type,
-                    ce,
-                    explicitTypeArgs,
-                    typeArgSymbols,
-                    deferred,
-                    rebound,
-                    receiver: receiver
-                )
-                callArguments = ImmutableArray.CreateRange(rebound)
-            }
-        }
         return TryResolveAndBindClrInstanceCall(
             receiver,
             candidates,
             importedBaseClr,
             methodName,
-            callArguments,
+            arguments,
             ce,
             out result,
             explicitTypeArgs,
             typeArgSymbols,
             argumentNames,
             mapEnumArgumentsToBaseClr,
-            allowProtectedInherited: allowProtectedInherited,
-            unqualified: unqualified
+            allowProtectedInherited: allowProtectedInherited
         )
     }
 
@@ -2277,8 +2222,7 @@ internal partial class ExpressionBinder {
         allowProtectedInherited bool = true,
         callSyntax SyntaxNode? = nil,
         nonVirtualBaseTargetType TypeSymbol? = nil,
-        reportInterfaceAbstractAsGS0340 bool = false,
-        unqualified bool = false
+        reportInterfaceAbstractAsGS0340 bool = false
     ) bool {
         result = nil
         let symbolicReceiverType = nonVirtualBaseTargetType ?? receiver.Type
@@ -2289,10 +2233,6 @@ internal partial class ExpressionBinder {
         }
         var hasUserClassArg = false
         for var i = 0; i < arguments.Length; i++ {
-            if unqualified && TryGetInlineOutVarArgument(ce, i, out _) {
-                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
-                continue
-            }
             // Issue #1218: when resolving an inherited call against System.Enum
             // (e.g. HasFlag(System.Enum)), an enum-typed argument is the boxed
             // System.Enum the parameter expects. The default mapping erases an
@@ -2430,31 +2370,12 @@ internal partial class ExpressionBinder {
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-            preferDerivedDeclaringType: unqualified,
-            boundArguments: arguments,
-            staticContext: unqualified && receiver is BoundDefaultExpression
+            boundArguments: arguments
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
                 if resolution.Best is not{} best {
                     return false
-                }
-                if unqualified && !best.IsStatic && receiver is BoundDefaultExpression {
-                    if binderCtx.InConstructorInitializer {
-                        Diagnostics.ReportConstructorInitializerCannotReferenceInstanceMember(
-                            ce.Identifier.Location,
-                            methodName
-                        )
-                    } else {
-                        Diagnostics.ReportUndefinedFunction(
-                            ce.Identifier.Location,
-                            methodName,
-                            $scope,
-                            getCurrentFunction()
-                        )
-                    }
-                    result = BoundErrorExpression(ce)
-                    return true
                 }
                 // Issue #1260: a `base.M(...)` into an abstract BCL member has no
                 // base implementation to delegate to (e.g. Stream.Read). Match C#
@@ -2490,8 +2411,7 @@ internal partial class ExpressionBinder {
                 if !(
                     allowProtectedInherited &&
                         (
-                            unqualified ||
-                                IsCurrentThisReceiver(receiver) ||
+                            IsCurrentThisReceiver(receiver) ||
                                 IsFamilyAccessibleClrMember(best.DeclaringType ?? importedBaseClr, receiver)
                         )
                 ) &&
@@ -2511,7 +2431,7 @@ internal partial class ExpressionBinder {
                         ce.Location,
                         importedBaseClr,
                         methodName,
-                        isStatic: best.IsStatic,
+                        isStatic: false,
                         callArgCount: arguments.Length,
                         explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                         checkHierarchy: false,
@@ -2602,19 +2522,6 @@ internal partial class ExpressionBinder {
                 } else {
                     inheritedMapping
                 }
-                let selectedArguments = if unqualified {
-                    RebindInlineOutVarArguments(
-                        ce,
-                        arguments,
-                        best,
-                        inheritedMapping,
-                        symbolicReceiverType,
-                        typeArgSymbols,
-                        inheritedTypeArgSymbolsForCall
-                    )
-                } else {
-                    arguments
-                }
                 // Issue #1638: shared CLR call-argument-construction pipeline
                 // (interpolation rebind → handler args → delegate rebind →
                 // parameter conversions). Previously this inherited-instance
@@ -2646,11 +2553,11 @@ internal partial class ExpressionBinder {
                         )
                     )
                     inheritedConvertedArgs = BuildResolvedClrCallArguments(
-                        selectedArguments,
+                        arguments,
                         ce.Arguments,
                         inheritedParameters,
                         inheritedMapping,
-                        if best.IsStatic { nil } else { receiver },
+                        receiver,
                         ce.Location,
                         ce,
                         ClrCallDelegateRebindMode.Full,
@@ -2686,45 +2593,11 @@ internal partial class ExpressionBinder {
                     inheritedParameters
                 )
                 let inheritedCallReceiver = inheritedUpdatedReceiver ?? receiver
-                if !best.IsStatic && TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
+                if TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
                     result = BoundErrorExpression(nil)
                     return true
                 }
                 let effectiveSyntax SyntaxNode = callSyntax ?? ce
-                if best.IsStatic {
-                    let declaring = best.DeclaringType ?? importedBaseClr ?? typeof(object)
-                    let symbolicOwner = if declaring.IsGenericType &&
-                        symbolicReceiverType is StructSymbol source &&
-                        DeclarationBinderHandleQueries.GetNearestImportedBase(source) is {} importedBase &&
-                        TypeSymbol.RequiresSymbolicProjection(importedBase) {
-                        MemberLookup.GetClrMemberDeclaringTypeSymbol(importedBase, best)
-                    } else {
-                        default(TypeSymbol?)
-                    }
-                    let function = ImportedFunctionSymbol(
-                        methodName,
-                        $scope.CreateImportedClassSymbol(declaring, nil),
-                        best,
-                        ce,
-                        returnType
-                    )
-                    let staticCall = ConversionClassifier.AutoDereferenceRefReturn(
-                        BoundImportedCallExpression(
-                            effectiveSyntax,
-                            function,
-                            inheritedArguments,
-                            refKinds,
-                            inheritedTypeArgSymbolsForCall,
-                            symbolicOwner
-                        )
-                    )
-                    result = WrapWithHandlerPrelude(
-                        CompleteImportedSuspendingCall(staticCall, best, ce.Location),
-                        inheritedHandlerPrelude,
-                        effectiveSyntax
-                    )
-                    return true
-                }
                 var inheritedCall = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundImportedInstanceCallExpression(
                         effectiveSyntax,
@@ -3928,8 +3801,11 @@ internal partial class ExpressionBinder {
                     out var symbolicTarget
                 ) {
                     targetFunctionType = symbolicTarget
-                } else if TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
-                    TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType) {
+                } else if call?.TypeArgumentList == nil &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
+                            TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType)
+                    ) {
                     // Issue #1502 (ctor path): no method-generic recovery applies
                     // (this is a constructor call, or a non-generic/erasure-free
                     // method), yet the literal's bound function type already
@@ -3963,17 +3839,17 @@ internal partial class ExpressionBinder {
                         () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
                     )
                 } else if literal.FunctionType != targetFunctionType {
-                    rebound = if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) {
-                        argument
+                    let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                        parameterTargetSymbol,
+                        out _
+                    ) {
+                        LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
                     } else {
-                        let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
-                            parameterTargetSymbol,
-                            out _
-                        ) {
-                            LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
-                        } else {
-                            targetFunctionType
-                        }
+                        targetFunctionType
+                    }
+                    rebound = if call?.TypeArgumentList != nil || TypeSymbol.ContainsTypeParameter(adapterTarget) {
+                        lambdas.AdaptFunctionLiteralToSourceTarget(literal, adapterTarget)
+                    } else {
                         lambdas.CreateErasedFunctionLiteralAdapter(literal, adapterTarget)
                     }
                 }

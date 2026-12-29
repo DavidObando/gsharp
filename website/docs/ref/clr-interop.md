@@ -95,12 +95,6 @@ Console.WriteLine(counts.ContainsKey("g"))
 
 Overload resolution considers imported methods, constructors, conversion operators, optional/default parameters (G# and CLR-supplied), ref-kind matching, numeric better-conversion tie breaking, and overload sets on user functions. Imported C# `params` arrays and supported `ParamCollectionAttribute` carriers accept normal and expanded calls. Supported carriers include spans, `List<T>`, the five generic collection interfaces, imported collection builders, and enumerable classes and structs constructed through `Add`. Expanded calls create arrays for read-only interfaces, lists for mutable interfaces, and array-backed spans. For other carriers, expanded calls invoke the builder or construct the collection and call `Add` for each element. Additional imported params overloads can make an otherwise ambiguous empty call report `GS0160`, as in C# 13. Named arguments are accepted at the call site (`F(timeout: 30)`) for free functions, user methods, user constructors, extension functions, and inherited CLR methods (including delegate `Invoke`); function-pointer calls, indirect calls through a function-typed variable, and variadic call sites do not accept names because the call target does not preserve parameter names. Diagnostics `GS0244`–`GS0247` and `GS0264`–`GS0267` cover the related failure modes.
 
-An unqualified method call on a class with an imported base ranks accessible
-inherited instance and static methods together. An instance winner needs an
-implicit receiver. An explicit receiver, such as `this.F(...)`, does not
-include static overloads in that search.
-An applicable package function or enclosing type's static method takes precedence over inherited methods.
-
 ## Extension methods
 
 G# receiver functions are declared with `func (receiver T) Name(...) ...`. Imported CLR extension methods marked with `[Extension]` can also dispatch through instance syntax when their containing namespace is imported.

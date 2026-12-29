@@ -2791,7 +2791,7 @@ class Conversion {
         /// @param target The function or Invoke shape that the delegate must satisfy.
         /// @param allowVariance When `false`, each slot must have the same runtime type.
         /// @returns `true` when each slot has the same runtime type or a nominal reference conversion.
-        private func KeepsFunctionSlotReferences(
+        internal func KeepsFunctionSlotReferences(
             source FunctionTypeSymbol,
             target FunctionTypeSymbol,
             allowVariance bool = true

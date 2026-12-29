@@ -774,7 +774,7 @@ internal partial class OverloadResolver {
             !TypeMemberModel
                 .GetMethods(owner, syntax.Identifier.ValueText, MemberQuery.InheritedStatic(MemberKinds.Method))
                 .IsDefaultOrEmpty {
-            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing, nil)
+            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing)
         }
         if !arguments.IsDefault {
             RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
@@ -787,8 +787,7 @@ internal partial class OverloadResolver {
             owner,
             syntax,
             default(ImmutableArray[BoundExpression]),
-            default(StatementBinder.NarrowingBindSnapshot),
-            nil
+            default(StatementBinder.NarrowingBindSnapshot)
         )
     }
 
@@ -845,26 +844,6 @@ internal partial class OverloadResolver {
             )
             return true
         }
-        // A type-only receiver carries the lexical owner for lookup. It never becomes an argument.
-        if !arguments.IsDefault &&
-            ExpressionBinder.GetInheritedClrBaseType(owner, binderCtx.References) is {} importedBase &&
-            TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) &&
-            TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) &&
-            tryBindInheritedClrInstanceCall(
-                BoundDefaultExpression(nil, owner),
-                importedBase,
-                syntax.Identifier.ValueText,
-                arguments,
-                syntax,
-                out result,
-                clrTypes,
-                typeSymbols,
-                argumentNames,
-                allowProtectedInherited: true,
-                unqualified: true
-            ) {
-            return true
-        }
         RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
         return TryBindInheritedImportedStaticCall(owner, syntax, rollbackPrebind, prebindDiagMark, out result)
     }
@@ -903,130 +882,6 @@ internal partial class OverloadResolver {
         }
         let probe = Scope.CreateImportedClassSymbol(importedBase, nil).WithFamilyAccessBase(importedBase)
         return if probe.HasVisibleStaticMethod(name) { importedBase } else { nil }
-    }
-
-    /// Source levels are more derived than imported levels. Within each level,
-    /// choose only among applicable members, using the same finalizers as qualified calls.
-    private func TryBindBareImportedHierarchyCall(
-        owner StructSymbol,
-        importedBase Type,
-        receiver ParameterSymbol?,
-        syntax CallExpressionSyntax,
-        arguments ImmutableArray[BoundExpression],
-        argumentNames ImmutableArray[string],
-        hasPackageFunction bool,
-        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
-        out usePackageFunction bool
-    ) BoundExpression? {
-        usePackageFunction = false
-        let typeArgumentDiagnosticMark = Diagnostics.Count
-        if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
-            // Let the ordinary binder distinguish bracketed indices from type arguments.
-            Diagnostics.TruncateTo(typeArgumentDiagnosticMark)
-            return nil
-        }
-        let name = syntax.Identifier.ValueText
-        let PackageApplies = func() bool {
-            let group = Scope
-                .TryLookupFunctions(name)
-                .Where((fn FunctionSymbol) -> fn.ExplicitReceiverParameter == nil)
-                .ToImmutableArray()
-            return TrySelectApplicableInstanceOverload(
-                group,
-                arguments,
-                syntax,
-                argumentNames,
-                nil,
-                typeSymbols,
-                false,
-                out _,
-                out _
-            ) != UserCandidateMatchStatus.NoApplicableCandidate
-        }
-        let BindSourceLevel = func(level StructSymbol, enclosingStaticOnly bool) BoundExpression? {
-            let methods = TypeMemberModel
-                .GetMethods(level, name, MemberQuery(!enclosingStaticOnly, true, false, MemberKinds.Method))
-                .Where(
-                    (method FunctionSymbol) -> AccessibilityChecker.IsAccessible(
-                        method.Accessibility,
-                        level,
-                        getCurrentFunction()
-                    )
-                )
-                .ToImmutableArray()
-            let status = TrySelectApplicableInstanceOverload(
-                methods,
-                arguments,
-                syntax,
-                argumentNames,
-                level,
-                typeSymbols,
-                false,
-                out var selected,
-                out var applicable,
-                staticContext: receiver == nil
-            )
-            if status == UserCandidateMatchStatus.NoApplicableCandidate {
-                if receiver == nil && !applicable.IsEmpty && !applicable.Any((fn FunctionSymbol) -> fn.IsStatic) {
-                    Diagnostics.ReportUndefinedFunction(syntax.Identifier.Location, name, Scope, getCurrentFunction())
-                    return BoundErrorExpression(syntax)
-                }
-                return nil
-            }
-            if selected is not{} winner {
-                Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, name)
-                return BoundErrorExpression(syntax)
-            }
-            if winner.IsStatic {
-                if bindUserTypeStaticCall != nil {
-                    return bindUserTypeStaticCall(level, syntax, arguments, preArgumentsNarrowing, winner)
-                }
-                return BindImplicitStaticSelfCallFallback(winner, syntax, arguments, argumentNames)
-            }
-            return if receiver != nil {
-                BindUserInstanceCall(BoundVariableExpression(nil, receiver), winner, arguments, syntax, argumentNames)
-            } else {
-                nil
-            }
-        }
-        if BindSourceLevel(owner, false) is {} ownCall {
-            return ownCall
-        }
-        if hasPackageFunction && PackageApplies() {
-            usePackageFunction = true
-            return nil
-        }
-        for var enclosing = owner.ContainingType; enclosing != nil; enclosing = enclosing?.ContainingType {
-            if enclosing is StructSymbol enclosingType && BindSourceLevel(enclosingType, true) is {} outerCall {
-                return outerCall
-            }
-        }
-        for level in owner.GetHierarchy() {
-            if level != owner && BindSourceLevel(level, false) is {} inheritedCall {
-                return inheritedCall
-            }
-        }
-        let receiverExpression BoundExpression = if receiver != nil {
-            BoundVariableExpression(nil, receiver)
-        } else {
-            BoundDefaultExpression(nil, owner)
-        }
-        if tryBindInheritedClrInstanceCall(
-            receiverExpression,
-            importedBase,
-            name,
-            arguments,
-            syntax,
-            out var importedCall,
-            clrTypes,
-            typeSymbols,
-            argumentNames,
-            allowProtectedInherited: true,
-            unqualified: true
-        ) {
-            return importedCall
-        }
-        return nil
     }
 
     private func GetConstructorInitializerReceiverType() StructSymbol? {
@@ -1991,26 +1846,7 @@ internal partial class OverloadResolver {
             shadowCandidateFunction.Package != nil &&
             !resolvedIsExtensionOnly &&
             HasEnclosingMemberCallableCandidate(syntax.Identifier.ValueText)
-        var usePackageFunction = false
-        let bareReceiver = GetEffectiveThisParameter()
-        if (symbol == nil || resolvedIsExtensionOnly || symbol is FunctionSymbol{Package: {}}) &&
-            !binderCtx.InConstructorInitializer &&
-            (bareReceiver?.Type ?? GetImplicitStaticSelfOwner()) is StructSymbol bareOwner &&
-            ExpressionBinder.GetInheritedClrBaseType(bareOwner, binderCtx.References) is {} bareImportedBase &&
-            TryBindBareImportedHierarchyCall(
-                bareOwner,
-                bareImportedBase,
-                bareReceiver,
-                syntax,
-                boundArguments.ToImmutable(),
-                argumentNames,
-                symbol is FunctionSymbol && !resolvedIsExtensionOnly,
-                preArgumentsNarrowing,
-                out usePackageFunction
-            ) is {} bareCall {
-            return bareCall
-        }
-        if !usePackageFunction && (symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember) {
+        if symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember {
             if binderCtx.InConstructorInitializer &&
                 GetConstructorInitializerReceiverType() is {} initializerReceiverType {
                 let staticMethods = TypeMemberModel.GetMethods(
@@ -3549,37 +3385,24 @@ internal partial class OverloadResolver {
                 boundArguments[i] = createErasedFunctionLiteralAdapter(functionLiteralArgument!!, substitutedOpenTarget)
                 continue
             }
-            // Issue #1150: a func/arrow literal argument whose natural numeric
-            // return type implicitly, losslessly widens to the (non-generic)
-            // delegate parameter's return type (e.g. `(x int32) -> uint16(x)`
-            // into a `Func<int32,int64>` parameter) is routed through
-            // BindConversion, which reshapes it via the erased adapter so the
-            // produced delegate's return type already matches the target —
-            // inserting the widening conversion in the body. Without this the
-            // literal would materialise as a narrower-returning delegate flowing
-            // into a wider delegate slot (unverifiable IL).
-            if !(substitution != nil && TypeSymbol.ContainsTypeParameter(parameter.Type)) &&
-                tryGetFunctionLiteral(argument, out var widenLiteralArg) {
-                let widenLiteralFnType FunctionTypeSymbol? = widenLiteralArg!!.FunctionType as FunctionTypeSymbol
-                if widenLiteralFnType != nil &&
-                    widenLiteralFnType.ReturnType != TypeSymbol.Void &&
-                    widenLiteralFnType.ReturnType != TypeSymbol.Error &&
-                    expectedType != nil &&
-                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var widenTargetFn) &&
-                    widenTargetFn != nil &&
-                    widenTargetFn.Arity == widenLiteralFnType.Arity &&
-                    widenTargetFn.ReturnType != TypeSymbol.Void &&
-                    widenTargetFn.ReturnType != TypeSymbol.Error &&
-                    !object.ReferenceEquals(widenLiteralFnType.ReturnType, widenTargetFn.ReturnType) &&
-                    Conversion.Classify(widenLiteralFnType.ReturnType, widenTargetFn.ReturnType).IsImplicit {
-                    let widenLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} widenSyntax {
-                        widenSyntax.Location
-                    } else {
-                        syntax.Identifier.Location
-                    }
-                    boundArguments[i] = conversions.BindConversion(widenLoc, argument, expectedType)
-                    continue
+            if expectedType != nil &&
+                tryGetFunctionLiteral(argument, out var delegateLiteral) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(expectedType, out var targetCallable) &&
+                !ConversionClassifier.HaveExactDelegateSignatures(delegateLiteral!!.FunctionType, targetCallable) {
+                let location = if i < parameterSyntax.Length && parameterSyntax[i] is {} argumentSyntax {
+                    argumentSyntax.Location
+                } else {
+                    syntax.Identifier.Location
                 }
+                let converted = conversions.BindConversion(
+                    location,
+                    delegateLiteral!!,
+                    expectedType,
+                    callParameter: parameter
+                )
+                boundArguments[i] = converted
+                hasErrors |= converted is BoundErrorExpression
+                continue
             }
             // ADR-0055 Tier 4 (#369): an interpolated-string argument bound
             // against an IFormattable/FormattableString parameter is re-lowered

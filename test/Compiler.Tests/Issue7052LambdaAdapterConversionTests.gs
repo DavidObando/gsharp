@@ -21,6 +21,7 @@ let f Action[int32] = async (x int32) -> { await Task.Yield() }
 
         let program = fixture.Compile(`import System
 import System.Collections.Generic
+import System.Threading
 import System.Threading.Tasks
 class Q { func Invoke[T](x T, f(T) -> void) { f(x) } }
 let completed = TaskCompletionSource[int32]()
@@ -35,8 +36,22 @@ List[int32]{4}.ForEach(async (x int32) -> {
     collected.SetResult(x)
 })
 Console.WriteLine(collected.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult())
+let threaded = TaskCompletionSource[int32]()
+let worker = Thread(async () -> {
+    await Task.Yield()
+    threaded.SetResult(5)
+})
+worker.Start()
+worker.Join()
+Console.WriteLine(threaded.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult())
+let task Task[int32] = Task.Run(async () -> {
+    await Task.Yield()
+    return 6
+})
+Console.WriteLine(task.GetAwaiter().GetResult())
 `, "AsyncVoidExecution7052", true)
-        Assert.Equal("3\n4\n", fixture.Run(program))
+        IlVerifier.Verify(program)
+        Assert.Equal("3\n4\n5\n6\n", fixture.Run(program))
     }
 
     @Fact

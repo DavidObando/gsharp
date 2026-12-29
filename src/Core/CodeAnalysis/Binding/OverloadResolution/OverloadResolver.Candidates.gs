@@ -775,8 +775,7 @@ internal partial class OverloadResolver {
         hasUnresolvedTypeArguments bool,
         out selected FunctionSymbol?,
         out applicableCandidates ImmutableArray[FunctionSymbol],
-        receiverPrepended bool = false,
-        staticContext bool = false
+        receiverPrepended bool = false
     ) UserCandidateMatchStatus {
         selected = nil
         applicableCandidates = ImmutableArray[FunctionSymbol].Empty
@@ -903,20 +902,12 @@ internal partial class OverloadResolver {
             return UserCandidateMatchStatus.NoApplicableCandidate
         }
         applicableCandidates = applicable.ToImmutable()
-        let pool = if staticContext {
-            applicableCandidates.Where((fn FunctionSymbol) -> fn.IsStatic).ToImmutableArray()
-        } else {
-            applicableCandidates
-        }
-        if pool.IsEmpty {
-            return UserCandidateMatchStatus.NoApplicableCandidate
-        }
-        if pool.Length == 1 || hasUnresolvedTypeArguments {
-            selected = pool[0]
+        if applicableCandidates.Length == 1 || hasUnresolvedTypeArguments {
+            selected = applicableCandidates[0]
             return UserCandidateMatchStatus.Matched
         }
         let best FunctionSymbol? = SelectBestUserOverloadCore(
-            pool,
+            applicableCandidates,
             argumentCount,
             argumentNames,
             builder,

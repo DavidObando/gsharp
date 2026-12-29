@@ -174,11 +174,13 @@ partial class Binder {
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol,
                 exactTargetReturnType bool
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(
-                literal,
-                targetFunctionType,
-                exactTargetReturnType: exactTargetReturnType
-            ),
+            ) -> Lambdas
+                .CreateErasedFunctionLiteralAdapter(
+                    literal,
+                    targetFunctionType,
+                    exactTargetReturnType: exactTargetReturnType,
+                    exactSourceSlots: TypeSymbol.ContainsTypeParameter(targetFunctionType)
+                ),
             createClrMethodGroupAdapter: (
                 group BoundClrMethodGroupExpression,
                 targetFunctionType FunctionTypeSymbol
@@ -269,8 +271,7 @@ partial class Binder {
                 explicitTypeArgs []?Type,
                 typeArgSymbols ImmutableArray[TypeSymbol],
                 argumentNames ImmutableArray[string],
-                allowProtectedInherited bool,
-                unqualified bool
+                allowProtectedInherited bool
             ) -> {
                 result = nil
                 let success = Expressions.TryBindInheritedClrInstanceCall(
@@ -283,8 +284,7 @@ partial class Binder {
                     explicitTypeArgs,
                     typeArgSymbols,
                     argumentNames,
-                    allowProtectedInherited: allowProtectedInherited,
-                    unqualified: unqualified
+                    allowProtectedInherited: allowProtectedInherited
                 )
                 return success
             },
@@ -341,16 +341,14 @@ partial class Binder {
                 structSym StructSymbol,
                 ce CallExpressionSyntax,
                 arguments ImmutableArray[BoundExpression],
-                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
-                selectedOverload FunctionSymbol?
+                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
             ) -> {
                 return Expressions.BindUserTypeStaticCall(
                     structSym,
                     ce,
                     arguments,
                     preArgumentsNarrowing,
-                    hasStaticQualifier: false,
-                    selectedOverload: selectedOverload
+                    hasStaticQualifier: false
                 )
             },
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
