@@ -992,6 +992,29 @@ Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "ch
     }
 
     @Fact
+    func StringArraysConvertToImportedReadOnlySpanParameters() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace ImportedSpan;
+public sealed class Carrier {
+    public string Value { get; }
+    public Carrier() => Value = "";
+    public Carrier(ReadOnlySpan<string> values) => Value = values[0];
+    public static int Count(ReadOnlySpan<string> values) => values.Length;
+    public string Last(ReadOnlySpan<string> values) => values[values.Length - 1];
+}`, "ImportedSpanContracts")
+        let dll = fixture.Compile(`import System
+import ImportedSpan
+let strings = []string{"first", "last"}
+Console.WriteLine(Carrier.Count(strings))
+Console.WriteLine(Carrier().Last(strings))
+Console.WriteLine(Carrier(strings).Value)
+`, "string-array-to-read-only-span", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("2\nlast\nfirst\n", fixture.Run(dll))
+    }
+
+    @Fact
     func ExactArrayOverloadsIgnoreReferenceAnnotationsForRanking() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(`#nullable enable
