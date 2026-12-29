@@ -495,32 +495,37 @@ internal class MemberLookup {
                 return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
-                var winnerProperty PropertyInfo? = nil
-                for candidate in applicable {
-                    var betterThanAll = true
-                    for other in applicable {
-                        if object.ReferenceEquals(candidate.Property, other.Property) {
-                            continue
-                        }
-                        if !IsBetterSymbolicIndexerCandidate(
-                            targetType,
-                            candidate.Property,
-                            candidate.ParameterTypes,
-                            candidate.IsExpanded,
-                            other.Property,
-                            other.ParameterTypes,
-                            other.IsExpanded,
-                            boundArguments
+                let Rank = func(
+                    pool List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]
+                ) PropertyInfo? {
+                    for candidate in pool {
+                        if pool.All(
+                            other -> object.ReferenceEquals(candidate.Property, other.Property) ||
+                                IsBetterSymbolicIndexerCandidate(
+                                    targetType,
+                                    candidate.Property,
+                                    candidate.ParameterTypes,
+                                    candidate.IsExpanded,
+                                    other.Property,
+                                    other.ParameterTypes,
+                                    other.IsExpanded,
+                                    boundArguments
+                                )
                         ) {
-                            betterThanAll = false
-                            break
+                            return candidate.Property
                         }
                     }
-                    if betterThanAll {
-                        winnerProperty = candidate.Property
-                        break
-                    }
+                    return nil
                 }
+                let normal = applicable.Where(candidate -> !candidate.IsExpanded).ToList()
+                let released = if normal.Count > 0 {
+                    normal
+                } else {
+                    applicable
+                        .Where(candidate -> candidate.Property.GetIndexParameters()[^1].ParameterType.IsArray)
+                        .ToList()
+                }
+                let winnerProperty = Rank(released) ?? Rank(applicable)
                 if winnerProperty != nil {
                     indexer = winnerProperty
                     let winParams = indexer!!.GetIndexParameters()

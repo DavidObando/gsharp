@@ -120,6 +120,13 @@ internal shared class ClrOverloadResolution {
                 MissingConstraintMethod = method
             }
         }
+
+        internal func Include(other MissingArgHierarchyBox) {
+            First ??= other.First
+            MissingConstraintMethod ??= other.MissingConstraintMethod
+            DefaultConstructorConstraintFailed |= other.DefaultConstructorConstraintFailed
+            DefaultConstructorFailure ??= other.DefaultConstructorFailure
+        }
     }
 
     /// Result of resolving a candidate set.
@@ -872,8 +879,7 @@ internal shared class ClrOverloadResolution {
         boundArguments IReadOnlyList[BoundExpression]? = nil,
         boundArgumentOffset int32 = 0,
         requireUniqueApplicable bool = false,
-        staticRecoveryContext bool = false,
-        hasNonArrayParamsCandidate bool = false
+        staticRecoveryContext bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -881,6 +887,7 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        var currentHierarchy = missingArgHierarchy
         // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
         // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
         // candidate is applicable apart from `new()`.
@@ -894,7 +901,7 @@ internal shared class ClrOverloadResolution {
                     out var deferred
                 )
                 if deferred && !relaxDefaultConstructorConstraint {
-                    missingArgHierarchy.DefaultConstructorConstraintFailed = true
+                    currentHierarchy.DefaultConstructorConstraintFailed = true
                 }
                 return recovered
             }
@@ -906,11 +913,6 @@ internal shared class ClrOverloadResolution {
         if !relaxDefaultConstructorConstraint {
             CallCandidateRecorder.RecordMethods(candidateList)
         }
-        let hasParamsCollection = hasNonArrayParamsCandidate ||
-            candidateList.Any(
-                candidate -> !object.ReferenceEquals(candidate, nil) &&
-                    HasNonArrayParamsCarrier(candidate, trailingParameterCountToIgnore?(candidate) ?? 0)
-            )
         let expandedCandidates = List[T]()
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
@@ -982,36 +984,48 @@ internal shared class ClrOverloadResolution {
                     break
                 }
             }
-            if hasParamsCollection && !hasUsableNormalForm {
+            if !hasUsableNormalForm {
                 expandedCandidates.Add(rawCandidate)
             }
         }
-        // Array expansion is a fallback only when no normal form applies.
-        // A non-array params carrier allows each candidate to contribute its own form.
-        let candidatesForExpansion IEnumerable[T] = if hasParamsCollection {
-            expandedCandidates
-        } else if applicable.Any(
-            candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
-                !HasDelegateRefKindMismatch(candidate.Conversions) &&
-                !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) &&
-                !HasSymbolicConversionMismatch(candidate.Conversions) &&
-                !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+        // Stage A uses the released pool: expand only arrays, and only if no normal form applies.
+        let legacy = applicable.ToList()
+        let legacyHierarchy = MissingArgHierarchyBox()
+        let expandedForms = Dictionary[
+            T,
+            (
+                Forms List[
+                    (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+                ],
+                Missing MissingAssemblyReferenceInfo?,
+                Hierarchy MissingArgHierarchyBox
+            )
+        ]()
+        let Expand = func(rawCandidate T)(
+            Forms List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ],
+            Missing MissingAssemblyReferenceInfo?,
+            Hierarchy MissingArgHierarchyBox
         ) {
-            Array.Empty[T]()
-        } else {
-            candidateList
-        }
-        for rawCandidate in candidatesForExpansion {
-            if object.ReferenceEquals(rawCandidate, nil) {
-                continue
+            if expandedForms.TryGetValue(rawCandidate, out var cached) {
+                return cached
             }
+            let forms = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]()
+            let hierarchy = MissingArgHierarchyBox(){
+                RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+            }
+            var missing MissingAssemblyReferenceInfo? = nil
+            currentHierarchy = hierarchy
             try {
                 EvaluateExpandedParamsCandidate(
                     rawCandidate,
                     argTypes,
                     explicitTypeArgs,
                     projectTypeArgument,
-                    applicable,
+                    forms,
                     interpolatedStringArgs,
                     argumentNames,
                     recoverSymbols,
@@ -1029,62 +1043,78 @@ internal shared class ClrOverloadResolution {
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore,
-                    missingArgHierarchy
+                    hierarchy
                 )
-            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
-                ex,
-                out var expandedUnprojectableInfo
-            ) {
-                if firstMissingRef == nil &&
-                    ShouldRecordUnprojectableMissingRef(
-                        rawCandidate,
-                        argTypes,
-                        trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-                        expanded: true
-                    ) {
-                    firstMissingRef = expandedUnprojectableInfo
+            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectable) {
+                if ShouldRecordUnprojectableMissingRef(
+                    rawCandidate,
+                    argTypes,
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    expanded: true
+                ) {
+                    missing = unprojectable
                 }
-                continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
-                continue
+                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, hierarchy)
+            } finally {
+                currentHierarchy = missingArgHierarchy
             }
+            let result = (Forms: forms, Missing: missing, Hierarchy: hierarchy)
+            expandedForms.Add(rawCandidate, result)
+            return result
         }
-        if applicable.Any(
-            (
-                candidate(
-                    Method T,
-                    Conversions[]ImplicitConversionKind,
-                    ParamTypes[]Type,
-                    Mapping[]?int32,
-                    IsExpanded bool
-                )
-            ) ->
-            candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+        var legacyMissingRef = firstMissingRef
+        if !legacy.Any(
+            candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
+                !HasDelegateRefKindMismatch(candidate.Conversions) &&
+                !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) &&
+                !HasSymbolicConversionMismatch(candidate.Conversions) &&
+                !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
         ) {
-            let treeSlots = [argTypes.Count]bool
-            for candidate in applicable {
-                if candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+            for candidate in candidateList {
+                if object.ReferenceEquals(candidate, nil) ||
+                    HasNonArrayParamsCarrier(candidate, trailingParameterCountToIgnore?(candidate) ?? 0) {
                     continue
                 }
-                for var i = 0; i < candidate.ParamTypes.Length; i++ {
-                    treeSlots[i] |= MemberLookup.TryGetExpressionTreeDelegateType(candidate.ParamTypes[i], out _)
-                }
-            }
-            for var c = applicable.Count - 1; c >= 0; c-- {
-                let conversions = applicable[c].Conversions
-                for var i = 0; i < conversions.Length; i++ {
-                    if conversions[i] != ImplicitConversionKind.MixedNilLambdaApplicability {
-                        continue
-                    }
-                    if !treeSlots[i] {
-                        applicable.RemoveAt(c)
-                        break
-                    }
-                    conversions[i] = ImplicitConversionKind.DelegateReturnCovariance
-                }
+                let expanded = Expand(candidate)
+                legacy.AddRange(expanded.Forms)
+                legacyMissingRef ??= expanded.Missing
+                legacyHierarchy.Include(expanded.Hierarchy)
             }
         }
+        if legacyMissingRef == nil &&
+            missingArgHierarchy.MissingConstraintMethod == nil &&
+            missingArgHierarchy.First == nil &&
+            legacyHierarchy.MissingConstraintMethod == nil &&
+            legacyHierarchy.First == nil {
+            FinalizeMixedNilApplicability(legacy, argTypes.Count)
+            let released = SelectApplicable(
+                legacy,
+                argTypes,
+                argumentNames,
+                trailingParameterCountToIgnore,
+                symbolicParameterType,
+                recoverSymbols,
+                symbolicArgTypes,
+                anonymousFunctionArgumentCheck,
+                preferDerivedDeclaringType,
+                requireUniqueApplicable,
+                staticRecoveryContext,
+                modernRanking: false
+            )
+            if released.Outcome == ResolutionOutcome.Resolved {
+                return released
+            }
+        }
+
+        // Stage B admits each candidate in its applicable form, including expanded collections.
+        for candidate in expandedCandidates {
+            let expanded = Expand(candidate)
+            applicable.AddRange(expanded.Forms)
+            firstMissingRef ??= expanded.Missing
+            missingArgHierarchy.Include(expanded.Hierarchy)
+        }
+        FinalizeMixedNilApplicability(applicable, argTypes.Count)
         if applicable.Count == 0 ||
             firstMissingRef != nil ||
             missingArgHierarchy.MissingConstraintMethod != nil ||
@@ -1189,8 +1219,7 @@ internal shared class ClrOverloadResolution {
                             anonymousFunctionArgumentCheck,
                             preferDerivedDeclaringType: preferDerivedDeclaringType,
                             requireUniqueApplicable: mixed,
-                            staticRecoveryContext: staticRecoveryContext,
-                            hasNonArrayParamsCandidate: hasParamsCollection
+                            staticRecoveryContext: staticRecoveryContext
                         )
                         if retry.Outcome == ResolutionOutcome.Resolved {
                             return retry
@@ -1236,8 +1265,7 @@ internal shared class ClrOverloadResolution {
                     relaxDefaultConstructorConstraint: true,
                     preferDerivedDeclaringType: preferDerivedDeclaringType,
                     requireUniqueApplicable: requireUniqueApplicable,
-                    staticRecoveryContext: staticRecoveryContext,
-                    hasNonArrayParamsCandidate: hasParamsCollection
+                    staticRecoveryContext: staticRecoveryContext
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1267,6 +1295,89 @@ internal shared class ClrOverloadResolution {
                 missingArgHierarchy.MissingConstraintMethod
             )
         }
+        return SelectApplicable(
+            applicable,
+            argTypes,
+            argumentNames,
+            trailingParameterCountToIgnore,
+            symbolicParameterType,
+            recoverSymbols,
+            symbolicArgTypes,
+            anonymousFunctionArgumentCheck,
+            preferDerivedDeclaringType,
+            requireUniqueApplicable,
+            staticRecoveryContext,
+            modernRanking: true
+        )
+    }
+
+    private func FinalizeMixedNilApplicability[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        argumentCount int32
+    ) {
+        if !candidates.Any(
+            candidate -> candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+        ) {
+            return
+        }
+        let treeSlots = [argumentCount]bool
+        for candidate in candidates {
+            if candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+                continue
+            }
+            for var i = 0; i < candidate.ParamTypes.Length; i++ {
+                treeSlots[i] |= MemberLookup.TryGetExpressionTreeDelegateType(candidate.ParamTypes[i], out _)
+            }
+        }
+        for var c = candidates.Count - 1; c >= 0; c-- {
+            let candidate = candidates[c]
+            if !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+                continue
+            }
+            let conversions = candidate.Conversions.ToArray()
+            var valid = true
+            for var i = 0; i < conversions.Length; i++ {
+                if conversions[i] != ImplicitConversionKind.MixedNilLambdaApplicability {
+                    continue
+                }
+                if !treeSlots[i] {
+                    valid = false
+                    break
+                }
+                conversions[i] = ImplicitConversionKind.DelegateReturnCovariance
+            }
+            if valid {
+                candidates[c] = (
+                    candidate.Method,
+                    conversions,
+                    candidate.ParamTypes,
+                    candidate.Mapping,
+                    candidate.IsExpanded
+                )
+            } else {
+                candidates.RemoveAt(c)
+            }
+        }
+    }
+
+    private func SelectApplicable[T MethodBase](
+        applicable List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        argTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        trailingParameterCountToIgnore((MethodBase) -> int32)?,
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
+        recoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        symbolicArgTypes IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?,
+        preferDerivedDeclaringType bool,
+        requireUniqueApplicable bool,
+        staticRecoveryContext bool,
+        modernRanking bool
+    ) Result[T] {
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1359,11 +1470,11 @@ internal shared class ClrOverloadResolution {
             symbolicArgTypes,
             anonymousFunctionArgumentCheck,
             preferDerivedDeclaringType,
-            hasParamsCollection
+            modernRanking
         )
     }
 
-    internal func HasNonArrayParamsCarrier(method MethodBase, trailingParameterCountToIgnore int32 = 0) bool {
+    private func HasNonArrayParamsCarrier(method MethodBase, trailingParameterCountToIgnore int32) bool {
         try {
             let parameters = method.GetParameters()
             let slot = parameters.Length - NormalizeIgnoredTrailingParameterCount(
