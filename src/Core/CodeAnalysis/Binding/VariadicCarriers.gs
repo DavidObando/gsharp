@@ -84,7 +84,10 @@ internal shared class VariadicCarriers {
         (
             Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
                 Conversion.OneDimensionalArrayElement(target) is {} targetElement &&
-                !Conversion.IsRejectedFixedArrayShapeMismatch(source, target) &&
+                (
+                    target.StripToBareShape() is not ArrayTypeSymbol ||
+                        !Conversion.IsRejectedFixedArrayShapeMismatch(source, target)
+                ) &&
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, targetElement)
         )
 

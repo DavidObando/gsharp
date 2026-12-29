@@ -452,6 +452,7 @@ Console.WriteLine(nested.Compare(nested))
 let strings = []string{"a", "b"}
 Console.WriteLine(strings.SequenceEqual(strings, StringComparer.Ordinal))
 Console.WriteLine(OpenReceiver[int32]([]int32{42}))
+Console.WriteLine(fixedItems.SelectReceiver())
 let expression Expression[Func[string?]] = () -> Picks.Write(nested)
 Console.WriteLine(expression.Compile()())
 Console.WriteLine(Picks.Fixed(fixedItems))
@@ -474,7 +475,7 @@ Console.WriteLine(concatTree.Compile()())
         Assert.Equal(
             "B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\n" +
                 "write:1\nwrite:1\nwrite:1\nwrite:2\nformat:2\nformat:1\nformat:1\nformat:1\nformat:2\npicky:1\n" +
-                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\narray\ntyped\nbase:2\n42\nTrue\nnil\nB\n2\nB,B\nBB\n",
+                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\nspan\narray\ntyped\nbase:2\n42\nTrue\nnil\nB\n2\nB,B\nBB\n",
             fixture.Run(dll)
         )
     }

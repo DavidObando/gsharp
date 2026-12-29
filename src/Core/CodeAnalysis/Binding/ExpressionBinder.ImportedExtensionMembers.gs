@@ -6351,10 +6351,6 @@ internal partial class ExpressionBinder {
                 parameter.Member is MethodInfo method {
                 let span = targetClr.IsGenericType &&
                     VariadicCarriers.IsSpanInferencePair(targetClr.GetGenericTypeDefinition().FullName, "[]")
-                if span && receiverType.StripToBareShape() is ArrayTypeSymbol {
-                    // Fixed arrays retain their ordinary extension receiver ranking.
-                    return nil
-                }
                 let symbolicArray = Conversion.NeedsSymbolicNominalProof(receiverType)
                 if span || (symbolicArray && (targetClr.IsArray || targetClr.IsInterface)) {
                     let methodTypeArguments = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
