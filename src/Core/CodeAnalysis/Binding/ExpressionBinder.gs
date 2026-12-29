@@ -3135,7 +3135,7 @@ internal partial class ExpressionBinder {
                 let sharedMethods = TypeMemberModel.GetMethods(
                     enclosingType,
                     name,
-                    MemberQuery.Static(MemberKinds.Method)
+                    MemberQuery.InheritedStatic(MemberKinds.Method)
                 )
                 if TryBuildUserMethodGroup(
                     receiver: nil,

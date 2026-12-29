@@ -7,6 +7,96 @@ import Xunit
 
 class Issue7133InheritedStaticCallTests {
     @Fact
+    func BareLookupPreservesApplicableOverloadsAndLexicalPrecedence() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`namespace BareLookup {
+public class Mixed {
+    public static string F(object x) => "static";
+    public string F(int x) => "instance";
+    public static string O(string s, out int x) { x = 9; return "out"; }
+    public string O(string s) => "ordinary";
+    public static string Label(object x) => "imported";
+    public string Label(int x) => "instance";
+}
+public class Optional {
+    public string F(int x = 7) => "optional";
+    public static string F(params int[] xs) => "params";
+}
+public class HidesOptional : Optional {
+    public new string F(int x) => "required";
+}
+public class HideRoot { public string F() => "instance"; }
+public class HideMiddle : HideRoot { public new static string F() => "middle"; }
+public class HideLeaf : HideMiddle { public static string F(string a, object b) => "leaf"; }
+public class VirtualBase {
+    public virtual string F(object x) => "base";
+    public static string F(int x, int y) => "static";
+}
+public class VirtualMiddle : VirtualBase { public override string F(object x) => "override"; }
+}
+`, "BareLookup")
+        let program = fixture.Compile(`import System
+import System.IO
+import BareLookup
+func Label(x int32) string -> "package"
+class FromStatic : Mixed {
+    shared {
+        func Go() string -> F(5)
+        func Closure() string {
+            let f = () -> F(5)
+            return f()
+        }
+    }
+}
+class FromInitializer : Mixed { var Result string = F(5) }
+class FromOut : Mixed {
+    func Go() string {
+        let result = O("s", out var q)
+        return result + q.ToString() + O("s", out _)
+    }
+    func Package() string -> Label(1)
+}
+class FromOptional : HidesOptional { func Go() string -> F() }
+class FromHidden : HideLeaf { func Go() string -> F("a", 1) }
+class FromOverride : VirtualMiddle { func Go() string -> F("a") }
+open class SourceBase : MemoryStream {
+    shared {
+        func Equals(a string, b string) bool -> true
+        func Write(s string) string -> "W" + s
+    }
+}
+class SourceDerived : SourceBase {
+    func Go() bool -> Equals("a", "b")
+    func WriteIt() string -> Write("a")
+    func Group() bool {
+        let f (string, string) -> bool = Equals
+        return f("a", "b")
+    }
+}
+class Outer {
+    shared { func Equals(a string, b string) bool -> false }
+    class Inner : MemoryStream { func Go() bool -> Equals("a", "a") }
+}
+Console.WriteLine(FromStatic.Go() + "/" + FromStatic.Closure() + "/" + FromInitializer().Result)
+Console.WriteLine(FromOut().Go() + "/" + FromOut().Package())
+Console.WriteLine(FromOptional().Go() + "/" + FromHidden().Go())
+Console.WriteLine(SourceDerived().Go() && SourceDerived().Group())
+Console.WriteLine(SourceDerived().WriteIt())
+Console.WriteLine(Outer.Inner().Go())
+Console.WriteLine(FromOverride().Go())
+`, "BareLookupReview", true, "/r:" + api)
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(
+                "static/static/static\nout9out/package\noptional/leaf\nTrue\nWa\nFalse\noverride\n".ReplaceLineEndings(
+                    Environment.NewLine
+                )
+            ),
+            fixture.RunBytes(program)
+        )
+    }
+
+    @Fact
     func BareCallsRankStaticAndInstanceCandidatesTogether() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(`namespace InheritedCalls {

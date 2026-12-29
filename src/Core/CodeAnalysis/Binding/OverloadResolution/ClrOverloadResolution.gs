@@ -871,7 +871,8 @@ internal shared class ClrOverloadResolution {
         preferDerivedDeclaringType bool = false,
         boundArguments IReadOnlyList[BoundExpression]? = nil,
         boundArgumentOffset int32 = 0,
-        requireUniqueApplicable bool = false
+        requireUniqueApplicable bool = false,
+        staticContext bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1164,7 +1165,8 @@ internal shared class ClrOverloadResolution {
                             relaxDefaultConstructorConstraint,
                             anonymousFunctionArgumentCheck,
                             preferDerivedDeclaringType: preferDerivedDeclaringType,
-                            requireUniqueApplicable: mixed
+                            requireUniqueApplicable: mixed,
+                            staticContext: staticContext
                         )
                         if retry.Outcome == ResolutionOutcome.Resolved {
                             return retry
@@ -1209,7 +1211,8 @@ internal shared class ClrOverloadResolution {
                     symbolicParameterType,
                     relaxDefaultConstructorConstraint: true,
                     preferDerivedDeclaringType: preferDerivedDeclaringType,
-                    requireUniqueApplicable: requireUniqueApplicable
+                    requireUniqueApplicable: requireUniqueApplicable,
+                    staticContext: staticContext
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1299,11 +1302,15 @@ internal shared class ClrOverloadResolution {
                 applicable.AddRange(matched)
             }
         }
-        // Collection Add hides applicable base methods before comparing conversions.
-        let pool = if preferDerivedDeclaringType {
+        // A more-derived applicable declaration hides the base before comparing conversions.
+        let derived = if preferDerivedDeclaringType {
             FilterToMostDerivedDeclaringType(applicable, useBaseSlotOwners: true)
         } else {
             applicable
+        }
+        let pool = if staticContext { derived.Where(candidate -> candidate.Method.IsStatic).ToList() } else { derived }
+        if pool.Count == 0 {
+            return Result[T].NoneApplicable()
         }
         if pool.Count == 1 {
             let only = pool[0]
@@ -9473,6 +9480,19 @@ internal shared class ClrOverloadResolution {
         } else {
             default([]?Type?)
         }
+        let slots = if useBaseSlotOwners {
+            pool
+                .Select(
+                    candidate -> if candidate.Method is MethodInfo method && method.IsVirtual {
+                        ClrSignatureMetadata.GetBaseSlotDefinition(method)
+                    } else {
+                        default(MethodInfo?)
+                    }
+                )
+                .ToArray()
+        } else {
+            default([]?MethodInfo?)
+        }
         for var i = 0; i < pool.Count; i++ {
             let candidate = pool[i]
             let declaringType Type? = if owners != nil { owners[i] } else { candidate.Method.DeclaringType }
@@ -9489,6 +9509,17 @@ internal shared class ClrOverloadResolution {
                     continue
                 }
                 let otherDeclaring Type? = if owners != nil { owners[j] } else { other.Method.DeclaringType }
+                // Overrides occupy one slot. Keep an applicable base declaration if the override did not apply.
+                if slots != nil &&
+                    declaringType == otherDeclaring &&
+                    slots[i] is {} slot &&
+                    slots[j] is {} otherSlot &&
+                    slot.Module == otherSlot.Module &&
+                    slot.MetadataToken == otherSlot.MetadataToken &&
+                    IsSubclassOf(other.Method.DeclaringType, candidate.Method.DeclaringType) {
+                    isHidden = true
+                    break
+                }
                 if otherDeclaring != nil &&
                     otherDeclaring != declaringType &&
                     IsSubclassOf(otherDeclaring, declaringType) {

@@ -774,7 +774,7 @@ internal partial class OverloadResolver {
             !TypeMemberModel
                 .GetMethods(owner, syntax.Identifier.ValueText, MemberQuery.InheritedStatic(MemberKinds.Method))
                 .IsDefaultOrEmpty {
-            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing)
+            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing, nil)
         }
         if !arguments.IsDefault {
             RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
@@ -787,7 +787,8 @@ internal partial class OverloadResolver {
             owner,
             syntax,
             default(ImmutableArray[BoundExpression]),
-            default(StatementBinder.NarrowingBindSnapshot)
+            default(StatementBinder.NarrowingBindSnapshot),
+            nil
         )
     }
 
@@ -902,6 +903,132 @@ internal partial class OverloadResolver {
         }
         let probe = Scope.CreateImportedClassSymbol(importedBase, nil).WithFamilyAccessBase(importedBase)
         return if probe.HasVisibleStaticMethod(name) { importedBase } else { nil }
+    }
+
+    /// Source levels are more derived than imported levels. Within each level,
+    /// choose only among applicable members, using the same finalizers as qualified calls.
+    private func TryBindBareImportedHierarchyCall(
+        owner StructSymbol,
+        importedBase Type,
+        receiver ParameterSymbol?,
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        hasPackageFunction bool,
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        out usePackageFunction bool
+    ) BoundExpression? {
+        usePackageFunction = false
+        if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
+            return BoundErrorExpression(syntax)
+        }
+        let name = syntax.Identifier.ValueText
+        let PackageApplies = func() bool {
+            let group = Scope
+                .TryLookupFunctions(name)
+                .Where((fn FunctionSymbol) -> fn.ExplicitReceiverParameter == nil)
+                .ToImmutableArray()
+            return TrySelectApplicableInstanceOverload(
+                group,
+                arguments,
+                syntax,
+                argumentNames,
+                nil,
+                typeSymbols,
+                false,
+                out _,
+                out _
+            ) != UserCandidateMatchStatus.NoApplicableCandidate
+        }
+        let BindSourceLevel = func(level StructSymbol, staticOnly bool) BoundExpression? {
+            let methods = TypeMemberModel
+                .GetMethods(level, name, MemberQuery(!staticOnly, true, false, MemberKinds.Method))
+                .Where(
+                    (method FunctionSymbol) -> AccessibilityChecker.IsAccessible(
+                        method.Accessibility,
+                        level,
+                        getCurrentFunction()
+                    )
+                )
+                .ToImmutableArray()
+            let status = TrySelectApplicableInstanceOverload(
+                methods,
+                arguments,
+                syntax,
+                argumentNames,
+                level,
+                typeSymbols,
+                false,
+                out var selected,
+                out var applicable
+            )
+            if status == UserCandidateMatchStatus.NoApplicableCandidate {
+                return nil
+            }
+            if staticOnly && selected?.IsStatic != true {
+                let statics = applicable.Where((fn FunctionSymbol) -> fn.IsStatic).ToImmutableArray()
+                if statics.IsEmpty {
+                    return nil
+                }
+                selected = SelectInstanceOverloadOrReport(statics, arguments, syntax, name, argumentNames, level)
+                if selected == nil {
+                    return BoundErrorExpression(syntax)
+                }
+            }
+            if selected is not{} winner {
+                Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, name)
+                return BoundErrorExpression(syntax)
+            }
+            if winner.IsStatic {
+                if bindUserTypeStaticCall != nil {
+                    return bindUserTypeStaticCall(level, syntax, arguments, preArgumentsNarrowing, winner)
+                }
+                return BindImplicitStaticSelfCallFallback(winner, syntax, arguments, argumentNames)
+            }
+            return if receiver != nil {
+                BindUserInstanceCall(BoundVariableExpression(nil, receiver), winner, arguments, syntax, argumentNames)
+            } else {
+                nil
+            }
+        }
+        if BindSourceLevel(owner, receiver == nil) is {} ownCall {
+            return ownCall
+        }
+        if hasPackageFunction && PackageApplies() {
+            usePackageFunction = true
+            return nil
+        }
+        for var enclosing = owner.ContainingType; enclosing != nil; enclosing = enclosing?.ContainingType {
+            if enclosing is StructSymbol enclosingType && BindSourceLevel(enclosingType, true) is {} outerCall {
+                return outerCall
+            }
+        }
+        for level in owner.GetHierarchy() {
+            if level != owner && BindSourceLevel(level, receiver == nil) is {} inheritedCall {
+                return inheritedCall
+            }
+        }
+        let receiverExpression BoundExpression = if receiver != nil {
+            BoundVariableExpression(nil, receiver)
+        } else {
+            BoundDefaultExpression(nil, owner)
+        }
+        if tryBindInheritedClrInstanceCall(
+            receiverExpression,
+            importedBase,
+            name,
+            arguments,
+            syntax,
+            out var importedCall,
+            clrTypes,
+            typeSymbols,
+            argumentNames,
+            allowProtectedInherited: true,
+            unqualified: true
+        ) {
+            return importedCall
+        }
+        return nil
     }
 
     private func GetConstructorInitializerReceiverType() StructSymbol? {
@@ -1866,7 +1993,26 @@ internal partial class OverloadResolver {
             shadowCandidateFunction.Package != nil &&
             !resolvedIsExtensionOnly &&
             HasEnclosingMemberCallableCandidate(syntax.Identifier.ValueText)
-        if symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember {
+        var usePackageFunction = false
+        let bareReceiver = GetEffectiveThisParameter()
+        if (symbol == nil || resolvedIsExtensionOnly || symbol is FunctionSymbol{Package: {}}) &&
+            !binderCtx.InConstructorInitializer &&
+            (bareReceiver?.Type ?? GetImplicitStaticSelfOwner()) is StructSymbol bareOwner &&
+            ExpressionBinder.GetInheritedClrBaseType(bareOwner, binderCtx.References) is {} bareImportedBase &&
+            TryBindBareImportedHierarchyCall(
+                bareOwner,
+                bareImportedBase,
+                bareReceiver,
+                syntax,
+                boundArguments.ToImmutable(),
+                argumentNames,
+                symbol is FunctionSymbol && !resolvedIsExtensionOnly,
+                preArgumentsNarrowing,
+                out usePackageFunction
+            ) is {} bareCall {
+            return bareCall
+        }
+        if !usePackageFunction && (symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember) {
             if binderCtx.InConstructorInitializer &&
                 GetConstructorInitializerReceiverType() is {} initializerReceiverType {
                 let staticMethods = TypeMemberModel.GetMethods(
@@ -1924,42 +2070,6 @@ internal partial class OverloadResolver {
             // enclosing-instance member calls resolve and capture `this`.
             let effThis ParameterSymbol? = GetEffectiveThisParameter()
             if effThis != nil && effThis.Type is StructSymbol implicitReceiverStruct {
-                var inheritedFallback BoundExpression? = nil
-                let importedBase = ExpressionBinder.GetInheritedClrBaseType(
-                    implicitReceiverStruct,
-                    binderCtx.References
-                )
-                let tryInheritedFallback(() -> bool)? = if importedBase != nil &&
-                    syntax.TypeArgumentList == nil &&
-                    GetLexicallyEnclosingStaticCallOwner(syntax.Identifier.ValueText) == nil {
-                    () -> {
-                        let mark = Diagnostics.Count
-                        let suppressionMark = Diagnostics.SuppressionCount
-                        if tryBindInheritedClrInstanceCall(
-                            BoundVariableExpression(nil, effThis),
-                            importedBase,
-                            syntax.Identifier.ValueText,
-                            boundArguments.ToImmutable(),
-                            syntax,
-                            out var inherited,
-                            nil,
-                            default(ImmutableArray[TypeSymbol]),
-                            argumentNames,
-                            allowProtectedInherited: true,
-                            unqualified: true
-                        ) &&
-                            inherited is not BoundErrorExpression &&
-                            !Diagnostics.HasErrorSince(mark) {
-                            inheritedFallback = inherited
-                            return true
-                        }
-                        Diagnostics.TruncateTo(mark)
-                        Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                        return false
-                    }
-                } else {
-                    nil
-                }
                 // Issue #1147 (Facet B): an unqualified same-named call inside an
                 // instance method resolves against the COMBINED instance + static
                 // (`shared`) overload set of the enclosing type — mirroring C#'s
@@ -1971,12 +2081,8 @@ internal partial class OverloadResolver {
                     boundArguments.ToImmutable(),
                     syntax,
                     argumentNames,
-                    out var implicitHasCandidates,
-                    tryInheritedFallback
+                    out var implicitHasCandidates
                 )
-                if inheritedFallback != nil {
-                    return inheritedFallback
-                }
                 if implicitHasCandidates {
                     if implicitMethod == nil {
                         return BoundErrorExpression(nil)
@@ -2087,10 +2193,7 @@ internal partial class OverloadResolver {
                     inheritedClrTypeArgs,
                     inheritedTypeArgSymbols,
                     argumentNames,
-                    effThis.Type is StructSymbol,
-                    unqualified: effThis.Type is StructSymbol sourceReceiver &&
-                        ExpressionBinder.GetInheritedClrBaseType(sourceReceiver, binderCtx.References) != nil &&
-                        GetLexicallyEnclosingStaticCallOwner(syntax.Identifier.ValueText) == nil
+                    effThis.Type is StructSymbol
                 ) {
                     return implicitInheritedCall!!
                 }

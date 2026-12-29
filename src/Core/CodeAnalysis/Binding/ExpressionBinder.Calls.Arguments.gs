@@ -2057,8 +2057,7 @@ internal partial class ExpressionBinder {
                 BindingFlags.Static | BindingFlags.Instance
             ) {
                 if method.Name == name &&
-                    ClrMemberVisibility.IsVisibleFromDerived(method, CanAccessInternalsOf(method.DeclaringType)) &&
-                    !MemberLookup.HasSameSignature(candidates, method) {
+                    ClrMemberVisibility.IsVisibleFromDerived(method, CanAccessInternalsOf(method.DeclaringType)) {
                     candidates.Add(method)
                 }
             }
@@ -2172,13 +2171,6 @@ internal partial class ExpressionBinder {
             CollectBareInheritedClrMethods(importedBaseClr, methodName)
         } else {
             CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
-        }
-        // A static-only group retains the existing fallback order after lexical and imported statics.
-        if unqualified &&
-            receiver is not BoundDefaultExpression &&
-            candidates.Count > 0 &&
-            candidates.All((method MethodInfo) -> method.IsStatic) {
-            return false
         }
         if candidates.Count == 0 {
             if TryReportMissingAssemblyReferenceForMember(
@@ -2297,6 +2289,10 @@ internal partial class ExpressionBinder {
         }
         var hasUserClassArg = false
         for var i = 0; i < arguments.Length; i++ {
+            if unqualified && TryGetInlineOutVarArgument(ce, i, out _) {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
             // Issue #1218: when resolving an inherited call against System.Enum
             // (e.g. HasFlag(System.Enum)), an enum-typed argument is the boxed
             // System.Enum the parameter expects. The default mapping erases an
@@ -2434,8 +2430,9 @@ internal partial class ExpressionBinder {
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-            preferDerivedDeclaringType: unqualified && candidates.Any((candidate MethodInfo) -> candidate.IsStatic),
-            boundArguments: arguments
+            preferDerivedDeclaringType: unqualified,
+            boundArguments: arguments,
+            staticContext: unqualified && receiver is BoundDefaultExpression
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -2605,6 +2602,19 @@ internal partial class ExpressionBinder {
                 } else {
                     inheritedMapping
                 }
+                let selectedArguments = if unqualified {
+                    RebindInlineOutVarArguments(
+                        ce,
+                        arguments,
+                        best,
+                        inheritedMapping,
+                        symbolicReceiverType,
+                        typeArgSymbols,
+                        inheritedTypeArgSymbolsForCall
+                    )
+                } else {
+                    arguments
+                }
                 // Issue #1638: shared CLR call-argument-construction pipeline
                 // (interpolation rebind → handler args → delegate rebind →
                 // parameter conversions). Previously this inherited-instance
@@ -2636,7 +2646,7 @@ internal partial class ExpressionBinder {
                         )
                     )
                     inheritedConvertedArgs = BuildResolvedClrCallArguments(
-                        arguments,
+                        selectedArguments,
                         ce.Arguments,
                         inheritedParameters,
                         inheritedMapping,

@@ -568,8 +568,7 @@ internal partial class OverloadResolver {
         arguments ImmutableArray[BoundExpression],
         ce CallExpressionSyntax,
         argumentNames ImmutableArray[string],
-        out hasCandidates bool,
-        tryInheritedWhenInapplicable(() -> bool)? = nil
+        out hasCandidates bool
     ) FunctionSymbol? {
         let instanceGroup = TypeMemberModel.GetMethods(structSym, methodName, MemberQuery.Instance(MemberKinds.Method))
         let staticGroup = TypeMemberModel.GetMethods(structSym, methodName, MemberQuery.Static(MemberKinds.Method))
@@ -580,21 +579,6 @@ internal partial class OverloadResolver {
         }
         hasCandidates = !unified.IsDefaultOrEmpty
         if !hasCandidates {
-            return nil
-        }
-        if tryInheritedWhenInapplicable != nil &&
-            TrySelectApplicableInstanceOverload(
-                unified,
-                arguments,
-                ce,
-                argumentNames,
-                structSym,
-                default(ImmutableArray[TypeSymbol]),
-                false,
-                out _,
-                out _
-            ) == UserCandidateMatchStatus.NoApplicableCandidate &&
-            tryInheritedWhenInapplicable() {
             return nil
         }
         return SelectInstanceOverloadOrReport(unified, arguments, ce, methodName, argumentNames, structSym)

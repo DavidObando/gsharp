@@ -99,6 +99,7 @@ An unqualified method call on a class with an imported base ranks accessible
 inherited instance and static methods together. An instance winner needs an
 implicit receiver. An explicit receiver, such as `this.F(...)`, does not
 include static overloads in that search.
+An applicable package function or enclosing type's static method takes precedence over inherited methods.
 
 ## Extension methods
 

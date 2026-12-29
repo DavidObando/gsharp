@@ -341,14 +341,16 @@ partial class Binder {
                 structSym StructSymbol,
                 ce CallExpressionSyntax,
                 arguments ImmutableArray[BoundExpression],
-                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
+                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+                selectedOverload FunctionSymbol?
             ) -> {
                 return Expressions.BindUserTypeStaticCall(
                     structSym,
                     ce,
                     arguments,
                     preArgumentsNarrowing,
-                    hasStaticQualifier: false
+                    hasStaticQualifier: false,
+                    selectedOverload: selectedOverload
                 )
             },
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
