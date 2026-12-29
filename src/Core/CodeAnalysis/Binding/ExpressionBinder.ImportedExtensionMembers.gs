@@ -6341,6 +6341,27 @@ internal partial class ExpressionBinder {
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
+            if index == 0 &&
+                argumentOffset != 0 &&
+                !targetClr.IsByRef &&
+                targetClr.IsGenericType &&
+                VariadicCarriers.IsSpanInferencePair(targetClr.GetGenericTypeDefinition().FullName, "[]") &&
+                parameter.Member is MethodInfo method {
+                let methodTypeArguments = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                    ImmutableArray.CreateRange[TypeSymbol?](explicitMethodTypeArguments)
+                } else {
+                    resolvedTypeArgSymbols
+                }
+                let target = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    receiverType,
+                    method,
+                    parameter.Position,
+                    methodTypeArguments
+                )
+                if VariadicCarriers.GetImplicitArraySpanOperand(receiverType, target) != nil {
+                    return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
+                }
+            }
             return baseClassifier?(index, targetClr, parameter, resolvedTypeArgSymbols)
         }
     }

@@ -267,6 +267,9 @@ public static class Picks {
     public static string Picky(params ReadOnlySpan<object> items) => $"picky:{items.Length}";
     public static string Extend<T>(this Picker picker, Span<T> items) => $"extend:{items.Length}";
     public static string Extend(this Picker picker, object[] items) => "array";
+    public static string Compare<T>(this Span<T> left, ReadOnlySpan<T> right) => $"compare:{left.Length + right.Length}";
+    public static string Compare<T>(this System.Collections.Generic.IEnumerable<T> left,
+        System.Collections.Generic.IEnumerable<T> right) => "enumerable";
     public static string Fixed<T>(T[] items) => "typed";
     public static string Fixed(object[] items) => "object";
     public static string ArrayBase(Array items) => $"base:{items.Length}";
@@ -312,6 +315,9 @@ Console.WriteLine(Picks.Format(",", fixedItems))
 Console.WriteLine(Picks.Picky([]object{B()}))
 Console.WriteLine(Picker().Pick(delegates))
 Console.WriteLine(Picker().Extend(nested))
+Console.WriteLine(nested.Compare(nested))
+let strings = []string{"a", "b"}
+Console.WriteLine(strings.SequenceEqual(strings, StringComparer.Ordinal))
 Console.WriteLine(Picks.Fixed(fixedItems))
 Console.WriteLine(Picks.ArrayBase(fixedItems))
 `, "symbolic-array-overloads", executable: true, "/r:" + contract)
@@ -319,7 +325,7 @@ Console.WriteLine(Picks.ArrayBase(fixedItems))
         Assert.Equal(
             "B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\n" +
                 "write:1\nwrite:1\nwrite:1\nwrite:2\nformat:2\nformat:1\nformat:1\nformat:1\nformat:2\npicky:1\n" +
-                "readonly:1\nextend:1\ntyped\nbase:2\n",
+                "readonly:1\nextend:1\ncompare:2\nTrue\ntyped\nbase:2\n",
             fixture.Run(dll)
         )
     }
