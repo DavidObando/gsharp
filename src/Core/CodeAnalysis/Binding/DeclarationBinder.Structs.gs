@@ -2077,6 +2077,11 @@ internal partial class DeclarationBinder {
                             if externalMatch.Member != nil {
                                 externalOverriddenMethod = externalMatch.Member
                                 externalOverrideContainingType = externalMatch.ContainingType
+                                InheritImportedBounds(
+                                    externalMatch.Member,
+                                    externalMatch.ContainingType,
+                                    methodTypeParameters
+                                )
                                 if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
                                     externalMatch.Member,
                                     out var unsupportedOverride,
@@ -2103,6 +2108,11 @@ internal partial class DeclarationBinder {
                                 Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
                             } else {
                                 overriddenMethod = baseSignatureMatch
+                                InheritBounds(
+                                    baseSignatureMatch.TypeParameters,
+                                    methodTypeParameters,
+                                    DeclaringBase(structSymbol, baseSignatureMatch)
+                                )
                             }
                         } else if !baseMethod.IsOpen {
                             Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
@@ -2135,6 +2145,10 @@ internal partial class DeclarationBinder {
                                     )
                                 }
                             }
+                        }
+                        if overriddenMethod == nil && externalOverriddenMethod == nil {
+                            // The override has its error, and no method to take the bounds from.
+                            MarkBoundsUnknown(methodTypeParameters)
                         }
                     } else if structSymbol.BaseClass != nil {
                         // ADR-0063 §8: only diagnose missing-override against a base

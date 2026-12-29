@@ -2490,12 +2490,13 @@ site. G# spells it with a dedicated keyword rather than C#'s bare `throw;`
 because G# statements are not newline-terminated: a bare `throw` followed by a
 statement on the next line would parse as `throw <that expression>`.
 
-## Catch clause filters and reachability (GS0572, GS0573)
+## Catch clause types, filters and reachability (GS0572, GS0573, GS0706)
 
 | ID | Severity | Meaning | Example |
 | --- | --- | --- | --- |
 | GS0572 | Error | An `await` appears in a `catch` clause's `when` filter. A filter runs during the CLR's *first pass*, on the throwing thread, before any unwinding — there is no suspension point available there, so the filter cannot be asynchronous. Move the `await` into the handler body, or compute the value before the `try`. | `catch (e Exception) when await IsTransient(e) { … }` |
 | GS0573 | Error | A `catch` clause can never run because an earlier, unfiltered clause already catches its exception type. Reorder the clauses so the more specific type comes first, or delete the shadowed clause. | `catch (e Exception) { … } catch (e FormatException) { … }` |
+| GS0706 | Error | A `catch` clause names a type that is not an exception: neither `System.Exception`, a class that derives from it, nor a type parameter whose class constraint or bound is one of them (C# spells the same rule CS0155). Catch `Exception`, or the exception type that the code throws. | `catch (e int32) { … }` |
 
 Catch clauses follow C#. A
 `when` filter is emitted as a real CLR filter region, so it is evaluated before

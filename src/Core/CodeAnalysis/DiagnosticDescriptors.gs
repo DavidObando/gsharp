@@ -2195,6 +2195,16 @@ internal shared class DiagnosticDescriptors {
         "This 'catch' clause is unreachable: an earlier clause catches '{0}', which already covers '{1}'. Reorder the clauses so the more specific one comes first, or give this one a 'when' filter."
     )
 
+    // C# spells the same rule CS0155. G# and C# throw only exceptions, but IL can
+    // throw any object. The handlers of C# and G# assemblies get such an object
+    // in a RuntimeWrappedException (WrapNonExceptionThrows), so only a clause of
+    // that type or of a base of it catches it.
+    internal let CatchTypeNotException DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0706",
+        DiagnosticSeverity.Error,
+        "The type '{0}' of this 'catch' clause is not an exception. Catch 'System.Exception' or a type that derives from it."
+    )
+
     // ADR-0174 D4 / issue #3954: `await` makes the awaiting function
     // suspending, which changes its emitted signature — so it is only legal
     // where inference is allowed to do that. At a boundary the author must say
