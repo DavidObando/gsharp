@@ -774,7 +774,7 @@ internal partial class OverloadResolver {
             !TypeMemberModel
                 .GetMethods(owner, syntax.Identifier.ValueText, MemberQuery.InheritedStatic(MemberKinds.Method))
                 .IsDefaultOrEmpty {
-            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing)
+            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing, nil)
         }
         if !arguments.IsDefault {
             RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
@@ -787,7 +787,8 @@ internal partial class OverloadResolver {
             owner,
             syntax,
             default(ImmutableArray[BoundExpression]),
-            default(StatementBinder.NarrowingBindSnapshot)
+            default(StatementBinder.NarrowingBindSnapshot),
+            nil
         )
     }
 
@@ -1751,6 +1752,7 @@ internal partial class OverloadResolver {
             }
             let initialArguments = boundArguments.ToImmutable()
             let overloadDiagMark = Diagnostics.Count
+            let argumentsHaveErrors = Diagnostics.HasErrorSince(prebindDiagMark)
             var result = BindCallExpressionAfterArguments(
                 syntax,
                 resolvedType,
@@ -1791,6 +1793,22 @@ internal partial class OverloadResolver {
                     BoundErrorExpression.FindFailedCall(result) ?? BoundErrorExpression(nil)
                 }
             }
+            if resolvedType == nil &&
+                (symbol == nil || symbol is FunctionSymbol{Package: {}}) &&
+                !binderCtx.InConstructorInitializer &&
+                !argumentsHaveErrors &&
+                !Diagnostics.HasOpenTransaction &&
+                Diagnostics.HasErrorSince(prebindDiagMark) {
+                result = TryRecoverBareCall(
+                    syntax,
+                    initialArguments,
+                    argumentNames,
+                    preArgumentsNarrowing,
+                    prebindDiagMark,
+                    hasPackageFunction: symbol is FunctionSymbol
+                ) ??
+                    result
+            }
             if syntax.NullableQuestionToken != nil {
                 intersectNarrowingWithSnapshot?(preArgumentsNarrowing)
             }
@@ -1800,6 +1818,221 @@ internal partial class OverloadResolver {
                 let _ = Diagnostics.ReplaceCallFrameKind(syntax, oldFrameKind)
             }
         }
+    }
+
+    private func TryRecoverBareCall(
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        diagnosticStart int32,
+        hasPackageFunction bool
+    ) BoundExpression? {
+        let receiver = GetEffectiveThisParameter()
+        if (receiver?.Type ?? GetImplicitStaticSelfOwner()) is not{} receiverType ||
+            receiverType is not StructSymbol owner ||
+            ExpressionBinder.GetInheritedClrBaseType(owner, binderCtx.References) is not{} importedBase {
+            return nil
+        }
+        let errors = Diagnostics
+            .VisibleSince(diagnosticStart)
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToImmutableArray()
+        if errors.IsEmpty ||
+            errors.Any((d Diagnostic) -> !IsRecoverableBareCallDiagnostic(d, syntax)) ||
+            arguments.Any(
+                (arg BoundExpression) -> arg is BoundErrorExpression && arg.Syntax is not LambdaExpressionSyntax
+            ) {
+            return nil
+        }
+        let restoreFlow = captureCallArgumentPrebindRollback?(syntax)
+        let probeMark = Diagnostics.Count
+        using let probe = Diagnostics.BeginTransaction()
+        let recovered = BindBareCallRecoveryCandidates(
+            owner,
+            receiver,
+            importedBase,
+            syntax,
+            arguments,
+            argumentNames,
+            preArgumentsNarrowing,
+            hasPackageFunction
+        )
+        if recovered == nil || recovered is BoundErrorExpression || Diagnostics.HasErrorSince(probeMark) {
+            restoreFlow?.Invoke()
+            return nil
+        }
+        probe.Commit()
+        for error in errors {
+            Diagnostics.SuppressRecoveredDiagnostic(error)
+        }
+        return recovered
+    }
+
+    private func IsRecoverableBareCallDiagnostic(diagnostic Diagnostic, call CallExpressionSyntax) bool {
+        let span = diagnostic.Location.Span
+        if !object.ReferenceEquals(diagnostic.Location.Text, call.Location.Text) ||
+            span.Start < call.Span.Start ||
+            span.End > call.Span.End {
+            return false
+        }
+        return diagnostic.Id is "GS0130" or
+            "GS0144" or
+            "GS0154" or
+            "GS0159" or
+            "GS0246" or
+            "GS0643" or
+            "GS0267" or
+            "GS0304"
+    }
+
+    private func BindBareCallRecoveryCandidates(
+        owner StructSymbol,
+        receiver ParameterSymbol?,
+        importedBase Type,
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        hasPackageFunction bool
+    ) BoundExpression? {
+        if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
+            return nil
+        }
+        let name = syntax.Identifier.ValueText
+        let BindSource = func(level StructSymbol, staticOnly bool) BoundExpression? {
+            let candidates = TypeMemberModel
+                .GetMethods(level, name, MemberQuery(!staticOnly, staticOnly, false, MemberKinds.Method))
+                .Where(
+                    (fn FunctionSymbol) -> !fn.IsOverride &&
+                        AccessibilityChecker.IsAccessible(fn.Accessibility, level, getCurrentFunction())
+                )
+                .ToImmutableArray()
+            let status = TrySelectApplicableInstanceOverload(
+                candidates,
+                arguments,
+                syntax,
+                argumentNames,
+                level,
+                typeSymbols,
+                false,
+                out var selected,
+                out _
+            )
+            if status == UserCandidateMatchStatus.NoApplicableCandidate {
+                return nil
+            }
+            if selected is not{} winner {
+                return BoundErrorExpression(syntax)
+            }
+            if winner.IsStatic {
+                return bindUserTypeStaticCall?(level, syntax, arguments, preArgumentsNarrowing, winner)
+            }
+            return if receiver != nil {
+                BindUserInstanceCall(BoundVariableExpression(nil, receiver), winner, arguments, syntax, argumentNames)
+            } else {
+                nil
+            }
+        }
+        if receiver != nil {
+            for level in owner.GetHierarchy() {
+                if BindSource(level, false) is {} source {
+                    return source
+                }
+            }
+            if tryBindInheritedClrInstanceCall(
+                BoundVariableExpression(nil, receiver),
+                importedBase,
+                name,
+                arguments,
+                syntax,
+                out var instanceCall,
+                clrTypes,
+                typeSymbols,
+                argumentNames,
+                allowProtectedInherited: true,
+                recoveryStatic: false
+            ) {
+                return instanceCall
+            }
+        }
+        if TypeMemberModel.GetMethods(owner, name, MemberQuery(true, true, false, MemberKinds.Method)).IsEmpty {
+            for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
+                if level is StructSymbol enclosing && BindSource(enclosing, true) is {} outer {
+                    return outer
+                }
+            }
+        }
+        for level in owner.GetHierarchy() {
+            if BindSource(level, true) is {} source {
+                return source
+            }
+        }
+        // A rejected package call must not fall through to an unrelated imported static.
+        if hasPackageFunction &&
+            TrySelectApplicableInstanceOverload(
+                Scope
+                    .TryLookupFunctions(name)
+                    .Where((fn FunctionSymbol) -> fn.ExplicitReceiverParameter == nil)
+                    .ToImmutableArray(),
+                arguments,
+                syntax,
+                argumentNames,
+                nil,
+                typeSymbols,
+                false,
+                out _,
+                out _
+            ) != UserCandidateMatchStatus.NoApplicableCandidate {
+            return nil
+        }
+        if tryBindInheritedClrInstanceCall(
+            BoundDefaultExpression(nil, owner),
+            importedBase,
+            name,
+            arguments,
+            syntax,
+            out var staticCall,
+            clrTypes,
+            typeSymbols,
+            argumentNames,
+            allowProtectedInherited: true,
+            recoveryStatic: true
+        ) {
+            return staticCall
+        }
+        let sourceImports = binderCtx
+            .GetStaticImportTypes()
+            .Where((type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name))
+            .ToArray()
+        if sourceImports.Length == 1 && BindSource(sourceImports[0], true) is {} importedSource {
+            return importedSource
+        }
+        let clrImports = Scope
+            .EnumerateStaticImportClrTypes()
+            .Where((type Type) -> BinderContext.ClrTypeExposesStaticMember(type, name))
+            .ToArray()
+        if clrImports.Length == 1 {
+            let imported = clrImports[0]
+            if tryBindInheritedClrInstanceCall(
+                BoundDefaultExpression(
+                    nil,
+                    TypeSymbol.FromClrTypeWithoutNullability(imported, NullabilityFreeReason.IdentityComparison)
+                ),
+                imported,
+                name,
+                arguments,
+                syntax,
+                out var importedStatic,
+                clrTypes,
+                typeSymbols,
+                argumentNames,
+                recoveryStatic: true
+            ) {
+                return importedStatic
+            }
+        }
+        return nil
     }
 
     private func BindCallExpressionAfterArguments(

@@ -2075,6 +2075,7 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             // Not a method group: surface the suppressed diagnostics.
+            let missingNameMark = Diagnostics.Count
             if $scope.TryLookupSymbol(name) == nil {
                 // ADR-0166: a pattern variable read outside the region its
                 // match dominates is a definite-assignment error, not an
@@ -2106,6 +2107,9 @@ internal partial class ExpressionBinder {
             // already been emitted by ReportUndefinedVariable above.
             if name == "null" && $scope.TryLookupSymbol(name) == nil {
                 return BoundLiteralExpression(syntax, value: nil)
+            }
+            if Diagnostics.Count > missingNameMark && Diagnostics.LastAdded is {Id: "GS0125"} missingName {
+                return BoundErrorExpression(syntax){RecoverableNameDiagnostic = missingName}
             }
             return BoundErrorExpression(nil)
         }
@@ -3080,6 +3084,92 @@ internal partial class ExpressionBinder {
                 return nil
             }
         }
+    }
+
+    internal func TryRecoverBareMethodGroup(syntax NameExpressionSyntax, target TypeSymbol) BoundExpression? {
+        if binderCtx.InConstructorInitializer || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out _) {
+            return nil
+        }
+        let receiver = GetEffectiveThisParameter()
+        if (receiver?.Type ?? function?.StaticOwnerType ?? function?.LexicalEnclosingType) is not StructSymbol owner ||
+            GetInheritedClrBaseType(owner, $scope.References) is not{} importedBase {
+            return nil
+        }
+        let name = syntax.IdentifierToken.ValueText
+        let Convert = func(group BoundExpression) BoundExpression? {
+            let mark = Diagnostics.Count
+            using let probe = Diagnostics.BeginTransaction()
+            let result = conversions.BindConversion(syntax.Location, group, target)
+            if result is BoundErrorExpression || Diagnostics.HasErrorSince(mark) {
+                return nil
+            }
+            probe.Commit()
+            return result
+        }
+        let TrySource = func(level StructSymbol, staticOnly bool) BoundExpression? {
+            let methods = TypeMemberModel
+                .GetMethods(level, name, MemberQuery(!staticOnly, staticOnly, false, MemberKinds.Method))
+                .Where(
+                    (fn FunctionSymbol) -> !fn.IsOverride &&
+                        AccessibilityChecker.IsAccessible(fn.Accessibility, level, function)
+                )
+                .ToImmutableArray()
+            if TryBuildUserMethodGroup(
+                if staticOnly || receiver == nil { nil } else { BoundVariableExpression(nil, receiver) },
+                methods,
+                out var group,
+                staticOwnerType: if staticOnly { level } else { nil }
+            ) {
+                return Convert(group)
+            }
+            return nil
+        }
+        let TryImported = func(staticOnly bool) BoundExpression? {
+            let methods = CollectBareCallRecoveryMethods(importedBase, name, staticOnly, true)
+                .Where((method MethodInfo) -> !method.IsSpecialName)
+                .ToImmutableArray()
+            if methods.IsEmpty {
+                return nil
+            }
+            let symbolicBase = DeclarationBinderHandleQueries.GetNearestImportedBase(owner)
+            return Convert(
+                BoundClrMethodGroupExpression(
+                    syntax,
+                    if staticOnly || receiver == nil { nil } else { BoundVariableExpression(nil, receiver) },
+                    importedBase,
+                    name,
+                    methods
+                ){
+                    DeclaringTypeSymbol = if symbolicBase != nil &&
+                        TypeSymbol.RequiresSymbolicProjection(symbolicBase) {
+                        symbolicBase
+                    } else {
+                        nil
+                    }
+                }
+            )
+        }
+        if receiver != nil {
+            for level in owner.GetHierarchy() {
+                if TrySource(level, false) is {} source {
+                    return source
+                }
+            }
+            if TryImported(false) is {} instance {
+                return instance
+            }
+        }
+        for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
+            if level is StructSymbol enclosing && TrySource(enclosing, true) is {} outer {
+                return outer
+            }
+        }
+        for level in owner.GetHierarchy() {
+            if TrySource(level, true) is {} source {
+                return source
+            }
+        }
+        return TryImported(true)
     }
 
     private func TryBindMethodGroup(

@@ -134,6 +134,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// #1238 target-typed conditional arguments).
     prop Count int32 -> diagnostics.Count
 
+    internal prop HasOpenTransaction bool -> transactions.Count != 0
+
     /// Gets the diagnostic added last, or `null` when the bag is empty.
     /// (cref:TruncateTo) removes rolled-back entries, so this is never a speculative diagnostic.
     internal prop LastAdded Diagnostic? -> if diagnostics.Count == 0 {
@@ -257,6 +259,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 for txSuppressed in transactionSuppressed {
                     txSuppressed.Add(diagnostic)
                 }
+            }
+        }
+    }
+
+    internal func SuppressRecoveredDiagnostic(diagnostic Diagnostic) {
+        if reboundSuppressed.Add(diagnostic) {
+            reboundSuppressionLog.Add((diagnostic, diagnostics.Count))
+            for suppressed in transactionSuppressed {
+                suppressed.Add(diagnostic)
             }
         }
     }

@@ -22,6 +22,8 @@ class BoundErrorExpression : BoundExpression {
 
     internal prop InvalidLambdaReturns bool
 
+    internal prop RecoverableNameDiagnostic Diagnostic?
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```

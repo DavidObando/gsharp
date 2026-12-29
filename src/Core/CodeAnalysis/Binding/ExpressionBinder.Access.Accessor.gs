@@ -5372,13 +5372,29 @@ internal partial class ExpressionBinder {
         }
     }
 
+    internal func BindSelectedBareStaticCall(
+        owner StructSymbol,
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        selected FunctionSymbol
+    ) BoundExpression -> BindUserTypeStaticCallCore(
+        owner,
+        syntax,
+        arguments,
+        preArgumentsNarrowing,
+        hasStaticQualifier: false,
+        selectedOverload: selected
+    )
+
     private func BindUserTypeStaticCallCore(
         ownerType TypeSymbol,
         ce CallExpressionSyntax,
         preboundArguments ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression]),
         preboundNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot),
         qualifierSyntax ExpressionSyntax? = nil,
-        hasStaticQualifier bool = true
+        hasStaticQualifier bool = true,
+        selectedOverload FunctionSymbol? = nil
     ) BoundExpression {
         let structSym StructSymbol? = ownerType as StructSymbol
         let ifaceSym = ownerType as InterfaceSymbol
@@ -5470,7 +5486,8 @@ internal partial class ExpressionBinder {
                     initialArguments,
                     deferredStaticLambdaIndices,
                     qualifierSyntax,
-                    hasStaticQualifier
+                    hasStaticQualifier,
+                    selectedOverload
                 )
                 if layoutOk && conversions.TryRefreshReboundArguments(initialArguments, out var refreshedArguments) {
                     Diagnostics.TruncateNonReboundSince(overloadDiagMark)
@@ -5484,7 +5501,8 @@ internal partial class ExpressionBinder {
                         refreshedArguments,
                         deferredStaticLambdaIndices,
                         qualifierSyntax,
-                        hasStaticQualifier
+                        hasStaticQualifier,
+                        selectedOverload
                     )
                 }
                 return bound
@@ -5541,7 +5559,8 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         deferredStaticLambdaIndices List[int32]?,
         qualifierSyntax ExpressionSyntax? = nil,
-        hasStaticQualifier bool = true
+        hasStaticQualifier bool = true,
+        selectedOverload FunctionSymbol? = nil
     ) BoundExpression {
         var arguments = arguments
         // Issue #940: resolve static (shared) method overloads against the FULL
@@ -5554,15 +5573,19 @@ internal partial class ExpressionBinder {
         // for instance methods). A single-candidate group is returned unchanged
         // so the legacy per-position arity/optional/variadic diagnostics below
         // still apply (e.g. genuine arity mismatch on a non-overloaded method).
-        let staticMethodGroup = TypeMemberModel.GetMethods(
-            ownerType,
-            methodName,
-            if structSym != nil {
-                MemberQuery.InheritedStatic(MemberKinds.Method)
-            } else {
-                MemberQuery.Static(MemberKinds.Method)
-            }
-        )
+        let staticMethodGroup = if selectedOverload != nil {
+            ImmutableArray.Create(selectedOverload)
+        } else {
+            TypeMemberModel.GetMethods(
+                ownerType,
+                methodName,
+                if structSym != nil {
+                    MemberQuery.InheritedStatic(MemberKinds.Method)
+                } else {
+                    MemberQuery.Static(MemberKinds.Method)
+                }
+            )
+        }
         if !staticMethodGroup.IsDefaultOrEmpty {
             let selectionGroup = BuildConstructedStaticOverloadGroup(
                 structSym,

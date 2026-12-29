@@ -109,6 +109,7 @@ internal class ConversionClassifier {
     }
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
+    private let recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)?
     private let isFormattableStringTargetType(TypeSymbol) -> bool
     private let bindInterpolatedStringAsFormattable(InterpolatedStringExpressionSyntax, TypeSymbol) -> BoundExpression
     private let createErasedFunctionLiteralAdapter(
@@ -470,7 +471,8 @@ internal class ConversionClassifier {
                 BoundExpression?,
                 (() -> BoundExpression)?
             ) -> BoundExpression?
-        )? = nil
+        )? = nil,
+        recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)? = nil
     ) {
         this.binderCtx = binderCtx ?? throw ArgumentNullException("binderCtx")
         this.getCurrentFunction = getCurrentFunction
@@ -478,6 +480,7 @@ internal class ConversionClassifier {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
+        this.recoverBareMethodGroup = recoverBareMethodGroup
         this.isFormattableStringTargetType = isFormattableStringTargetType ??
             throw ArgumentNullException("isFormattableStringTargetType")
         this.bindInterpolatedStringAsFormattable = bindInterpolatedStringAsFormattable ??
@@ -681,6 +684,7 @@ internal class ConversionClassifier {
             expression = reboundSibling
         }
         let beforeVersion = expressionNarrowingVersion?.Invoke() ?? 0
+        let diagnosticMark = Diagnostics.Count
         var result = BindConversionCore(
             diagnosticLocation,
             expression,
@@ -689,6 +693,30 @@ internal class ConversionClassifier {
             callParameter,
             trackNarrowing
         )
+        if result is BoundErrorExpression &&
+            !Diagnostics.HasOpenTransaction &&
+            type != nil &&
+            expression.Syntax is NameExpressionSyntax name {
+            let errors = if expression is BoundErrorExpression{RecoverableNameDiagnostic: {} missing} {
+                ImmutableArray.Create(missing)
+            } else if expression is BoundMethodGroupExpression or BoundClrMethodGroupExpression {
+                Diagnostics
+                    .VisibleSince(diagnosticMark)
+                    .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    .ToImmutableArray()
+            } else {
+                ImmutableArray[Diagnostic].Empty
+            }
+            if !errors.IsEmpty &&
+                errors.All((d Diagnostic) -> d.Id is "GS0125" or "GS0155") &&
+                recoverBareMethodGroup?(name, type) is {} recovered &&
+                recovered is not BoundErrorExpression {
+                for error in errors {
+                    Diagnostics.SuppressRecoveredDiagnostic(error)
+                }
+                result = recovered
+            }
+        }
         if result is BoundErrorExpression conversionError {
             result = PreserveFailedConversionOperand(conversionError, expression)
         }
