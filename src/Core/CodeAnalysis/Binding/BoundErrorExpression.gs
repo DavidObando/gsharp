@@ -22,6 +22,10 @@ class BoundErrorExpression : BoundExpression {
 
     internal prop InvalidLambdaReturns bool
 
+    internal prop IsRecoveredCallAmbiguity bool
+
+    internal prop IsDeferredUntargetedCallArgument bool
+
     internal prop RecoverableNameDiagnostic Diagnostic?
 
     /// ```xmldoc

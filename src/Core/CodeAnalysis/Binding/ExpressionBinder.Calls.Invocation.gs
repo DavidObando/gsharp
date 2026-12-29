@@ -3577,7 +3577,12 @@ internal partial class ExpressionBinder {
                             boundArguments.Add(BoundErrorExpression(lambdaSyntax))
                             lambdaHandled = true
                         }
-                        if !lambdaHandled && hasClosedTarget {
+                        if !lambdaHandled &&
+                            hasClosedTarget &&
+                            (
+                                !Diagnostics.IsTrackingCallResolution(ce) ||
+                                    overloads.IsLambdaReturnShapeCompatible(lambdaSyntax, target!!)
+                            ) {
                             let slotIndex = argSlot
                             boundArguments.Add(
                                 BindLambdaWithCandidateTarget(
@@ -3694,7 +3699,16 @@ internal partial class ExpressionBinder {
                     let placeholder = mutableArgs[idx] as BoundErrorExpression
                     let pendingLambda LambdaExpressionSyntax? = placeholder?.Syntax as LambdaExpressionSyntax
                     if pendingLambda != nil {
-                        mutableArgs[idx] = lambdas.BindLambdaExpression(pendingLambda)
+                        if !Diagnostics.DeferUntargetedCallArgument(
+                            ce,
+                            () -> {
+                                let _ = lambdas.BindLambdaExpression(pendingLambda)
+                            }
+                        ) {
+                            mutableArgs[idx] = lambdas.BindLambdaExpression(pendingLambda)
+                        } else if placeholder != nil {
+                            placeholder.IsDeferredUntargetedCallArgument = true
+                        }
                     }
                 }
                 boundArguments.Clear()
@@ -4837,6 +4851,7 @@ internal partial class ExpressionBinder {
                 (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
                     !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
                     !(argument is BoundDefaultExpression) &&
+                    argument is not BoundErrorExpression{IsDeferredUntargetedCallArgument: true} &&
                     !IsDeferredBranchyArgumentPlaceholder(argument, out _)
             )
             // Check missing ordinary static members, hierarchy, and recorded constraint failures
@@ -5116,15 +5131,15 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
-            Diagnostics.ReportUnableToFindFunction(
-                ce.Location,
+            let missing = DiagnosticPayloads.ForMissingFunction(
                 methodName,
-                DiagnosticPayloads.ForMissingFunction(
-                    methodName,
-                    staticReceiverSpan,
-                    staticReceiverType,
-                    clrReceiverType: if staticReceiverType == nil { classSymbol.ClassType } else { default(Type?) }
-                )
+                staticReceiverSpan,
+                staticReceiverType,
+                clrReceiverType: if staticReceiverType == nil { classSymbol.ClassType } else { default(Type?) }
+            )
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, missing)
             )
             return BoundErrorExpression(nil)
         }
@@ -5659,7 +5674,10 @@ internal partial class ExpressionBinder {
                     typeArgSymbols
                 ) &&
                 !TryReportInheritedClrCallMismatch(receiver, methodName, arguments, ce, argumentNames) {
-                Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
+                )
             }
             return BoundErrorExpression(nil)
         }
@@ -7102,11 +7120,21 @@ internal partial class ExpressionBinder {
                     return false
                 }
             }
-            Diagnostics.ReportWrongArgumentCount(ce.Location, methodName, parameters.Length, arguments.Length)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportWrongArgumentCount(
+                    ce.Location,
+                    methodName,
+                    parameters.Length,
+                    arguments.Length
+                ),
+                candidates[0]
+            )
             return true
         }
         for argument in arguments {
             if argument is not BoundErrorExpression{InvalidLambdaReturns: true} &&
+                argument is not BoundErrorExpression{IsDeferredUntargetedCallArgument: true} &&
                 (argument is BoundErrorExpression || argument.Type == TypeSymbol.Error) {
                 return false
             }
@@ -7156,7 +7184,10 @@ internal partial class ExpressionBinder {
             if getCandidateOwner != nil {
                 return false
             }
-            Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            )
             return true
         }
         if sole == nil {
@@ -7218,11 +7249,16 @@ internal partial class ExpressionBinder {
             let opinion = symbolicCheck?(i, parameter.ParameterType, parameter, default(ImmutableArray[TypeSymbol?]))
             if opinion == ClrOverloadResolution.ImplicitConversionKind.None ||
                 (opinion == nil && !IsNonDeferredClrArgumentApplicable(argument, parameter, target)) {
-                Diagnostics.ReportWrongArgumentType(
-                    ce.Arguments[i].Location,
-                    parameter.Name ?? string.Empty,
-                    target,
-                    argument.Type
+                let argumentLocation = ce.Arguments[i].Location
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportWrongArgumentType(
+                        argumentLocation,
+                        parameter.Name ?? string.Empty,
+                        target,
+                        argument.Type
+                    ),
+                    sole
                 )
                 if !requireSubstitutedParameter {
                     return true

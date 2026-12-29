@@ -5728,11 +5728,16 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(nil)
                 }
             } else if arguments.Length < requiredParamCount || arguments.Length > method.Parameters.Length {
-                Diagnostics.ReportWrongArgumentCount(
-                    ce.Location,
-                    method.Name,
-                    method.Parameters.Length,
-                    arguments.Length
+                let selected = method
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportWrongArgumentCount(
+                        ce.Location,
+                        selected.Name,
+                        selected.Parameters.Length,
+                        arguments.Length
+                    ),
+                    selected
                 )
                 return BoundErrorExpression(nil)
             }
@@ -6129,7 +6134,8 @@ internal partial class ExpressionBinder {
                         permutedArgs[i],
                         expectedType,
                         method.Parameters[i],
-                        i + 1
+                        i + 1,
+                        rejection: (Call: ce, Candidate: cast[object](method))
                     )
                 )
             }

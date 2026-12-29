@@ -1753,6 +1753,7 @@ internal partial class OverloadResolver {
             let initialArguments = boundArguments.ToImmutable()
             let overloadDiagMark = Diagnostics.Count
             let argumentsHaveErrors = Diagnostics.HasErrorSince(prebindDiagMark)
+            using let resolution = Diagnostics.TrackCallResolution(syntax)
             var result = BindCallExpressionAfterArguments(
                 syntax,
                 resolvedType,
@@ -1767,6 +1768,7 @@ internal partial class OverloadResolver {
             )
             if layoutOk && conversions.TryRefreshReboundArguments(initialArguments, out var refreshedArguments) {
                 Diagnostics.TruncateNonReboundSince(overloadDiagMark)
+                resolution.Reset()
                 result = BindCallExpressionAfterArguments(
                     syntax,
                     resolvedType,
@@ -1793,21 +1795,26 @@ internal partial class OverloadResolver {
                     BoundErrorExpression.FindFailedCall(result) ?? BoundErrorExpression(nil)
                 }
             }
+            resolution.Complete()
+            var recovered BoundExpression? = nil
             if resolvedType == nil &&
                 (symbol == nil || symbol is FunctionSymbol{Package: {}}) &&
                 !binderCtx.InConstructorInitializer &&
                 !argumentsHaveErrors &&
-                !Diagnostics.HasOpenTransaction &&
-                Diagnostics.HasErrorSince(prebindDiagMark) {
-                result = TryRecoverBareCall(
+                resolution.RejectionDiagnostics != nil {
+                recovered = TryRecoverBareCall(
                     syntax,
                     initialArguments,
                     argumentNames,
                     preArgumentsNarrowing,
-                    prebindDiagMark,
-                    hasPackageFunction: symbol is FunctionSymbol
-                ) ??
-                    result
+                    deferredArrowLambdas,
+                    resolution
+                )
+            }
+            if recovered != nil {
+                result = recovered
+            } else {
+                resolution.BindUntargetedArguments()
             }
             if syntax.NullableQuestionToken != nil {
                 intersectNarrowingWithSnapshot?(preArgumentsNarrowing)
@@ -1825,8 +1832,8 @@ internal partial class OverloadResolver {
         arguments ImmutableArray[BoundExpression],
         argumentNames ImmutableArray[string],
         preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
-        diagnosticStart int32,
-        hasPackageFunction bool
+        deferredArrowLambdas HashSet[LambdaExpressionSyntax]?,
+        resolution DiagnosticBag.CallResolution
     ) BoundExpression? {
         let receiver = GetEffectiveThisParameter()
         if (receiver?.Type ?? GetImplicitStaticSelfOwner()) is not{} receiverType ||
@@ -1834,12 +1841,7 @@ internal partial class OverloadResolver {
             ExpressionBinder.GetInheritedClrBaseType(owner, binderCtx.References) is not{} importedBase {
             return nil
         }
-        let errors = Diagnostics
-            .VisibleSince(diagnosticStart)
-            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-            .ToImmutableArray()
-        if errors.IsEmpty ||
-            errors.Any((d Diagnostic) -> !IsRecoverableBareCallDiagnostic(d, syntax)) ||
+        if resolution.RejectionDiagnostics is not{Count: > 0} errors ||
             arguments.Any(
                 (arg BoundExpression) -> arg is BoundErrorExpression && arg.Syntax is not LambdaExpressionSyntax
             ) {
@@ -1856,9 +1858,12 @@ internal partial class OverloadResolver {
             arguments,
             argumentNames,
             preArgumentsNarrowing,
-            hasPackageFunction
+            deferredArrowLambdas
         )
-        if recovered == nil || recovered is BoundErrorExpression || Diagnostics.HasErrorSince(probeMark) {
+        let isAmbiguous = recovered is BoundErrorExpression{IsRecoveredCallAmbiguity: true}
+        if recovered == nil ||
+            (!isAmbiguous && (recovered is BoundErrorExpression || Diagnostics.HasErrorSince(probeMark))) ||
+            IsSameRecoveredMethod(recovered, resolution.RejectedCandidate) {
             restoreFlow?.Invoke()
             return nil
         }
@@ -1869,21 +1874,37 @@ internal partial class OverloadResolver {
         return recovered
     }
 
-    private func IsRecoverableBareCallDiagnostic(diagnostic Diagnostic, call CallExpressionSyntax) bool {
-        let span = diagnostic.Location.Span
-        if !object.ReferenceEquals(diagnostic.Location.Text, call.Location.Text) ||
-            span.Start < call.Span.Start ||
-            span.End > call.Span.End {
+    private func IsSameRecoveredMethod(expression BoundExpression, candidate object?) bool {
+        if candidate == nil {
             return false
         }
-        return diagnostic.Id is "GS0130" or
-            "GS0144" or
-            "GS0154" or
-            "GS0159" or
-            "GS0246" or
-            "GS0643" or
-            "GS0267" or
-            "GS0304"
+        var call = expression
+        while true {
+            if call is BoundBlockExpression block {
+                call = block.Expression
+            } else if call is BoundConversionExpression conversion {
+                call = conversion.Expression
+            } else {
+                break
+            }
+        }
+        if candidate is FunctionSymbol source && call is BoundCallExpression bound {
+            return object.ReferenceEquals(
+                source.OriginalDefinition ?? source,
+                bound.Function.OriginalDefinition ?? bound.Function
+            )
+        }
+        if candidate is MethodInfo method {
+            let recovered = if call is BoundImportedCallExpression staticCall {
+                staticCall.Function.Method
+            } else {
+                (call as BoundImportedInstanceCallExpression)?.Method
+            }
+            return recovered != nil &&
+                recovered.Module == method.Module &&
+                recovered.MetadataToken == method.MetadataToken
+        }
+        return false
     }
 
     private func BindBareCallRecoveryCandidates(
@@ -1894,7 +1915,7 @@ internal partial class OverloadResolver {
         arguments ImmutableArray[BoundExpression],
         argumentNames ImmutableArray[string],
         preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
-        hasPackageFunction bool
+        deferredArrowLambdas HashSet[LambdaExpressionSyntax]?
     ) BoundExpression? {
         if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
             return nil
@@ -1902,7 +1923,8 @@ internal partial class OverloadResolver {
         let name = syntax.Identifier.ValueText
         let SelectSource = func(level StructSymbol, includeInstance bool, staticRecoveryContext bool)(
             HasApplicableTier bool,
-            Method FunctionSymbol?
+            Method FunctionSymbol?,
+            Ambiguous bool
         ) {
             let candidates = TypeMemberModel
                 .GetMethods(level, name, MemberQuery(includeInstance, true, false, MemberKinds.Method))
@@ -1927,7 +1949,8 @@ internal partial class OverloadResolver {
                 status != UserCandidateMatchStatus.NoApplicableCandidate ||
                     (staticRecoveryContext && !applicable.IsEmpty) ||
                     WouldBypassNilSafety(candidates, arguments, argumentNames, syntax),
-                selected
+                selected,
+                status == UserCandidateMatchStatus.Ambiguous
             )
         }
         let BindSource = func(level StructSymbol, winner FunctionSymbol) BoundExpression? {
@@ -1943,12 +1966,12 @@ internal partial class OverloadResolver {
         var sourceStatic(Owner StructSymbol, Method FunctionSymbol)? = nil
         // A nearer applicable source declaration hides farther imported methods.
         for level in owner.GetHierarchy() {
-            let (hasTier, method) = SelectSource(level, true, receiver == nil)
+            let (hasTier, method, ambiguous) = SelectSource(level, true, receiver == nil)
             if !hasTier {
                 continue
             }
             if method == nil {
-                return BoundErrorExpression(syntax)
+                return if ambiguous { ReportRecoveredCallAmbiguity(syntax) } else { BoundErrorExpression(syntax) }
             }
             if !method.IsStatic {
                 return BindSource(level, method)
@@ -1976,58 +1999,65 @@ internal partial class OverloadResolver {
         if owner.ContainingType != nil && CanRecoverEnclosingStatic(owner, importedBase, name) {
             for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
                 if level is StructSymbol enclosing {
-                    let (hasTier, method) = SelectSource(enclosing, false, false)
+                    let (hasTier, method, ambiguous) = SelectSource(enclosing, false, false)
                     if hasTier {
-                        return if method != nil { BindSource(enclosing, method) } else { BoundErrorExpression(syntax) }
+                        return if method != nil {
+                            BindSource(enclosing, method)
+                        } else if ambiguous {
+                            ReportRecoveredCallAmbiguity(syntax)
+                        } else {
+                            BoundErrorExpression(syntax)
+                        }
                     }
                 }
             }
         }
-        if sourceStatic is {} source {
-            return BindSource(source.Owner, source.Method)
-        }
-        // A rejected package call must not fall through to an unrelated imported static.
-        if hasPackageFunction &&
-            TrySelectApplicableInstanceOverload(
-                Scope
-                    .TryLookupFunctions(name)
-                    .Where((fn FunctionSymbol) -> fn.ExplicitReceiverParameter == nil)
-                    .ToImmutableArray(),
-                arguments,
-                syntax,
-                argumentNames,
-                nil,
-                typeSymbols,
-                false,
-                out _,
-                out _
-            ) != UserCandidateMatchStatus.NoApplicableCandidate {
-            return nil
-        }
-
-        if tryBindInheritedClrInstanceCall(
-            BoundDefaultExpression(nil, owner),
-            importedBase,
-            name,
+        let packageStatus = TrySelectApplicableInstanceOverload(
+            Scope
+                .TryLookupFunctions(name)
+                .Where((fn FunctionSymbol) -> fn.Package != nil && fn.ExplicitReceiverParameter == nil)
+                .ToImmutableArray(),
             arguments,
             syntax,
-            out var staticCall,
-            clrTypes,
-            typeSymbols,
             argumentNames,
-            allowProtectedInherited: true,
-            recoveryStatic: true
-        ) {
-            return staticCall
+            nil,
+            typeSymbols,
+            false,
+            out var packageMethod,
+            out _
+        )
+        if packageStatus == UserCandidateMatchStatus.Ambiguous {
+            return ReportRecoveredCallAmbiguity(syntax)
+        }
+        if packageMethod != nil {
+            return BindCallExpressionAfterArguments(
+                syntax,
+                nil,
+                argumentNames,
+                arguments.ToBuilder(),
+                deferredArrowLambdas,
+                nil,
+                Diagnostics.Count,
+                packageMethod,
+                nil,
+                preArgumentsNarrowing,
+                packageFallback: packageMethod
+            )
         }
         let sourceImports = binderCtx
             .GetStaticImportTypes()
             .Where((type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name))
             .ToArray()
         if sourceImports.Length == 1 {
-            let (hasTier, method) = SelectSource(sourceImports[0], false, false)
+            let (hasTier, method, ambiguous) = SelectSource(sourceImports[0], false, false)
             if hasTier {
-                return if method != nil { BindSource(sourceImports[0], method) } else { BoundErrorExpression(syntax) }
+                return if method != nil {
+                    BindSource(sourceImports[0], method)
+                } else if ambiguous {
+                    ReportRecoveredCallAmbiguity(syntax)
+                } else {
+                    BoundErrorExpression(syntax)
+                }
             }
         }
         let clrImports = Scope
@@ -2054,7 +2084,30 @@ internal partial class OverloadResolver {
                 return importedStatic
             }
         }
+        if sourceStatic is {} source {
+            return BindSource(source.Owner, source.Method)
+        }
+        if tryBindInheritedClrInstanceCall(
+            BoundDefaultExpression(nil, owner),
+            importedBase,
+            name,
+            arguments,
+            syntax,
+            out var staticCall,
+            clrTypes,
+            typeSymbols,
+            argumentNames,
+            allowProtectedInherited: true,
+            recoveryStatic: true
+        ) {
+            return staticCall
+        }
         return nil
+    }
+
+    private func ReportRecoveredCallAmbiguity(syntax CallExpressionSyntax) BoundErrorExpression {
+        Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, syntax.Identifier.ValueText)
+        return BoundErrorExpression(syntax){IsRecoveredCallAmbiguity = true}
     }
 
     private func CanRecoverEnclosingStatic(owner StructSymbol, importedBase Type, name string) bool {
@@ -2090,7 +2143,8 @@ internal partial class OverloadResolver {
         prebindDiagMark int32,
         symbol Symbol?,
         narrowedCallTargetType TypeSymbol?,
-        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        packageFallback FunctionSymbol? = nil
     ) BoundExpression {
         var boundArguments = boundArguments
         // Issue #1566: an accessible in-scope member of the enclosing type
@@ -2124,7 +2178,7 @@ internal partial class OverloadResolver {
             shadowCandidateFunction.Package != nil &&
             !resolvedIsExtensionOnly &&
             HasEnclosingMemberCallableCandidate(syntax.Identifier.ValueText)
-        if symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember {
+        if packageFallback == nil && (symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember) {
             if binderCtx.InConstructorInitializer &&
                 GetConstructorInitializerReceiverType() is {} initializerReceiverType {
                 let staticMethods = TypeMemberModel.GetMethods(
@@ -2579,11 +2633,14 @@ internal partial class OverloadResolver {
                     return fallbackIndexedCall
                 }
                 RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
-                Diagnostics.ReportUndefinedFunction(
-                    syntax.Identifier.Location,
-                    syntax.Identifier.ValueText,
-                    Scope,
-                    getCurrentFunction()
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportUndefinedFunction(
+                        syntax.Identifier.Location,
+                        syntax.Identifier.ValueText,
+                        Scope,
+                        getCurrentFunction()
+                    )
                 )
                 return BoundErrorExpression(nil)
             }
@@ -2915,7 +2972,11 @@ internal partial class OverloadResolver {
         // perform overload selection over the supplied argument shape (count
         // and, where useful, types). The legacy `TryLookupSymbol` returned the
         // first declared overload; we now consult the overload-set store.
-        var overloadSet = Scope.TryLookupFunctions(syntax.Identifier.ValueText)
+        var overloadSet = if packageFallback != nil {
+            ImmutableArray.Create(packageFallback)
+        } else {
+            Scope.TryLookupFunctions(syntax.Identifier.ValueText)
+        }
         CallCandidateRecorder.RecordFunctions(overloadSet)
         // No candidate has type parameters: the type arguments are wrong whatever the value
         // arguments are (#6186).
@@ -3015,7 +3076,13 @@ internal partial class OverloadResolver {
                     explicitOverloadTypeArguments,
                     receiverPrepended: false
                 ) {
-                    Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, syntax.Identifier.ValueText)
+                    Diagnostics.ReportInapplicableCall(
+                        syntax,
+                        () -> Diagnostics.ReportNoApplicableOverload(
+                            syntax.Identifier.Location,
+                            syntax.Identifier.ValueText
+                        )
+                    )
                 }
                 return BoundErrorExpression(nil)
             }
@@ -3086,11 +3153,16 @@ internal partial class OverloadResolver {
         }
         if isVariadic {
             if syntax.Arguments.Count < requiredFixedParamCount {
-                Diagnostics.ReportTooFewArgumentsForVariadic(
-                    syntax.Identifier.Location,
-                    function.Name,
-                    requiredFixedParamCount,
-                    syntax.Arguments.Count
+                let selected = function
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportTooFewArgumentsForVariadic(
+                        syntax.Identifier.Location,
+                        selected.Name,
+                        requiredFixedParamCount,
+                        syntax.Arguments.Count
+                    ),
+                    selected
                 )
                 return BoundErrorExpression(nil)
             }
@@ -3116,18 +3188,24 @@ internal partial class OverloadResolver {
             } else {
                 span = syntax.CloseParenthesisToken.Span
             }
-            Diagnostics.ReportWrongArgumentCount(
-                TextLocation(
-                    Invariant.Required(
-                        syntax.Location.Text,
-                        "a call syntax location has source text",
-                        expression: "syntax.Location.Text"
-                    ),
-                    span
+            let location = TextLocation(
+                Invariant.Required(
+                    syntax.Location.Text,
+                    "a call syntax location has source text",
+                    expression: "syntax.Location.Text"
                 ),
-                function.Name,
-                function.Parameters.Length,
-                syntax.Arguments.Count
+                span
+            )
+            let selected = function
+            Diagnostics.ReportInapplicableCall(
+                syntax,
+                () -> Diagnostics.ReportWrongArgumentCount(
+                    location,
+                    selected.Name,
+                    selected.Parameters.Length,
+                    syntax.Arguments.Count
+                ),
+                selected
             )
             return BoundErrorExpression(nil)
         }
@@ -3676,7 +3754,8 @@ internal partial class OverloadResolver {
                     location,
                     delegateLiteral!!,
                     expectedType,
-                    callParameter: parameter
+                    callParameter: parameter,
+                    rejection: (Call: syntax, Candidate: cast[object](function))
                 )
                 boundArguments[i] = converted
                 hasErrors |= converted is BoundErrorExpression
@@ -3967,7 +4046,8 @@ internal partial class OverloadResolver {
                         voidDelegateLoc,
                         parameter,
                         targetType,
-                        argument.Type
+                        argument.Type,
+                        rejection: (Call: syntax, Candidate: cast[object](function))
                     )
                 }
                 hasErrors = true
@@ -4398,7 +4478,14 @@ internal partial class OverloadResolver {
                 let _ = bindTypeClause(argument)
             }
         }
-        Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+        if typeArgumentList.Parent is CallExpressionSyntax call {
+            Diagnostics.ReportInapplicableCall(
+                call,
+                () -> Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+            )
+        } else {
+            Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+        }
     }
 
     private func TryConstructConversionTarget(syntax CallExpressionSyntax, type TypeSymbol) TypeSymbol? {

@@ -91,32 +91,37 @@ internal partial class OverloadResolver {
         if selected != nil {
             return selected
         }
-        if nullSafetyFailure != nil {
-            let syntaxIndex = if receiverPrepended { nullSafetyFailure.Index - 1 } else { nullSafetyFailure.Index }
+        if nullSafetyFailure is {} failure {
+            let syntaxIndex = if receiverPrepended { failure.Index - 1 } else { failure.Index }
             let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
                 ce.Arguments[syntaxIndex].Location
             } else {
                 ce.Identifier.Location
             }
-            Diagnostics.ReportWrongArgumentType(
-                argLoc,
-                nullSafetyFailure.ParamName,
-                nullSafetyFailure.ParamType,
-                nullSafetyFailure.ArgType,
-                DiagnosticBag.CallDiagnosticContext(
-                    callText: ce.Location.Text,
-                    callSpan: ce.Location.Span,
-                    calleeName: methodName,
-                    calleeFunction: nullSafetyFailure.Candidate,
-                    functionCandidates: overloads,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                    receiverType: receiverType,
-                    sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
-                        TryBuildReceiverSubstitution(receiverType)
-                    } else {
-                        default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
-                    }
-                )
+            let context = DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: methodName,
+                calleeFunction: failure.Candidate,
+                functionCandidates: overloads,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                receiverType: receiverType,
+                sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
+                    TryBuildReceiverSubstitution(receiverType)
+                } else {
+                    default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                }
+            )
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportWrongArgumentType(
+                    argLoc,
+                    failure.ParamName,
+                    failure.ParamType,
+                    failure.ArgType,
+                    context
+                ),
+                failure.Candidate
             )
         } else if ambiguous {
             if TryGetUnconstrainedNullableIteratorTypeParameter(
@@ -165,7 +170,10 @@ internal partial class OverloadResolver {
                 receiverType,
                 receiverPrepended
             ) {
-            Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+            )
         }
         return nil
     }

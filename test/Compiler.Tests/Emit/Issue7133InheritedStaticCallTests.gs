@@ -7,18 +7,96 @@ import Xunit
 
 class Issue7133InheritedStaticCallTests {
     @Fact
-    func RejectedPackageCallKeepsItsDiagnostic() {
+    func PackageFunctionPrecedesAnImportedStaticDuringRecovery() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(`namespace BareLookup {
 public class Imported { public string F(string s) => "instance"; public static string F(object a, object b) => "imported"; }
 }
 `, "BareLookup")
-        let (code, output) = fixture.TryCompile(`import BareLookup
+        let output = fixture.Compile(`import System
+import BareLookup
 func F(a string, b string) string -> "package"
 class Derived : Imported { func Go() string -> F("a", "b") }
-`, "RejectedPackageCall", false, "/r:" + api)
+Console.WriteLine(Derived().Go())
+`, "RecoveredPackageCall", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("package" + Environment.NewLine), fixture.RunBytes(output))
+    }
+
+    @Theory
+    @InlineData("5")
+    @InlineData("o")
+    func ACallCannotRecoverAnotherCallsLambdaDiagnostic(argument string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        for baseClause in[]string{"", " : Exception"} {
+            let (code, output) = fixture.TryCompile("import System\nclass W" + baseClause + `
+ {
+    func Len(s string) string -> s.Length.ToString()
+    func Run(f (string) -> string) string -> f("s")
+    func Go(o object) string -> Run((z) -> Len(` + argument + "))\n}\n", "BodyError", false)
+            Assert.NotEqual(0, code)
+            Assert.Equal(1, output.Split("error GS0154", StringSplitOptions.None).Length - 1)
+            Assert.Contains("Len(" + argument + ")", output)
+            Assert.DoesNotContain("GS9998", output)
+        }
+    }
+
+    @Fact
+    func NestedRecoveryUsesTheSelectedLambdaTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let output = fixture.Compile(`import System
+import System.Text.RegularExpressions
+class R : Regex {
+    init() : base("a") {}
+    func Go() string -> Replace("aab", "a", (m) -> Replace(m.Value, "a", "c"))
+}
+Console.WriteLine(R().Go())
+`, "RecursiveRegexRecovery", true)
+        IlVerifier.Verify(output)
+        Assert.Equal(Encoding.UTF8.GetBytes("ccb" + Environment.NewLine), fixture.RunBytes(output))
+    }
+
+    @Fact
+    func NestedRecoveryParticipatesInApplicableDelegateOverloads() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`using System;
+namespace BareLookup {
+public class B {
+    public string G(string s) => "Gi:" + s;
+    public static string G(int i) => "Gs:" + i;
+    public string L(string s) => s;
+    public static string L(Func<int,string> f, int k) => "Lg" + f(k);
+    public string F(Func<int> f) => "value";
+    public static string F(Action f) { f(); return "action"; }
+}
+public static class Q {
+    public static string Op(Func<int,string> f) => "int>" + f(3);
+    public static string Op(Func<string,string> f, int k = 1) => "str>" + f("s");
+    public static string Pk(Func<int,string> f) => "int>" + f(3);
+    public static string Pk(Func<string,string> f) => "str>" + f("s");
+}
+}
+`, "BareLookup")
+        let output = fixture.Compile(`import System
+import BareLookup
+class W : B {
+    func Go() string -> Q.Op((x) -> G(x))
+    func Nested() string -> L((x) -> G(x), 3)
+    func Action() string -> F(() -> {})
+}
+Console.WriteLine(W().Go())
+Console.WriteLine(W().Nested())
+Console.WriteLine(W().Action())
+`, "DelegateOverloads", true, "/r:" + api)
+        IlVerifier.Verify(output, []string{api})
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("int>Gs:3\nLgGs:3\naction\n".ReplaceLineEndings(Environment.NewLine)),
+            fixture.RunBytes(output)
+        )
+        let (code, diagnostics) = fixture.TryCompile(`import BareLookup
+class W : B { func Go() string -> Q.Pk((x) -> G(x)) }
+`, "DelegateAmbiguity", false, "/r:" + api)
         Assert.NotEqual(0, code)
-        Assert.Contains("error GS0144", output)
+        Assert.Equal(1, diagnostics.Split("error GS0160", StringSplitOptions.None).Length - 1)
     }
 
     @Fact

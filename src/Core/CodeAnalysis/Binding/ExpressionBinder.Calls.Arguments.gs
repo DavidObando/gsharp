@@ -2410,6 +2410,21 @@ internal partial class ExpressionBinder {
             )
             return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(symbolicReceiverType, closed, recovered)
         }
+        let standardDelegateCheck = MakeDelegateArgumentCheck(arguments)
+        let checkReturnShape = recoverBareCall || Diagnostics.IsTrackingCallResolution(ce)
+        var rejectedLambdaShape = false
+        let inheritedDelegateCheck = (index int32, parameter Type) -> {
+            if checkReturnShape &&
+                index >= 0 &&
+                index < ce.Arguments.Count &&
+                OverloadResolver.GetLambdaArgumentSyntax(ce.Arguments[index]) is {} literal &&
+                MemberLookup.TryGetLambdaTargetFunctionType(parameter, out var target) &&
+                !overloads.IsLambdaReturnShapeCompatible(literal, target, arguments[index]) {
+                rejectedLambdaShape = true
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            return standardDelegateCheck?(index, parameter)
+        }
         let resolution = ClrOverloadResolution.Resolve(
             candidates,
             argTypes,
@@ -2449,7 +2464,7 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions
             ),
             erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(arguments),
-            delegateArgumentCheck: MakeDelegateArgumentCheck(arguments),
+            delegateArgumentCheck: inheritedDelegateCheck,
             methodGroupInference: MakeMethodGroupInference(arguments, GetEffectiveArgumentClrTypeForOverloadResolution),
             methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
             deferredInferenceArgs: BuildOpenLiteralInferenceFlags(arguments),
@@ -2790,12 +2805,20 @@ internal partial class ExpressionBinder {
                     resolution.Ambiguous.Length,
                     resolution.Ambiguous.Select(ClrOverloadResolution.FormatMethodSignature)
                 )
-                result = BoundErrorExpression(nil)
+                result = BoundErrorExpression(nil){IsRecoveredCallAmbiguity = recoverBareCall}
                 return true
             }
             default {
                 if recoverBareCall {
                     return false
+                }
+                if rejectedLambdaShape {
+                    Diagnostics.ReportInapplicableCall(
+                        ce,
+                        () -> Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
                 }
                 if resolution.MissingAssemblyReference is {} inheritedMissingRef {
                     Diagnostics.ReportMissingAssemblyReference(

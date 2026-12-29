@@ -2075,7 +2075,7 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             // Not a method group: surface the suppressed diagnostics.
-            let missingNameMark = Diagnostics.Count
+            var missingName Diagnostic? = nil
             if $scope.TryLookupSymbol(name) == nil {
                 // ADR-0166: a pattern variable read outside the region its
                 // match dominates is a definite-assignment error, not an
@@ -2088,7 +2088,11 @@ internal partial class ExpressionBinder {
                     let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
                         CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
                     )
+                    let mark = Diagnostics.Count
                     Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name, $scope, this.function)
+                    if Diagnostics.Count > mark {
+                        missingName = Diagnostics.LastAdded
+                    }
                     Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
                 }
             } else if !($scope.TryLookupSymbol(name) is VariableSymbol) {
@@ -2108,7 +2112,7 @@ internal partial class ExpressionBinder {
             if name == "null" && $scope.TryLookupSymbol(name) == nil {
                 return BoundLiteralExpression(syntax, value: nil)
             }
-            if Diagnostics.Count > missingNameMark && Diagnostics.LastAdded is {Id: "GS0125"} missingName {
+            if missingName != nil {
                 return BoundErrorExpression(syntax){RecoverableNameDiagnostic = missingName}
             }
             return BoundErrorExpression(nil)
