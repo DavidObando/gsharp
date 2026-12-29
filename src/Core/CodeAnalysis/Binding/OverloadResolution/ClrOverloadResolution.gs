@@ -53,6 +53,7 @@ internal shared class ClrOverloadResolution {
         // Use this callback result only when an inferred slot has no ordinary conversion.
         ContextualLambdaApplicability,
         MixedNilLambdaApplicability,
+        ArrayToSpan,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -7139,6 +7140,7 @@ internal shared class ClrOverloadResolution {
                 // constructed generic class — `List[T].Add`, `Dictionary[K,
                 // V].TryGetValue` — on the hot path.
                 if conv != ImplicitConversionKind.None &&
+                    conv != ImplicitConversionKind.ArrayToSpan &&
                     erasedArgumentMismatchCheck != nil &&
                     erasedArgumentMismatchCheck(i, paramTypes[i]) &&
                     (
@@ -7774,6 +7776,7 @@ internal shared class ClrOverloadResolution {
             // genuine `object` element rather than an erased one, so the top-
             // level-`object` narrowing inside the callback keeps it applicable.
             if conv != ImplicitConversionKind.None &&
+                conv != ImplicitConversionKind.ArrayToSpan &&
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
@@ -8280,8 +8283,7 @@ internal shared class ClrOverloadResolution {
                     ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length),
                     ArgumentTargets(c.Method, c.Mapping, c.IsExpanded, c.ParamTypes.Length),
                     symbolicArgTypes,
-                    anonymousFunctionArgumentCheck,
-                    IsStringArrayFormattingOverload(other.Method) && IsStringArrayFormattingOverload(c.Method)
+                    anonymousFunctionArgumentCheck
                 ) {
                     dominated = true
                     break
@@ -9547,8 +9549,7 @@ internal shared class ClrOverloadResolution {
         symbolsA ImmutableArray[TypeSymbol],
         symbolsB ImmutableArray[TypeSymbol],
         symbolicSources IReadOnlyList[TypeSymbol]?,
-        anonymousFunctionArgumentCheck((int32) -> bool)?,
-        preferFormattingArray bool
+        anonymousFunctionArgumentCheck((int32) -> bool)?
     ) bool {
         var hasStrictlyBetter = false
         for var i = 0; i < a.Length; i++ {
@@ -9587,9 +9588,8 @@ internal shared class ClrOverloadResolution {
             }
             // C# ranks these conversions by better conversion target, not by
             // mechanism: when neither target converts to the other, neither
-            // conversion is better (#6676). Array/string-to-span conversions
-            // keep their mechanism order; C# 13 does not apply them to an
-            // extension receiver at all. A G# structural projection has no C#
+            // conversion is better (#6676). Array-to-span conversions rank below.
+            // A G# structural projection has no C#
             // counterpart and keeps its mechanism order against a user-defined
             // conversion.
             if IsTargetRankedConversion(kindA) &&
@@ -9621,7 +9621,31 @@ internal shared class ClrOverloadResolution {
                     cmp = 0
                 }
             }
-            if symbolicSources != nil &&
+            let aIsSpan = kindA == ImplicitConversionKind.ArrayToSpan
+            let bIsSpan = kindB == ImplicitConversionKind.ArrayToSpan
+            if aIsSpan || bIsSpan {
+                let aIsIdentity = !aIsSpan &&
+                    symbolicSource != nil &&
+                    VariadicCarriers.IsExactArraySpanAlternative(symbolicSource, symbolsA[i])
+                let bIsIdentity = !bIsSpan &&
+                    symbolicSource != nil &&
+                    VariadicCarriers.IsExactArraySpanAlternative(symbolicSource, symbolsB[i])
+                cmp = if aIsIdentity != bIsIdentity {
+                    if aIsIdentity {
+                        -1
+                    } else {
+                        1
+                    }
+                } else if aIsSpan != bIsSpan {
+                    if aIsSpan {
+                        -1
+                    } else {
+                        1
+                    }
+                } else {
+                    VariadicCarriers.CompareImplicitArraySpanTargets(symbolsA[i], symbolsB[i])
+                }
+            } else if symbolicSources != nil &&
                 i < symbolicSources.Count &&
                 symbolicSources[i] is not FunctionTypeSymbol &&
                 symbolsA[i] != TypeSymbol.Error &&
@@ -9633,31 +9657,15 @@ internal shared class ClrOverloadResolution {
                     cmp = if aIsIdentity { -1 } else { 1 }
                 }
             }
-            if symbolicSource != nil &&
+            if !aIsSpan &&
+                !bIsSpan &&
+                symbolicSource != nil &&
                 Conversion.NeedsSymbolicNominalProof(symbolicSource) &&
                 Conversion.OneDimensionalArrayElement(symbolicSource) is {} element {
-                let allowSpan = symbolicSource.StripToBareShape() is not ArrayTypeSymbol
-                if PreferSymbolicArrayCarrier(element, paramsA[i], symbolsA[i], symbolsB[i], kindA, kindB, allowSpan) {
+                if PreferSymbolicExactArray(element, symbolsA[i], symbolsB[i], kindA, kindB) {
                     cmp = -1
-                } else if PreferSymbolicArrayCarrier(
-                    element,
-                    paramsB[i],
-                    symbolsB[i],
-                    symbolsA[i],
-                    kindB,
-                    kindA,
-                    allowSpan
-                ) {
+                } else if PreferSymbolicExactArray(element, symbolsB[i], symbolsA[i], kindB, kindA) {
                     cmp = 1
-                } else if preferFormattingArray &&
-                    kindA == ImplicitConversionKind.Reference &&
-                    kindB == ImplicitConversionKind.Reference &&
-                    Conversion.ProvesNominalReference(element, TypeSymbol.Object) {
-                    if IsObjectArrayVersusEnumerable(paramsA[i], paramsB[i]) {
-                        cmp = -1
-                    } else if IsObjectArrayVersusEnumerable(paramsB[i], paramsA[i]) {
-                        cmp = 1
-                    }
                 }
             }
             if cmp > 0 {
@@ -9670,32 +9678,13 @@ internal shared class ClrOverloadResolution {
         return hasStrictlyBetter
     }
 
-    // Keep the array formatting overload when both it and the generic enumeration fallback apply.
-    private func IsStringArrayFormattingOverload(method MethodBase) bool ->
-    (
-        (method.Name == "Join" || method.Name == "Concat") &&
-            ClrTypeUtilities.AreSame(method.DeclaringType, typeof(string))
-    ) ||
-        (
-            method.Name == "AppendJoin" &&
-                ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Text.StringBuilder))
-        )
-
-    private func IsObjectArrayVersusEnumerable(array Type, enumerable Type) bool -> array.IsSZArray &&
-        array.GetElementType() is {} element &&
-        IsSystemObject(element) &&
-        enumerable.IsGenericType &&
-        enumerable.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1"
-
-    // An exact array carrier or a read-only span of the real element beats a covariant array carrier.
-    private func PreferSymbolicArrayCarrier(
+    // An exact array carrier beats a covariant array carrier.
+    private func PreferSymbolicExactArray(
         sourceElement TypeSymbol,
-        betterClr Type,
         better TypeSymbol,
         worse TypeSymbol,
         betterKind ImplicitConversionKind,
-        worseKind ImplicitConversionKind,
-        allowSpan bool
+        worseKind ImplicitConversionKind
     ) bool {
         if worseKind != ImplicitConversionKind.Reference ||
             Conversion.OneDimensionalArrayElement(worse) is not{} wider ||
@@ -9707,14 +9696,7 @@ internal shared class ClrOverloadResolution {
             Conversion.OneDimensionalArrayElement(better) is {} exact {
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, exact)
         }
-        return allowSpan &&
-            betterKind == ImplicitConversionKind.UserDefinedImplicit &&
-            betterClr.IsGenericType &&
-            betterClr.GetGenericTypeDefinition().FullName == "System.ReadOnlySpan`1" &&
-            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                sourceElement,
-                VariadicCarriers.GetElementType(better)
-            )
+        return false
     }
 
     private func IsTargetRankedConversion(

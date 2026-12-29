@@ -5359,6 +5359,10 @@ internal partial class ExpressionBinder {
                     return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
                 }
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
+                if !clrParameterType.IsByRef &&
+                    VariadicCarriers.GetImplicitArraySpanOperand(sourceType, nativeTarget) != nil {
+                    return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
+                }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
                 let hasOpenSlot = TypeSymbol.ContainsTypeParameter(sourceType) ||

@@ -46,6 +46,66 @@ internal shared class VariadicCarriers {
         targetName == "System.ReadOnlySpan`1" &&
         sourceName == "System.Span`1"
 
+    // A writable span must use the exact element type. A read-only span can use a covariant array view.
+    internal func GetImplicitArraySpanOperand(source TypeSymbol, target TypeSymbol) TypeSymbol? {
+        let name = GetOpenDefinitionFullName(target)
+        if !IsSpanInferencePair(name, "[]") ||
+            !ConversionMetadataHelpers.IsCoreLibrarySymbol(target) ||
+            Conversion.OneDimensionalArrayElement(source) is not{} element {
+            return nil
+        }
+        let targetElement = GetElementType(target)
+        if targetElement == TypeSymbol.Error {
+            return nil
+        }
+        let elementConversion = Conversion.Classify(element, targetElement)
+        if !elementConversion.IsImplicit || elementConversion.RequiresPlatformNilCheck {
+            return nil
+        }
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(element, targetElement) {
+            return if name == "System.ReadOnlySpan`1" || Conversion.Classify(targetElement, element).IsImplicit {
+                if source.StripToBareShape() is ArrayTypeSymbol {
+                    cast[TypeSymbol](SliceTypeSymbol.Get(targetElement.StripReferenceNullability(deep: true)))
+                } else {
+                    source
+                }
+            } else {
+                nil
+            }
+        }
+        if name == "System.ReadOnlySpan`1" && Conversion.ProvesNominalReference(element, targetElement) {
+            return SliceTypeSymbol.Get(targetElement.StripReferenceNullability(deep: true))
+        }
+        return nil
+    }
+
+    internal func IsExactArraySpanAlternative(source TypeSymbol, target TypeSymbol) bool ->
+    ConversionMetadataHelpers.AreSameTypeIdentity(source, target) ||
+        (
+            source.StripToBareShape() is ArrayTypeSymbol fixedArray &&
+                Conversion.OneDimensionalArrayElement(target) is {} element &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fixedArray.ElementType, element)
+        )
+
+    internal func CompareImplicitArraySpanTargets(left TypeSymbol, right TypeSymbol) int32 {
+        let leftReadOnly = GetOpenDefinitionFullName(left) == "System.ReadOnlySpan`1"
+        let rightReadOnly = GetOpenDefinitionFullName(right) == "System.ReadOnlySpan`1"
+        let leftElement = GetElementType(left)
+        let rightElement = GetElementType(right)
+        if leftReadOnly != rightReadOnly &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(leftElement, rightElement) {
+            return if leftReadOnly { -1 } else { 1 }
+        }
+        if leftReadOnly && rightReadOnly {
+            let leftToRight = Conversion.ProvesNominalReference(leftElement, rightElement)
+            let rightToLeft = Conversion.ProvesNominalReference(rightElement, leftElement)
+            if leftToRight != rightToLeft {
+                return if leftToRight { -1 } else { 1 }
+            }
+        }
+        return 0
+    }
+
     private let InterfaceCarrierNames ImmutableHashSet[string] = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "System.Collections.Generic.IEnumerable`1",

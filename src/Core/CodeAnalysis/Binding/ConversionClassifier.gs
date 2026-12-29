@@ -3013,6 +3013,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
+                        TryApplyUserDefinedImplicitArgumentConversion(
+                            argument,
+                            rejectionTargetType,
+                            out var spanArgument
+                        ) {
+                        rebound = spanArgument
                     } else if checkConstrainedNullableArguments &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                         !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
@@ -3424,6 +3431,36 @@ internal class ConversionClassifier {
     }
 
     private func TryApplyUserDefinedImplicitArgumentConversionCore(
+        argument BoundExpression,
+        expectedType TypeSymbol?,
+        out converted BoundExpression
+    ) bool {
+        if expectedType != nil &&
+            VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, expectedType) is {} operandType {
+            let bareSource = argument.Type.StripReferenceNullability(deep: true)
+            let bareTarget = expectedType.StripReferenceNullability(deep: true)
+            let bareOperand = operandType.StripReferenceNullability(deep: true)
+            if bareOperand != argument.Type || bareTarget != expectedType {
+                var spanOperand = argument
+                if bareSource != argument.Type {
+                    spanOperand = BoundConversionExpression(nil, bareSource, spanOperand)
+                }
+                if bareOperand != bareSource {
+                    spanOperand = BoundConversionExpression(nil, bareOperand, spanOperand)
+                }
+                if TryApplyImplicitArgumentOperator(spanOperand, bareTarget, out converted) {
+                    if bareTarget != expectedType {
+                        converted = BoundConversionExpression(nil, expectedType, converted)
+                    }
+                    recordConvertedArgument?(argument, converted)
+                    return true
+                }
+            }
+        }
+        return TryApplyImplicitArgumentOperator(argument, expectedType, out converted)
+    }
+
+    private func TryApplyImplicitArgumentOperator(
         argument BoundExpression,
         expectedType TypeSymbol?,
         out converted BoundExpression

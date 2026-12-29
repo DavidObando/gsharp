@@ -148,6 +148,27 @@ func AddClassValue(a B) { Dictionary[string, A]().Add("k", a) }
     }
 
     @Fact
+    func ChannelArraysCannotUseUntypedCollectionStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+class D {}
+func Read(x []chan[D], l List[IEnumerable[in chan[D]]]) { l.Add(x) }
+func Write(x []chan[D], l List[IEnumerable[out chan[D]]]) { l.Add(x) }
+func Index(x []chan[D], l List[IReadOnlyList[in chan[D]]]) { l.Add(x) }
+func Init(x []chan[D]) List[IEnumerable[in chan[D]]] -> List[IEnumerable[in chan[D]]]{x}
+`, "channel-array-collection-slot", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("channel-array-collection-slot.gs(3,65,3,66): error GS0155:", output)
+        Assert.Contains("channel-array-collection-slot.gs(4,67,4,68): error GS0155:", output)
+        Assert.Contains("channel-array-collection-slot.gs(5,68,5,69): error GS0155:", output)
+        Assert.Contains("channel-array-collection-slot.gs(6,87,6,88): error GS0155:", output)
+        Assert.Contains("[]chan[D]", output)
+        Assert.Contains("IEnumerable[in chan[D]]", output)
+        Assert.Contains("IEnumerable[out chan[D]]", output)
+        Assert.Contains("IReadOnlyList[in chan[D]]", output)
+    }
+
+    @Fact
     func TupleLiteralResultsCannotUseUntypedCollectionStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System
@@ -235,10 +256,25 @@ namespace ArrayContracts;
 public static class Picks {
     public static string Span<T>(ReadOnlySpan<T> items) => "span";
     public static string Span(object[] items) => "array";
+    public static string Write<T>(Span<T> items) => $"write:{items.Length}";
+    public static string Write(object[] items) => "array";
     public static string Params<T>(ReadOnlySpan<T> items) => "span";
     public static string Params(params object[] items) => "params";
+    public static string Format(string sep, params object[] items) => "array";
+    public static string Format(string sep, params ReadOnlySpan<object> items) => $"format:{items.Length}";
+    public static string Format<T>(string sep, System.Collections.Generic.IEnumerable<T> items) => "enumerable";
+    public static string Picky(params string[] items) => "strings";
+    public static string Picky(params ReadOnlySpan<object> items) => $"picky:{items.Length}";
+    public static string Extend<T>(this Picker picker, Span<T> items) => $"extend:{items.Length}";
+    public static string Extend(this Picker picker, object[] items) => "array";
     public static string Fixed<T>(T[] items) => "typed";
     public static string Fixed(object[] items) => "object";
+    public static string ArrayBase(Array items) => $"base:{items.Length}";
+    public static string ArrayBase(object items) => "object";
+}
+public class Picker {
+    public string Pick<T>(Span<T> items) => $"pick:{items.Length}";
+    public string Pick<T>(ReadOnlySpan<T> items) => $"readonly:{items.Length}";
 }`, "SymbolicArrayContracts")
         let dll = fixture.Compile(`import ArrayContracts
 import System
@@ -251,6 +287,7 @@ func FromOpen[T class](items []T) string -> String.Join(",", items)
 let items = []B{B(), B()}
 let nested = [][]B{items}
 let lists = []List[B]{List[B]{B()}}
+let delegates = []Func[B]{() -> B()}
 let fixedItems = [2]B{B(), B()}
 Console.WriteLine(String.Join(",", items))
 Console.WriteLine(String.Join(',', items))
@@ -263,10 +300,28 @@ Console.WriteLine(Picks.Span(nested))
 Console.WriteLine(Picks.Span(lists))
 Console.WriteLine(Picks.Params(nested))
 Console.WriteLine(Picks.Params(lists))
+Console.WriteLine(Picks.Write(nested))
+Console.WriteLine(Picks.Write(lists))
+Console.WriteLine(Picks.Write(delegates))
+Console.WriteLine(Picks.Write(fixedItems))
+Console.WriteLine(Picks.Format(",", items))
+Console.WriteLine(Picks.Format(",", nested))
+Console.WriteLine(Picks.Format(",", lists))
+Console.WriteLine(Picks.Format(",", delegates))
+Console.WriteLine(Picks.Format(",", fixedItems))
+Console.WriteLine(Picks.Picky([]object{B()}))
+Console.WriteLine(Picker().Pick(delegates))
+Console.WriteLine(Picker().Extend(nested))
 Console.WriteLine(Picks.Fixed(fixedItems))
+Console.WriteLine(Picks.ArrayBase(fixedItems))
 `, "symbolic-array-overloads", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
-        Assert.Equal("B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\ntyped\n", fixture.Run(dll))
+        Assert.Equal(
+            "B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\n" +
+                "write:1\nwrite:1\nwrite:1\nwrite:2\nformat:2\nformat:1\nformat:1\nformat:1\nformat:2\npicky:1\n" +
+                "readonly:1\nextend:1\ntyped\nbase:2\n",
+            fixture.Run(dll)
+        )
     }
 
     @Fact

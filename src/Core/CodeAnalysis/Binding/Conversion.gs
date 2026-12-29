@@ -2181,7 +2181,7 @@ class Conversion {
                     return Conversion.Implicit
                 }
             }
-            if (from is SliceTypeSymbol || from is MetadataArrayTypeSymbol) &&
+            if (from is SliceTypeSymbol or ArrayTypeSymbol or MetadataArrayTypeSymbol) &&
                 ConversionMetadataHelpers.IsArrayBaseType(to) {
                 return Conversion.Implicit
             }
