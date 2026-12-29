@@ -1447,6 +1447,20 @@ internal class ConversionClassifier {
         // target delegate signature drives overload selection. Resolve it here,
         // where the expected type is known, before classifying conversions.
         if expression is BoundClrMethodGroupExpression{ResolvedMethod: nil} clrMethodGroup {
+            if clrMethodGroup.PreferredExtension is {} extension {
+                let mark = Diagnostics.Count
+                let converted = switch extension {
+                    case imported is BoundClrMethodGroupExpression:
+                    BindClrMethodGroupConversion(diagnosticLocation, imported, type!!)
+                    case source is BoundMethodGroupExpression:
+                    BindUserMethodGroupConversion(diagnosticLocation, source, type!!)
+                    default: BoundErrorExpression(nil)
+                }
+                if converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark) {
+                    return converted
+                }
+                Diagnostics.TruncateTo(mark)
+            }
             return BindClrMethodGroupConversion(diagnosticLocation, clrMethodGroup, type!!)
         }
         // ADR-0063 §9: a user-function method group with multiple candidates

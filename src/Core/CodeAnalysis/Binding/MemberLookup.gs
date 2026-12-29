@@ -1998,12 +1998,13 @@ internal class MemberLookup {
                 }
             }
             // Walk transitive interfaces for DIMs not surfaced by the concrete type.
+            let receiverIsInterface = clrType.IsInterface
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
                 for m in ClrTypeUtilities.SafeGetMethods(iface, BindingFlags.Public | BindingFlags.Instance) {
                     if !ClrTypeUtilities.EmittedMemberNameMatches(m, name) {
                         continue
                     }
-                    if IsInterfaceMethodOnReceiver(clrType, m, includeExplicitInterfaceMembers) {
+                    if receiverIsInterface || includeExplicitInterfaceMembers || !m.IsAbstract {
                         if !IsMethodHiddenByExisting(result, m) {
                             result.Add(m)
                         }
@@ -2013,16 +2014,8 @@ internal class MemberLookup {
             return result
         }
 
-        internal func IsInterfaceMethodOnReceiver(receiver Type, method MethodInfo, includeExplicit bool) bool ->
-        method.DeclaringType?.IsInterface != true ||
-            receiver.IsInterface ||
-            !method.IsAbstract ||
-            (includeExplicit && !receiver.IsArray)
-
-        internal func IsInterfacePropertyOnReceiver(receiver Type, property PropertyInfo) bool ->
-        receiver.IsInterface ||
-            property.DeclaringType?.IsInterface != true ||
-            (property.GetMethod?.IsAbstract != true && property.SetMethod?.IsAbstract != true)
+        internal func IsExplicitInterfaceMethod(receiver Type?, method MethodInfo) bool ->
+        receiver?.IsInterface == false && method.IsAbstract && method.DeclaringType?.IsInterface == true
 
         /// Issue #4013: the interface declaring an abstract instance member named
         /// [`name`](paramref) that [`clrType`](paramref) — a class —
@@ -4059,21 +4052,7 @@ internal class MemberLookup {
             if inputCandidates == nil || inputCandidates.Count == 0 || clrType == nil || clrType.IsInterface {
                 return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
             }
-            let IsHiddenCollectionSlot = func(method MethodInfo) bool {
-                return IsWidening(method) &&
-                    (
-                        ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) ||
-                            ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IDictionary)) ||
-                            ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.ICollection))
-                    )
-            }
-            var candidates IReadOnlyList[MethodInfo] = inputCandidates
-            if candidates.Any(IsHiddenCollectionSlot) &&
-                SafeGetMethodsIncludingSelfAndInterfaces(clrType, candidates[0].Name).Any(
-                    (method MethodInfo) -> method.DeclaringType?.IsInterface == false
-                ) {
-                candidates = candidates.Where((method MethodInfo) -> !IsHiddenCollectionSlot(method)).ToArray()
-            }
+            let candidates = inputCandidates
             var hasWideningInterfaceCandidate = false
             for candidate in candidates {
                 if IsWidening(candidate) {

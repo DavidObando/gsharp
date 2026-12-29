@@ -5831,17 +5831,36 @@ internal partial class ExpressionBinder {
         let isSynthesizedCollectionAdd = IsSynthesizedCollectionAddCall(ce)
         let requireSubstitutedParameter = effectiveReceiverClr.IsInterface ||
             (methodName == "Add" && Conversion.NeedsSymbolicNominalProof(effectiveReceiverType))
+        let anyArgumentIsErased = arguments.Any(
+            (argument BoundExpression) -> argument.Type != nil &&
+                TypeSymbol.ContainsSameCompilationUserType(argument.Type)
+        )
+        let members = MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
+            clrType,
+            methodName,
+            receiverGrantsInternals,
+            isSynthesizedCollectionAdd || anyArgumentIsErased,
+            (type Type?) -> CanAccessInternalsOf(type)
+        )
+        let IsExplicitOnly = (candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(clrType, candidate)
+        // An ordinary member or extension owns the name even if its arguments do not fit.
+        let preferredMembers = if !isSynthesizedCollectionAdd &&
+            members.Any(IsExplicitOnly) &&
+            (
+                members.Any((candidate MethodInfo) -> !IsExplicitOnly(candidate)) ||
+                    HasMatchingExtensionCandidateForReceiver(receiver.Type, methodName, explicitTypeArgs)
+            ) {
+            cast[IReadOnlyList[MethodInfo]](
+                members.Where((candidate MethodInfo) -> !IsExplicitOnly(candidate)).ToArray()
+            )
+        } else {
+            members
+        }
         let candidates = MemberLookup
             .ExcludeUnreachableNonGenericInterfaceCandidates(
                 MemberLookup
                     .ExcludeErasureOnlyEnumCandidates(
-                        MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
-                            clrType,
-                            methodName,
-                            includeInternal: receiverGrantsInternals,
-                            includeExplicitInterfaceMembers: isSynthesizedCollectionAdd,
-                            canAccessInternals: CanAccessInternalsOf
-                        ),
+                        preferredMembers,
                         instSymbolicArgs,
                         if argumentNames.IsDefault {
                             default(IReadOnlyList[string]?)

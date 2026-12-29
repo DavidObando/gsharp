@@ -2360,8 +2360,10 @@ internal partial class ExpressionBinder {
                     MakeSymbolicArgumentConversionClassifier(
                         boundArguments,
                         nativeConversions: conversions,
+                        receiverType: constructedType(),
                         openGenericDefinition: openGenericDefinition,
-                        symbolicTypeArguments: symbolicTypeArgs
+                        symbolicTypeArguments: symbolicTypeArgs,
+                        requireSubstitutedParameter: openGenericDefinition != nil
                     )
                 } else {
                     nil

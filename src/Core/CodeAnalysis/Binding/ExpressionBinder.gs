@@ -2922,21 +2922,20 @@ internal partial class ExpressionBinder {
             for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
                     candidate.GetIndexParameters().Length == 0 &&
-                    MemberLookup.IsInterfacePropertyOnReceiver(clrReceiverType, candidate) &&
                     ClrMemberVisibility.IsVisible(candidate, allowInternal) {
                     property = candidate
                     return
                 }
             }
-            if clrReceiverType.IsInterface {
-                for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
-                    if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
-                        !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
-                        ClrMemberVisibility.IsVisible(up, allowInternal) {
-                        blockedByUnavailable = true
-                        return
-                    }
+            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
+                    ClrMemberVisibility.IsVisible(up, allowInternal) {
+                    blockedByUnavailable = true
+                    return
                 }
+            }
+            if clrReceiverType.IsInterface {
                 for candidate in ClrTypeUtilities.SafeGetFields(iface, ifaceFlags) {
                     if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
                         ClrMemberVisibility.IsVisible(candidate, allowInternal) {
@@ -4004,7 +4003,6 @@ internal partial class ExpressionBinder {
         let candidates = ImmutableArray.CreateBuilder[MethodInfo]()
         for method in ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(declaringType, flags) {
             if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) ||
-                (!wantStatic && !MemberLookup.IsInterfaceMethodOnReceiver(declaringType, method, false)) ||
                 !ClrMemberVisibility.IsVisible(method, CanAccessInternalsOf(method.DeclaringType)) {
                 continue
             }
@@ -4033,10 +4031,41 @@ internal partial class ExpressionBinder {
                 candidates.Add(protectedCandidate)
             }
         }
-        if candidates.Count == 0 {
+        var visible = candidates.ToImmutable()
+        var preferredExtension BoundExpression? = nil
+        if !wantStatic &&
+            candidates.Any((candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate)) {
+            let ordinary = candidates
+                .Where((candidate MethodInfo) -> !MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate))
+                .ToImmutableArray()
+            if !ordinary.IsEmpty {
+                visible = ordinary
+            } else {
+                let source = $scope.TryLookupExtensionFunctions(receiver.Type, name)
+                if !source.IsDefaultOrEmpty {
+                    preferredExtension = BoundMethodGroupExpression(nil, receiver, source)
+                } else {
+                    let imported = CollectApplicableExtensionTypeArgumentCandidates(
+                        receiver.Type,
+                        name,
+                        hasDirectInstanceCandidates: true
+                    )
+                    if imported.Count > 0 {
+                        preferredExtension = BoundClrMethodGroupExpression(
+                            nil,
+                            receiver,
+                            nil,
+                            name,
+                            imported.ToImmutableArray()
+                        )
+                    }
+                }
+            }
+        }
+        if visible.IsEmpty {
             return false
         }
-        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, candidates.ToImmutable())
+        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, visible, preferredExtension)
         return true
     }
 

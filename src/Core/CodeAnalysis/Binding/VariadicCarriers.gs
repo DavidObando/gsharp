@@ -80,7 +80,11 @@ internal shared class VariadicCarriers {
     }
 
     internal func IsExactArraySpanAlternative(source TypeSymbol, target TypeSymbol) bool ->
-    ConversionMetadataHelpers.AreSameTypeIdentity(source, target) ||
+    (
+        !Conversion.NeedsSymbolicNominalProof(source) &&
+            !Conversion.NeedsSymbolicNominalProof(target) &&
+            ConversionMetadataHelpers.AreSameTypeIdentity(source, target)
+    ) ||
         (
             Conversion.OneDimensionalArrayElement(source.StripReferenceNullability(deep: false)) is {} sourceElement &&
                 Conversion.OneDimensionalArrayElement(
@@ -112,6 +116,11 @@ internal shared class VariadicCarriers {
                     Conversion.IsCovariantArrayUpcast(
                         source.StripReferenceNullability(deep: true),
                         target.StripReferenceNullability(deep: true)
+                    ) ||
+                    (
+                        Conversion.IsReferenceLikeTarget(sourceElement.StripToBareShape()) &&
+                            Conversion.IsReferenceLikeTarget(targetElement.StripToBareShape()) &&
+                            Conversion.HasClrArgumentRuntimeRelation(sourceElement, targetElement)
                     )
             )
     }

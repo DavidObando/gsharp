@@ -44,9 +44,11 @@ let typed IList[Pt] = items
 Console.WriteLine(typed.Contains(equal))
 Console.WriteLine(typed.IndexOf(equal))
 Console.WriteLine(typed.Count)
+Console.WriteLine(items.Count)
+Console.WriteLine(List[Pt]{equal}.IsReadOnly)
 `, "array-typed-collection-dispatch", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\nTrue\nTrue\n1\n2\n", fixture.Run(dll))
+        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\nTrue\nTrue\n1\n2\n2\nFalse\n", fixture.Run(dll))
 
         let (code, output) = fixture.TryCompile(`import System
 class Item {}
@@ -56,15 +58,6 @@ func Insert(items [1]Item) { items.Insert(0, Item()) }
 `, "array-explicit-collection-members", executable: false)
         Assert.NotEqual(0, code)
         Assert.Equal(3, output.Split(": error GS0577:").Length - 1)
-
-        let (propertyCode, propertyOutput) = fixture.TryCompile(`import System.Collections.Immutable
-class Item {}
-func ArrayCount(items []Item) int32 -> items.Count
-func ImmutableCount(items ImmutableArray[int32]) int32 -> items.Count
-`, "concrete-explicit-collection-properties", executable: false)
-        Assert.NotEqual(0, propertyCode)
-        Assert.Contains("error GS0582: The imported extension method group 'Count'", propertyOutput)
-        Assert.Contains("error GS0158: Cannot find member Count.", propertyOutput)
     }
 
     @Fact
@@ -866,6 +859,74 @@ Console.WriteLine(Mk.Count(map[string, Entry]{"k": Entry()}))`, "oblivious-gener
     }
 
     @Fact
+    func ClrParamsArraysRejectMismatchedSymbolicCallableElements() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace CallableParams;
+public class Box<T> {
+    public T Value { get; }
+    public Box() { Value = default!; }
+    public Box(params Func<T>[] values) { Value = values[0](); }
+    public T Read(params Func<T>[] values) => values[0]();
+}
+public static class Api {
+    public static T First<T>(params Func<T>[] values) => values[0]();
+}`, "CallableParamsContracts")
+        let (code, output) = fixture.TryCompile(`import CallableParams
+class Item {}
+func Static(x []() -> object) Item -> Api.First[Item](x)
+func Instance(box Box[Item], x []() -> object) Item -> box.Read(x)
+func Constructor(x []() -> object) Box[Item] -> Box[Item](x)
+`, "mismatched-clr-params-callables", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Equal(3, output.Split(": error ").Length - 1)
+        Assert.Contains("mismatched-clr-params-callables.gs(3,", output)
+        Assert.Contains("error GS0156:", output)
+        Assert.Contains("mismatched-clr-params-callables.gs(4,", output)
+        Assert.Contains("error GS0154:", output)
+        Assert.Contains("mismatched-clr-params-callables.gs(5,", output)
+        Assert.Contains("error GS0267:", output)
+
+        let dll = fixture.Compile(`import System
+import CallableParams
+class Item { var Value int32 = 42 }
+let items = []() -> Item{() -> Item()}
+Console.WriteLine(Api.First[Item](items).Value)
+Console.WriteLine(Box[Item]().Read(items).Value)
+Console.WriteLine(Box[Item](items).Value.Value)
+`, "matching-clr-params-callables", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("42\n42\n42\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ExplicitInterfaceMethodGroupsYieldOnlyToApplicableExtensions() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`namespace ExplicitGroups;
+public interface IOperations {
+    string Name();
+    string Name(int value);
+}
+public class Receiver : IOperations {
+    string IOperations.Name() => "interface";
+    string IOperations.Name(int value) => "hidden";
+}
+public static class Extensions {
+    public static string Name(this Receiver receiver, int value) => "extension";
+}`, "ExplicitGroupContracts")
+        let dll = fixture.Compile(`import System
+import ExplicitGroups
+let receiver = Receiver()
+let extension (int32) -> string = receiver.Name
+let fallback () -> string = receiver.Name
+Console.WriteLine(extension(1))
+Console.WriteLine(fallback())
+`, "explicit-interface-method-group-precedence", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("extension\ninterface\n", fixture.Run(dll))
+    }
+
+    @Fact
     func ConstructorSpellingKeepsConstructionSeparateFromCheckedCasts() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System.Collections.Generic
@@ -884,6 +945,7 @@ func ClosedCast(value IEnumerable[int64]) List[object] -> List[object](value)
 func Copy[E](value IEnumerable[E]) List[E] -> List[E](value)
 func ClassCopy[E class](value IEnumerable[E]) List[object] -> List[object](value)
 func BaseCopy[E Root](value IEnumerable[E]) List[object] -> List[object](value)
+func CreateLazy[E Root](factory Func[E]) Lazy[Root] -> Lazy[Root](factory)
 func TestShape[E](value object) bool -> value is List[E]
 func AsShape[E](value object) List[E]? -> value as List[E]
 let source = List[object]{"value"}
@@ -893,6 +955,7 @@ Console.WriteLine(source.Count)
 Console.WriteLine(copy.Count)
 Console.WriteLine(ClassCopy[string](List[string]{"other"}).Count)
 Console.WriteLine(BaseCopy[Leaf](List[Leaf]{Leaf()}).Count)
+Console.WriteLine(CreateLazy[Leaf](() -> Leaf()).Value is Leaf)
 Console.WriteLine(object.ReferenceEquals(source, OpenCast[object](source)))
 try { let bad = OpenCast[int64]([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("open checked") }
 try { let bad = ClosedCast([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("closed checked") }
@@ -900,7 +963,7 @@ Console.WriteLine(TestShape[int64](source))
 Console.WriteLine(AsShape[int64](source) == nil)
 Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "checked-symbolic-cast", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("1\n2\n1\n1\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+        Assert.Equal("1\n2\n1\n1\nTrue\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
     }
 
     @Fact
