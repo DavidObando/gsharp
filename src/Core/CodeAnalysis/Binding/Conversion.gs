@@ -392,6 +392,16 @@ class Conversion {
                     )
             )
 
+        /// Preserves the CLR call boundary for stated arguments at oblivious parameter positions.
+        internal func CanUseObliviousClrArgumentView(source TypeSymbol, target TypeSymbol) bool ->
+        IsReferenceLikeTarget(source.StripToBareShape()) &&
+            IsReferenceLikeTarget(target.StripToBareShape()) &&
+            (!source.IsStatedNullable || target.ReferenceNullability != ReferenceNullabilityKind.NotNull) &&
+            TryRelatePlatformContainer(source, target, out var isImplicit, out var rejectsImportedParameter) &&
+            !isImplicit &&
+            !rejectsImportedParameter &&
+            HasClrArgumentRuntimeRelation(source, target)
+
         /// Classifies only pre-ADR-0148 conversions. Projection planning uses this
         /// to keep member conversion non-recursive.
         /// @param from The source type.

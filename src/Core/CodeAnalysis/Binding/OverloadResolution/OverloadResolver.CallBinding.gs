@@ -3443,29 +3443,25 @@ internal partial class OverloadResolver {
             // inference or an explicit `[string]`) and `expectedType` was the
             // fully closed `Func[int32, string]`. The group then fell through
             // every branch below still unresolved and Error-typed, and reached
-            // the emitter as GS9998 (internal compiler error). Only a target
-            // that is STILL open after substitution has no signature to drive
-            // the pick, and only that case may skip.
+            // the emitter as GS9998. An open target may still supply a callable
+            // signature. Use that signature to resolve the group.
             if (
                 argument is BoundMethodGroupExpression ||
                     argument is BoundClrMethodGroupExpression &&
                     argument.ResolvedMethod == nil
             ) &&
-                !(substitution != nil && (expectedType == nil || TypeSymbol.ContainsTypeParameter(expectedType))) {
+                expectedType != nil &&
+                (
+                    substitution == nil ||
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out _)
+                ) {
                 let groupLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} groupSyntax {
                     groupSyntax.Location
                 } else {
                     syntax.Identifier.Location
                 }
-                let resolvedGroupArg = conversions.BindConversion(
-                    groupLoc,
-                    argument,
-                    Invariant.Required(
-                        expectedType,
-                        "a method group argument has a target type",
-                        expression: "expectedType"
-                    )
-                )
+                let resolvedGroupArg = conversions.BindConversion(groupLoc, argument, expectedType)
                 boundArguments[i] = resolvedGroupArg
                 if resolvedGroupArg is BoundErrorExpression {
                     hasErrors = true

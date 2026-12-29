@@ -3118,6 +3118,9 @@ internal class ConversionClassifier {
                             out var rejectedArgument
                         ) {
                         rebound = rejectedArgument
+                    } else if paramIndex != expandedParamsIndex &&
+                        Conversion.CanUseObliviousClrArgumentView(argument.Type, rejectionTargetType) {
+                        rebound = argument
                     } else if argument.Type != effectiveTargetType &&
                         (parameterConversion.Exists || isExpressionTreeLiteralTarget || isMethodGroupTarget) &&
                         !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
@@ -9463,7 +9466,10 @@ internal class ConversionClassifier {
             !LambdaBinder.TryGetFunctionLiteral(expression, out _) &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(expression.Type, out var supplied) &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var required) &&
-            !Conversion.KeepsFunctionSlotReferences(supplied, required)
+            (
+                HasDelegateParameterRefKindMismatch(target, expression) ||
+                    !Conversion.KeepsFunctionSlotReferences(supplied, required)
+            )
 
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,

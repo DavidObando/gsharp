@@ -1134,6 +1134,8 @@ When multiple candidates survive parameter-shape ranking, the binder applies a f
 
 This rule lets `Gsharp.Extensions.Optional.Map` carry two overloads — `where T : class` and `where T : struct` — under one name, with the binder picking the right one based on the receiver type.
 
+An explicit `IList`, `IDictionary`, or `ICollection` implementation is not an alternative to a class member of the same name. An interface-typed receiver can still call the interface member.
+
 ### Type declarations
 
 ```ebnf

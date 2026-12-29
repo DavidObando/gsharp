@@ -5556,6 +5556,12 @@ internal partial class ExpressionBinder {
             let source = argument.Type
             let conversion = conversions?.ClassifyArgumentConversion(argument, target) ??
                 Conversion.Classify(source, target)
+            if conversion.IsImplicit &&
+                ChannelTypeSymbol.TryGetChannelShape(source, out _, out _, out _) &&
+                ChannelTypeSymbol.TryGetChannelShape(target, out _, out _, out _) &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
             if conversion.IsIdentity {
                 return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
                     ClrOverloadResolution.ImplicitConversionKind.Identity
@@ -5616,6 +5622,9 @@ internal partial class ExpressionBinder {
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
             let arrayTarget = target.StripReferenceNullability(deep: false)
+            if Conversion.CanUseObliviousClrArgumentView(source, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
             if Conversion.IsCovariantArrayUpcast(source, arrayTarget) &&
                 Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
                 Conversion.OneDimensionalArrayElement(arrayTarget) is {} targetElement &&

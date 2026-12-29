@@ -4049,24 +4049,20 @@ internal class MemberLookup {
             if inputCandidates == nil || inputCandidates.Count == 0 || clrType == nil || clrType.IsInterface {
                 return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
             }
-            var candidates IReadOnlyList[MethodInfo] = inputCandidates
-            if candidates[0].Name == "Add" {
-                // The explicit non-generic Add does not expose a typed collection slot.
-                candidates = candidates
-                    .Where(
-                        (method MethodInfo) -> !IsWidening(method) ||
-                            (
-                                !ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) &&
-                                    !ClrTypeUtilities.AreSame(
-                                        method.DeclaringType,
-                                        typeof(System.Collections.IDictionary)
-                                    )
-                            )
+            let IsUntypedCollectionSlot = func(method MethodInfo) bool {
+                return IsWidening(method) &&
+                    (
+                        ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) ||
+                            ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IDictionary)) ||
+                            ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.ICollection))
                     )
-                    .ToArray()
-                if candidates.Count == 0 {
-                    return candidates
-                }
+            }
+            var candidates IReadOnlyList[MethodInfo] = inputCandidates
+            if candidates.Any(IsUntypedCollectionSlot) &&
+                SafeGetMethodsIncludingSelfAndInterfaces(clrType, candidates[0].Name).Any(
+                    (method MethodInfo) -> method.DeclaringType?.IsInterface == false
+                ) {
+                candidates = candidates.Where((method MethodInfo) -> !IsUntypedCollectionSlot(method)).ToArray()
             }
             var hasWideningInterfaceCandidate = false
             for candidate in candidates {

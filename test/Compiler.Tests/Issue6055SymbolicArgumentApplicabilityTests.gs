@@ -35,6 +35,133 @@ func FunctionValue[E](f (E) -> E) []E -> Id[[]E](f)
     }
 
     @Fact
+    func SourceExtensionChecksOpenSubstitutedArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+class A {}
+func (r A) Pull[T](value T) T -> value
+func Bad[E](x []object) IEnumerable[E] -> A().Pull[IEnumerable[E]](value: x)
+`, "open-source-extension", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("open-source-extension.gs(4,68,4,76): error GS0154:", output)
+        Assert.Contains("[]object", output)
+        Assert.Contains("IEnumerable[E]", output)
+
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq
+class A {}
+func (r A) Pull[T](value T) T -> value
+func Good[E](x []E) IEnumerable[E] -> A().Pull[IEnumerable[E]](value: x)
+func Echo[T](x T) T -> x
+func ThroughGroup[E](x E) E {
+    let f = A().Pull[(E) -> E](Echo)
+    return f(x)
+}
+Console.WriteLine(Good[int32]([]int32{42}).Single())
+Console.WriteLine(ThroughGroup[int32](43))
+`, "valid-open-source-extension", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("42\n43\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func SourceVariadicsCheckOpenSubstitutedElements() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`func Pack[T](values ...T) T -> values[0]
+class Box[T] { func Pack(values ...T) T -> values[0] }
+func BadFree[E](x object) E -> Pack[E](x)
+func BadMethod[E](x object, ok E) E -> Box[E]().Pack(ok, x)
+`, "open-source-variadics", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("open-source-variadics.gs(3,40,3,41): error GS0154:", output)
+        Assert.Contains("open-source-variadics.gs(4,58,4,59): error GS0154:", output)
+        Assert.Contains("requires a value of type 'E' but was given a value of type 'object'", output)
+
+        let dll = fixture.Compile(`import System
+func Pack[T](values ...T) T -> values[0]
+class Box[T] { func Pack(values ...T) T -> values[1] }
+func Good[E](a E, b E) E -> Box[E]().Pack(Pack[E](a), b)
+Console.WriteLine(Good[int32](41, 42))
+`, "valid-open-source-variadics", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("42\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ImportedBaseConstructorChecksSubstitutedArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`namespace BaseSlots;
+public class Base<T> {
+    public Base(T value) { Value = value; }
+    public T Value { get; }
+}`, "SubstitutedBaseSlots")
+        let (code, output) = fixture.TryCompile(`import BaseSlots
+import System.Threading.Channels
+class Bad[E] : Base[ChannelWriter[object]] { init(x ChannelWriter[E]) : base(x) {} }
+`, "substituted-base-argument", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Contains("substituted-base-argument.gs(3,78,3,79): error GS0155:", output)
+        Assert.Contains("ChannelWriter[E]", output)
+        Assert.Contains("ChannelWriter[object]", output)
+
+        let dll = fixture.Compile(`import BaseSlots
+import System
+import System.Threading.Channels
+class Good[E] : Base[ChannelWriter[E]] { init(x ChannelWriter[E]) : base(x) {} }
+let channel = Channel.CreateUnbounded[int32]()
+let value = Good[int32](channel.Writer)
+Console.WriteLine(value.Value.TryWrite(42))
+if channel.Reader.TryRead(out var result) { Console.WriteLine(result) }
+`, "valid-substituted-base-argument", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("True\n42\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func CollectionClassCallsCannotUseUntypedInterfaceMembers() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(
+            "namespace TypedSlots; public class Bag<T> : System.Collections.Generic.List<T> {}",
+            "TypedCollectionSlots"
+        )
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+import TypedSlots
+class A {}
+class B {}
+func Bad() {
+    Bag[List[A]]().Insert(0, List[B]())
+    Bag[List[A]]().Remove(List[B]())
+    Bag[List[A]]().Contains(List[B]())
+    Bag[List[A]]().IndexOf(List[B]())
+}
+`, "typed-collection-call", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Contains("typed-collection-call.gs(6,30,6,39): error GS0154:", output)
+        Assert.Contains("typed-collection-call.gs(7,27,7,36): error GS0154:", output)
+        Assert.Contains("typed-collection-call.gs(8,29,8,38): error GS0154:", output)
+        Assert.Contains("typed-collection-call.gs(9,28,9,37): error GS0154:", output)
+        Assert.Contains("List[A]", output)
+        Assert.Contains("List[B]", output)
+
+        let dll = fixture.Compile(`import System
+import System.Collections
+import System.Collections.Generic
+import TypedSlots
+class A {}
+let list = Bag[List[A]]()
+let value = List[A]{A()}
+list.Insert(0, value)
+Console.WriteLine(list.Contains(value))
+Console.WriteLine(list.IndexOf(value))
+Console.WriteLine(cast[IList](list).Contains(value))
+Console.WriteLine(list.Remove(value))
+`, "valid-typed-collection-call", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("True\n0\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
     func ImportedCallsValidateConstructedParameterTypes() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(`namespace Contracts6055;
