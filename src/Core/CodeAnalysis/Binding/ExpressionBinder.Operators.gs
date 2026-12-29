@@ -5352,6 +5352,15 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true &&
+                    !clrParameterType.IsByRef &&
+                    Conversion.OneDimensionalArrayElement(nativeTarget) is {} element &&
+                    ConversionMetadataHelpers.IsObjectType(element.StripToBareShape()) &&
+                    Conversion.OneDimensionalArrayElement(sourceType) != nil &&
+                    !VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) &&
+                    Conversion.ProvesNominalReference(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExpressionTreeArrayReference
+                }
                 if !clrParameterType.IsByRef &&
                     !isExpandedParams &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
@@ -5376,15 +5385,6 @@ internal partial class ExpressionBinder {
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
                     }
-                }
-                if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true &&
-                    !clrParameterType.IsByRef &&
-                    Conversion.OneDimensionalArrayElement(nativeTarget) is {} element &&
-                    ConversionMetadataHelpers.IsObjectType(element.StripToBareShape()) &&
-                    Conversion.OneDimensionalArrayElement(sourceType) != nil &&
-                    !VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) &&
-                    Conversion.ProvesNominalReference(sourceType, nativeTarget) {
-                    return ClrOverloadResolution.ImplicitConversionKind.ExpressionTreeArrayReference
                 }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
