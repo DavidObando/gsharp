@@ -914,12 +914,18 @@ public static class Api {
     public static string Pick(params ReadOnlySpan<string?> values) => "span";
     public static void Set(string?[] values) { values[0] = null; }
 }
+public class CharCarrier {
+    public string Pick { get; }
+    public CharCarrier(char[]? value) { Pick = "array ctor"; }
+    public CharCarrier(ReadOnlySpan<char> value) { Pick = "span ctor"; }
+}
 `, "AnnotatedArrayRank")
         let dll = fixture.Compile(`import System
 import ArrayRank
 let strings = []string{"first", "second"}
 let objects = []object{"first", "second"}
 Console.WriteLine(Api.Pick(strings))
+Console.WriteLine(CharCarrier([]char{'a'}).Pick)
 Console.WriteLine(String.Format("{0}", strings))
 Console.WriteLine(String.Format("{0}", objects))
 Console.WriteLine("{0}", strings)
@@ -929,7 +935,7 @@ try { Console.WriteLine(String.Join(",", missing)) } catch (ex ArgumentNullExcep
 try { Console.WriteLine(String.Concat(missing)) } catch (ex ArgumentNullException) { Console.WriteLine("concat null") }
 `, "exact-annotated-array-rank", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
-        Assert.Equal("array\nfirst\nfirst\nfirst\nfirst\njoin null\nconcat null\n", fixture.Run(dll))
+        Assert.Equal("array\narray ctor\nfirst\nfirst\nfirst\nfirst\njoin null\nconcat null\n", fixture.Run(dll))
         let (code, output) = fixture.TryCompile(`import ArrayRank
 func Check(items []string) { Api.Set(items) }
 `, "ordinary-clr-array-nullability", executable: false, "/r:" + contract)

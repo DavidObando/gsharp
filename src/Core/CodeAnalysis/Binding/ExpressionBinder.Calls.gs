@@ -2351,6 +2351,11 @@ internal partial class ExpressionBinder {
                 ),
                 erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(boundArguments),
                 delegateArgumentCheck: MakeDelegateArgumentCheck(boundArguments),
+                symbolicArgTypes: if checkSymbolicArguments {
+                    boundArguments.Select((argument BoundExpression) -> argument.Type).ToArray()
+                } else {
+                    nil
+                },
                 symbolicArgumentConversionClassifier: if checkSymbolicArguments {
                     MakeSymbolicArgumentConversionClassifier(
                         boundArguments,
