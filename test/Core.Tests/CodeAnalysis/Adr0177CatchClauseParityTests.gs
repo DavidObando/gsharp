@@ -793,6 +793,53 @@ func Run(action Action) {
         Assert.Equal(source.IndexOf("Plain"), diagnostic.Location.Span.Start)
     }
 
+    /// `bytestring` without the runtime assembly that defines it binds to the
+    /// error type, not to nil as an unknown name does. The clause keeps the
+    /// one error GS0627, and gets no GS0706 for the error type.
+    @Theory
+    @InlineData("(bytestring)")
+    @InlineData("(e bytestring?)")
+    func ClauseOfATypeWhoseRuntimeIsMissing_ReportsOnlyThatError(clause string) {
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(object).Assembly.Location, typeof(Console).Assembly.Location}
+        )
+        let source = ClauseProgram(clause, "")
+        let diagnostic = Assert.Single(
+            Compilation(references, SyntaxTree.Parse(SourceText.From(source))).GetDiagnostics()
+        )
+        Assert.Equal("GS0627", diagnostic.Id)
+        Assert.Equal(source.IndexOf("bytestring"), diagnostic.Location.Span.Start)
+    }
+
+    /// Overload resolution binds the body of the lambda twice, and the second
+    /// GS0627 is dropped as a repeated error. The clause gets no GS0706 then.
+    @Fact
+    func ClauseWithAnErrorInABodyThatIsBoundTwice_ReportsOnlyThatError() {
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(object).Assembly.Location, typeof(Console).Assembly.Location}
+        )
+        const source = `package P
+import System
+
+func Take(f Func[Object]) { }
+func Take(f Func[int32], n int32) { }
+func Main() {
+    Take(() -> {
+        try {
+            Console.WriteLine(1)
+        } catch (e bytestring?) {
+            Console.WriteLine(2)
+        }
+        return 5
+    })
+}
+`
+        let diagnostic = Assert.Single(
+            Compilation(references, SyntaxTree.Parse(SourceText.From(source))).GetDiagnostics()
+        )
+        Assert.Equal("GS0627", diagnostic.Id)
+    }
+
     /// A clause with GS0706 already has its error, so it covers no later
     /// clause: `string` derives from `object`, and without this rule the
     /// second clause also got GS0573.
