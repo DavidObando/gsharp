@@ -1200,7 +1200,9 @@ internal shared class MethodBodyHandleQueries {
             }
             return nil
         }
+        // SafeIsEnum goes first: GetEnumUnderlyingTypeSafe throws for a class whose base is in a missing assembly.
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clrType) &&
+            ClrTypeUtilities.SafeIsEnum(clrType) &&
             clrType.GetEnumUnderlyingTypeSafe() is {} underlying {
             return TypeSymbol.FromClrTypeWithoutNullability(underlying, NullabilityFreeReason.TypeStructure)
         }

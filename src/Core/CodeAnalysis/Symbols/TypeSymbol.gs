@@ -532,8 +532,13 @@ open partial class TypeSymbol : Symbol {
         /// the public wrappers differ only in their leaf predicate.
         /// @param type The type to inspect (may be `null`).
         /// @param match Leaf predicate applied to each referenced type parameter.
+        /// @param decide Optional answer for a visited type that replaces the walk into it; `nil` walks on.
         /// @returns `true` if some referenced type parameter satisfies [`match`](paramref).
-        func AnyTypeParameter(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
+        func AnyTypeParameter(
+            type TypeSymbol,
+            match(TypeParameterSymbol) -> bool,
+            decide((TypeSymbol) -> bool?)? = nil
+        ) bool {
             let originalMatch = match
             var visitedDelegates HashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]? = nil
             let AnyTypeParameter = func(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
@@ -549,6 +554,9 @@ open partial class TypeSymbol : Symbol {
                 }
                 if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                     return AnyTypeParameter(annotatedBase, match)
+                }
+                if decide?(type) is {} decided {
+                    return decided
                 }
                 switch type {
                     case tp is TypeParameterSymbol {

@@ -111,6 +111,10 @@ internal shared class ClrOverloadResolution {
         internal var DefaultConstructorConstraintFailed bool = false
         internal var DefaultConstructorFailure DefaultConstructorConstraintFailure? = nil
 
+        /// The source type of the argument in a slot, or `nil` when the caller passed none. The CLR type of an
+        /// argument that is a type parameter is only an `object` placeholder, so its bounds are found here.
+        internal var SourceArgumentType((int32) -> TypeSymbol?)? = nil
+
         internal func Record(argType Type) {
             First ??= argType
         }
@@ -880,6 +884,17 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        missingArgHierarchy.SourceArgumentType = (slot int32) -> {
+            if symbolicArgTypes != nil && slot < symbolicArgTypes.Count {
+                return symbolicArgTypes[slot]
+            }
+            let source = slot - boundArgumentOffset
+            return if boundArguments != nil && source >= 0 && source < boundArguments.Count {
+                boundArguments[source].Type
+            } else {
+                nil
+            }
+        }
         // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
         // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
         // candidate is applicable apart from `new()`.
@@ -7259,11 +7274,11 @@ internal shared class ClrOverloadResolution {
                     } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                         conv = ImplicitConversionKind.MixedNilLambdaApplicability
                     } else {
-                        if missingArgHierarchy != nil &&
-                            argTypes[i] is {} failedArgType &&
-                            HasHierarchyLoadFailure(failedArgType) {
-                            missingArgHierarchy.Record(failedArgType)
-                        }
+                        RecordMissingHierarchy(
+                            missingArgHierarchy,
+                            argTypes[i],
+                            missingArgHierarchy?.SourceArgumentType?(i)
+                        )
                         ok = false
                         break
                     }
@@ -7817,11 +7832,11 @@ internal shared class ClrOverloadResolution {
                 } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                     conv = ImplicitConversionKind.MixedNilLambdaApplicability
                 } else {
-                    if missingArgHierarchy != nil &&
-                        argTypes[i] is {} failedExpandedArgType &&
-                        HasHierarchyLoadFailure(failedExpandedArgType) {
-                        missingArgHierarchy.Record(failedExpandedArgType)
-                    }
+                    RecordMissingHierarchy(
+                        missingArgHierarchy,
+                        argTypes[i],
+                        missingArgHierarchy?.SourceArgumentType?(i)
+                    )
                     return
                 }
             }
@@ -11048,6 +11063,7 @@ internal shared class ClrOverloadResolution {
                         TypeParameterSatisfiesClrInterfaceBound(erasedTypeParameter, constraint!!) {
                         continue
                     }
+                    RecordMissingHierarchy(missingArgHierarchy, arg, argSymbol)
                     return false
                 }
                 // Issue #1325: a `where T : struct` parameter carries an implicit
@@ -11131,9 +11147,7 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     if !ClrTypeUtilities.IsAssignableByName(constraint, arg) {
-                        if HasHierarchyLoadFailure(arg) {
-                            missingArgHierarchy?.Record(arg)
-                        }
+                        RecordMissingHierarchy(missingArgHierarchy, arg, argSymbol)
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -11216,23 +11230,78 @@ internal shared class ClrOverloadResolution {
         explicitTypeArgs IReadOnlyList[Type]?,
         missingArgHierarchy MissingArgHierarchyBox
     ) {
-        if missingArgHierarchy.First != nil {
-            return
-        }
-        for argType in argTypes {
-            if argType != nil && HasHierarchyLoadFailure(argType) {
-                missingArgHierarchy.Record(argType)
-                return
-            }
+        for var i = 0; i < argTypes.Count; i++ {
+            RecordMissingHierarchy(missingArgHierarchy, argTypes[i], missingArgHierarchy.SourceArgumentType?(i))
         }
         if explicitTypeArgs != nil {
             for typeArg in explicitTypeArgs {
-                if HasHierarchyLoadFailure(typeArg) {
-                    missingArgHierarchy.Record(typeArg)
-                    return
-                }
+                RecordMissingHierarchy(missingArgHierarchy, typeArg, nil)
             }
         }
+    }
+
+    /// Records why a rejected argument may still convert: a part of its hierarchy is in a missing assembly. The first
+    /// record stays.
+    private func RecordMissingHierarchy(box MissingArgHierarchyBox?, type Type?, symbol TypeSymbol?) {
+        if box != nil && box.First == nil && FindUnloadableHierarchy(type, symbol) is {} unloadable {
+            box.Record(unloadable)
+        }
+    }
+
+    /// Finds the CLR type whose hierarchy cannot be loaded: [`type`](paramref) itself, or a type that
+    /// [`symbol`](paramref) reaches and that [`type`](paramref) only shows as `object`.
+    private func FindUnloadableHierarchy(
+        type Type?,
+        symbol TypeSymbol?,
+        visited HashSet[TypeSymbol]? = nil
+    ) Type? -> if type != nil &&
+        HasHierarchyLoadFailure(type) {
+        type
+    } else if symbol != nil {
+        FindUnloadableRoot(symbol, visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance))
+    } else {
+        nil
+    }
+
+    /// Depth-first search through the types that [`symbol`](paramref) can convert to: the bounds of a type parameter,
+    /// and the imported bases and interfaces of a type of this compilation. A type argument of such a type counts only
+    /// where one of these names it: `Bag[T] : List[T]` depends on `T`, and `Box[T]` without a base does not.
+    /// Each definition is followed once, because a generic type can name an ever larger construction of itself
+    /// (`interface Node[X] : IEnumerable[Node[(X, X)]]`). `Bag[Bag[T]]` is therefore not followed to `T`.
+    /// O(n) time in the followed definitions.
+    private func FindUnloadableRoot(symbol TypeSymbol, visited HashSet[TypeSymbol]) Type? {
+        var unloadable Type? = nil
+        TypeSymbol.AnyTypeParameter(
+            symbol,
+            (_ TypeParameterSymbol) -> false,
+            (part TypeSymbol) -> {
+                // Whether a function converts to a type other than a delegate does not depend on the types it names.
+                if part is FunctionTypeSymbol or DelegateTypeSymbol or EnumSymbol {
+                    return false
+                }
+                if !(part is TypeParameterSymbol or StructSymbol or InterfaceSymbol) {
+                    return nil
+                }
+                let definition TypeSymbol = if part is StructSymbol aggregate {
+                    aggregate.Definition ?? aggregate
+                } else if part is InterfaceSymbol contract {
+                    contract.Definition ?? contract
+                } else {
+                    part
+                }
+                if !visited.Add(definition) {
+                    return false
+                }
+                for root in EnumerateProjectedRoots(part) {
+                    unloadable = FindUnloadableHierarchy(root.ClrType, root, visited)
+                    if unloadable != nil {
+                        return true
+                    }
+                }
+                return false
+            }
+        )
+        return unloadable
     }
 
     private func ShouldRecordUnprojectableMissingRef[T MethodBase](

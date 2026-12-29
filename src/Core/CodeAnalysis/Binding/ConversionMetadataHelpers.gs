@@ -621,7 +621,7 @@ internal shared class ConversionMetadataHelpers {
             return !constructed.Definition.IsInterface && !constructed.Definition.Kinds.IsValueType
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) {
-            return clr.IsClass
+            return ClrTypeUtilities.SafeIsClass(clr)
         }
         return false
     }
@@ -652,7 +652,7 @@ internal shared class ConversionMetadataHelpers {
                 constructed.Definition.Kinds.IsSealed
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) {
-            return clr.IsClass && clr.IsSealed
+            return ClrTypeUtilities.SafeIsClass(clr) && clr.IsSealed
         }
         return false
     }

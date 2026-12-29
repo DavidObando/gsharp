@@ -385,6 +385,83 @@ public shared class P {
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 15)
     }
 
+    /// ADR-0217: a declaration that only names a class with a missing base compiles, with the advisory GS9100.
+    @Theory
+    @InlineData("public func Run[T OpenDerivedOptions](value T) { }")
+    @InlineData("public func Run[T OpenDerivedOptions?](value T) { }")
+    @InlineData("public func Run[T OpenDerivedOptions, U T](value U) { }")
+    @InlineData("public func Run[T OpenDerivedOptions](value T) OpenDerivedOptions -> value")
+    @InlineData("public open class Holder[T OpenDerivedOptions] { }")
+    @InlineData("public struct Holder[T OpenDerivedOptions] { }")
+    @InlineData("public interface Holder[T OpenDerivedOptions] { }")
+    @InlineData("public class Host { public func Run[T OpenDerivedOptions](value T) { } }")
+    @InlineData("public delegate Handler[T OpenDerivedOptions](value T);")
+    @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> EchoHost.Echo(value)")
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value List[Box[T]]) int32 -> ArgConvHost.Pick(value)\npublic open class Box[X] { }"
+    )
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value IBox[T]) int32 -> ArgConvHost.Pick(value)\npublic interface IBox[X] { }"
+    )
+    @InlineData("public func Use[T OpenDerivedOptions](value () -> T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ArgConvHost.Pick(value)")
+    @InlineData(
+        "public func Run[T OpenDerivedOptions](value T) { }\npublic func Use(value OpenDerivedOptions) { Run(value) }"
+    )
+    func ClassWithMissingBase_AsBound_Compiles(declaration string) {
+        let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
+        Assert.True(exitCode == 0, output)
+        Assert.DoesNotContain("error", output, StringComparison.Ordinal)
+        Assert.Contains("warning GS9100", output, StringComparison.Ordinal)
+    }
+
+    /// Whether the class reaches `IDisposable` or `IEnumerable<int>` is unknown without its base, so the overload for
+    /// `object` must not be chosen silently.
+    @Theory
+    @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions?](value T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions, U T](value U) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T IDerivedDisposableArg](value T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value []T) int32 -> CovariantHost.PickSeq(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value []T) int32 -> CovariantHost.PickSeq(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value IEnumerable[T]) int32 -> CovariantHost.PickSeq(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> BoundedHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> BoundedHost.PickClass(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> BoundedHost.PickAny(value, value)")
+    @InlineData("public func Use[T OpenSeqOptions](value T) int32 -> SeqInferHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value T) CtorArgHost -> CtorArgHost(value)")
+    @InlineData(
+        "public func Use[U OpenDerivedOptions, T IEnumerable[U]](value T) int32 -> CovariantHost.PickSeq(value)"
+    )
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value Bag[T]) int32 -> CovariantHost.PickSeq(value)\npublic open class Bag[X] : List[X] { }"
+    )
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value Node[T]) int32 -> CovariantHost.PickSeq(value)\npublic interface Node[X] : System.IEquatable[Node[Node[X]]], IEnumerable[X] { }"
+    )
+    @InlineData("public class Use[T OpenDerivedOptions] : CtorArgHost { public init(value T) : base(value) { } }")
+    @InlineData("public class Use : CtorArgHost { public init(value LeafDerivedOptions) : base(value) { } }")
+    func ArgumentWithMissingBase_DoesNotChooseObjectSilently(declaration string) {
+        let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
+        Assert.NotEqual(0, exitCode)
+        Assert.Equal(1, output.Split("error ").Length - 1)
+        Assert.Contains("Library.gs(4,", output, StringComparison.Ordinal)
+        Assert.Contains("error GS0647", output, StringComparison.Ordinal)
+    }
+
+    /// The bound is still enforced: a type that does not derive from the class is rejected once, and nothing else is reported.
+    @Fact
+    func BoundWithMissingBase_StillRejectsAnUnrelatedTypeArgument() {
+        let (exitCode, output) = CompileLibraryWithMissingDependency(
+            "public func Run[T OpenDerivedOptions](value T) { }\npublic func Use() { Run[string](\"x\") }"
+        )
+        Assert.NotEqual(0, exitCode)
+        Assert.Equal(1, output.Split("error ").Length - 1)
+        Assert.Contains("Library.gs(5,", output, StringComparison.Ordinal)
+        Assert.Contains("error GS0152", output, StringComparison.Ordinal)
+    }
+
     @Fact
     func IncompatibleExtensionReceiver_StaticBaseOverload_AndNonInheritedBaseCtor_PreserveHealthyBehavior() {
         let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
@@ -1288,6 +1365,8 @@ namespace DirectRef {
         public static SyntaxToken StaticMakeToken() => default;
     }
     public class OpenDerivedOptions : BaseOptions { }
+    public class LeafDerivedOptions : OpenDerivedOptions { }
+    public class OpenSeqOptions : BaseSeqOptions { }
     public interface IDerivedContract : IBaseContract { }
     public class MidDerivedOptions : BaseOptions {
         public int Shadowed() => 1;
@@ -1524,6 +1603,14 @@ namespace DirectRef {
         public static int PickSeq(System.Collections.Generic.IEnumerable<System.IDisposable> xs) => 1;
         public static int PickSeq(object o) => 2;
     }
+    public static class BoundedHost {
+        public static int Pick<T>(T value) where T : System.IDisposable => 1;
+        public static int Pick(object value) => 2;
+        public static int PickClass<T>(T value) where T : MidDerivedOptions => 1;
+        public static int PickClass(object value) => 2;
+        public static int PickAny(params System.IDisposable[] values) => 1;
+        public static int PickAny(params object[] values) => 2;
+    }
     public static class EchoHost {
         public static int Echo<T>(T value) => 1;
         public static int Echo(object value) => 2;
@@ -1719,6 +1806,20 @@ namespace DirectRef {
         }
         Assert.True(bestPath != nil, "Could not locate csc.dll from `dotnet --list-sdks`:\n" + output)
         return bestPath!!
+    }
+
+    /// Compiles [`declarations`](paramref) from line 4 on, without the assembly that holds the base classes of DirectRef.
+    private func CompileLibraryWithMissingDependency(declarations string)(ExitCode int32, Output string) {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let sourcePath = Path.Combine(scratchDir, "Library.gs")
+        File.WriteAllText(
+            sourcePath,
+            "package Library\nimport DirectRef\nimport System.Collections.Generic\n" + declarations + "\n"
+        )
+        let (exitCode, stdout, stderr) = RunDriver(
+            []string{sourcePath, "/target:library", "/r:" + refPath, "/out:" + Path.Combine(scratchDir, "Library.dll")}
+        )
+        return (exitCode, stdout + stderr)
     }
 
     private func RunDriver(args []string)(ExitCode int32, Stdout string, Stderr string) {

@@ -202,7 +202,7 @@ internal class ImportedMemberRefFactory {
             }
             if !NullableLifting.RequiresSymbolicNullableGetValue(element) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(nullableUnderlying, out var nullableInnerClr) &&
-                nullableInnerClr.IsValueType {
+                ClrTypeUtilities.SafeIsValueType(nullableInnerClr) {
                 if !NullableLifting.TryConstructNullable(
                     this.emitCtx.References,
                     nullableInnerClr,

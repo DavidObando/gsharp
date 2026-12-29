@@ -410,7 +410,21 @@ internal partial class DeclarationBinder {
                     )
                     return nil
                 }
-                default { }
+                default {
+                    if resolution.MissingArgumentHierarchyType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            resolution.MissingArgumentHierarchyType,
+                            $scope.References,
+                            out var missingArgumentBase
+                        ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            location,
+                            missingArgumentBase.TypeName,
+                            missingArgumentBase.AssemblyName
+                        )
+                        return nil
+                    }
+                }
             }
         }
         if bestCtor == nil {
