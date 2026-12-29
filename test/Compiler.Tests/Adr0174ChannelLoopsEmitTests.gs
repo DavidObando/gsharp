@@ -128,6 +128,27 @@ while let a = <-x, let b = <-y {
     Console.WriteLine("unexpected")
 }
 Console.WriteLine(y.Length())`, []string{"1"}}
+            yield []object{"constructed-element-keeps-source-type", `package P
+import System
+import System.Collections.Generic
+
+class A {}
+
+func useViews(r in chan[List[A]], w out chan[List[A]], item List[A]) {
+    Console.WriteLine(typeof(in chan[List[A]]).IsInstanceOfType(r))
+    Console.WriteLine(typeof(out chan[List[A]]).IsInstanceOfType(w))
+    w <- item
+    let (received, ok) = <-r
+    Console.WriteLine(ok && object.ReferenceEquals(item, received))
+}
+
+let ch = chan[List[A]](1)
+let boxed = cast[object](ch)
+Console.WriteLine(boxed.GetType().GetGenericArguments()[0] == typeof(List[A]))
+Console.WriteLine(boxed.GetType().BaseType == typeof(chan[List[A]]))
+Console.WriteLine(boxed is chan[List[A]])
+let restored = cast[chan[List[A]]](boxed)
+useViews(restored, restored, List[A]{A()})`, []string{"True", "True", "True", "True", "True", "True"}}
         }
 
         private func RunDotnet(assemblyPath string)(Exit int32, Output string) {

@@ -100,6 +100,40 @@ Console.WriteLine(m[42])`
         Assert.Equal("one${Environment.NewLine}two${Environment.NewLine}${Environment.NewLine}", output)
     }
 
+    @Fact
+    func ConstructedKeysAndValuesKeepSourceTypes() {
+        let source = `package P
+import System
+import System.Collections.Generic
+
+class A {}
+enum K { One }
+
+func roundTrip(m map[List[A], List[K]]) map[List[A], List[K]] -> m
+
+let key = List[A]{A()}
+let value = List[K]{K.One}
+var m = roundTrip(map[List[A], List[K]]{key: value})
+Console.WriteLine(cast[object](m).GetType() == typeof(Dictionary[List[A], List[K]]))
+Console.WriteLine(typeof(map[List[A], List[K]]) == typeof(Dictionary[List[A], List[K]]))
+m[key] = value
+Console.WriteLine(object.ReferenceEquals(m[key], value))
+let other = List[A]{}
+m.Add(other, value)
+Console.WriteLine(m.TryGetValue(other, out var found) && object.ReferenceEquals(found, value))
+Console.WriteLine(m.Count == 2)
+var seen = 0
+for _, v in m {
+    if object.ReferenceEquals(v, value) { seen += 1 }
+}
+Console.WriteLine(seen == 2)
+Console.WriteLine(m.Remove(other) && m.Count == 1)`
+        Assert.Equal(
+            ("True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n").ReplaceLineEndings(Environment.NewLine),
+            CompileAndRun(source)
+        )
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_map_emit_").FullName
