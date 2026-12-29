@@ -10,6 +10,48 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func ArrayCallsUseTypedMethodsRatherThanExplicitListSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+struct Pt : IEquatable[Pt] {
+    var X int32
+    var Tag string
+    func Equals(other Pt) bool -> other.X == X
+}
+let first = Pt{X: 1, Tag: "a"}
+let second = Pt{X: 2, Tag: "b"}
+let equal = Pt{X: 2, Tag: "different"}
+let items = []Pt{first, second}
+let fixedItems = [2]Pt{first, second}
+Console.WriteLine(items.Contains(equal))
+Console.WriteLine(items.IndexOf(equal))
+Console.WriteLine(fixedItems.Contains(equal))
+Console.WriteLine(fixedItems.IndexOf(equal))
+let tree Expression[Func[Pt, bool]] = (value Pt) -> items.Contains(value)
+let call = cast[MethodCallExpression](tree.Body)
+Console.WriteLine(call.Method.DeclaringType?.Name)
+Console.WriteLine(tree.Compile()(equal))
+let typed IList[Pt] = items
+Console.WriteLine(typed.Contains(equal))
+Console.WriteLine(typed.IndexOf(equal))
+`, "array-typed-collection-dispatch", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\n1\n", fixture.Run(dll))
+
+        let (code, output) = fixture.TryCompile(`import System
+class Item {}
+func Add(items []Item) { items.Add(Item()) }
+func Remove(items []Item) { items.Remove(Item()) }
+func Insert(items [1]Item) { items.Insert(0, Item()) }
+`, "array-explicit-collection-members", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(3, output.Split(": error GS0577:").Length - 1)
+    }
+
+    @Fact
     func ImportedBaseAndConvenienceInitializersPreserveReferenceStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(`using System;

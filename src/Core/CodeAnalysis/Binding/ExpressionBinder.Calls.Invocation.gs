@@ -5831,57 +5831,6 @@ internal partial class ExpressionBinder {
         let isSynthesizedCollectionAdd = IsSynthesizedCollectionAddCall(ce)
         let requireSubstitutedParameter = effectiveReceiverClr.IsInterface ||
             (methodName == "Add" && Conversion.NeedsSymbolicNominalProof(effectiveReceiverType))
-        // Issue #4013: an explicitly-implemented interface member is offered
-        // only where the compiler still depends on it — never for an argument
-        // that has a CLR identity of its own and simply does not fit, which is
-        // the hole this issue closes.
-        //
-        // Two dependencies, both measured. (1) A synthesized
-        // collection-initializer `Add`: ADR-0117 literals and the #3096 spread
-        // form fill a `Dictionary[K, V]` through the explicit
-        // `ICollection<KeyValuePair<K, V>>.Add` and lower the call through the
-        // interface. (2) An argument carrying a SAME-COMPILATION type, where
-        // `IList.Add(object)` is an erasure escape hatch: in
-        // `List[System.Action[Mode]].Add((item Mode) -> ...)` for a
-        // same-compilation enum `Mode`
-        // (`Issue2918InlineLambdaErasedReceiverTests`) the receiver is built
-        // over the flat `System.Object` placeholder and presents as
-        // `List<Action<object>>`, while the lambda erases the enum to `int` and
-        // presents as `Action<int>` — so the type's own `Add(Action<object>)`
-        // is inapplicable and only `Add(object)` ever accepted it. That is
-        // #4016's defect at the generic-CONSTRUCTION placeholder rather than at
-        // the method-type-argument one, and repairing it there is deliberately
-        // out of scope here.
-        //
-        // The reported hole is closed because its argument is a genuine
-        // `string` at a genuine `int32`: `List[int32]().Add("x")` reports
-        // GS0159 and `map[string, int32]{}.Contains(k)` reports GS0577. What
-        // these two exemptions still let through — the literal and
-        // same-compilation-argument forms — is #4028, closed at APPLICABILITY
-        // just below rather than by narrowing the exemptions here.
-        let anyArgumentIsErased = arguments.Any(
-            (argument BoundExpression) -> argument.Type != nil &&
-                TypeSymbol.ContainsSameCompilationUserType(argument.Type)
-        )
-        // Issue #4028: both exemptions above are collection-time and cannot see
-        // the arguments, so they also re-admitted the widening
-        // `IList.Add(object)` / `IDictionary.Add(object, object)` for a call
-        // that has no erasure to repair — `List[int32]{"x"}` and
-        // `map[string, int32]{"a": "x"}` compiled and threw. The discrimination
-        // is made here instead, on the collected list, where the receiver's and
-        // the arguments' real symbolic types are both in hand; see
-        // `MemberLookup.ExcludeUnreachableNonGenericInterfaceCandidates` for
-        // what keeps the member and why. The memoized collection above is
-        // untouched, and a call that admitted no such member pays one loop over
-        // its own candidates.
-        //
-        // Issue #4036 (review finding): this filter and the repair below both
-        // compare SOURCE-order arguments against DECLARATION-order parameters,
-        // so both are handed the argument names to reconcile the two. Without
-        // them `Add(value: someCelsius, key: "a")` asked whether a `Celsius`
-        // fits `key: string`, concluded the receiver's own `Add` could not take
-        // the call, removed the widening member, and reported GS0159 for a
-        // valid call.
         let candidates = MemberLookup
             .ExcludeUnreachableNonGenericInterfaceCandidates(
                 MemberLookup
@@ -5890,7 +5839,7 @@ internal partial class ExpressionBinder {
                             clrType,
                             methodName,
                             includeInternal: receiverGrantsInternals,
-                            includeExplicitInterfaceMembers: isSynthesizedCollectionAdd || anyArgumentIsErased,
+                            includeExplicitInterfaceMembers: isSynthesizedCollectionAdd,
                             canAccessInternals: CanAccessInternalsOf
                         ),
                         instSymbolicArgs,
@@ -5903,7 +5852,7 @@ internal partial class ExpressionBinder {
                     )
                     .ToList(),
                 clrType,
-                if clrType?.IsArray == true { receiver.Type } else { effectiveReceiverType },
+                effectiveReceiverType,
                 arguments,
                 conversions,
                 if argumentNames.IsDefault {

@@ -2004,7 +2004,7 @@ internal class MemberLookup {
                     if !ClrTypeUtilities.EmittedMemberNameMatches(m, name) {
                         continue
                     }
-                    if receiverIsInterface || includeExplicitInterfaceMembers || !m.IsAbstract {
+                    if receiverIsInterface || (includeExplicitInterfaceMembers && !clrType.IsArray) || !m.IsAbstract {
                         if !IsMethodHiddenByExisting(result, m) {
                             result.Add(m)
                         }
@@ -4050,9 +4050,6 @@ internal class MemberLookup {
                 return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
             }
             let IsHiddenCollectionSlot = func(method MethodInfo) bool {
-                if clrType.IsArray && method is {IsAbstract: true, DeclaringType: {IsInterface: true}} {
-                    return true
-                }
                 return IsWidening(method) &&
                     (
                         ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) ||
@@ -4061,15 +4058,6 @@ internal class MemberLookup {
                     )
             }
             var candidates IReadOnlyList[MethodInfo] = inputCandidates
-            if clrType.IsArray &&
-                Conversion.OneDimensionalArrayElement(receiverType) is {} element &&
-                Conversion.NeedsSymbolicNominalProof(element) &&
-                !Conversion.IsReferenceLikeTarget(element.StripToBareShape()) {
-                // A value-element array does not implement the interfaces of its erased array.
-                candidates = candidates
-                    .Where((method MethodInfo) -> method.DeclaringType is not{IsInterface: true, IsGenericType: true})
-                    .ToArray()
-            }
             if candidates.Any(IsHiddenCollectionSlot) &&
                 SafeGetMethodsIncludingSelfAndInterfaces(clrType, candidates[0].Name).Any(
                     (method MethodInfo) -> method.DeclaringType?.IsInterface == false
