@@ -2842,7 +2842,13 @@ internal partial class ExpressionBinder {
             }
             if boundLeft.Type is TupleTypeSymbol ||
                 Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
-                (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
+                (
+                    boundLeft.Type == TypeSymbol.Null &&
+                        (
+                            boundRight.Type is TupleTypeSymbol ||
+                                Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)
+                        )
+                ) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
                     operatorText,

@@ -2340,7 +2340,7 @@ internal partial class MethodBodyEmitter {
 
     /// Leave the declared reference type on each branch of the join (#1480, #7100).
     /// The verifier can merge interface implementations to a base class or variant delegates to `MulticastDelegate`.
-    /// The cast does not change the referenced value. Skip branches that produce nil or never return.
+    /// The cast does not change the referenced value. Skip nil branches and joins with a non-returning branch.
     /// @param branch The bound branch expression.
     /// @param resultType The conditional/coalesce result type.
     /// @param otherBranch The other branch, if this join can have a delegate result.
@@ -2349,6 +2349,9 @@ internal partial class MethodBodyEmitter {
         resultType TypeSymbol,
         otherBranch BoundExpression? = nil
     ) {
+        if otherBranch?.Type == TypeSymbol.Never {
+            return
+        }
         let castTarget = if resultType.TryGetStatedNullableUnderlying(out var nrt) { nrt } else { resultType }
         if !IsInterfaceTargetType(castTarget) &&
             (
