@@ -5352,6 +5352,16 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                if !clrParameterType.IsByRef &&
+                    !isExpandedParams &&
+                    ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.Identity
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.Reference
+                    }
+                }
                 if !requireSubstitutedParameter &&
                     !clrParameterType.IsByRef &&
                     sourceType != TypeSymbol.Error &&

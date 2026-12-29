@@ -21,6 +21,7 @@ struct Pt : IEquatable[Pt] {
     var Tag string
     func Equals(other Pt) bool -> other.X == X
 }
+enum Kind { One, Two }
 let first = Pt{X: 1, Tag: "a"}
 let second = Pt{X: 2, Tag: "b"}
 let equal = Pt{X: 2, Tag: "different"}
@@ -36,12 +37,16 @@ Console.WriteLine(call.Method.DeclaringType?.Name)
 Console.WriteLine(tree.Compile()(equal))
 let contains Func[Pt, bool] = items.Contains
 Console.WriteLine(contains(equal))
+let kinds = []Kind?{Kind.One, Kind.Two}
+let hasKind Func[Kind?, bool] = kinds.Contains
+Console.WriteLine(hasKind(Kind.Two))
 let typed IList[Pt] = items
 Console.WriteLine(typed.Contains(equal))
 Console.WriteLine(typed.IndexOf(equal))
+Console.WriteLine(typed.Count)
 `, "array-typed-collection-dispatch", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\nTrue\n1\n", fixture.Run(dll))
+        Assert.Equal("True\n1\nTrue\n1\nEnumerable\nTrue\nTrue\nTrue\nTrue\n1\n2\n", fixture.Run(dll))
 
         let (code, output) = fixture.TryCompile(`import System
 class Item {}
@@ -51,6 +56,15 @@ func Insert(items [1]Item) { items.Insert(0, Item()) }
 `, "array-explicit-collection-members", executable: false)
         Assert.NotEqual(0, code)
         Assert.Equal(3, output.Split(": error GS0577:").Length - 1)
+
+        let (propertyCode, propertyOutput) = fixture.TryCompile(`import System.Collections.Immutable
+class Item {}
+func ArrayCount(items []Item) int32 -> items.Count
+func ImmutableCount(items ImmutableArray[int32]) int32 -> items.Count
+`, "concrete-explicit-collection-properties", executable: false)
+        Assert.NotEqual(0, propertyCode)
+        Assert.Contains("error GS0582: The imported extension method group 'Count'", propertyOutput)
+        Assert.Contains("error GS0158: Cannot find member Count.", propertyOutput)
     }
 
     @Fact
@@ -852,15 +866,33 @@ Console.WriteLine(Mk.Count(map[string, Entry]{"k": Entry()}))`, "oblivious-gener
     }
 
     @Fact
-    func ConstructorSpellingKeepsTheCheckedSymbolicCast() {
+    func ConstructorSpellingKeepsConstructionSeparateFromCheckedCasts() {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Collections.Generic
+func BadList[E](value IEnumerable[E]) List[object] -> List[object](value)
+func BadStack[E](value IEnumerable[E]) Stack[object] -> Stack[object](value)
+func BadDictionary[E](value IDictionary[string, E]) Dictionary[string, object] -> Dictionary[string, object](value)
+`, "reject-erased-constructor-slots", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Equal(3, output.Split(": error GS0154:").Length - 1)
         let dll = fixture.Compile(`import System
 import System.Collections.Generic
-func OpenCast[E](value IEnumerable[E]) List[object] -> List[object](value)
+open class Root {}
+class Leaf : Root {}
+func OpenCast[E](value IEnumerable[E]) List[object] -> cast[List[object]](value)
 func ClosedCast(value IEnumerable[int64]) List[object] -> List[object](value)
+func Copy[E](value IEnumerable[E]) List[E] -> List[E](value)
+func ClassCopy[E class](value IEnumerable[E]) List[object] -> List[object](value)
+func BaseCopy[E Root](value IEnumerable[E]) List[object] -> List[object](value)
 func TestShape[E](value object) bool -> value is List[E]
 func AsShape[E](value object) List[E]? -> value as List[E]
 let source = List[object]{"value"}
+let copy = Copy[object](source)
+copy.Add("separate")
+Console.WriteLine(source.Count)
+Console.WriteLine(copy.Count)
+Console.WriteLine(ClassCopy[string](List[string]{"other"}).Count)
+Console.WriteLine(BaseCopy[Leaf](List[Leaf]{Leaf()}).Count)
 Console.WriteLine(object.ReferenceEquals(source, OpenCast[object](source)))
 try { let bad = OpenCast[int64]([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("open checked") }
 try { let bad = ClosedCast([]int64{1}) } catch (ex InvalidCastException) { Console.WriteLine("closed checked") }
@@ -868,7 +900,41 @@ Console.WriteLine(TestShape[int64](source))
 Console.WriteLine(AsShape[int64](source) == nil)
 Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "checked-symbolic-cast", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal("True\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+        Assert.Equal("1\n2\n1\n1\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ExactArrayOverloadsIgnoreReferenceAnnotationsForRanking() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`#nullable enable
+using System;
+namespace ArrayRank;
+public static class Api {
+    public static string Pick(params string?[]? values) => "array";
+    public static string Pick(params ReadOnlySpan<string?> values) => "span";
+    public static void Set(string?[] values) { values[0] = null; }
+}
+`, "AnnotatedArrayRank")
+        let dll = fixture.Compile(`import System
+import ArrayRank
+let strings = []string{"first", "second"}
+let objects = []object{"first", "second"}
+Console.WriteLine(Api.Pick(strings))
+Console.WriteLine(String.Format("{0}", strings))
+Console.WriteLine(String.Format("{0}", objects))
+Console.WriteLine("{0}", strings)
+Console.WriteLine("{0}", objects)
+let missing = default([]string)
+try { Console.WriteLine(String.Join(",", missing)) } catch (ex ArgumentNullException) { Console.WriteLine("join null") }
+try { Console.WriteLine(String.Concat(missing)) } catch (ex ArgumentNullException) { Console.WriteLine("concat null") }
+`, "exact-annotated-array-rank", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("array\nfirst\nfirst\nfirst\nfirst\njoin null\nconcat null\n", fixture.Run(dll))
+        let (code, output) = fixture.TryCompile(`import ArrayRank
+func Check(items []string) { Api.Set(items) }
+`, "ordinary-clr-array-nullability", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Contains("GS0154:", output)
     }
 
     @Fact

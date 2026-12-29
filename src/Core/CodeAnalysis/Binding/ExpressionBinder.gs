@@ -2922,20 +2922,21 @@ internal partial class ExpressionBinder {
             for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
                     candidate.GetIndexParameters().Length == 0 &&
+                    MemberLookup.IsInterfacePropertyOnReceiver(clrReceiverType, candidate) &&
                     ClrMemberVisibility.IsVisible(candidate, allowInternal) {
                     property = candidate
                     return
                 }
             }
-            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
-                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
-                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
-                    ClrMemberVisibility.IsVisible(up, allowInternal) {
-                    blockedByUnavailable = true
-                    return
-                }
-            }
             if clrReceiverType.IsInterface {
+                for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                        !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
+                        ClrMemberVisibility.IsVisible(up, allowInternal) {
+                        blockedByUnavailable = true
+                        return
+                    }
+                }
                 for candidate in ClrTypeUtilities.SafeGetFields(iface, ifaceFlags) {
                     if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
                         ClrMemberVisibility.IsVisible(candidate, allowInternal) {

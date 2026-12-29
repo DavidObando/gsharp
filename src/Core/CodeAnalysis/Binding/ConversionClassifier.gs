@@ -3114,6 +3114,10 @@ internal class ConversionClassifier {
                         ) {
                         rebound = implicitArg
                     } else if paramIndex != expandedParamsIndex &&
+                        ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
+                        VariadicCarriers.CanUseClrParamsArrayView(argument.Type, rejectionTargetType) {
+                        rebound = argument
+                    } else if paramIndex != expandedParamsIndex &&
                         TryRejectClrPlatformContainerArgument(
                             argument,
                             parameters[paramIndex],
@@ -3765,6 +3769,12 @@ internal class ConversionClassifier {
         for candidate in group.Candidates {
             closesExtensionReceiver &= candidate.IsStatic
         }
+        let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
+            lambdaTargetFn
+        } else {
+            nil
+        }
         let argTypes = [invokeParameterTypes.Length + (if closesExtensionReceiver { 1 } else { 0 })]Type
         if closesExtensionReceiver {
             let receiver = Invariant.Required(
@@ -3788,7 +3798,22 @@ internal class ConversionClassifier {
             argTypes[0] = receiverClr
         }
         for var i = 0; i < invokeParameterTypes.Length; i++ {
-            argTypes[i + (if closesExtensionReceiver { 1 } else { 0 })] = invokeParameterTypes[i]
+            var argumentType = invokeParameterTypes[i]
+            // Project the reduced receiver and delegate inputs consistently.
+            // The symbolic slot check still verifies their real types.
+            if closesExtensionReceiver &&
+                targetParameterRefKinds[i] == RefKind.None &&
+                targetFunctionForSymbols != nil &&
+                i < targetFunctionForSymbols.ParameterTypes.Length &&
+                TypeSymbol.ContainsSameCompilationUserType(targetFunctionForSymbols.ParameterTypes[i]) &&
+                MemberLookup.TryProjectErasedClrType(
+                    targetFunctionForSymbols.ParameterTypes[i],
+                    binderCtx.References,
+                    out var projectedArgument
+                ) {
+                argumentType = projectedArgument
+            }
+            argTypes[i + (if closesExtensionReceiver { 1 } else { 0 })] = argumentType
         }
         let hasByRefTarget = targetParameterRefKinds.Any((kind RefKind) -> kind != RefKind.None)
         let applicable = List[MethodInfo]()
@@ -3881,12 +3906,6 @@ internal class ConversionClassifier {
             // candidate is final. Open generic candidates still need inference.
             using let _ = CallCandidateRecorder.Enter(false)
             var symbolicMethodGroupArgs = default(ImmutableArray[TypeSymbol])
-            let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
-                lambdaTargetFn
-            } else {
-                default(FunctionTypeSymbol?)
-            }
             let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
                 let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
                 if rawOwner is ByRefTypeSymbol byRefOwner {

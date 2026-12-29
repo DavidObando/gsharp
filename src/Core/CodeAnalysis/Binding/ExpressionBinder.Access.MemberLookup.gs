@@ -1531,11 +1531,7 @@ internal partial class ExpressionBinder {
                     // ordinary CLR property read; the IL is correct
                     // because the array genuinely exposes the member.
                     let arrayMemberName = ne.IdentifierToken.ValueText
-                    let arrayProp PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
-                        typeof(Array),
-                        arrayMemberName,
-                        BindingFlags.Public | BindingFlags.Instance
-                    )
+                    let arrayProp = SafeGetVisibleInstanceProperty(typeof(Array), arrayMemberName)
                     if arrayProp != nil && arrayProp.GetIndexParameters().Length == 0 && arrayProp.CanRead {
                         return BoundClrPropertyAccessExpression(
                             nil,
@@ -12569,7 +12565,9 @@ internal partial class ExpressionBinder {
                 memberName,
                 BindingFlags.Public | BindingFlags.Instance
             )
-            if clrProperty != nil && clrProperty.GetIndexParameters().Length == 0 {
+            if clrProperty != nil &&
+                clrProperty.GetIndexParameters().Length == 0 &&
+                MemberLookup.IsInterfacePropertyOnReceiver(importedClass, clrProperty) {
                 if clrProperty.GetGetMethod(nonPublic: false) == nil {
                     Diagnostics.ReportCannotAssign(ne.Location, memberName)
                     return BoundErrorExpression(nil)

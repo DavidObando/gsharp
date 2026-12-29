@@ -82,14 +82,39 @@ internal shared class VariadicCarriers {
     internal func IsExactArraySpanAlternative(source TypeSymbol, target TypeSymbol) bool ->
     ConversionMetadataHelpers.AreSameTypeIdentity(source, target) ||
         (
-            Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
-                Conversion.OneDimensionalArrayElement(target) is {} targetElement &&
+            Conversion.OneDimensionalArrayElement(source.StripReferenceNullability(deep: false)) is {} sourceElement &&
+                Conversion.OneDimensionalArrayElement(
+                    target.StripReferenceNullability(deep: false)
+                ) is {} targetElement &&
                 (
                     target.StripToBareShape() is not ArrayTypeSymbol ||
                         !Conversion.IsRejectedFixedArrayShapeMismatch(source, target)
                 ) &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, targetElement)
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    sourceElement.StripReferenceNullability(deep: true),
+                    targetElement.StripReferenceNullability(deep: true)
+                )
         )
+
+    internal func CanUseClrParamsArrayView(source TypeSymbol, target TypeSymbol) bool {
+        if target.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+            source.ReferenceNullability != ReferenceNullabilityKind.NotNull ||
+            Conversion.OneDimensionalArrayElement(source.StripTopLevelReferenceNullability()) is not{} sourceElement ||
+            Conversion.OneDimensionalArrayElement(target.StripTopLevelReferenceNullability()) is not{} targetElement {
+            return false
+        }
+        let elementConversion = Conversion.Classify(sourceElement, targetElement)
+        // A normal-form CLR params argument can use the covariant array view.
+        return elementConversion.IsImplicit &&
+            !elementConversion.RequiresPlatformNilCheck &&
+            (
+                IsExactArraySpanAlternative(source, target) ||
+                    Conversion.IsCovariantArrayUpcast(
+                        source.StripReferenceNullability(deep: true),
+                        target.StripReferenceNullability(deep: true)
+                    )
+            )
+    }
 
     internal func CompareImplicitArraySpanTargets(left TypeSymbol, right TypeSymbol) int32 {
         let leftReadOnly = GetOpenDefinitionFullName(left) == "System.ReadOnlySpan`1"

@@ -2019,6 +2019,11 @@ internal class MemberLookup {
             !method.IsAbstract ||
             (includeExplicit && !receiver.IsArray)
 
+        internal func IsInterfacePropertyOnReceiver(receiver Type, property PropertyInfo) bool ->
+        receiver.IsInterface ||
+            property.DeclaringType?.IsInterface != true ||
+            (property.GetMethod?.IsAbstract != true && property.SetMethod?.IsAbstract != true)
+
         /// Issue #4013: the interface declaring an abstract instance member named
         /// [`name`](paramref) that [`clrType`](paramref) — a class —
         /// implements EXPLICITLY and that is APPLICABLE to this call, in the case
