@@ -364,6 +364,7 @@ internal partial class DeclarationBinder {
         }
         var bestCtor ConstructorInfo? = nil
         var rejectedCtor ConstructorInfo? = nil
+        var rejectedExpanded = false
         var isExpanded = false
         if argsAllTyped {
             // Issue #1812: a `: base($"...")` argument to an imported CLR base
@@ -416,7 +417,9 @@ internal partial class DeclarationBinder {
                 default {
                     if importedBaseType != nil {
                         // The erased candidate supplies a diagnostic target only.
-                        rejectedCtor = ResolveBaseConstructor(false).Best as ConstructorInfo
+                        let erased = ResolveBaseConstructor(false)
+                        rejectedCtor = erased.Best as ConstructorInfo
+                        rejectedExpanded = rejectedCtor != nil && erased.IsExpanded
                     }
                 }
             }
@@ -451,9 +454,15 @@ internal partial class DeclarationBinder {
                                 parameters[index].ParameterType.ContainsGenericParameters {
                                 continue
                             }
+                            let slot = if importedBaseType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(importedBaseType, ctor, index)
+                            } else {
+                                ClrNullability.GetParameterTypeSymbol(parameters[index])
+                            }
+                            let pointee = if slot is ByRefTypeSymbol reference { reference.PointeeType } else { slot }
                             let expectedType = ByRefStorageMatching.PreserveNominalClrPointeeType(
                                 parameters[index].ParameterType,
-                                ClrNullability.GetParameterTypeSymbol(parameters[index])
+                                pointee
                             )
                             if ByRefStorageMatching.AreSameStorageType(storage, expectedType, out _, out _, out _) {
                                 continue
@@ -519,30 +528,48 @@ internal partial class DeclarationBinder {
                     let diagnosticCtor = rejectedCtor ?? (if matching.Length == 1 { matching[0] } else { nil })
                     if diagnosticCtor != nil {
                         let parameters = diagnosticCtor.GetParameters()
-                        for var index = 0; index < boundArguments.Count && index < parameters.Length; index++ {
-                            let parameter = parameters[index]
+                        let limit = if rejectedExpanded {
+                            boundArguments.Count
+                        } else {
+                            Math.Min(boundArguments.Count, parameters.Length)
+                        }
+                        for var index = 0; index < limit; index++ {
+                            let slot = Math.Min(index, parameters.Length - 1)
+                            let parameter = parameters[slot]
                             let argument = boundArguments[index]
-                            let target = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            let isParams = ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                            let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(
                                 importedBaseType,
                                 diagnosticCtor,
-                                index
+                                slot
                             )
+                            let target = if isParams && rejectedExpanded {
+                                VariadicCarriers.GetElementType(parameterType)
+                            } else {
+                                parameterType
+                            }
                             if !parameter.ParameterType.IsByRef &&
-                                !ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                                (!isParams || rejectedExpanded) &&
                                 (
                                     Conversion.NeedsSymbolicNominalProof(argument.Type) ||
                                         Conversion.NeedsSymbolicNominalProof(target)
                                 ) &&
-                                target != TypeSymbol.Error &&
-                                !conversions.ClassifyArgumentConversion(argument, target).IsImplicit &&
-                                !ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, target) &&
-                                !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, target) {
-                                Diagnostics.ReportCannotConvert(
-                                    argSyntax?(index)?.Location ?? location,
-                                    argument.Type,
-                                    target
-                                )
-                                return nil
+                                target != TypeSymbol.Error {
+                                let conversion = conversions.ClassifyArgumentConversion(argument, target)
+                                if !conversion.IsImplicit &&
+                                    !ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, target) &&
+                                    !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, target) {
+                                    if conversion.IsExplicit {
+                                        Diagnostics.ReportCannotConvertImplicitly(
+                                            argLocation(index),
+                                            argument.Type,
+                                            target
+                                        )
+                                    } else {
+                                        Diagnostics.ReportCannotConvert(argLocation(index), argument.Type, target)
+                                    }
+                                    return nil
+                                }
                             }
                         }
                     }

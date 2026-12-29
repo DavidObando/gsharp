@@ -10,6 +10,79 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func ImportedBaseAndConvenienceInitializersPreserveReferenceStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace RefBases;
+public class PlainRef { protected PlainRef(ref int seed) { Console.WriteLine(++seed); } }
+public class RefBase<T> { protected RefBase(ref T seed) { Console.WriteLine(seed); } }
+public class OutBase<T> {
+    protected OutBase(out T seed, T value) { seed = value; Console.WriteLine(seed); }
+}
+public class InBase<T> { protected InBase(in T seed) { Console.WriteLine(seed); } }
+public class ReadonlyBase<T> { protected ReadonlyBase(ref readonly T seed) { Console.WriteLine(seed); } }
+`, "ByRefBaseSlots")
+        let dll = fixture.Compile(`import System
+import RefBases
+class Item { override func ToString() string -> "item" }
+class Plain : PlainRef { init(ref seed int32) : base(&seed) {} }
+class ByRef[T] : RefBase[T] {
+    init(ref seed T) : base(ref seed) {}
+    convenience init(ref seed T, marker int32) { init(&seed) }
+}
+class ByOut[T] : OutBase[T] {
+    init(ref seed T, value T) : base(out seed, value) {}
+}
+class ChainedOut[T] {
+    init(out seed T, value T) { seed = value }
+    convenience init(out seed T, value T, marker int32) { init(out seed, value) }
+}
+class ByIn[T] : InBase[T] {
+    init(in seed T) : base(in seed) {}
+    convenience init(in seed T, marker int32) { init(in seed) }
+}
+class ByReadonly[T] : ReadonlyBase[T] {
+    init(in seed T) : base(in seed) {}
+    convenience init(in seed T, marker int32) { init(in seed) }
+}
+var number = 41
+let _ = Plain(&number)
+Console.WriteLine(number)
+var item = Item()
+var assigned Item
+let _ = ByRef[Item](ref item, 0)
+let _ = ByOut[Item](ref item, item)
+let _ = ChainedOut[Item](out assigned, item, 0)
+let _ = ByIn[Item](in assigned, 0)
+let _ = ByReadonly[Item](in assigned, 0)
+`, "byref-base-and-convenience", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("42\n42\nitem\nitem\nitem\nitem\n", fixture.Run(dll))
+
+        let (code, output) = fixture.TryCompile(`import RefBases
+open class B {}
+class D : B {}
+class WrongBase : RefBase[D] { init(ref seed B) : base(&seed) {} }
+class WrongConvenience {
+    init(ref seed D) {}
+    convenience init(ref seed B, marker int32) { init(ref seed) }
+    convenience init(in seed D, marker string) { init(in seed) }
+}
+`, "incompatible-reference-base-and-convenience", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Equal(
+            2,
+            output
+                .Split("GS0154: Parameter 'seed' requires a value of type 'D' but was given a value of type 'B'.")
+                .Length - 1
+        )
+        Assert.Contains(
+            "GS0235: Argument 1 (parameter 'seed') passes with ref-kind 'in' but the parameter is declared 'ref'.",
+            output
+        )
+    }
+
+    @Fact
     func SourceCallsValidateConstructedAndInferredParameterTypes() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System.Collections.Generic

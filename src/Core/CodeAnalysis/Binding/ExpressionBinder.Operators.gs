@@ -5029,7 +5029,7 @@ internal partial class ExpressionBinder {
                     if effectiveStorageType != nil && effectiveStorageType != TypeSymbol.Error {
                         var symbolicPointee = if requireSubstitutedParameter &&
                             receiverType != nil &&
-                            parameter.Member is MethodInfo byRefMethod {
+                            parameter.Member is MethodBase byRefMethod {
                             let slot = MemberLookup.GetClrMethodParameterTypeSymbol(
                                 receiverType,
                                 byRefMethod,
