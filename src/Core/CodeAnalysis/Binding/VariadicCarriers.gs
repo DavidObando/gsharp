@@ -82,9 +82,10 @@ internal shared class VariadicCarriers {
     internal func IsExactArraySpanAlternative(source TypeSymbol, target TypeSymbol) bool ->
     ConversionMetadataHelpers.AreSameTypeIdentity(source, target) ||
         (
-            source.StripToBareShape() is ArrayTypeSymbol fixedArray &&
-                Conversion.OneDimensionalArrayElement(target) is {} element &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fixedArray.ElementType, element)
+            Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
+                Conversion.OneDimensionalArrayElement(target) is {} targetElement &&
+                !Conversion.IsRejectedFixedArrayShapeMismatch(source, target) &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, targetElement)
         )
 
     internal func CompareImplicitArraySpanTargets(left TypeSymbol, right TypeSymbol) int32 {

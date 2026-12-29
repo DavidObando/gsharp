@@ -4049,7 +4049,10 @@ internal class MemberLookup {
             if inputCandidates == nil || inputCandidates.Count == 0 || clrType == nil || clrType.IsInterface {
                 return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
             }
-            let IsUntypedCollectionSlot = func(method MethodInfo) bool {
+            let IsHiddenCollectionSlot = func(method MethodInfo) bool {
+                if clrType.IsArray && method is {IsAbstract: true, DeclaringType: {IsInterface: true}} {
+                    return true
+                }
                 return IsWidening(method) &&
                     (
                         ClrTypeUtilities.AreSame(method.DeclaringType, typeof(System.Collections.IList)) ||
@@ -4058,11 +4061,20 @@ internal class MemberLookup {
                     )
             }
             var candidates IReadOnlyList[MethodInfo] = inputCandidates
-            if candidates.Any(IsUntypedCollectionSlot) &&
+            if clrType.IsArray &&
+                Conversion.OneDimensionalArrayElement(receiverType) is {} element &&
+                Conversion.NeedsSymbolicNominalProof(element) &&
+                !Conversion.IsReferenceLikeTarget(element.StripToBareShape()) {
+                // A value-element array does not implement the interfaces of its erased array.
+                candidates = candidates
+                    .Where((method MethodInfo) -> method.DeclaringType is not{IsInterface: true, IsGenericType: true})
+                    .ToArray()
+            }
+            if candidates.Any(IsHiddenCollectionSlot) &&
                 SafeGetMethodsIncludingSelfAndInterfaces(clrType, candidates[0].Name).Any(
                     (method MethodInfo) -> method.DeclaringType?.IsInterface == false
                 ) {
-                candidates = candidates.Where((method MethodInfo) -> !IsUntypedCollectionSlot(method)).ToArray()
+                candidates = candidates.Where((method MethodInfo) -> !IsHiddenCollectionSlot(method)).ToArray()
             }
             var hasWideningInterfaceCandidate = false
             for candidate in candidates {

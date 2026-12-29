@@ -5903,7 +5903,7 @@ internal partial class ExpressionBinder {
                     )
                     .ToList(),
                 clrType,
-                effectiveReceiverType,
+                if clrType?.IsArray == true { receiver.Type } else { effectiveReceiverType },
                 arguments,
                 conversions,
                 if argumentNames.IsDefault {
@@ -7192,7 +7192,8 @@ internal partial class ExpressionBinder {
             }
             let parameter = parameters[paramIndex]
             let argument = arguments[i]
-            if argument is BoundErrorExpression{InvalidLambdaReturns: true} {
+            if argument is BoundErrorExpression{InvalidLambdaReturns: true} ||
+                Diagnostics.HasErrorIn(ce.Arguments[i].Location) {
                 reported = true
                 continue
             }

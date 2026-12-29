@@ -2652,7 +2652,11 @@ internal class ConversionClassifier {
                         paramIndex != expandedParamsIndex &&
                         selectedSlot != nil &&
                         Conversion.NeedsSymbolicNominalProof(selectedSlot) &&
-                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, selectedSlot) {
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, selectedSlot) &&
+                        !(
+                            Conversion.IsReferenceLikeTarget(argument.Type.StripToBareShape()) &&
+                                Conversion.HasClrArgumentRuntimeRelation(argument.Type, selectedSlot)
+                        ) {
                         substituted = selectedSlot
                     }
                     if substituted == nil {
@@ -5858,7 +5862,7 @@ internal class ConversionClassifier {
             ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericMethodParameter &&
             (
                 ClrNullability.GetParameterDeclaredState(parameter) != ClrNullabilityState.NotAnnotated ||
-                    Conversion.NeedsSymbolicNominalProof(target)
+                    (target.StripToBareShape() is not TypeParameterSymbol && TypeSymbol.ContainsTypeParameter(target))
             ) &&
             Conversion.HaveIdenticalTypeArgumentContracts(sourceBase, target.StripToBareShape()) &&
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceBase, target) {
@@ -9072,7 +9076,8 @@ internal class ConversionClassifier {
 
         private func HasDelegateParameterRefKindMismatch(targetType TypeSymbol, expression BoundExpression) bool {
             let bareTarget = targetType.StripToBareShape()
-            if !(bareTarget is DelegateTypeSymbol) && !ConversionMetadataHelpers.IsDelegateType(bareTarget) {
+            if bareTarget is not(DelegateTypeSymbol or FunctionTypeSymbol) &&
+                !ConversionMetadataHelpers.IsDelegateType(bareTarget) {
                 return false
             }
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareTarget, out _) {

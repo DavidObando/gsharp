@@ -416,6 +416,7 @@ import System.Linq
 import System.Linq.Expressions
 import System.Text
 class B { override func ToString() string -> "B" }
+struct S { var Value int32 }
 func FromVariadic(items ...B) string -> String.Join(",", items)
 func FromOpen[T class](items []T) string -> String.Join(",", items)
 func OpenReceiver[T](items []T) string -> items.SelectReceiver()
@@ -455,14 +456,59 @@ let expression Expression[Func[string?]] = () -> Picks.Write(nested)
 Console.WriteLine(expression.Compile()())
 Console.WriteLine(Picks.Fixed(fixedItems))
 Console.WriteLine(Picks.ArrayBase(fixedItems))
+let source = []S{S{Value: 42}}
+let destination = []S{S{Value: 0}}
+source.CopyTo(destination, 0)
+Console.WriteLine(destination[0].Value)
+let pairs = [](int32, B){(42, items[0])}
+Console.WriteLine(pairs.Contains(pairs[0]))
+let nullableItems = []B?{B(), nil}
+for value in nullableItems.Reverse() { Console.WriteLine(value?.ToString() ?? "nil") }
+Console.WriteLine(fixedItems.Reverse().Count())
+let joinTree Expression[Func[string]] = () -> String.Join(",", items)
+let concatTree Expression[Func[string]] = () -> String.Concat(items)
+Console.WriteLine(joinTree.Compile()())
+Console.WriteLine(concatTree.Compile()())
 `, "symbolic-array-overloads", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
         Assert.Equal(
             "B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\n" +
                 "write:1\nwrite:1\nwrite:1\nwrite:2\nformat:2\nformat:1\nformat:1\nformat:1\nformat:2\npicky:1\n" +
-                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\narray\ntyped\nbase:2\n",
+                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\narray\ntyped\nbase:2\n42\nTrue\nnil\nB\n2\nB,B\nBB\n",
             fixture.Run(dll)
         )
+    }
+
+    @Fact
+    func ImportedArgumentsKeepRefKindsAndStatedNonNullableSlots() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`#nullable enable
+namespace RefSlots;
+public delegate void Writer(ref int value);
+public delegate void Reader(in int value);
+public static class Api {
+    public static void Write(Writer action) {}
+    public static void Read(Reader action) {}
+}`, "StoredRefKindSlots")
+        let (code, output) = fixture.TryCompile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+import RefSlots
+class B {}
+func Ref(callback Action[int32]) { Api.Write(callback) }
+func In(callback Action[int32]) { Api.Read(callback) }
+func TaskValue(x B?) { let _ = Task.FromResult[B](x) }
+func TupleValue(x B?) { let _ = Tuple.Create[B, int32](x, 1) }
+func OpenValue[E class](x E?) { let _ = Task.FromResult[E](x) }
+func BadLambda(xs List[Action[B]]) { xs.Add((a B, b B) -> {}) }
+`, "stored-ref-kinds-and-nullability", executable: false, "/r:" + contract)
+        Assert.NotEqual(0, code)
+        Assert.Contains("to 'RefSlots.Writer'", output)
+        Assert.Contains("to 'RefSlots.Reader'", output)
+        Assert.Equal(2, output.Split("Cannot convert type 'B?' to 'B'").Length - 1)
+        Assert.Contains("Cannot convert type 'E?' to 'E'", output)
+        Assert.Contains("error GS0144: Function 'lambda' requires 1 arguments but was given 2", output)
+        Assert.Equal(6, output.Split(": error ").Length - 1)
     }
 
     @Fact
@@ -667,18 +713,24 @@ namespace Probe;
 public static class Mk {
     public static bool IsNil<T>(T v) => v is null;
     public static T Id<T>(T v) => v;
+    public static int Count<T>(System.Collections.Generic.IDictionary<string, T> v) => v.Count;
 }`, "ObliviousSlots")
         let dll = fixture.Compile(`import System
 import System.Collections.Generic
 import Probe
+class Entry {}
 func A[E](v List[E]?) bool -> Mk.IsNil[List[E]](v)
 func B[E](o object) bool -> Mk.IsNil[List[E]](o as List[E])
 func C[E](v List[E]?) List[E]? -> Mk.Id[List[E]](v)
+func Count[E](v Dictionary[string, E]) int32 -> Mk.Count(v)
 Console.WriteLine(A[int32](nil))
 Console.WriteLine(B[int32]("other"))
-Console.WriteLine(C[int32](nil) == nil)`, "oblivious-generic-slots", executable: true, "/r:" + lib)
+Console.WriteLine(C[int32](nil) == nil)
+Console.WriteLine(Count[Entry](Dictionary[string, Entry]{"k": Entry()}))
+Console.WriteLine(Mk.Count(map[string, Entry]{"k": Entry()}))`, "oblivious-generic-slots", executable: true, "/r:" +
+            lib)
         IlVerifier.Verify(dll, []string{lib})
-        Assert.Equal("True\nTrue\nTrue\n", fixture.Run(dll))
+        Assert.Equal("True\nTrue\nTrue\n1\n1\n", fixture.Run(dll))
     }
 
     @Fact

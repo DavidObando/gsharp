@@ -54,6 +54,7 @@ internal shared class ClrOverloadResolution {
         ContextualLambdaApplicability,
         MixedNilLambdaApplicability,
         ArrayToSpan,
+        ExpressionTreeArrayReference,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -9583,8 +9584,10 @@ internal shared class ClrOverloadResolution {
             // every overload set containing a `nil` argument ambiguous:
             // `Timer(cb, nil, 0, 1000)` stopped preferring .ctor(_, _, int, int)
             // over the Int64/UInt32 overloads and failed to bind at all.
-            let kindA = UnwrapDiagnosticConversion(a[i])
-            let kindB = UnwrapDiagnosticConversion(b[i])
+            let treeArrayA = a[i] == ImplicitConversionKind.ExpressionTreeArrayReference
+            let treeArrayB = b[i] == ImplicitConversionKind.ExpressionTreeArrayReference
+            let kindA = if treeArrayA { ImplicitConversionKind.Reference } else { UnwrapDiagnosticConversion(a[i]) }
+            let kindB = if treeArrayB { ImplicitConversionKind.Reference } else { UnwrapDiagnosticConversion(b[i]) }
             let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count {
                 symbolicSources[i]
             } else {
@@ -9690,6 +9693,12 @@ internal shared class ClrOverloadResolution {
                     cmp = 1
                 }
             }
+            // Expression trees cannot encode a span. Keep the array view before the enumeration fallback.
+            if treeArrayA && kindB == ImplicitConversionKind.Reference && IsGenericEnumerable(paramsB[i]) {
+                cmp = -1
+            } else if treeArrayB && kindA == ImplicitConversionKind.Reference && IsGenericEnumerable(paramsA[i]) {
+                cmp = 1
+            }
             if cmp > 0 {
                 return false
             }
@@ -9731,6 +9740,9 @@ internal shared class ClrOverloadResolution {
     private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
         generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
         "System.Span`1"
+
+    private func IsGenericEnumerable(type Type) bool -> type.IsGenericType &&
+        type.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1"
 
     /// A `default` argument (identity to every non-by-ref target) or a `nil`
     /// argument (no CLR type; a reference or `Nullable<T>` target).

@@ -5367,6 +5367,15 @@ internal partial class ExpressionBinder {
                         ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
                     }
                 }
+                if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true &&
+                    !clrParameterType.IsByRef &&
+                    Conversion.OneDimensionalArrayElement(nativeTarget) is {} element &&
+                    ConversionMetadataHelpers.IsObjectType(element.StripToBareShape()) &&
+                    Conversion.OneDimensionalArrayElement(sourceType) != nil &&
+                    !VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) &&
+                    Conversion.ProvesNominalReference(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExpressionTreeArrayReference
+                }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
                 let hasOpenSlot = TypeSymbol.ContainsTypeParameter(sourceType) ||
