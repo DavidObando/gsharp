@@ -66,7 +66,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports GS0706: a 'catch' clause whose type is not an exception (C# CS0155).
     /// @param location The text location of the clause type.
     /// @param type The type that the clause names.
-    func ReportCatchTypeNotException(location TextLocation, type TypeSymbol) -> Report(
+    internal func ReportCatchTypeNotException(location TextLocation, type TypeSymbol) -> Report(
         location,
         DiagnosticDescriptors.CatchTypeNotException,
         type
