@@ -1346,6 +1346,9 @@ internal partial class ExpressionBinder {
             // parameter with the same parameter count, so the other overloads
             // are not viable receivers for it.
             let methods = FilterCandidatesByDeferredLambdaShape(probe.Methods, offset, ce, deferredIndices)
+            let hasNonArrayParamsCandidate = probe.Methods.Any(
+                candidate -> ClrOverloadResolution.HasNonArrayParamsCarrier(candidate)
+            )
             let argTypes = [boundArgs.Length + offset]Type?
             if offset == 1 {
                 // offset is 1 only for a probe collected with includeExtensions:
@@ -1415,7 +1418,8 @@ internal partial class ExpressionBinder {
                     argTypes,
                     explicitTypeArgs,
                     deferredArgumentNames,
-                    symbolicArgumentClassifier
+                    symbolicArgumentClassifier,
+                    hasNonArrayParamsCandidate
                 ) {
                 return
             }
@@ -1425,7 +1429,8 @@ internal partial class ExpressionBinder {
                 explicitTypeArgs,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: deferredArgumentNames,
-                symbolicArgumentConversionClassifier: symbolicArgumentClassifier
+                symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                hasNonArrayParamsCandidate: hasNonArrayParamsCandidate
             )
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                 resolution.Best is not{} probeMethod {
@@ -1810,6 +1815,7 @@ internal partial class ExpressionBinder {
     /// @param explicitTypeArgs The explicit method type arguments.
     /// @param argumentNames The argument names.
     /// @param symbolicArgumentClassifier The symbolic argument classifier for the other arguments.
+    /// @param hasNonArrayParamsCandidate Whether the full candidate set has a non-array params carrier.
     /// @returns `true` when every deferred literal has a target.
     private func TryBindDeferredLambdasPerCandidate(
         candidates IReadOnlyList[MethodInfo],
@@ -1824,7 +1830,8 @@ internal partial class ExpressionBinder {
         argumentNames IReadOnlyList[string?]?,
         symbolicArgumentClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
-        )?
+        )?,
+        hasNonArrayParamsCandidate bool
     ) bool {
         let survivors = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
         let baseArgs = [argTypes.Length]TypeSymbol
@@ -1845,7 +1852,8 @@ internal partial class ExpressionBinder {
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
                 anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
-                    deferredIndices.Contains(index - offset)
+                    deferredIndices.Contains(index - offset),
+                hasNonArrayParamsCandidate: hasNonArrayParamsCandidate
             )
         }
         let survivorShapes = List[MethodInfo]()

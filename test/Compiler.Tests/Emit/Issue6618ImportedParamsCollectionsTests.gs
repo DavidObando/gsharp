@@ -796,14 +796,38 @@ Console.WriteLine(MetadataTokens.GetToken(MetadataTokens.TypeDefinitionHandle(1)
     }
 
     @Fact
-    func ExpandedAndNormalCandidatesUseBetterConversions() {
-        // Roslyn C# 13 selects the array, span, and array overloads respectively.
+    func OnlyNonArrayCarriersCompeteWithNormalForms() {
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.ObjectOrArray(1))
 Console.WriteLine(Contracts.ObjectOrSpan(1))
 Console.WriteLine(Contracts.LongOrArray(1))
-`, "array\nspan\narray\n")
+`, "object\nspan\nlong\n")
+    }
+
+    @Fact
+    func OptionalArgumentsBeatArrayExpansion() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.F2(1))
+Console.WriteLine(Contracts.G2(1))
+`, "nullable+optional\nnullable+optional\n")
+    }
+
+    @Fact
+    func ArrayFallbackPreservesReleasedSelections() {
+        AssertRuntime(`import System
+import Probe
+let values = []int32{1}
+let fn Func[int32] = () -> 1
+let n int32? = 1
+Console.WriteLine(Contracts.ByteOrExpanded(5))
+Console.WriteLine(Contracts.SpanOrExpanded(values))
+Console.WriteLine(Contracts.DelegateBase(fn))
+Console.WriteLine(Contracts.NullableOrExpanded(n))
+Console.WriteLine(Contracts.FuncOrExpanded((x int32) -> x + 1))
+Console.WriteLine(Contracts.FixedPairOrExpanded(5, "a"))
+`, "byte\nspan\nmulticast\nnullable-long\nfunc\nfixed\n")
     }
 
     @Fact
@@ -848,27 +872,20 @@ func f() int32 -> Contracts.RequiredSpan()
     }
 
     @Fact
-    func NormalFormBreaksOnlyEqualConversionTies() {
-        // Roslyn C# 13 prefers the non-generic overload first, then normal form.
+    func ArrayExpansionDoesNotCompeteWithANormalForm() {
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.GenericOrArray(1))
 Console.WriteLine(Contracts.OptionalOrArray(1))
-`, "array\nnormal\n")
+`, "generic\nnormal\n")
     }
 
     @Fact
-    func MixedFormsWithIncomparableConversionsStayAmbiguous() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            // Roslyn C# 13 reports CS0121: each overload has a better conversion.
-            let (exit, log) = fixture.Compile(`import Probe
-func f() string -> Contracts.CrossedConversions(1, 1)
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-        }
+    func ArrayExpansionDoesNotCompeteWithCrossedConversions() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.CrossedConversions(1, 1))
+`, "normal\n")
     }
 
     @Fact
@@ -1672,6 +1689,22 @@ namespace Probe {
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
  public static class Contracts {
+  public static string F2(int? a, int b = 7) => "nullable+optional";
+  public static string F2(double a, params string[] b) => "double+params";
+  public static string G2(int? a, int b = 7) => "nullable+optional";
+  public static string G2(long a, params string[] b) => "long+params";
+  public static string ByteOrExpanded(byte a) => "byte";
+  public static string ByteOrExpanded(params object[] a) => "expanded";
+  public static string SpanOrExpanded(ReadOnlySpan<int> a) => "span";
+  public static string SpanOrExpanded(IEnumerable<int> a, params string[] b) => "expanded";
+  public static string DelegateBase(MulticastDelegate a) => "multicast";
+  public static string DelegateBase(Delegate a) => "delegate";
+  public static string NullableOrExpanded(long? a) => "nullable-long";
+  public static string NullableOrExpanded(decimal? a, params object[] b) => "expanded";
+  public static string FuncOrExpanded(Func<int, long> a) => "func";
+  public static string FuncOrExpanded(Delegate a, params object[] b) => "expanded";
+  public static string FixedPairOrExpanded(byte a, string b) => "fixed";
+  public static string FixedPairOrExpanded(object a, params object[] b) => "expanded";
   public static string Original(params OriginalAdd xs) => string.Join(",", xs.Items);
   public static string Optional(params OptionalAdd xs) => xs.Last;
   public static string Untyped(params UntypedAdd xs) => xs.Last;
