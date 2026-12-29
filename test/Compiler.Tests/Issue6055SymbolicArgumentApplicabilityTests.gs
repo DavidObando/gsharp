@@ -286,6 +286,7 @@ public class Picker {
 import System
 import System.Collections.Generic
 import System.Linq
+import System.Linq.Expressions
 import System.Text
 class B { override func ToString() string -> "B" }
 func FromVariadic(items ...B) string -> String.Join(",", items)
@@ -323,6 +324,8 @@ Console.WriteLine(nested.Compare(nested))
 let strings = []string{"a", "b"}
 Console.WriteLine(strings.SequenceEqual(strings, StringComparer.Ordinal))
 Console.WriteLine(OpenReceiver[int32]([]int32{42}))
+let expression Expression[Func[string?]] = () -> Picks.Write(nested)
+Console.WriteLine(expression.Compile()())
 Console.WriteLine(Picks.Fixed(fixedItems))
 Console.WriteLine(Picks.ArrayBase(fixedItems))
 `, "symbolic-array-overloads", executable: true, "/r:" + contract)
@@ -330,7 +333,7 @@ Console.WriteLine(Picks.ArrayBase(fixedItems))
         Assert.Equal(
             "B,B\nB,B\nBB\nB,B\nB,B\nB,B\nB,B\nspan\nspan\nspan\nspan\n" +
                 "write:1\nwrite:1\nwrite:1\nwrite:2\nformat:2\nformat:1\nformat:1\nformat:1\nformat:2\npicky:1\n" +
-                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\ntyped\nbase:2\n",
+                "readonly:1\nextend:1\ncompare:2\nTrue\nsequence\narray\ntyped\nbase:2\n",
             fixture.Run(dll)
         )
     }

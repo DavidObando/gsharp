@@ -6365,7 +6365,11 @@ internal partial class ExpressionBinder {
                         methodTypeArguments
                     )
                     if span && VariadicCarriers.GetImplicitArraySpanOperand(receiverType, target) != nil {
-                        return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
+                        return if function?.IsExpressionTreeBody == true {
+                            ClrOverloadResolution.ImplicitConversionKind.None
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
+                        }
                     }
                     if symbolicArray {
                         return ClassifySubstitutedCallArgument(receiver, target, conversions)

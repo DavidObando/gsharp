@@ -1968,6 +1968,14 @@ internal shared class ClrOverloadResolution {
             if requiresIdentity {
                 return ClrTypeUtilities.AreSame(parameterType, receiverClr)
             }
+            if !parameters[0].ParameterType.IsByRef &&
+                IsSpanTarget(parameterType) &&
+                Conversion.OneDimensionalArrayElement(receiver) != nil {
+                return VariadicCarriers.GetImplicitArraySpanOperand(
+                    receiver,
+                    ClrNullability.GetParameterTypeSymbol(parameters[0])
+                ) != nil
+            }
             return ClassifyImplicit(parameterType, receiverClr) != ImplicitConversionKind.None ||
                 Conversion
                     .ClassifyNonStructural(receiver, ClrNullability.GetParameterTypeSymbol(parameters[0]))
@@ -2006,6 +2014,11 @@ internal shared class ClrOverloadResolution {
                 )
                 .ToHashSet(GenericParameterIdentityComparer.Instance)
             return ExtensionReceiverBoundsMayApply(method, receiver, parameterType, bounds, independent)
+        }
+        if !parameters[0].ParameterType.IsByRef &&
+            IsSpanTarget(parameterType) &&
+            Conversion.OneDimensionalArrayElement(receiver) != nil {
+            return ExtensionReceiverBoundsMayApply(method, receiver, parameterType, bounds, argumentDependent)
         }
         let operators = List[MethodInfo]()
         ClrOperatorResolution.CollectOperators(receiverClr, "op_Implicit", operators)
@@ -4767,6 +4780,15 @@ internal shared class ClrOverloadResolution {
             parameterType
         }
         let receiverClr = GetEffectiveExtensionReceiverClrType(receiver)
+        if !parameterType.IsByRef &&
+            !closedReceiver.ContainsGenericParameters &&
+            IsSpanTarget(closedReceiver) &&
+            Conversion.OneDimensionalArrayElement(receiver) != nil {
+            return VariadicCarriers.GetImplicitArraySpanOperand(
+                receiver,
+                ClrNullability.GetParameterTypeSymbol(parameter)
+            ) != nil
+        }
         return if closedReceiver.ContainsGenericParameters {
             receiverClr is {} source && OpenExtensionReceiverStandardShapeMayApply(source, closedReceiver)
         } else {

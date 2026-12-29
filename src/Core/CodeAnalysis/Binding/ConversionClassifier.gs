@@ -3019,6 +3019,14 @@ internal class ConversionClassifier {
                             rejectionTargetType,
                             out var spanArgument
                         ) {
+                        let spanCall = if spanArgument is BoundConversionExpression conversion {
+                            conversion.Expression
+                        } else {
+                            spanArgument
+                        }
+                        if spanCall is BoundClrConversionCallExpression {
+                            spanCall.ImplicitConversionOperand = argument
+                        }
                         rebound = spanArgument
                     } else if checkConstrainedNullableArguments &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
