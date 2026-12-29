@@ -902,7 +902,8 @@ Console.WriteLine(Box[Item](items).Value.Value)
     @Fact
     func ExplicitInterfaceMethodGroupsYieldOnlyToApplicableExtensions() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let contract = fixture.CompileCSharp(`namespace ExplicitGroups;
+        let contract = fixture.CompileCSharp(`using System;
+namespace ExplicitGroups;
 public interface IOperations {
     string Name();
     string Name(int value);
@@ -911,19 +912,43 @@ public class Receiver : IOperations {
     string IOperations.Name() => "interface";
     string IOperations.Name(int value) => "hidden";
 }
+public class ReceiverWithOwn : Receiver {
+    public string Name(string value) => "own";
+}
+public class ReceiverWithExtension : ReceiverWithOwn {}
+public interface IZero { string Name(); }
+public class ReceiverWithZero : IZero { string IZero.Name() => "zero"; }
 public static class Extensions {
     public static string Name(this Receiver receiver, int value) => "extension";
+    public static string Name(this ReceiverWithExtension receiver, string value) => "not selected";
+    public static string Name(this ReceiverWithZero receiver, int value) => "extension argument";
+}
+public static class Api {
+    public static string Take(Func<int, string> fn) => fn(1);
+    public static T Infer<T>(Func<int, T> fn) => fn(1);
 }`, "ExplicitGroupContracts")
         let dll = fixture.Compile(`import System
 import ExplicitGroups
 let receiver = Receiver()
 let extension (int32) -> string = receiver.Name
 let fallback () -> string = receiver.Name
+let own (string) -> string = ReceiverWithExtension().Name
+let inheritedExtension (int32) -> string = ReceiverWithExtension().Name
+let inheritedFallback () -> string = ReceiverWithOwn().Name
 Console.WriteLine(extension(1))
 Console.WriteLine(fallback())
+Console.WriteLine(own(""))
+Console.WriteLine(inheritedExtension(1))
+Console.WriteLine(inheritedFallback())
+Console.WriteLine(Api.Take(ReceiverWithZero().Name))
+Console.WriteLine(Api.Infer(ReceiverWithZero().Name))
+Console.WriteLine(Api.Infer[string](ReceiverWithZero().Name))
 `, "explicit-interface-method-group-precedence", executable: true, "/r:" + contract)
         IlVerifier.Verify(dll, []string{contract})
-        Assert.Equal("extension\ninterface\n", fixture.Run(dll))
+        Assert.Equal(
+            "extension\ninterface\nown\nextension\ninterface\nextension argument\nextension argument\nextension argument\n",
+            fixture.Run(dll)
+        )
     }
 
     @Fact

@@ -1447,19 +1447,25 @@ internal class ConversionClassifier {
         // target delegate signature drives overload selection. Resolve it here,
         // where the expected type is known, before classifying conversions.
         if expression is BoundClrMethodGroupExpression{ResolvedMethod: nil} clrMethodGroup {
-            if clrMethodGroup.PreferredExtension is {} extension {
-                let mark = Diagnostics.Count
-                let converted = switch extension {
-                    case imported is BoundClrMethodGroupExpression:
-                    BindClrMethodGroupConversion(diagnosticLocation, imported, type!!)
-                    case source is BoundMethodGroupExpression:
-                    BindUserMethodGroupConversion(diagnosticLocation, source, type!!)
-                    default: BoundErrorExpression(nil)
+            if !clrMethodGroup.PreferredGroups.IsDefaultOrEmpty {
+                for preferred in clrMethodGroup.PreferredGroups {
+                    let mark = Diagnostics.Count
+                    var ambiguous = false
+                    let MarkAmbiguous = () -> {
+                        ambiguous = true
+                    }
+                    let converted = switch preferred {
+                        case imported is BoundClrMethodGroupExpression:
+                        BindClrMethodGroupConversion(diagnosticLocation, imported, type!!, MarkAmbiguous)
+                        case source is BoundMethodGroupExpression:
+                        BindUserMethodGroupConversion(diagnosticLocation, source, type!!, MarkAmbiguous)
+                        default: BoundErrorExpression(nil)
+                    }
+                    if ambiguous || (converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark)) {
+                        return converted
+                    }
+                    Diagnostics.TruncateTo(mark)
                 }
-                if converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark) {
-                    return converted
-                }
-                Diagnostics.TruncateTo(mark)
             }
             return BindClrMethodGroupConversion(diagnosticLocation, clrMethodGroup, type!!)
         }
@@ -3646,7 +3652,8 @@ internal class ConversionClassifier {
     func BindClrMethodGroupConversion(
         diagnosticLocation TextLocation,
         group BoundClrMethodGroupExpression,
-        targetType TypeSymbol
+        targetType TypeSymbol,
+        markAmbiguous(() -> void)? = nil
     ) BoundExpression {
         let delegateClr Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
             targetType,
@@ -4269,6 +4276,9 @@ internal class ConversionClassifier {
                 return resolved
             }
             if groupResolution is {} failedRes {
+                if failedRes.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
+                    markAmbiguous?.Invoke()
+                }
                 if failedRes.MissingAssemblyReference is {} failedMissingAsm {
                     Diagnostics.ReportMissingAssemblyReference(
                         diagnosticLocation,
@@ -4363,7 +4373,8 @@ internal class ConversionClassifier {
     func BindUserMethodGroupConversion(
         diagnosticLocation TextLocation,
         group BoundMethodGroupExpression,
-        targetType TypeSymbol
+        targetType TypeSymbol,
+        markAmbiguous(() -> void)? = nil
     ) BoundExpression {
         let groupName = group.Function?.Name ?? "<method group>"
         var targetParameterTypes ImmutableArray[TypeSymbol]
@@ -4486,6 +4497,7 @@ internal class ConversionClassifier {
                         !object.ReferenceEquals(pickDefinition, candidateDefinition) {
                         continue
                     }
+                    markAmbiguous?.Invoke()
                     Diagnostics.ReportCannotConvertMethodGroup(
                         diagnosticLocation,
                         groupName,

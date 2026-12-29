@@ -42,13 +42,13 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
         declaringType Type?,
         methodName string,
         candidates ImmutableArray[MethodInfo],
-        preferredExtension BoundExpression? = nil
+        preferredGroups ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression])
     ) : base(syntax) {
         Receiver = receiver
         DeclaringType = declaringType
         MethodName = methodName
         Candidates = candidates
-        PreferredExtension = preferredExtension
+        PreferredGroups = preferredGroups
     }
 
     /// Initializes a new instance of the (cref:BoundClrMethodGroupExpression)
@@ -101,7 +101,7 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
         get;
     }
 
-    internal prop PreferredExtension BoundExpression? {
+    internal prop PreferredGroups ImmutableArray[BoundExpression] {
         get;
     }
 

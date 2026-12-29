@@ -4031,41 +4031,36 @@ internal partial class ExpressionBinder {
                 candidates.Add(protectedCandidate)
             }
         }
-        var visible = candidates.ToImmutable()
-        var preferredExtension BoundExpression? = nil
+        if candidates.Count == 0 {
+            return false
+        }
+        let visible = candidates.ToImmutable()
+        var preferredGroups = default(ImmutableArray[BoundExpression])
         if !wantStatic &&
-            candidates.Any((candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate)) {
-            let ordinary = candidates
+            visible.Any((candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate)) {
+            let preferred = ImmutableArray.CreateBuilder[BoundExpression]()
+            let ordinary = visible
                 .Where((candidate MethodInfo) -> !MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate))
                 .ToImmutableArray()
             if !ordinary.IsEmpty {
-                visible = ordinary
+                preferred.Add(BoundClrMethodGroupExpression(nil, receiver, declaringType, name, ordinary))
+            }
+            let source = $scope.TryLookupExtensionFunctions(receiver.Type, name)
+            if !source.IsDefaultOrEmpty {
+                preferred.Add(BoundMethodGroupExpression(nil, receiver, source))
             } else {
-                let source = $scope.TryLookupExtensionFunctions(receiver.Type, name)
-                if !source.IsDefaultOrEmpty {
-                    preferredExtension = BoundMethodGroupExpression(nil, receiver, source)
-                } else {
-                    let imported = CollectApplicableExtensionTypeArgumentCandidates(
-                        receiver.Type,
-                        name,
-                        hasDirectInstanceCandidates: true
-                    )
-                    if imported.Count > 0 {
-                        preferredExtension = BoundClrMethodGroupExpression(
-                            nil,
-                            receiver,
-                            nil,
-                            name,
-                            imported.ToImmutableArray()
-                        )
-                    }
+                let imported = CollectApplicableExtensionTypeArgumentCandidates(
+                    receiver.Type,
+                    name,
+                    hasDirectInstanceCandidates: true
+                )
+                if imported.Count > 0 {
+                    preferred.Add(BoundClrMethodGroupExpression(nil, receiver, nil, name, imported.ToImmutableArray()))
                 }
             }
+            preferredGroups = preferred.ToImmutable()
         }
-        if visible.IsEmpty {
-            return false
-        }
-        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, visible, preferredExtension)
+        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, visible, preferredGroups)
         return true
     }
 
@@ -6580,7 +6575,22 @@ internal partial class ExpressionBinder {
                 if sourceIndex < 0 || sourceIndex >= arguments.Count {
                     return nil
                 }
-                return ResolveMethodGroupInferenceSignature(arguments[sourceIndex], delegateParameterTypes, projectType)
+                let argument = arguments[sourceIndex]
+                if ResolveMethodGroupInferenceSignature(argument, delegateParameterTypes, projectType) is {} signature {
+                    return signature
+                }
+                if argument is BoundClrMethodGroupExpression group && !group.PreferredGroups.IsDefaultOrEmpty {
+                    for preferred in group.PreferredGroups {
+                        if ResolveMethodGroupInferenceSignature(
+                            preferred,
+                            delegateParameterTypes,
+                            projectType
+                        ) is {} preferredSignature {
+                            return preferredSignature
+                        }
+                    }
+                }
+                return nil
             }
         }
 
