@@ -372,16 +372,6 @@ internal class MemberLookup {
             }
             hasSetOnlyIndexer |= visibleGetter == nil
         }
-        // The released binder failed to materialize expanded nullable-value arrays for indexers.
-        let hasUnsupportedReleasedExpansion = properties.Any(
-            property -> {
-                let parameters = property.GetIndexParameters()
-                return parameters.Length > 0 &&
-                    ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
-                    parameters[^1].ParameterType.GetElementType() is {} element &&
-                    NullableLifting.IsValueTypeNullableClr(element)
-            }
-        )
         if hasSymbolicArgument || hasSetOnlyIndexer {
             let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]()
             var missingSymbolicArg MissingAssemblyReferenceInfo? = nil
@@ -564,12 +554,22 @@ internal class MemberLookup {
                     )
                     .ToList()
                 // The released symbolic path compares both forms of array indexers.
-                let winnerProperty = if hasUnsupportedReleasedExpansion ||
-                    boundArguments.Any(ClrOverloadResolution.RequiresContextualOverloadRanking) {
-                    Rank(applicable)
-                } else {
-                    Rank(releasedApplicable) ?? Rank(applicable)
+                var releasedWinner PropertyInfo? = nil
+                if !boundArguments.Any(ClrOverloadResolution.RequiresContextualOverloadRanking) {
+                    releasedWinner = Rank(releasedApplicable)
+                    // The released binder could not materialize this expanded form.
+                    if releasedWinner != nil &&
+                        releasedApplicable.Any(
+                            candidate -> candidate.IsExpanded &&
+                                object.ReferenceEquals(candidate.Property, releasedWinner) &&
+                                ClrOverloadResolution.IsUnsupportedReleasedIndexerCarrier(
+                                    candidate.Property.GetIndexParameters()[^1].ParameterType
+                                )
+                        ) {
+                        releasedWinner = nil
+                    }
                 }
+                let winnerProperty = releasedWinner ?? Rank(applicable)
                 if winnerProperty != nil {
                     indexer = winnerProperty
                     let winParams = indexer!!.GetIndexParameters()
@@ -670,7 +670,7 @@ internal class MemberLookup {
                 }
             },
             boundArguments: boundArguments,
-            contextualProbe: hasUnsupportedReleasedExpansion
+            releasedIndexerRanking: true
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
             if resolution.MissingAssemblyReference is {} missingIndexerRef {

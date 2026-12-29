@@ -880,7 +880,8 @@ internal shared class ClrOverloadResolution {
         boundArgumentOffset int32 = 0,
         requireUniqueApplicable bool = false,
         staticRecoveryContext bool = false,
-        contextualProbe bool = false
+        contextualProbe bool = false,
+        releasedIndexerRanking bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -915,6 +916,8 @@ internal shared class ClrOverloadResolution {
             CallCandidateRecorder.RecordMethods(candidateList)
         }
         let expandedCandidates = List[T]()
+        let nonArrayCarriers = HashSet[T]()
+        var hasParamsCandidate = false
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
                 continue
@@ -937,6 +940,7 @@ internal shared class ClrOverloadResolution {
                     explicitTypeArgs,
                     projectTypeArgument,
                     applicable,
+                    out var carrier,
                     interpolatedStringArgs,
                     argumentNames,
                     recoverSymbols,
@@ -957,6 +961,12 @@ internal shared class ClrOverloadResolution {
                     trailingParameterCountToIgnore,
                     missingArgHierarchy
                 )
+                if carrier != nil {
+                    hasParamsCandidate = true
+                    if !carrier.IsArray {
+                        nonArrayCarriers.Add(rawCandidate)
+                    }
+                }
             } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
                 if firstMissingRef == nil &&
                     ShouldRecordUnprojectableMissingRef(
@@ -1012,7 +1022,8 @@ internal shared class ClrOverloadResolution {
                 type -> type is FunctionTypeSymbol function &&
                     MemberLookupHandleQueries.IsTaskShapedReturnImported(function.ReturnType)
             ) == true ||
-            HasLaterFixedTargetRanking(candidateList, applicable, argTypes, anonymousFunctionArgumentCheck)
+            !hasParamsCandidate &&
+            HasLaterFixedTargetRanking(applicable, argTypes, anonymousFunctionArgumentCheck)
         let legacyHierarchy = MissingArgHierarchyBox()
         let expandedForms = Dictionary[
             T,
@@ -1021,7 +1032,8 @@ internal shared class ClrOverloadResolution {
                     (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
                 ],
                 Missing MissingAssemblyReferenceInfo?,
-                Hierarchy MissingArgHierarchyBox
+                Hierarchy MissingArgHierarchyBox,
+                Carrier Type?
             )
         ]()
         let Expand = func(rawCandidate T)(
@@ -1029,7 +1041,8 @@ internal shared class ClrOverloadResolution {
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ],
             Missing MissingAssemblyReferenceInfo?,
-            Hierarchy MissingArgHierarchyBox
+            Hierarchy MissingArgHierarchyBox,
+            Carrier Type?
         ) {
             if expandedForms.TryGetValue(rawCandidate, out var cached) {
                 return cached
@@ -1041,6 +1054,7 @@ internal shared class ClrOverloadResolution {
                 RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
             }
             var missing MissingAssemblyReferenceInfo? = nil
+            var carrier Type? = nil
             currentHierarchy = hierarchy
             try {
                 EvaluateExpandedParamsCandidate(
@@ -1049,6 +1063,7 @@ internal shared class ClrOverloadResolution {
                     explicitTypeArgs,
                     projectTypeArgument,
                     forms,
+                    out carrier,
                     interpolatedStringArgs,
                     argumentNames,
                     recoverSymbols,
@@ -1082,7 +1097,7 @@ internal shared class ClrOverloadResolution {
             } finally {
                 currentHierarchy = missingArgHierarchy
             }
-            let result = (Forms: forms, Missing: missing, Hierarchy: hierarchy)
+            let result = (Forms: forms, Missing: missing, Hierarchy: hierarchy, Carrier: carrier)
             expandedForms.Add(rawCandidate, result)
             return result
         }
@@ -1096,11 +1111,13 @@ internal shared class ClrOverloadResolution {
                     !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
             ) {
             for candidate in candidateList {
-                if object.ReferenceEquals(candidate, nil) ||
-                    HasNonArrayParamsCarrier(candidate, trailingParameterCountToIgnore?(candidate) ?? 0) {
+                if object.ReferenceEquals(candidate, nil) || nonArrayCarriers.Contains(candidate) {
                     continue
                 }
                 let expanded = Expand(candidate)
+                if expanded.Carrier is {IsArray: false} {
+                    continue
+                }
                 legacy.AddRange(
                     expanded.Forms.Where(
                         form -> IsReleasedApplicable(
@@ -1141,6 +1158,13 @@ internal shared class ClrOverloadResolution {
                 modernRanking: false
             )
             if released.Outcome == ResolutionOutcome.Resolved &&
+                !(
+                    releasedIndexerRanking &&
+                        released.IsExpanded &&
+                        released.Best is {} indexGetter &&
+                        expandedForms.TryGetValue(indexGetter, out var indexForm) &&
+                        IsUnsupportedReleasedIndexerCarrier(indexForm.Carrier)
+                ) &&
                 (
                     boundArguments == nil ||
                         legacy.Any(
@@ -1269,7 +1293,8 @@ internal shared class ClrOverloadResolution {
                             preferDerivedDeclaringType: preferDerivedDeclaringType,
                             requireUniqueApplicable: mixed,
                             staticRecoveryContext: staticRecoveryContext,
-                            contextualProbe: contextualProbe
+                            contextualProbe: contextualProbe,
+                            releasedIndexerRanking: releasedIndexerRanking
                         )
                         if retry.Outcome == ResolutionOutcome.Resolved {
                             return retry
@@ -1316,7 +1341,8 @@ internal shared class ClrOverloadResolution {
                     preferDerivedDeclaringType: preferDerivedDeclaringType,
                     requireUniqueApplicable: requireUniqueApplicable,
                     staticRecoveryContext: staticRecoveryContext,
-                    contextualProbe: contextualProbe
+                    contextualProbe: contextualProbe,
+                    releasedIndexerRanking: releasedIndexerRanking
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1371,12 +1397,17 @@ internal shared class ClrOverloadResolution {
     internal func CallRequiresContextualOverloadRanking(call CallExpressionSyntax) bool ->
     call.Arguments.Any(argument -> RequiresContextualLambdaSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)))
 
+    internal func IsUnsupportedReleasedIndexerCarrier(carrier Type?) bool ->
+    carrier != nil &&
+        carrier.IsArray &&
+        carrier.GetElementType() is {} element &&
+        NullableLifting.IsValueTypeNullableClr(element)
+
     private func RequiresContextualLambdaSyntax(syntax ExpressionSyntax?) bool ->
     OverloadResolver.GetLambdaArgumentSyntax(syntax) is {} lambda &&
         (lambda.IsAsync || lambda.Parameters.Any(parameter -> parameter.Type == nil))
 
     private func HasLaterFixedTargetRanking[T MethodBase](
-        methods IReadOnlyCollection[T],
         candidates List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
@@ -1385,19 +1416,6 @@ internal shared class ClrOverloadResolution {
     ) bool {
         if candidates.Count < 2 {
             return false
-        }
-        for method in methods {
-            if object.ReferenceEquals(method, nil) {
-                continue
-            }
-            try {
-                let parameters = method.GetParameters()
-                if parameters.Length > 0 && IsParamsArrayParameter(parameters[^1]) {
-                    return false
-                }
-            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                continue
-            }
         }
         // #6752 and #6799 compare fixed delegate or literal targets. Keep
         // those fixes when no other supplied argument distinguishes the signatures.
@@ -1662,19 +1680,6 @@ internal shared class ClrOverloadResolution {
             preferDerivedDeclaringType,
             modernRanking
         )
-    }
-
-    private func HasNonArrayParamsCarrier(method MethodBase, trailingParameterCountToIgnore int32) bool {
-        try {
-            let parameters = method.GetParameters()
-            let slot = parameters.Length - NormalizeIgnoredTrailingParameterCount(
-                method,
-                trailingParameterCountToIgnore
-            ) - 1
-            return slot >= 0 && !parameters[slot].ParameterType.IsArray && IsParamsArrayParameter(parameters[slot])
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return false
-        }
     }
 
     private func HasSymbolicConversionMismatch(conversions []ImplicitConversionKind) bool {
@@ -6998,6 +7003,7 @@ internal shared class ClrOverloadResolution {
         applicable List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
+        out paramsCarrier Type?,
         interpolatedStringArgs IReadOnlyList[bool]? = nil,
         argumentNames IReadOnlyList[string?]? = nil,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = nil,
@@ -7032,6 +7038,12 @@ internal shared class ClrOverloadResolution {
             let ignoredCount = trailingParameterCountToIgnore?(rawCandidate) ?? 0
             let rawParameters = rawCandidate.GetParameters()
             let ignoredTrailingParameters = Math.Clamp(ignoredCount, 0, rawParameters.Length)
+            let paramsIndex = rawParameters.Length - ignoredTrailingParameters - 1
+            paramsCarrier = if paramsIndex >= 0 && IsParamsArrayParameter(rawParameters[paramsIndex]) {
+                rawParameters[paramsIndex].ParameterType
+            } else {
+                nil
+            }
             // Issue #1325: when a candidate must be closed over a
             // same-compilation user value type — erased to a `System.Object`
             // placeholder — live-reflection `MakeGenericMethod` rejects the
@@ -7760,6 +7772,7 @@ internal shared class ClrOverloadResolution {
         applicable List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
+        out paramsCarrier Type?,
         interpolatedStringArgs IReadOnlyList[bool]? = nil,
         argumentNames IReadOnlyList[string?]? = nil,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = nil,
@@ -7781,12 +7794,14 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
         missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
+        paramsCarrier = nil
         let rawParameters = rawCandidate.GetParameters()
         let rawIgnored = Math.Clamp(trailingParameterCountToIgnore?(rawCandidate) ?? 0, 0, rawParameters.Length)
         let rawParamsIndex = rawParameters.Length - rawIgnored - 1
         if rawParamsIndex < 0 || !IsParamsArrayParameter(rawParameters[rawParamsIndex]) {
             return
         }
+        paramsCarrier = rawParameters[rawParamsIndex].ParameterType
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
