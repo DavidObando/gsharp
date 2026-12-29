@@ -41,6 +41,27 @@ Console.WriteLine(Derived().Go())
     }
 
     @Fact
+    func RecoveryDoesNotReplaceAnUnboundLambdaBodyErrorWithAmbiguity() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`using System;
+namespace BareLookup {
+public class Imported {
+    public string Pick(Func<string,string> f) => f("s");
+    public string Pick(Func<int,string> f) => f(1);
+}
+}
+`, "BareLookup")
+        let (code, diagnostics) = fixture.TryCompile(`import BareLookup
+class Derived : Imported {
+    func Go() string -> Pick((z) -> Undefined(z))
+}
+`, "MissingLambdaBodyCall", false, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0130", diagnostics)
+        Assert.DoesNotContain("error GS0160", diagnostics)
+    }
+
+    @Fact
     func NestedRecoveryUsesTheSelectedLambdaTarget() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let output = fixture.Compile(`import System

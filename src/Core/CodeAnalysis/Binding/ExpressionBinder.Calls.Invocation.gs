@@ -7221,6 +7221,9 @@ internal partial class ExpressionBinder {
                 reported = true
                 continue
             }
+            if argument is BoundErrorExpression{IsDeferredUntargetedCallArgument: true} {
+                continue
+            }
             if requireSubstitutedParameter && ClrOverloadResolution.IsParamsArrayParameter(parameter) {
                 continue
             }

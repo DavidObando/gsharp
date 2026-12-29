@@ -81,7 +81,7 @@ Later cs2gs adoption remains tracked by #5242 and #5218.
 
 Imported instance members use ordinary member syntax. Static members are accessed through the imported type. Properties and indexers bind as property/index expressions or assignments.
 
-In a class with an imported base, a bare call that has no applicable overload can use an inherited method. This lookup does not change calls that already resolve.
+In a class with an imported base, a bare call that has no applicable overload can use an inherited method. Normal lookup runs first at each call site. In a nested class, an inherited static method can take precedence over a static method of an enclosing class.
 
 ```gsharp
 import System

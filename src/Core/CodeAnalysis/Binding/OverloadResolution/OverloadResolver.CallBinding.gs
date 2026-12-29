@@ -1861,7 +1861,9 @@ internal partial class OverloadResolver {
             deferredArrowLambdas
         )
         let isAmbiguous = recovered is BoundErrorExpression{IsRecoveredCallAmbiguity: true}
+        // A placeholder matches only the delegate shape, not the lambda body.
         if recovered == nil ||
+            (isAmbiguous && deferredArrowLambdas is {Count: > 0}) ||
             (!isAmbiguous && (recovered is BoundErrorExpression || Diagnostics.HasErrorSince(probeMark))) ||
             IsSameRecoveredMethod(recovered, resolution.RejectedCandidate) {
             restoreFlow?.Invoke()
