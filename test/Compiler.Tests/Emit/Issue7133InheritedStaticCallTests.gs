@@ -7,6 +7,23 @@ import Xunit
 
 class Issue7133InheritedStaticCallTests {
     @Fact
+    func ApplicableSourceInstanceHidesImportedStaticInSharedContext() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`namespace BareLookup {
+public class Imported { public static string F() => "imported"; }
+}
+`, "BareLookup")
+        let (code, output) = fixture.TryCompile(`import BareLookup
+open class SourceBase : Imported { func F() string -> "instance" }
+class Derived : SourceBase {
+    shared { func Go() string -> F() }
+}
+`, "MissingReceiver", false, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0130", output)
+    }
+
+    @Fact
     func BareLookupPreservesApplicableOverloadsAndLexicalPrecedence() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let api = fixture.CompileCSharp(`namespace BareLookup {

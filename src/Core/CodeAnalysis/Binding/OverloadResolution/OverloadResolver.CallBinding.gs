@@ -919,8 +919,11 @@ internal partial class OverloadResolver {
         out usePackageFunction bool
     ) BoundExpression? {
         usePackageFunction = false
+        let typeArgumentDiagnosticMark = Diagnostics.Count
         if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
-            return BoundErrorExpression(syntax)
+            // Let the ordinary binder distinguish bracketed indices from type arguments.
+            Diagnostics.TruncateTo(typeArgumentDiagnosticMark)
+            return nil
         }
         let name = syntax.Identifier.ValueText
         let PackageApplies = func() bool {
@@ -940,9 +943,9 @@ internal partial class OverloadResolver {
                 out _
             ) != UserCandidateMatchStatus.NoApplicableCandidate
         }
-        let BindSourceLevel = func(level StructSymbol, staticOnly bool) BoundExpression? {
+        let BindSourceLevel = func(level StructSymbol, enclosingStaticOnly bool) BoundExpression? {
             let methods = TypeMemberModel
-                .GetMethods(level, name, MemberQuery(!staticOnly, true, false, MemberKinds.Method))
+                .GetMethods(level, name, MemberQuery(!enclosingStaticOnly, true, false, MemberKinds.Method))
                 .Where(
                     (method FunctionSymbol) -> AccessibilityChecker.IsAccessible(
                         method.Accessibility,
@@ -960,20 +963,15 @@ internal partial class OverloadResolver {
                 typeSymbols,
                 false,
                 out var selected,
-                out var applicable
+                out var applicable,
+                staticContext: receiver == nil
             )
             if status == UserCandidateMatchStatus.NoApplicableCandidate {
-                return nil
-            }
-            if staticOnly && selected?.IsStatic != true {
-                let statics = applicable.Where((fn FunctionSymbol) -> fn.IsStatic).ToImmutableArray()
-                if statics.IsEmpty {
-                    return nil
-                }
-                selected = SelectInstanceOverloadOrReport(statics, arguments, syntax, name, argumentNames, level)
-                if selected == nil {
+                if receiver == nil && !applicable.IsEmpty && !applicable.Any((fn FunctionSymbol) -> fn.IsStatic) {
+                    Diagnostics.ReportUndefinedFunction(syntax.Identifier.Location, name, Scope, getCurrentFunction())
                     return BoundErrorExpression(syntax)
                 }
+                return nil
             }
             if selected is not{} winner {
                 Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, name)
@@ -991,7 +989,7 @@ internal partial class OverloadResolver {
                 nil
             }
         }
-        if BindSourceLevel(owner, receiver == nil) is {} ownCall {
+        if BindSourceLevel(owner, false) is {} ownCall {
             return ownCall
         }
         if hasPackageFunction && PackageApplies() {
@@ -1004,7 +1002,7 @@ internal partial class OverloadResolver {
             }
         }
         for level in owner.GetHierarchy() {
-            if level != owner && BindSourceLevel(level, receiver == nil) is {} inheritedCall {
+            if level != owner && BindSourceLevel(level, false) is {} inheritedCall {
                 return inheritedCall
             }
         }
