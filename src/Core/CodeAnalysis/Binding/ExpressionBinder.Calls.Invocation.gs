@@ -8431,7 +8431,12 @@ internal partial class ExpressionBinder {
             InspectClrSet(applicableImportedExts, offset: 1)
             if matchingInstance.Count == 0 && matchingExtensions.Count == 0 && !hasMatchingClr {
                 if !hasAnyGeneric {
-                    overloads.ReportTypeArgumentsOnNonGenericFunction(typeArgList, methodName, typeArgumentsBound: true)
+                    overloads.ReportTypeArgumentsOnNonGenericFunction(
+                        typeArgList,
+                        methodName,
+                        typeArgumentsBound: true,
+                        rejectedCall: ce
+                    )
                 } else {
                     let expectedArity = if matchingValueArityGenericArity > 0 {
                         matchingValueArityGenericArity

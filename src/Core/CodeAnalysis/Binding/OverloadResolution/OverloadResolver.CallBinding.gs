@@ -2983,7 +2983,7 @@ internal partial class OverloadResolver {
         if syntax.TypeArgumentList is {} unexpectedTypeArguments &&
             !function.IsGeneric &&
             !HasGenericCandidate(overloadSet) {
-            ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, function.Name)
+            ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, function.Name, rejectedCall: syntax)
             return BoundErrorExpression(nil)
         }
         var explicitOverloadTypeArguments = default(ImmutableArray[TypeSymbol])
@@ -3110,7 +3110,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 function.Name,
-                typeArgumentsBound: !explicitOverloadTypeArguments.IsDefault
+                typeArgumentsBound: !explicitOverloadTypeArguments.IsDefault,
+                rejectedCall: syntax
             )
             return BoundErrorExpression(nil)
         }
@@ -4468,17 +4469,19 @@ internal partial class OverloadResolver {
     /// @param typeArgumentList The type-argument list of the call.
     /// @param name The function name.
     /// @param typeArgumentsBound Whether overload selection already bound the type arguments.
+    /// @param rejectedCall The call whose candidate set rejected the type arguments.
     internal func ReportTypeArgumentsOnNonGenericFunction(
         typeArgumentList TypeArgumentListSyntax,
         name string,
-        typeArgumentsBound bool = false
+        typeArgumentsBound bool = false,
+        rejectedCall CallExpressionSyntax? = nil
     ) {
         if !typeArgumentsBound {
             for argument in typeArgumentList.Arguments {
                 let _ = bindTypeClause(argument)
             }
         }
-        if typeArgumentList.Parent is CallExpressionSyntax call {
+        if rejectedCall is {} call {
             Diagnostics.ReportInapplicableCall(
                 call,
                 () -> Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)

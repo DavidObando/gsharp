@@ -46,7 +46,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 methodName,
-                typeArgumentsBound: typeArgumentsAlreadyBound
+                typeArgumentsBound: typeArgumentsAlreadyBound,
+                rejectedCall: ce
             )
             return nil
         }

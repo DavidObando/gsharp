@@ -108,6 +108,8 @@ public class Mixed {
     public string F(int x) => "instance";
     public static string O(string s, out int x) { x = 9; return "out"; }
     public string O(string s) => "ordinary";
+    public string G(long n) => "instance";
+    public static string G<T>(System.Collections.Generic.List<T> values, int n) => typeof(T).Name;
     public static string Label(object x) => "imported";
     public string Label(int x) => "instance";
 }
@@ -130,6 +132,7 @@ public class ImportedInstance { public string F(object x, params object[] tail) 
 }
 `, "BareLookup")
         let program = fixture.Compile(`import System
+import System.Collections.Generic
 import System.IO
 import BareLookup
 class FromStatic : Mixed {
@@ -147,6 +150,7 @@ class FromOut : Mixed {
         let result = O("s", out var q)
         return result + q.ToString() + O("s", out _)
     }
+    func Generic() string -> G[int32](List[int32](), 1)
 }
 class FromOptional : HidesOptional { func Go() string -> F() }
 class FromHidden : HideLeaf { func Go() string -> F("a", 1) }
@@ -176,6 +180,7 @@ class Outer {
 }
 Console.WriteLine(FromStatic.Go() + "/" + FromStatic.Closure() + "/" + FromInitializer().Result)
 Console.WriteLine(FromOut().Go())
+Console.WriteLine(FromOut().Generic())
 Console.WriteLine(FromOptional().Go() + "/" + FromHidden().Go())
 Console.WriteLine(SourceDerived().Go() && SourceDerived().Group())
 Console.WriteLine(SourceDerived().WriteIt())
@@ -186,7 +191,7 @@ Console.WriteLine(FromSourceHider().Go())
         IlVerifier.Verify(program, []string{api})
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "static/static/static\nout9out\noptional/leaf\nTrue\nWa\nFalse\noverride\nsource static\n"
+                "static/static/static\nout9out\nInt32\noptional/leaf\nTrue\nWa\nFalse\noverride\nsource static\n"
                     .ReplaceLineEndings(Environment.NewLine)
             ),
             fixture.RunBytes(program)
