@@ -807,6 +807,16 @@ Console.WriteLine(Contracts.LongOrArray(1))
     }
 
     @Fact
+    func NullableConversionTiePrefersApplicableOptionalOverload() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.NullableOptionalOrDoubleParams(1))
+Console.WriteLine(Contracts.NullableOptionalOrLongParams(a: 1))
+Console.WriteLine(Contracts.LiftedOptionalOrDoubleParams(1))
+`, "optional\noptional\noptional\n")
+    }
+
+    @Fact
     func ExpandedErasedElementDoesNotCompeteWithNormalCollection() {
         AssertRuntime(`import System
 import System.Collections.Generic
@@ -1739,6 +1749,12 @@ namespace Probe {
   public static string GenericOrArray(params int[] xs) => "array";
   public static string OptionalOrArray(int x, int y = 0) => "normal";
   public static string OptionalOrArray(params int[] xs) => "array";
+  public static string NullableOptionalOrDoubleParams(int? a, int b = 7) => "optional";
+  public static string NullableOptionalOrDoubleParams(double a, params string[] b) => "expanded";
+  public static string NullableOptionalOrLongParams(int? a, int b = 7) => "optional";
+  public static string NullableOptionalOrLongParams(long a, params string[] b) => "expanded";
+  public static string LiftedOptionalOrDoubleParams(long? a, int b = 7) => "optional";
+  public static string LiftedOptionalOrDoubleParams(double a, params string[] b) => "expanded";
   public static string CrossedConversions(int a, object b) => "normal";
   public static string CrossedConversions(object a, int b, params int[] tail) => "expanded";
   public static string SignedLambda(Func<uint, long> f) => "long";

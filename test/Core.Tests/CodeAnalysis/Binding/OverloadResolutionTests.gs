@@ -466,11 +466,7 @@ open class OverloadResolutionTests {
     }
 
     @Fact
-    func Resolve_PrefersFewerParametersWhenOptionalsTie() {
-        // Issue #327: O_OneOptional(int, CancellationToken = default) and
-        // O_TwoOptional(int, CancellationToken = default, CancellationToken =
-        // default) both apply to a single int argument. The overload requiring
-        // fewer omitted optionals wins (C# §7.5.3.2).
+    func Resolve_AmbiguousWhenBothCandidatesNeedDefaults() {
         let oneOpt MethodInfo? = NativeMetadataFixtures
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_OneOptional", BindingFlags.Public | BindingFlags.Static)
@@ -478,8 +474,9 @@ open class OverloadResolutionTests {
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_TwoOptional", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{oneOpt!!, twoOpt!!}, []Type{typeof(int32)})
-        Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
-        Assert.Equal("O_OneOptional", result.Best!!.Name)
+        Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Ambiguous, result.Outcome)
+        Assert.Contains(oneOpt!!, result.Ambiguous)
+        Assert.Contains(twoOpt!!, result.Ambiguous)
     }
 
     @Fact

@@ -2615,6 +2615,20 @@ internal partial class OverloadResolver {
             if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
                 return true
             }
+            if IsUserCandidateAtLeastAsGoodAs(o, w, argTypes, anonymousFunctionArgs) {
+                return false
+            }
+            let wCount = EffectiveUserParameterCount(w, argTypes.Length)
+            let oCount = EffectiveUserParameterCount(o, argTypes.Length)
+            if wCount != oCount {
+                return ClrOverloadResolution.CompareUnequalFunctionForms(
+                    wCount,
+                    w.IsExpanded,
+                    oCount,
+                    o.IsExpanded,
+                    argTypes.Length
+                ) > 0
+            }
             if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs) {
                 return false
             }
@@ -3834,6 +3848,14 @@ internal partial class OverloadResolver {
             return hasStrictlyBetter
         }
 
+        private func EffectiveUserParameterCount(c UserCandidateRankData, argumentCount int32) int32 ->
+        ClrOverloadResolution.EffectiveParameterCount(
+            c.Candidate.Parameters.Length - (if c.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }),
+            argumentCount,
+            c.IsExpanded,
+            c.IsTailSlot.Contains(true)
+        )
+
         private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
             let wHasDef = w.DefaultsUsed > 0
             let forms = ClrOverloadResolution.CompareTiedFunctionForms(
@@ -4038,6 +4060,15 @@ internal partial class OverloadResolver {
                 paramB,
                 source
             )
+            if paramA != nil &&
+                paramB != nil &&
+                ClrOverloadResolution.IsNullableTargetRankedPair(
+                    ka,
+                    kb,
+                    paramA.IsValueTypeNullable || paramB.IsValueTypeNullable
+                ) {
+                return ClrOverloadResolution.CompareNullableTargets(paramA, paramB, numericTarget)
+            }
             if numericTarget != 0 {
                 return numericTarget
             }

@@ -1077,7 +1077,7 @@ open class Issue5144CallAndOperatorHandleBackedTests {
     }
 
     @Fact
-    func Round2_Finding4_NullableNumericWideningAndSignedTargetTieBreak_PreservedInBothModes() {
+    func NullableNumericTargets_RejectMixedTieAndPreferSignedLiftInBothModes() {
         let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
         let nullableUInt32 = NullableTypeSymbol.Get(TypeSymbol.UInt32)
         let nullableInt64 = NullableTypeSymbol.Get(TypeSymbol.Int64)
@@ -1107,26 +1107,24 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             "public func PickWiden(x float64) int32 -> 2\n" +
             "public func PickSigned(x int32?) int32 -> 10\n" +
             "public func PickSigned(x uint32?) int32 -> 20\n" +
-            "public func UseBoth(u uint16?) int32 -> PickWiden(42) + PickSigned(u)\n"
+            "public func UseWiden() int32 -> PickWiden(42)\n" +
+            "public func UseSigned(u uint16?) int32 -> PickSigned(u)\n"
 
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let modeOverride = MetadataModel.Override(mode)
             using let resolver = SampleReferences.CreateResolver()
             let bound = BindProgram(source, resolver, assemblyName: "NullableNumericTieBreak5144")
             let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
-            Assert.Empty(errors)
+            let ambiguous = Assert.Single(errors)
+            Assert.Equal("GS0160", ambiguous.Id)
+            Assert.Equal(5, ambiguous.Location.StartLine)
 
-            let useBothEntry = bound.OrderedFunctions.Single(
-                (kv KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> kv.Key.Name == "UseBoth"
+            let useSignedEntry = bound.OrderedFunctions.Single(
+                (kv KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> kv.Key.Name == "UseSigned"
             )
             let calls = List[BoundCallExpression]()
-            CollectBoundCalls(useBothEntry.Value, calls)
-            let widenCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickWiden")
+            CollectBoundCalls(useSignedEntry.Value, calls)
             let signedCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickSigned")
-            Assert.True(
-                widenCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var widenUnderlying) &&
-                    widenUnderlying == TypeSymbol.Int64
-            )
             Assert.True(
                 signedCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var signedUnderlying) &&
                     signedUnderlying == TypeSymbol.Int32

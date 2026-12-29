@@ -923,7 +923,7 @@ Console.Write(Read("xy"))`
     }
 
     @Fact
-    func Driver_NullableWrappingDoesNotDominateBoxing_StillRejectsWithGS0158() {
+    func Driver_ImplicitBoxingFromNullableTarget_PrefersConditionalOverload() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.CompileCSharp(`#nullable enable
 using System;
@@ -947,14 +947,9 @@ func Read(stamp DateTime, input string?) int32 {
     return 0
 }
 Console.Write(Read(DateTime.UnixEpoch, "xy"))`
-        let (code, output) = fixture.TryCompile(
-            source,
-            "ConditionalLoopBoxVsWrap6242",
-            executable: true,
-            "/r:" + library
-        )
-        Assert.NotEqual(0, code)
-        Assert.Contains("GS0158", output)
+        let program = fixture.Compile(source, "ConditionalLoopBoxVsWrap6242", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("220"), fixture.RunBytes(program))
     }
 
     @Fact

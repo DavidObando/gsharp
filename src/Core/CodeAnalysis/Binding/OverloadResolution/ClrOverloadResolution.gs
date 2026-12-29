@@ -8308,16 +8308,43 @@ internal shared class ClrOverloadResolution {
             for candidate in pool {
                 var dominated = false
                 for other in pool {
-                    if object.ReferenceEquals(candidate.Method, other.Method) ||
-                        !HaveIdenticalSymbolicTargets(
-                            ArgumentTargets(
-                                candidate.Method,
-                                candidate.Mapping,
-                                candidate.IsExpanded,
-                                candidate.ParamTypes.Length
-                            ),
-                            ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
-                        ) {
+                    if object.ReferenceEquals(candidate.Method, other.Method) {
+                        continue
+                    }
+                    let candidateCount = ParametersUsed(
+                        candidate.Method.GetParameters().Length - IgnoredTrailingParameterCount(candidate.Method),
+                        argTypes.Count,
+                        candidate.IsExpanded,
+                        candidate.Mapping
+                    )
+                    let otherCount = ParametersUsed(
+                        other.Method.GetParameters().Length - IgnoredTrailingParameterCount(other.Method),
+                        argTypes.Count,
+                        other.IsExpanded,
+                        other.Mapping
+                    )
+                    if candidateCount != otherCount {
+                        if CompareUnequalFunctionForms(
+                            otherCount,
+                            other.IsExpanded,
+                            candidateCount,
+                            candidate.IsExpanded,
+                            argTypes.Count
+                        ) > 0 {
+                            dominated = true
+                            break
+                        }
+                        continue
+                    }
+                    if !HaveIdenticalSymbolicTargets(
+                        ArgumentTargets(
+                            candidate.Method,
+                            candidate.Mapping,
+                            candidate.IsExpanded,
+                            candidate.ParamTypes.Length
+                        ),
+                        ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
+                    ) {
                         continue
                     }
                     let candidateDefaults = DefaultedParameterCount(
@@ -8380,13 +8407,22 @@ internal shared class ClrOverloadResolution {
                 )
             }
         }
-        // The legacy tie-break phases below assume equivalent argument targets.
-        // A pair involving an expanded form with incomparable conversions must
-        // not reach those phases: a smaller parameter count or a non-generic
-        // method cannot win them (#6676).
+        // The remaining tie-breaks need equal effective counts. An expanded
+        // form also needs equivalent argument targets (#6676).
         for candidate in pool {
             for other in pool {
-                if (candidate.IsExpanded || other.IsExpanded) &&
+                if ParametersUsed(
+                    candidate.Method.GetParameters().Length - IgnoredTrailingParameterCount(candidate.Method),
+                    argTypes.Count,
+                    candidate.IsExpanded,
+                    candidate.Mapping
+                ) != ParametersUsed(
+                    other.Method.GetParameters().Length - IgnoredTrailingParameterCount(other.Method),
+                    argTypes.Count,
+                    other.IsExpanded,
+                    other.Mapping
+                ) ||
+                    (candidate.IsExpanded || other.IsExpanded) &&
                     !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
                             candidate.Method,
@@ -9429,6 +9465,47 @@ internal shared class ClrOverloadResolution {
         return 0
     }
 
+    // Roslyn counts supplied arguments and omitted optional slots, but not an unused params slot.
+    private func ParametersUsed(declaredCount int32, argumentCount int32, expanded bool, mapping []?int32) int32 {
+        return EffectiveParameterCount(
+            declaredCount,
+            argumentCount,
+            expanded,
+            mapping?.Contains(declaredCount - 1) == true
+        )
+    }
+
+    internal func EffectiveParameterCount(
+        declaredCount int32,
+        argumentCount int32,
+        expanded bool,
+        paramsSupplied bool
+    ) int32 -> if expanded {
+        Math.Max(argumentCount, declaredCount - (if paramsSupplied { 0 } else { 1 }))
+    } else {
+        declaredCount
+    }
+
+    // Roslyn applies this rule after better conversions, even if the argument targets differ.
+    internal func CompareUnequalFunctionForms(
+        aCount int32,
+        aExpanded bool,
+        bCount int32,
+        bExpanded bool,
+        argumentCount int32
+    ) int32 {
+        if aCount == bCount {
+            return 0
+        }
+        if aExpanded != bExpanded {
+            return if aExpanded { -1 } else { 1 }
+        }
+        if aCount == argumentCount || bCount == argumentCount {
+            return if aCount == argumentCount { 1 } else { -1 }
+        }
+        return 0
+    }
+
     /// The number of fixed parameters that no argument supplies: the
     /// parameters a call fills with default values.
     private func DefaultedParameterCount(
@@ -9583,6 +9660,15 @@ internal shared class ClrOverloadResolution {
                 IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindB) {
                 cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
             }
+            if IsNullableTargetRankedPair(
+                kindA,
+                kindB,
+                symbolsA[i].IsValueTypeNullable || symbolsB[i].IsValueTypeNullable
+            ) &&
+                symbolsA[i] != TypeSymbol.Error &&
+                symbolsB[i] != TypeSymbol.Error {
+                cmp = CompareNullableTargets(symbolsA[i], symbolsB[i], cmp)
+            }
             // C# ranks these conversions by better conversion target, not by
             // mechanism: when neither target converts to the other, neither
             // conversion is better (#6676). Array/string-to-span conversions
@@ -9647,6 +9733,31 @@ internal shared class ClrOverloadResolution {
         ImplicitConversionKind.Boxing or
         ImplicitConversionKind.StructuralProjection or
         ImplicitConversionKind.UserDefinedImplicit
+
+    internal func IsNullableTargetRankedPair(
+        a ImplicitConversionKind,
+        b ImplicitConversionKind,
+        hasNullableTarget bool
+    ) bool ->
+    (hasNullableTarget || a == ImplicitConversionKind.NullableWrap || b == ImplicitConversionKind.NullableWrap) &&
+        IsStandardNullableCompetitor(a) &&
+        IsStandardNullableCompetitor(b)
+
+    private func IsStandardNullableCompetitor(kind ImplicitConversionKind) bool -> kind is
+    ImplicitConversionKind.NullableWrap or
+        ImplicitConversionKind.NumericWidening or
+        ImplicitConversionKind.ConstantNarrowing or
+        ImplicitConversionKind.Boxing or
+        ImplicitConversionKind.Reference
+
+    internal func CompareNullableTargets(a TypeSymbol, b TypeSymbol, fallback int32) int32 {
+        let aToB = Conversion.ClassifyNonStructural(a, b).IsImplicit
+        let bToA = Conversion.ClassifyNonStructural(b, a).IsImplicit
+        if aToB != bToA {
+            return if aToB { -1 } else { 1 }
+        }
+        return fallback
+    }
 
     private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
         generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
@@ -9805,6 +9916,14 @@ internal shared class ClrOverloadResolution {
         let numericTarget = CompareNumericConversionTargets(paramA, paramB, source)
         if numericTarget != 0 {
             return numericTarget
+        }
+        if IsNullableTargetRankedPair(
+            ka,
+            kb,
+            NullableLifting.IsValueTypeNullableClr(PeelByRef(paramA)) ||
+                NullableLifting.IsValueTypeNullableClr(PeelByRef(paramB))
+        ) {
+            return CompareReferenceTargets(paramA, paramB)
         }
         if ka != kb {
             return (int32(ka)).CompareTo(int32(kb))
