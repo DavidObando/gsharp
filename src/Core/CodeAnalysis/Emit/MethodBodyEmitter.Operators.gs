@@ -350,7 +350,7 @@ internal partial class MethodBodyEmitter {
                         } else if MethodBodyHandleQueries.IsBoxingReferenceTarget(b.Type) {
                             this.il.OpCode(ILOpCode.Box)
                             this.il.Token(this.ResolveElementTypeToken(leftNullableUnderlying))
-                            this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
+                            this.EmitReferenceMergeCastIfNeeded(b.Left, b.Type)
                         } else {
                             this.TryEmitNumericConversion(leftNullableUnderlying, b.Type)
                         }
@@ -359,7 +359,7 @@ internal partial class MethodBodyEmitter {
                 this.il.Branch(ILOpCode.Br, end)
                 this.il.MarkLabel(fallback)
                 this.EmitExpression(b.Right)
-                this.EmitInterfaceMergeCastIfNeeded(b.Right, b.Type)
+                this.EmitReferenceMergeCastIfNeeded(b.Right, b.Type)
                 this.il.MarkLabel(end)
                 return
             }
@@ -471,13 +471,13 @@ internal partial class MethodBodyEmitter {
                         MethodBodyHandleQueries.IsBoxingReferenceTarget(b.Type) {
                         this.il.OpCode(ILOpCode.Box)
                         this.il.Token(this.ResolveElementTypeToken(userVtUnderlying))
-                        this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
+                        this.EmitReferenceMergeCastIfNeeded(b.Left, b.Type)
                     }
                 }
                 this.il.Branch(ILOpCode.Br, end)
                 this.il.MarkLabel(fallback)
                 this.EmitExpression(b.Right)
-                this.EmitInterfaceMergeCastIfNeeded(b.Right, b.Type)
+                this.EmitReferenceMergeCastIfNeeded(b.Right, b.Type)
                 this.il.MarkLabel(end)
                 return
             }
@@ -499,13 +499,13 @@ internal partial class MethodBodyEmitter {
             }
             let resultType = b.Type
             this.EmitExpression(b.Left)
-            this.EmitInterfaceMergeCastIfNeeded(b.Left, resultType)
+            this.EmitReferenceMergeCastIfNeeded(b.Left, resultType, b.Right)
             this.il.OpCode(ILOpCode.Dup)
             let done = this.il.DefineLabel()
             this.il.Branch(ILOpCode.Brtrue, done)
             this.il.OpCode(ILOpCode.Pop)
             this.EmitExpression(b.Right)
-            this.EmitInterfaceMergeCastIfNeeded(b.Right, resultType)
+            this.EmitReferenceMergeCastIfNeeded(b.Right, resultType, b.Left)
             this.il.MarkLabel(done)
             return
         }
