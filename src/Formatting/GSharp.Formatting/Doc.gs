@@ -400,7 +400,12 @@ internal abstract class Doc {
                         if newline >= 0 {
                             // The text before its first newline stands on the measured line. When it does not fit,
                             // only a line break before it helps.
-                            if newline > remaining && canBreak {
+                            let firstLineWidth = if newline > 0 && text.Value[newline - 1] == '\r' {
+                                newline - 1
+                            } else {
+                                newline
+                            }
+                            if firstLineWidth > remaining && canBreak {
                                 return false
                             }
                             if endsAtNewline {
