@@ -405,6 +405,32 @@ public shared class P {
     )
     @InlineData("public func Use[T OpenDerivedOptions](value () -> T) int32 -> ArgConvHost.Pick(value)")
     @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value List[T]) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value []T) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value System.Func[T]) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use(value List[LeafDerivedOptions]) int32 -> ArgConvHost.Pick(value)")
+    @InlineData("public func Use(value List[LeafDerivedOptions]) string -> string.Format(\"{0}\", value)")
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value Bag[T]) string -> string.Format(\"{0}\", value)\npublic open class Bag[X] : List[X] { }"
+    )
+    @InlineData(
+        "public func Use[T OpenDerivedOptions](value Bag[T]) int32 -> ArgConvHost.Pick(value)\npublic open class Bag[X] : List[X] { }"
+    )
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.PickNever(value)")
+    @InlineData("import System.Linq\npublic func Use[T OpenDerivedOptions](value List[T]) int32 -> value.Count()")
+    @InlineData("import System.Linq\npublic func Use[T OpenDerivedOptions](value List[T]) int32 -> value.Count[T]()")
+    @InlineData("import System.Linq\npublic func Use[T OpenDerivedOptions](value []T) int32 -> value.Count()")
+    @InlineData(
+        "import System.Linq\npublic func Use[T OpenDerivedOptions](value List[T]) { value.Select((item T) -> 1) }"
+    )
+    @InlineData("public func Use[T OpenDerivedOptions](value List[T]) int32 -> BoundedHost.PickQueue(value)")
+    @InlineData("public func Use(value List[LeafDerivedOptions]) int32 -> BoundedHost.PickQueue(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.CountAll(value)")
+    @InlineData("public func Use(value LeafDerivedOptions) int32 -> BoundedHost.CountAll(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.PickUnused(value)")
+    @InlineData("public func Use(value LeafDerivedOptions) int32 -> BoundedHost.PickNever(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.PickNever(value: value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.PickNeverAny(value, value)")
     @InlineData(
         "public func Run[T OpenDerivedOptions](value T) { }\npublic func Use(value OpenDerivedOptions) { Run(value) }"
     )
@@ -416,7 +442,8 @@ public shared class P {
     }
 
     /// Whether the class reaches `IDisposable` or `IEnumerable<int>` is unknown without its base, so the overload for
-    /// `object` must not be chosen silently.
+    /// `object` must not be chosen silently. The rows with `DisposableItems` and `Duo` are refused as in C# (CS0012), although
+    /// G# chooses `object` for them with every assembly too: the search does not know that rule.
     @Theory
     @InlineData("public func Use[T OpenDerivedOptions](value T) int32 -> ArgConvHost.Pick(value)")
     @InlineData("public func Use[T OpenDerivedOptions?](value T) int32 -> ArgConvHost.Pick(value)")
@@ -439,6 +466,13 @@ public shared class P {
     )
     @InlineData(
         "public func Use[T OpenDerivedOptions](value Node[T]) int32 -> CovariantHost.PickSeq(value)\npublic interface Node[X] : System.IEquatable[Node[Node[X]]], IEnumerable[X] { }"
+    )
+    @InlineData("public func Use[T OpenSeqOptions](value T) int32 -> BoundedHost.PickNumbers(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value T) int32 -> BoundedHost.PickItem(items: value, tag: 1)")
+    @InlineData("public func Use[T LeafDerivedOptions](value List[T]) int32 -> BoundedHost.PickDeep(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value []T) int32 -> BoundedHost.PickWrapped(value)")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value Duo[T]) int32 -> BoundedHost.PickNested(value)\npublic open class Bag[X] : List[X] { }\npublic interface Duo[X] : System.IEquatable[Bag[int32]], IEnumerable[Bag[X]] { }"
     )
     @InlineData("public class Use[T OpenDerivedOptions] : CtorArgHost { public init(value T) : base(value) { } }")
     @InlineData("public class Use : CtorArgHost { public init(value LeafDerivedOptions) : base(value) { } }")
@@ -1610,6 +1644,29 @@ namespace DirectRef {
         public static int PickClass(object value) => 2;
         public static int PickAny(params System.IDisposable[] values) => 1;
         public static int PickAny(params object[] values) => 2;
+        public static int PickNumbers<T>(T value) where T : System.Collections.Generic.IEnumerable<int> => 1;
+        public static int PickNumbers(object value) => 2;
+        public static int PickNever<T>(object value) => 1;
+        public static int PickNever(object value) => 2;
+        public static int PickNeverAny<T>(params object[] values) => 1;
+        public static int PickNeverAny(params object[] values) => 2;
+        public static int PickQueue<T>(System.Collections.Generic.Queue<T> value) => 1;
+        public static int PickQueue(object value) => 2;
+        public static int CountAll<T>(params T[] values) => values.Length;
+        public static int PickUnused<T, TUnused>(T value) => 1;
+        public static int PickUnused(object value) => 2;
+        public static int PickDeep<T>(System.Collections.Generic.IEnumerable<System.Collections.Generic.IEnumerable<T>> value) => 1;
+        public static int PickDeep(object value) => 2;
+        public static int PickItem<T>(int tag, System.Collections.Generic.IEnumerable<T> items) => 1;
+        public static int PickItem(int tag, object items) => 2;
+        public static int PickWrapped(DisposableItems items) => 1;
+        public static int PickWrapped(object items) => 2;
+        public static int PickNested(
+            System.Collections.Generic.IEnumerable<System.Collections.Generic.IEnumerable<System.IDisposable>> items) => 1;
+        public static int PickNested(object items) => 2;
+    }
+    public sealed class DisposableItems {
+        public static implicit operator DisposableItems(System.IDisposable[] items) => new DisposableItems();
     }
     public static class EchoHost {
         public static int Echo<T>(T value) => 1;

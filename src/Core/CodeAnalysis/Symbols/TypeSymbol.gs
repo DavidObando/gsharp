@@ -532,12 +532,17 @@ open partial class TypeSymbol : Symbol {
         /// the public wrappers differ only in their leaf predicate.
         /// @param type The type to inspect (may be `null`).
         /// @param match Leaf predicate applied to each referenced type parameter.
-        /// @param decide Optional answer for a visited type that replaces the walk into it; `nil` walks on.
         /// @returns `true` if some referenced type parameter satisfies [`match`](paramref).
-        func AnyTypeParameter(
+        func AnyTypeParameter(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool ->
+        AnyTypeParameter(type, match, nil)
+
+        /// The same walk for a caller that also decides about other types. A separate overload keeps the signature of the
+        /// public one, which compiled analyzers call.
+        /// @param decide The answer for a visited type that replaces the walk into it; `nil` walks on.
+        internal func AnyTypeParameter(
             type TypeSymbol,
             match(TypeParameterSymbol) -> bool,
-            decide((TypeSymbol) -> bool?)? = nil
+            decide((TypeSymbol) -> bool?)?
         ) bool {
             let originalMatch = match
             var visitedDelegates HashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]? = nil
