@@ -15,6 +15,67 @@ import Xunit
 
 class Issue6055SymbolicArgumentApplicabilityTests {
     @Fact
+    func ImportedNullableArgumentsSurviveOuterWidening() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(NullableArgumentsContract, "NullableArguments7178")
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+import NullableArguments7178
+
+func Take(items List[Item?]?) int32 {
+    if let present = items { return present.Count }
+    return -1
+}
+
+func ReturnTask() Task[Item?]? -> Api.Fetch()
+
+async func (task Task[T]?) FetchValue[T]() T {
+    return await task!!
+}
+
+async func Main() Task {
+    let task Task[Item?]? = Api.Fetch()
+    let result = await ReturnTask()!!.FetchValue[Item?]()
+    Console.WriteLine(result == nil)
+    if let resultTask = task { Console.WriteLine(await resultTask.FetchValue[Item?]() == nil) }
+    Console.WriteLine(Take(Api.FetchList()))
+    let valueTask ValueTask[Item]? = Api.FetchValueTask()
+    Console.WriteLine(valueTask != nil)
+}
+`, "nullable-arguments-widen", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("True\nTrue\n1\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
+    func ImportedNullableArgumentsKeepGenericReceiverWhenResultIsUnused() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(NullableArgumentsContract, "NullableArguments7178")
+        let dll = fixture.Compile(`import System
+import System.Threading.Tasks
+import NullableArguments7178
+
+async func (task Task) Choose() {
+    await task
+    Console.WriteLine("base")
+}
+
+async func (task Task[T]?) Choose[T]() T {
+    let result = await task!!
+    Console.WriteLine("generic")
+    return result
+}
+
+async func Main() Task {
+    await Api.Fetch().Choose()
+}
+`, "nullable-arguments-unused-result", executable: true, "/r:" + contract)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("generic\n", fixture.Run(dll))
+    }
+
+    @Fact
     func CallableCarriersRetainNominalTypeArguments() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let shapes = []string{
@@ -1933,6 +1994,19 @@ class Check { static void Main() { var copy = new TARGET(ARGUMENTS); } }
             Assert.NotEmpty(errors)
             Assert.All(errors, (diagnostic Diagnostic) -> Assert.Equal("CS1503", diagnostic.Id))
         }
+
+        private const NullableArgumentsContract string = `#nullable enable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+namespace NullableArguments7178;
+public sealed class Item {}
+public static class Api {
+    public static Task<Item?> Fetch() => Task.FromResult<Item?>(null);
+    public static List<Item?> FetchList() => new() { null };
+#nullable disable
+    public static ValueTask<Item> FetchValueTask() => default;
+#nullable restore
+}`
 
         private const ContractSource string = `using System.Collections.Generic;
 namespace Contracts6055;
