@@ -101,6 +101,12 @@ Overload resolution considers imported methods, constructors, conversion operato
 
 G# receiver functions are declared with `func (receiver T) Name(...) ...`. Imported CLR extension methods marked with `[Extension]` can also dispatch through instance syntax when their containing namespace is imported.
 
+For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
+
+If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
+
+For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
+
 ```gsharp
 import System
 import System.Linq
