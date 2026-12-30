@@ -482,6 +482,12 @@ True
             return Path.Combine(Directory, name + ".dll")
         }
 
+        func ReferencePackArguments(explicitReferences bool) []string -> if explicitReferences {
+            ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
+        } else {
+            []string{}
+        }
+
         func TryCompile(source string, name string, executable bool, extra ...string)(Code int32, Output string) {
             let sourceFile = Path.Combine(Directory, name + ".gs")
             File.WriteAllText(sourceFile, source)

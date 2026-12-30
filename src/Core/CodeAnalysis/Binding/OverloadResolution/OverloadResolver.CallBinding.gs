@@ -1292,10 +1292,7 @@ internal partial class OverloadResolver {
         try {
             // Issue #6805: overload resolution binds a function literal argument against each candidate, so each
             // literal binds once per target for the whole call and nested literals cost linear work.
-            let startedLiteralCache = syntax.Arguments.Any(
-                (argument ExpressionSyntax) -> GetLambdaArgumentSyntax(UnwrapNamedArgumentValue(argument)) != nil
-            ) &&
-                binderCtx.BeginRetriedBindingCaches()
+            let startedLiteralCache = binderCtx.BeginCallLiteralCache(syntax)
             var bound BoundExpression
             try {
                 bound = BindCallExpressionCore(syntax, resolvedType)

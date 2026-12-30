@@ -165,6 +165,13 @@ internal class ConversionClassifier {
         }
         let diagnosticMark = Diagnostics.Count
         try {
+            if natural is BoundFunctionLiteralExpression{FunctionType: FunctionTypeSymbol naturalType} &&
+                !lambda.IsAsync &&
+                naturalType.ReturnType == target.ReturnType &&
+                naturalType.ParameterTypes.SequenceEqual(target.ParameterTypes) {
+                let convertedNatural = BindConversion(lambda.Location, natural, parameterType, trackNarrowing: false)
+                return convertedNatural is not BoundErrorExpression && !Diagnostics.HasErrorSince(diagnosticMark)
+            }
             let bound = Invariant.Required(
                 bindLambdaWithTarget,
                 "per-candidate literal applicability requires a lambda binder",
@@ -514,8 +521,17 @@ internal class ConversionClassifier {
     /// @param argument The bound argument.
     /// @param target The parameter type.
     /// @returns The conversion, or (cref:Conversion.None) when a function value cannot keep its delegate.
-    internal func ClassifyArgumentConversion(argument BoundExpression, target TypeSymbol) Conversion ->
-    ClassifyConvertedDelegate(argument, target, ClassifyArgumentConversion(argument.Type, target))
+    internal func ClassifyArgumentConversion(
+        argument BoundExpression,
+        target TypeSymbol,
+        allowStandardLiteralReturn bool = true
+    ) Conversion ->
+    ClassifyConvertedDelegate(
+        argument,
+        target,
+        ClassifyArgumentConversion(argument.Type, target),
+        allowStandardLiteralReturn
+    )
 
     private prop Diagnostics DiagnosticBag -> binderCtx.Diagnostics
 
@@ -9507,7 +9523,8 @@ internal class ConversionClassifier {
         internal func ClassifyConvertedDelegate(
             expression BoundExpression,
             target TypeSymbol,
-            conversion Conversion
+            conversion Conversion,
+            allowStandardLiteralReturn bool = true
         ) Conversion {
             if HasDelegateParameterRefKindMismatch(target, expression) {
                 return Conversion.None
@@ -9534,7 +9551,7 @@ internal class ConversionClassifier {
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: allowStandardLiteralReturn)
                 ) {
                 return Conversion.Implicit
             }
