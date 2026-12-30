@@ -318,7 +318,7 @@ internal shared class IlVerifier {
         let responseFile = Path.GetTempFileName()
         try {
             // ilverify reads each line as one argument, also with a blank in it.
-            File.WriteAllLines(responseFile, args)
+            File.WriteAllLines(responseFile, args.Select((argument string) -> "\"" + argument + "\""))
             let psi = ProcessStartInfo(command){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
