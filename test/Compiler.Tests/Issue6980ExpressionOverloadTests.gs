@@ -467,6 +467,34 @@ func Pick(f Func[int32]) int32 -> 1`
         Assert.Equal(depth, binds)
     }
 
+    @Fact
+    func NestedFailedSourceTrialsReuseLambdaBodies() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let depth = 12
+        var expression = "missingName"
+        for var i = 0; i < depth; i++ {
+            expression = "Pick(x -> $expression)"
+        }
+        let path = Path.Combine(fixture.Directory, "FailedTrials.gs")
+        var binds = 0
+        LambdaBinder.LiteralBodyBound = (lambda LambdaExpressionSyntax) -> {
+            if lambda.Location.FileName == path {
+                binds++
+            }
+        }
+        try {
+            let (code, output) = fixture.TryCompile(`import System
+func Pick(f Func[int32,int32]) int32 -> 1
+func Pick(f Func[int32,object]) int32 -> 2
+` + "Console.WriteLine($expression)\n", "FailedTrials", true)
+            Assert.NotEqual(0, code)
+            Assert.Contains("(4,19,4,23): error GS0160:", output, StringComparison.Ordinal)
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        Assert.InRange(binds, depth, depth * 8)
+    }
+
     @Theory
     @InlineData(true)
     @InlineData(false)

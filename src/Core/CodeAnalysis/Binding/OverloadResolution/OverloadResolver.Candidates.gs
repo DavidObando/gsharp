@@ -3426,6 +3426,22 @@ internal partial class OverloadResolver {
                             if !IsReleasedLambdaApplicable(tailLambdaSyntax, tailArg, tailTarget, elementType) {
                                 return false
                             }
+                            // Packing converts the bound value, not the contextual trial's lambda.
+                            using let trial = Diagnostics.BeginTransaction()
+                            let mark = Diagnostics.Count
+                            var hasErrors = false
+                            let converted = CoerceVariadicElement(
+                                conversions,
+                                Diagnostics,
+                                tailArg,
+                                elementType,
+                                tailLambdaSyntax.Location,
+                                candidate.Parameters[candidate.Parameters.Length - 1].Name,
+                                &hasErrors
+                            )
+                            if hasErrors || converted is BoundErrorExpression || Diagnostics.HasErrorSince(mark) {
+                                return false
+                            }
                             continue
                         }
                         if argType == TypeSymbol.Error ||

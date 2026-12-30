@@ -14,6 +14,41 @@ import Xunit
 // (better conversion target, including nullable underlying types; non-void beats void).
 open class Issue6705LambdaOverloadBetternessTests {
     @Fact
+    func ReleasedRankingKeepsGenericExpandedDelegateOverload() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+func Pick[T](a uint8, b ...Func[IEnumerable[T]]) string -> "expanded"
+func Pick(a float64, b Func[IEnumerable[int32]]) string -> "fixed"
+func IntPick(a float64, b Func[IEnumerable[int32]]) string -> "fixed"
+func IntPick[T](a int32, b ...Func[IEnumerable[T]]) string -> "expanded"
+let values = []int32{ 1, 2 }
+let small uint8 = 1
+Console.WriteLine(Pick(1, () -> values))
+Console.WriteLine(Pick(small, () -> values))
+Console.WriteLine(IntPick(1, () -> values))
+`, "ReleasedExpandedDelegate", true)
+        Assert.Equal("expanded\nexpanded\nexpanded\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ReleasedChoiceChecksTheActualPackedLambda() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Pick(a Action, b ...int32) string -> "fixed"
+func Pick(b ...Action) string -> "expanded"
+class Api {
+    var Result string
+    init(a Action, b ...int32) { Result = "fixed" }
+    init(b ...Action) { Result = "expanded" }
+}
+Console.WriteLine(Pick(() -> nil))
+Console.WriteLine(Api(() -> nil).Result)
+`, "ReleasedPackedLambda", true)
+        Assert.Equal("fixed\nfixed\n", fixture.Run(program))
+    }
+
+    @Fact
     func SourceTrialIgnoresInapplicableTreesAndRejectsUntargetedNil() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
