@@ -367,8 +367,9 @@ internal abstract class Doc {
             return builder.ToString()
         }
 
-        // Fits reports whether first and what follows it on its line fit. After a newline in a text before
-        // measuredThrough, the check goes on with the next line, which starts at column 0 of width columns.
+        // Fits reports whether first and what follows it on its line fit. A text with newlines is measured up to its
+        // first one. After a newline in a text before measuredThrough, the check goes on with the next line, which
+        // starts at column 0 of width columns.
         // O(n) time and space in the documents measured.
         private func Fits(
             remaining int32,
@@ -379,6 +380,7 @@ internal abstract class Doc {
         ) bool {
             var remaining = remaining
             var endsAtNewline = measuredThrough == nil
+            var canBreak = false
             let pending = Stack[RenderItem]()
             var remainingItems = rest.GetEnumerator()
             pending.Push(first)
@@ -394,18 +396,25 @@ internal abstract class Doc {
                 switch item.Document {
                     case CommentDoc { }
                     case text is TextDoc {
-                        let newline = text.Value.LastIndexOf('\n')
+                        let newline = text.Value.IndexOf('\n')
                         if newline >= 0 {
+                            // The text before its first newline stands on the measured line. When it does not fit,
+                            // only a line break before it helps.
+                            if newline > remaining && canBreak {
+                                return false
+                            }
                             if endsAtNewline {
                                 return true
                             }
                             remaining = width
+                            canBreak = false
                         }
-                        remaining -= text.Value.Length - newline - 1
+                        remaining -= text.Value.Length - text.Value.LastIndexOf('\n') - 1
                     }
                     case line is LineDoc {
                         if item.Mode == RenderMode.Flat {
                             remaining -= line.FlatText.Length
+                            canBreak = true
                         } else {
                             return true
                         }
