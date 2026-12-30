@@ -735,7 +735,7 @@ open class IlVerifierTests {
             Assert.NotEqual(outPath, assemblyPath)
             IlVerifier.VerifyCore(
                 "dotnet",
-                IlVerifier.DotnetToolRunArguments,
+                IlVerifyCommand.LocalTool,
                 assemblyPath,
                 []string{typeof(object).Assembly.Location},
                 ignoredErrorCodes: nil,
@@ -768,7 +768,7 @@ open class IlVerifierTests {
             Assert.True(references.Sum((path string) -> path.Length) > CommandLineLimit)
             IlVerifier.VerifyCore(
                 "dotnet",
-                IlVerifier.DotnetToolRunArguments,
+                IlVerifyCommand.LocalTool,
                 assembly,
                 references,
                 ignoredErrorCodes: nil,
@@ -1259,24 +1259,14 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
         }
 
         private func StaticInterfaceReport(dll string) string {
-            let startInfo = ProcessStartInfo("dotnet"){
+            let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            using let command = IlVerifyCommand(dll, []string{Path.Combine(runtime, "*.dll")})
+            let startInfo = ProcessStartInfo("dotnet", command.DotnetArguments){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false
+                UseShellExecute = false,
+                WorkingDirectory = IlVerifier.FindRepoRoot()
             }
-            for arg in[]string{
-                "tool",
-                "run",
-                "ilverify",
-                dll,
-                "-s",
-                "System.Private.CoreLib",
-                "-r",
-                Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            } {
-                startInfo.ArgumentList.Add(arg)
-            }
-            startInfo.WorkingDirectory = IlVerifier.FindRepoRoot()
             let result = IlVerifier.RunProcess(startInfo, dll, 300_000)
             Assert.Equal(2, result.ExitCode)
             Assert.True(string.IsNullOrWhiteSpace(result.Stderr), result.Stderr)

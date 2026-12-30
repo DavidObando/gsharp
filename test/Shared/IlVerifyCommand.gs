@@ -42,10 +42,8 @@ internal class IlVerifyCommand : IDisposable {
     /// The arguments of an installed `ilverify` executable.
     prop ToolArguments []string -> []string{"@$responseFile"}
 
-    /// The arguments of `dotnet` that start the local tool. Without `--`,
-    /// `dotnet tool run` expands the response file itself and starts ilverify
-    /// with the long command line again.
-    prop DotnetArguments []string -> []string{"tool", "run", "ilverify", "--", "@$responseFile"}
+    /// The arguments of `dotnet` for this run with the local tool.
+    prop DotnetArguments []string -> LocalTool.Concat(ToolArguments).ToArray()
 
     /// The arguments that ilverify reads from the response file, for a report.
     prop Arguments IReadOnlyList[string] -> arguments
@@ -59,5 +57,12 @@ internal class IlVerifyCommand : IDisposable {
         } catch (UnauthorizedAccessException) {
             /* Verification does not depend on removing the response file. */
         }
+    }
+
+    shared {
+        /// The arguments of `dotnet` that start the local tool. Without `--`,
+        /// `dotnet tool run` expands the response file itself and starts
+        /// ilverify with the long command line again.
+        let LocalTool []string = []string{"tool", "run", "ilverify", "--"}
     }
 }

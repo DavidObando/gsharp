@@ -90,12 +90,8 @@ Console.WriteLine(view.Second.Item2)
 Console.WriteLine(Api.Calls)
 `
         let image = CompileTupleDriver(fixture.Directory, "Safe", source, selected, references, nil)
-        let verification = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-        for path in references.Concat([]string{contract}) {
-            verification.Add("-r")
-            verification.Add(path)
-        }
-        let verified = RunTupleDriver(verification)
+        using let verification = IlVerifyCommand(image, references.Concat([]string{contract}))
+        let verified = RunTupleDriver(verification.DotnetArguments)
         Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
         Assert.Empty(verified.Error)
         let executed = RunTupleDriver([]string{image})
@@ -140,20 +136,8 @@ return view
             nil,
             library: true
         )
-        let widenedVerification = List[string]{
-            "tool",
-            "run",
-            "ilverify",
-            "--",
-            widenedImage,
-            "-s",
-            "System.Private.CoreLib"
-        }
-        for path in references.Concat([]string{contract}) {
-            widenedVerification.Add("-r")
-            widenedVerification.Add(path)
-        }
-        let widenedVerified = RunTupleDriver(widenedVerification)
+        using let widenedVerification = IlVerifyCommand(widenedImage, references.Concat([]string{contract}))
+        let widenedVerified = RunTupleDriver(widenedVerification.DotnetArguments)
         Assert.True(widenedVerified.Code == 0, Encoding.UTF8.GetString(widenedVerified.Output) + widenedVerified.Error)
         for pair in[]([]string){
             []string{"System.ValueTuple[C?, int32]", "(C, int32)"},
@@ -217,12 +201,8 @@ return view
 } }
 `
         let image = CompileTupleDriver(fixture.Directory, "Deep", source, contract, references, nil, library: true)
-        let verification = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-        for path in references.Concat([]string{contract}) {
-            verification.Add("-r")
-            verification.Add(path)
-        }
-        let verified = RunTupleDriver(verification)
+        using let verification = IlVerifyCommand(image, references.Concat([]string{contract}))
+        let verified = RunTupleDriver(verification.DotnetArguments)
         Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
         Assert.Empty(verified.Error)
         let assembly = EmittedFixture.LoadTogether(contract, image)[1]
@@ -949,12 +929,8 @@ public static class ArgumentMaker<U> {
         private func TupleDriverReferences() []string -> CachedTupleDriverReferences.Value
 
         private func VerifyTupleDriver(image string, contract string, references []string) {
-            let arguments = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-            for path in references.Concat([]string{contract}) {
-                arguments.Add("-r")
-                arguments.Add(path)
-            }
-            let result = RunTupleDriver(arguments)
+            using let arguments = IlVerifyCommand(image, references.Concat([]string{contract}))
+            let result = RunTupleDriver(arguments.DotnetArguments)
             Assert.True(result.Code == 0, Encoding.UTF8.GetString(result.Output) + result.Error)
             Assert.Empty(result.Error)
         }
