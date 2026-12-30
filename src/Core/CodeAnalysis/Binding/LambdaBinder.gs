@@ -3852,7 +3852,7 @@ internal class LambdaBinder {
         keptNaturalType bool
     ) {
         let cache = binderCtx.RetriedFunctionLiterals
-        if cache == nil {
+        if cache == nil || bound is BoundErrorExpression || Diagnostics.HasErrorSince(startMark) {
             return
         }
         var discarded = ImmutableArray[ImmutableArray[Diagnostic]].Empty

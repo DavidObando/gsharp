@@ -750,6 +750,14 @@ internal class BinderContext {
         return true
     }
 
+    internal func BeginCallLiteralCache(syntax CallExpressionSyntax) bool ->
+    RetriedFunctionLiterals == nil &&
+        syntax.Arguments.Any(
+            (argument ExpressionSyntax) ->
+            OverloadResolver.GetLambdaArgumentSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)) != nil
+        ) &&
+        BeginRetriedBindingCaches()
+
     /// Issue #5578 / #6805: ends the caches that (cref:BeginRetriedBindingCaches) started.
     /// @param started The result of (cref:BeginRetriedBindingCaches).
     internal func EndRetriedBindingCaches(started bool) {

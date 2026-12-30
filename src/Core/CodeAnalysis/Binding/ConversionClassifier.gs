@@ -165,6 +165,13 @@ internal class ConversionClassifier {
         }
         let diagnosticMark = Diagnostics.Count
         try {
+            if natural is BoundFunctionLiteralExpression{FunctionType: FunctionTypeSymbol naturalType} &&
+                !lambda.IsAsync &&
+                naturalType.ReturnType == target.ReturnType &&
+                naturalType.ParameterTypes.SequenceEqual(target.ParameterTypes) {
+                let convertedNatural = BindConversion(lambda.Location, natural, parameterType, trackNarrowing: false)
+                return convertedNatural is not BoundErrorExpression && !Diagnostics.HasErrorSince(diagnosticMark)
+            }
             let bound = Invariant.Required(
                 bindLambdaWithTarget,
                 "per-candidate literal applicability requires a lambda binder",

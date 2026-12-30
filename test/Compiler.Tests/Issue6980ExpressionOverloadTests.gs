@@ -398,6 +398,44 @@ func Pick(f Func[int32]) int32 -> 1`
         Assert.Equal(depth, binds)
     }
 
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func NestedMethodTrialsReuseLambdaBodies(sharedMethod bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let depth = 12
+        let overloads = `func Pick(x int32, f Action[int32]) int32 -> 2
+func Pick[T](x int32, f Func[int32, T]) int32 -> 1`
+        let receiver = if sharedMethod { "Api" } else { "api" }
+        var expression = "0"
+        for var i = 0; i < depth; i++ {
+            expression = "$receiver.Pick(0, x -> ($expression) + x)"
+        }
+        let path = Path.Combine(fixture.Directory, "MethodTrials.gs")
+        var binds = 0
+        LambdaBinder.LiteralBodyBound = (lambda LambdaExpressionSyntax) -> {
+            if lambda.Location.FileName == path {
+                binds++
+            }
+        }
+        try {
+            let members = if sharedMethod { "shared {\n" + overloads + "\n}" } else { overloads }
+            let program = fixture.Compile(
+                "import System\nclass Api {\n" +
+                    members +
+                    "\n}\nlet api = Api()\nConsole.WriteLine(" +
+                    expression +
+                    ")\n",
+                "MethodTrials",
+                true
+            )
+            Assert.Equal(if sharedMethod { "2\n" } else { "1\n" }, fixture.Run(program))
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        Assert.InRange(binds, depth, depth * 4)
+    }
+
     @Fact
     func ReducedExtensionDoesNotDiscardAnUnresolvedLambdaResult() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -446,7 +484,7 @@ Console.WriteLine(Api.Closed(s -> s.Sink()))
 Console.WriteLine(Api.Describe(3, q -> q))
 `, "Source6980", true)
         Assert.Equal(
-            Encoding.UTF8.GetBytes("func\nfunc\naction\nq => q\n".ReplaceLineEndings(Environment.NewLine)),
+            Encoding.UTF8.GetBytes("action\nfunc\naction\nq => q\n".ReplaceLineEndings(Environment.NewLine)),
             fixture.RunBytes(program)
         )
     }

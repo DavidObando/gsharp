@@ -13,6 +13,32 @@ import Xunit
 // Issue #6705: C#'s better conversion from a lambda compares the delegate return types
 // (better conversion target, including nullable underlying types; non-void beats void).
 open class Issue6705LambdaOverloadBetternessTests {
+    @Fact
+    func SourceTrialIgnoresInapplicableTreesAndRejectsUntargetedNil() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq.Expressions
+func Pick(a IEnumerable[int32], f () -> int32?) string -> "sequence"
+func Pick(a List[int32], f () -> uint8) string -> "list"
+func Pick(a string, f Expression[Func[int32]]) string -> "tree"
+func Rank(f Expression[Func[object]]) string -> "tree"
+func Rank(f Func[object]) string -> "delegate"
+func Rank(f Action) string -> "action"
+func Nil(f Func[string?]) string -> "delegate"
+func Nil(f object) string -> "untyped"
+func Value() int32? -> 3
+func Maybe(f Func[int64]) string -> "nonnullable"
+func Maybe(f Func[int64?]) string -> "nullable"
+let n = Value()
+Console.WriteLine(Pick(List[int32](), () -> 5))
+Console.WriteLine(Rank(() -> 5))
+Console.WriteLine(Nil(() -> nil))
+Console.WriteLine(Maybe(() -> n))
+`, "ReleasedSourceTrials", true)
+        Assert.Equal("list\ndelegate\ndelegate\nnullable\n", fixture.Run(program))
+    }
+
     const ImportedApi = `namespace Betterness6705 {
     using System;
     using System.Linq.Expressions;

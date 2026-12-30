@@ -1332,8 +1332,7 @@ internal partial class OverloadResolver {
             !validateRecoveryUnresolvedTypeParameters &&
             !allowMixedInStorage &&
             effectiveArgIndex < arguments.Length &&
-            arguments[effectiveArgIndex] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambda} &&
-            !HasContextualExpressionTreeArgument(candidates, arguments, argumentNames) {
+            arguments[effectiveArgIndex] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambda} {
             let snapshot = CaptureNarrowingBindSnapshot()
             using let diagnostics = Diagnostics.BeginTransaction()
             try {
@@ -1581,6 +1580,11 @@ internal partial class OverloadResolver {
                 continue
             }
             let candInferReturn = ContainsAnyTypeParameter(fn.ReturnType, cand.TypeParameters)
+            if releasedRanking &&
+                candInferReturn &&
+                MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
+                return false
+            }
             let normalizedFn = if candInferReturn {
                 FunctionTypeSymbol.Get(fn.ParameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object)
             } else {
@@ -1607,7 +1611,9 @@ internal partial class OverloadResolver {
                     validateRecoveryUnresolvedTypeParameters &&
                         !RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds)
                 ) {
-                if treePair &&
+                if (
+                    treePair || (!releasedRanking && receiverType != nil && !skipContextualAsyncLambdaPlaceholderCheck)
+                ) &&
                     target is {} previousTarget &&
                     previousTarget.ParameterTypes.SequenceEqual(normalizedFn.ParameterTypes) &&
                     RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds) {
@@ -1618,7 +1624,7 @@ internal partial class OverloadResolver {
                         TypeSymbol.Object
                     )
                     inferReturnTypeFromBody = true
-                    return true
+                    continue
                 }
                 disagreed = true
                 break
@@ -2100,11 +2106,7 @@ internal partial class OverloadResolver {
         nullSafetyFailure = nil
         // Stage A uses the source selection policy before #6752 (8e702ff9).
         // Reuse the bound arguments and discard trial diagnostics and narrowing effects.
-        if !releasedRanking &&
-            bindLambdasPerCandidate &&
-            !requireApplicable &&
-            candidates.Length > 1 &&
-            !HasContextualExpressionTreeArgument(candidates, boundArguments, argumentNames) {
+        if !releasedRanking && bindLambdasPerCandidate && !requireApplicable && candidates.Length > 1 {
             let snapshot = CaptureNarrowingBindSnapshot()
             using let diagnostics = Diagnostics.BeginTransaction()
             try {
@@ -3128,10 +3130,12 @@ internal partial class OverloadResolver {
                 }
                 continue
             }
-            let lambdaSyntax LambdaExpressionSyntax? = if rawCallArgSyntax != nil {
-                GetLambdaArgumentSyntax(rawCallArgSyntax)
-            } else {
-                default(LambdaExpressionSyntax?)
+            let lambdaSyntax = GetLambdaArgumentSyntax(
+                rawCallArgSyntax ?? boundArguments[i]?.Syntax as ExpressionSyntax
+            )
+            if lambdaSyntax?.IsAsync == true &&
+                MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
+                return false
             }
             if deferExpressionTreeLambdas &&
                 lambdaSyntax != nil &&
@@ -3172,25 +3176,42 @@ internal partial class OverloadResolver {
                 bindLambdaWithTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var contextualTarget) &&
                 !TypeSymbol.ContainsTypeParameter(contextualTarget) {
-                // Reuse a non-async body that accepts the target inputs and has an implicit conversion.
-                let canReuse = !lambdaSyntax.IsAsync &&
-                    boundArguments[i] is BoundFunctionLiteralExpression{
-                        FunctionType: FunctionTypeSymbol natural
-                    } literal &&
-                    natural.ReturnType != TypeSymbol.Error &&
-                    (natural.ReturnType != TypeSymbol.Void || contextualTarget.ReturnType == TypeSymbol.Void) &&
-                    natural.ParameterTypes.SequenceEqual(contextualTarget.ParameterTypes) &&
-                    conversions.ClassifyArgumentConversion(literal, paramType!!).IsImplicit
-                if !canReuse &&
-                    !conversions.IsLambdaApplicableToTarget(
-                        lambdaSyntax,
-                        contextualTarget,
-                        paramType!!,
-                        if verifyContextualLambdaBodies { boundArguments[i] } else { nil }
-                    ) {
+                // A contextual body on a generic quoted call can contain output
+                // inference that the released selector could not perform.
+                if verifyContextualLambdaBodies &&
+                    candidate.IsGeneric &&
+                    IsUntypedArrowLambda(lambdaSyntax) &&
+                    contextualTarget.ReturnType == TypeSymbol.Void &&
+                    argType is FunctionTypeSymbol naturalFunction &&
+                    naturalFunction.ReturnType != TypeSymbol.Void &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
+                    return false
+                }
+                if verifyContextualLambdaBodies &&
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) &&
+                    argType != contextualTarget {
+                    let mark = Diagnostics.Count
+                    let converted = bindExpressionWithTargetType(lambdaSyntax, paramType!!)
+                    if converted is BoundErrorExpression || Diagnostics.HasErrorSince(mark) {
+                        return false
+                    }
+                    continue
+                }
+                if !conversions.IsLambdaApplicableToTarget(
+                    lambdaSyntax,
+                    contextualTarget,
+                    paramType!!,
+                    if verifyContextualLambdaBodies { boundArguments[i] } else { nil }
+                ) {
                     return false
                 }
                 continue
+            }
+            if verifyContextualLambdaBodies && lambdaSyntax != nil {
+                if argType == TypeSymbol.Error ||
+                    conversions.RejectUntargetedLambdaResult(boundArguments[i], paramType!!) {
+                    return false
+                }
             }
             // A target-dependent lambda is represented by an Error-typed
             // placeholder until one candidate supplies its delegate shape.
@@ -3331,13 +3352,28 @@ internal partial class OverloadResolver {
                         continue
                     }
                     let rawTailSyntax = GetCallArgumentSyntax(callSyntax, i, receiverPrepended)
-                    let tailLambdaSyntax LambdaExpressionSyntax? = if rawTailSyntax != nil {
-                        GetLambdaArgumentSyntax(rawTailSyntax)
-                    } else {
-                        default(LambdaExpressionSyntax?)
-                    }
+                    let tailLambdaSyntax = GetLambdaArgumentSyntax(rawTailSyntax ?? tailArg?.Syntax as ExpressionSyntax)
                     if tailArg != nil && !IsLambdaReturnShapeCompatible(tailArg, elementType, tailLambdaSyntax) {
                         return false
+                    }
+                    if verifyContextualLambdaBodies && tailLambdaSyntax != nil && tailArg != nil {
+                        if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementType, out var tailTarget) &&
+                            !TypeSymbol.ContainsTypeParameter(tailTarget) {
+                            if !conversions.IsLambdaApplicableToTarget(
+                                tailLambdaSyntax,
+                                tailTarget,
+                                elementType,
+                                tailArg
+                            ) {
+                                return false
+                            }
+                            continue
+                        }
+                        if argType == TypeSymbol.Error ||
+                            IsUntypedArrowLambda(tailLambdaSyntax) ||
+                            conversions.RejectUntargetedLambdaResult(tailArg, elementType) {
+                            return false
+                        }
                     }
                     if tailLambdaSyntax != nil && argType == TypeSymbol.Error {
                         if !(elementType is TypeParameterSymbol) &&
@@ -3412,33 +3448,6 @@ internal partial class OverloadResolver {
         GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteTypeForReleasedRanking(type, substitution)
     } else {
         GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(type, substitution)
-    }
-
-    // Keep one contextual body bind and the natural result of an expression-tree lambda (#6980).
-    private func HasContextualExpressionTreeArgument(
-        candidates ImmutableArray[FunctionSymbol],
-        arguments IReadOnlyList[BoundExpression],
-        names ImmutableArray[string]
-    ) bool {
-        for var i = 0; i < arguments.Count; i++ {
-            if !ExpressionBinder.IsAnonymousFunctionArgument(arguments[i]) {
-                continue
-            }
-            for candidate in candidates {
-                if !IsApplicableUserCallable(candidate, arguments.Count, names) {
-                    continue
-                }
-                let offset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
-                let count = candidate.Parameters.Length - offset
-                let slot = MapArgumentIndexToParameterSlot(candidate, names, i, offset, count)
-                if slot >= 0 &&
-                    count > 0 &&
-                    MemberLookup.ContainsExpressionTree(candidate.Parameters[Math.Min(slot, count - 1) + offset].Type) {
-                    return true
-                }
-            }
-        }
-        return false
     }
 
     private func HasExpressionTreeOverloadPair(
