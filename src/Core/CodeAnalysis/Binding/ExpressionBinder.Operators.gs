@@ -13,6 +13,7 @@ import System.Reflection
 import System.Runtime.InteropServices
 import System.Text
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Binding.Suspension
 import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
@@ -5459,11 +5460,7 @@ internal partial class ExpressionBinder {
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 if !clrParameterType.IsByRef &&
                     VariadicCarriers.GetImplicitArraySpanOperand(sourceType, nativeTarget) != nil {
-                    return if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true {
-                        ClrOverloadResolution.ImplicitConversionKind.None
-                    } else {
-                        ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
-                    }
+                    return ClassifyArrayToSpanCallArgument(nativeConversions?.CurrentFunction, boundArguments, argIndex)
                 }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
@@ -5536,12 +5533,13 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsSameCompilationUserType(sourceType) {
                     let symbolicConversion = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
                     if TypeSymbol.ContainsSameCompilationUserType(nativeTarget) {
+                        // Explicit and inferred closures can use different CLR surrogates for the same nominal slot.
                         if symbolicConversion.IsIdentity ||
                             (
-                                symbolicConversion.IsImplicit &&
-                                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                        sourceType,
-                                        nativeTarget
+                                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceType, nativeTarget) &&
+                                    (
+                                        symbolicConversion.IsImplicit ||
+                                            Conversion.CanUseObliviousClrArgumentView(sourceType, nativeTarget)
                                     )
                             ) {
                             return ClrOverloadResolution.ImplicitConversionKind.Identity
@@ -5647,6 +5645,31 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+        }
+
+        private func ClassifyArrayToSpanCallArgument(
+            function FunctionSymbol?,
+            arguments IReadOnlyList[BoundExpression],
+            sourceIndex int32
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            if function?.IsExpressionTreeBody == true {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            for var i = sourceIndex + 1; i < arguments.Count; i++ {
+                let argument = arguments[i]
+                let canSuspend = function != nil && !LockRegions.IsBlockingSyntaxRegion(argument.Syntax)
+                if AsyncBoundTreeQueries.HasSuspension(argument, canSuspend && function?.IsAsyncOrSuspending == true) ||
+                    (
+                        canSuspend &&
+                            function is {} owner &&
+                            !owner.IsAsyncOrSuspending &&
+                            SuspensionInference.DirectArgumentInfersSuspension(owner, argument)
+                    ) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                }
+            }
+            return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
         }
 
         private func RequiresSymbolicCallSlot(type TypeSymbol) bool ->
