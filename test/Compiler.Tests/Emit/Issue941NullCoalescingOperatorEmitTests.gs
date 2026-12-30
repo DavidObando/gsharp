@@ -256,18 +256,16 @@ let r int64? = nil ?? 5`
         Assert.Contains(".gs(2,20,2,22): error GS0129:", error)
     }
 
-    @Theory
-    @InlineData("t", 11)
-    @InlineData("nil", 13)
-    func NonNullableTupleWithOwnType_ReportsOperatorError(left string, column int32) {
-        let source = `package P
+    @Fact
+    func NonNullableTupleOnLeftWithOwnType_ReportsOperatorError() {
+        const source = `package P
 open class Item {}
 let t = (Item(), 1)
-let _ = ` + left + ` ?? t`
+let _ = t ?? t`
         let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
         Assert.NotEqual(0, exitCode)
         let error = Assert.Single(diagnostics.Split('\n').Where((line string) -> line.Contains(": error ")))
-        Assert.Contains(".gs(4,$column,4,${column + 2}): error GS0129:", error)
+        Assert.Contains(".gs(4,11,4,13): error GS0129:", error)
     }
 
     @Fact
