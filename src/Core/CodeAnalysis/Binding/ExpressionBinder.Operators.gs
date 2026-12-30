@@ -5474,7 +5474,8 @@ internal partial class ExpressionBinder {
                         parameter.Member is ConstructorInfo &&
                             (
                                 bareNativeTarget is TypeParameterSymbol ||
-                                    Conversion.IsReferenceLikeTarget(bareNativeTarget)
+                                    Conversion.IsReferenceLikeTarget(bareNativeTarget) ||
+                                    Conversion.IsReferenceLikeTarget(sourceType.StripToBareShape())
                             ) ||
                             bareNativeTarget is TypeParameterSymbol &&
                             sourceType is FunctionTypeSymbol
@@ -5499,8 +5500,14 @@ internal partial class ExpressionBinder {
                     MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var slotSignature) &&
                     (
                         TypeSymbol.ContainsTypeParameter(slotSignature) ||
-                            slotSignature.ParameterTypes.Add(slotSignature.ReturnType).Any(ContainsErasedCollection)
+                            slotSignature.ParameterTypes.Add(slotSignature.ReturnType).Any(ContainsErasedCollection) ||
+                            Conversion.NeedsSymbolicNominalProof(slotSignature) &&
+                            !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceSignature, slotSignature)
                     ) {
+                    // Delegate variance is a reference conversion: it is better than a conversion to `object`.
+                    let usesVariance = !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceSignature, slotSignature)
                     // A stored function with a result is not a void delegate.
                     if !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
                         FunctionTypeSymbol.IsVoidReturn(sourceSignature.ReturnType) !=
@@ -5510,6 +5517,17 @@ internal partial class ExpressionBinder {
                     if nativeConversions
                         ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
                         .IsImplicit == true {
+                        if usesVariance {
+                            return if MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                                sourceSignature,
+                                out var sourceClr
+                            ) &&
+                                ClrTypeUtilities.AreSame(sourceClr, clrParameterType) {
+                                ClrOverloadResolution.ImplicitConversionKind.Identity
+                            } else {
+                                ClrOverloadResolution.ImplicitConversionKind.Reference
+                            }
+                        }
                         return if TypeSymbol.ContainsTypeParameter(slotSignature) &&
                             MemberLookup.IsNaturalStructuralDelegateTarget(sourceSignature, bareNativeTarget) {
                             ClrOverloadResolution.ImplicitConversionKind.Identity
@@ -5517,7 +5535,7 @@ internal partial class ExpressionBinder {
                             ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
                         }
                     }
-                    if TypeSymbol.ContainsTypeParameter(slotSignature) {
+                    if TypeSymbol.ContainsTypeParameter(slotSignature) || usesVariance {
                         return ClassifySubstitutedCallArgument(
                             boundArguments[argIndex],
                             nativeTarget,

@@ -4686,6 +4686,12 @@ class Conversion {
                     return true
                 }
             }
+            if IsInterfaceLikeType(lookupTarget) &&
+                typeParam.TypeParameterBound is {} outer &&
+                !TypeParameterCanForwardTo(outer, typeParam) &&
+                TypeParameterConvertsTo(outer, target) {
+                return true
+            }
             // Handle-backed metadata constraints (`TypeParameterSymbol.MetadataConstraintTypes`).
             if !typeParam.MetadataConstraintTypes.IsDefaultOrEmpty &&
                 ConversionMetadataHelpers.IsMetadataAssignableTo(typeParam, lookupTarget) {

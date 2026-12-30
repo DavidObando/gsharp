@@ -1889,7 +1889,8 @@ internal partial class ExpressionBinder {
                     ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                 }
                 let delegateType = StripTopLevelNullability(parameterType)
-                if TypeSymbol.ContainsTypeParameter(delegateType) ||
+                if method.IsGenericMethod &&
+                    TypeSymbol.ContainsTypeParameter(delegateType) ||
                     !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
                     target == nil {
                     return false

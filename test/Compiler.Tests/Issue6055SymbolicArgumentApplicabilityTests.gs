@@ -1571,6 +1571,99 @@ Check[int32](42, () -> 42)`, "stored-nested-delegates", executable: true, "/r:" 
         Assert.Equal("2\nTrue\nTrue\nsequence\nfactory\nobject\nfactory\n", fixture.Run(assembly))
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func StoredVariantFunctionsAndForwardedBoundsStayApplicable(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+class A {}
+delegate Dg(x int32) int32;
+interface I { func Get() int32; }
+struct V : I { func Get() int32 -> 3 }
+
+func ThroughBound[T I, U T](value U) int32 {
+    let items = List[I]()
+    items.Insert(0, value)
+    return items[0].Get()
+}
+
+let visit (IEnumerable[A]) -> void = (_ IEnumerable[A]) -> { Console.Write("wide|") }
+let items = List[List[A]]{List[A]{A()}}
+items.ForEach(visit)
+Array.ForEach[List[A]](items.ToArray(), visit)
+let actions = List[Action[List[A]]]()
+actions.Add(visit)
+actions[0](items[0])
+let count (IEnumerable[A]) -> int32 = (_ IEnumerable[A]) -> 7
+let functions = Dictionary[string, Func[List[A], int32]]()
+functions.Add("key", count)
+Console.Write(functions["key"](items[0]))
+Console.Write("|")
+let increment Dg = (x int32) -> x + 1
+let lazy = Lazy[Dg](() -> increment)
+let fromLazy = lazy.Value
+Console.Write(fromLazy(1))
+Console.Write("|")
+Console.Write(ThroughBound[V, V](V{}))`, "stored-variance-and-forwarded-bounds", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("wide|wide|wide|7|2|3"), fixture.RunBytes(assembly))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func OverloadsKeepSymbolicDelegateAndEnumerableRanking(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+using System.Collections.Generic;
+namespace Variance;
+
+public class Slots<T> {
+    public string Pick(T value, Action<T> f) => "Action";
+    public string Pick(T value, Func<T, int> f) => "Func:" + f(value);
+    public string Wide(Action<List<T>> f) => "List";
+    public string Wide(object f) => "object";
+    public string Result(Func<List<T>, object> f) => "object-result";
+    public string Result(Func<List<T>, T> f) => "T-result";
+}
+
+public class Copy<T> {
+    public string Tag { get; }
+    public Copy(T value) => Tag = "value";
+    public Copy(IEnumerable<T> values) => Tag = "sequence";
+}`, "VariantDelegateOverloads")
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+import Variance
+class A {}
+struct V { var X int32 }
+enum K { One }
+
+func Pick[T](value T) string -> Slots[T]().Pick(value, (q) -> 5)
+func Wide[T](value T) string {
+    let f (IEnumerable[T]) -> void = (_ IEnumerable[T]) -> {}
+    return Slots[T]().Wide(f)
+}
+
+let objectResult (List[A]) -> object = (_ List[A]) -> A()
+let typedResult (List[A]) -> A = (_ List[A]) -> A()
+Console.Write(Pick[int32](1) + "|")
+Console.Write(Wide[A](A()) + "|")
+Console.Write(Slots[A]().Result(objectResult) + "|")
+Console.Write(Slots[A]().Result(typedResult) + "|")
+Console.Write(Copy[V](List[V]{V{X: 1}}).Tag + "|")
+Console.Write(Copy[K](List[K]{K.One}).Tag)`, "symbolic-delegate-overloads", executable: true, "/r:" + contract)
+        IlVerifier.Verify(assembly, []string{contract})
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("Func:5|List|object-result|T-result|sequence|sequence"),
+            fixture.RunBytes(assembly)
+        )
+    }
+
     @Fact
     func StringArraysConvertToImportedReadOnlySpanParameters() {
         using let fixture = NativeSliceLanguageTests.Fixture()
