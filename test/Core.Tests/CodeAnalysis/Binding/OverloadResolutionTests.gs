@@ -37,7 +37,7 @@ open class OverloadResolutionTests {
     }
 
     @Fact
-    func Resolve_DiagnosticCandidateRetainsSupplementaryConversionRank() {
+    func Resolve_ArrayFallbackRetainsNormalFormForContainerDiagnostics() {
         let sequenceType = typeof(IEnumerable[string])
         let normal = typeof(string).GetMethod("Join", []Type{typeof(string), sequenceType})!!
         let expanded = typeof(string).GetMethod("Join", []Type{typeof(string), typeof([]object)})!!
@@ -58,8 +58,8 @@ open class OverloadResolutionTests {
             }
         )
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
-        Assert.Equal(expanded, result.Best)
-        Assert.True(result.IsExpanded)
+        Assert.Equal(normal, result.Best)
+        Assert.False(result.IsExpanded)
     }
 
     @Fact
@@ -466,7 +466,11 @@ open class OverloadResolutionTests {
     }
 
     @Fact
-    func Resolve_AmbiguousWhenBothCandidatesNeedDefaults() {
+    func Resolve_PrefersFewerParametersWhenOptionalsTie() {
+        // Issue #327: O_OneOptional(int, CancellationToken = default) and
+        // O_TwoOptional(int, CancellationToken = default, CancellationToken =
+        // default) both apply to a single int argument. The overload requiring
+        // fewer omitted optionals wins (C# §7.5.3.2).
         let oneOpt MethodInfo? = NativeMetadataFixtures
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_OneOptional", BindingFlags.Public | BindingFlags.Static)
@@ -474,9 +478,8 @@ open class OverloadResolutionTests {
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_TwoOptional", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{oneOpt!!, twoOpt!!}, []Type{typeof(int32)})
-        Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Ambiguous, result.Outcome)
-        Assert.Contains(oneOpt!!, result.Ambiguous)
-        Assert.Contains(twoOpt!!, result.Ambiguous)
+        Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
+        Assert.Equal("O_OneOptional", result.Best!!.Name)
     }
 
     @Fact

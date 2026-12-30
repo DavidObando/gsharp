@@ -1023,7 +1023,7 @@ let _ = MixedInOverloads.M(1, 2)`, Path.Combine(
     /// Issue #6466: the omitted-`in` tie-break applies only when candidate
     /// conversion vectors tie, never across incomparable conversions.
     @Fact
-    func Issue6466_UserOmittedInOverloadResolution_UsesConversionAndDefaultTieBreaks() {
+    func Issue6466_UserOmittedInOverloadResolution_IncomparableReportsGS0160_TiedPrefersByValue() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6466_").FullName
         try {
             let tiedPath = Path.Combine(tempDir, "Tied.dll")
@@ -1043,15 +1043,11 @@ Console.WriteLine("${H("a", "b")} ${H("a", in s)}")`, tiedPath)
 
             let reproPath = Path.Combine(tempDir, "Repro.dll")
             let reproLog = Compile(tempDir, `package P
-import System
 func F(a string, in b object, c int32 = 0) int32 -> 1
 func F[T](a object, b T) int32 -> 2
-Console.WriteLine(F("a", "b"))`, reproPath)
-            Assert.True(File.Exists(reproPath), "Repro must compile. Log:\n$reproLog")
-            IlVerifier.Verify(reproPath)
-            let (reproExit, reproOutput) = RunDotnet(reproPath)
-            Assert.True(reproExit == 0, "Repro must run. Exit $reproExit:\n$reproOutput")
-            Assert.Equal("2", reproOutput.Trim())
+func Use() int32 -> F("a", "b")`, reproPath, "/target:library")
+            Assert.Contains("GS0160", reproLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(reproPath), "Repro must not compile. Log:\n$reproLog")
 
             let pairPath = Path.Combine(tempDir, "Pair.dll")
             let pairLog = Compile(tempDir, `package P

@@ -81,9 +81,9 @@ Console.WriteLine(Api.B((x uint32) -> x))
 Console.WriteLine(Api.W((x int32) -> x))
 Console.WriteLine(Api.R((m MemberInfo) -> 5u))
 Console.WriteLine(Api.Q(Api.MakeTagged()))`, "betterness6705consumer", true, "/r:" + producer)
-        // A stored delegate keeps ordinary conversion ranking: `Tagged<Base>` is the better conversion target.
+        // A stored delegate keeps the released array-only ranking.
         Assert.Equal(
-            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\nMemberInfo long\nTagged<Base> 3\n",
+            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\nMemberInfo long\nTagged<object>\n",
             fixture.Run(consumer)
         )
     }

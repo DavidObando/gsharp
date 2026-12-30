@@ -67,7 +67,7 @@ class Local { }
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    "0\n207\n208\nread\nread\n2\n2\n209\n0\n209\n213\n0\n213\n306\n205\n0\n205\n2\n0\n2\n0\n3\n1\nread\nread\n2\nLocal\nLocal\n217\n0\n217\n203\n"
+                    "0\n207\n208\narray\narray\n2\n2\n209\n0\n209\n213\n0\n213\n306\n205\n0\n205\n2\n0\n2\n0\n3\n1\nread\nread\n2\nLocal\nLocal\n217\n0\n217\n203\n"
                 ),
                 fixture.Run()
             )
@@ -165,22 +165,22 @@ class Local { }
     }
 
     @Fact
-    func SymbolicIndexerPrefersSpan() {
+    func SymbolicIndexerKeepsTheReleasedArray() {
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(GenericIndexer[Local]()[Local()])
 class Local { }
-`, "span\n")
+`, "array\n")
     }
 
     @Fact
-    func WriteOnlyExtensionIndexerPrefersSpan() {
+    func WriteOnlyExtensionIndexerKeepsTheReleasedArray() {
         AssertRuntime(`import System
 import Probe
 let obj = WriteOnlyExtended()
 obj[1, 2] = 3
 Console.WriteLine(obj.Last)
-`, "span:3\n")
+`, "array:3\n")
     }
 
     /// Issue #6625: an imported params collection that is built through a
@@ -263,7 +263,7 @@ Console.WriteLine(Contracts.Mismatched(3, 4))
 Console.WriteLine(Contracts.RankMismatched(3, 4))
 Console.WriteLine(Contracts.MismatchedGeneric[string](5, 6))
 Console.WriteLine(Contracts.PickNonGeneric("a"))
-`, "object\nlong\nbag\n1,2\n3,4\nbag\nString:5,6\nstring\n")
+`, "object\nlong\nbag\n1,2\n3,4\narray\nString:5,6\nstring\n")
     }
 
     /// PR #6879 review: a carrier with several type arguments takes its element
@@ -478,7 +478,7 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
     /// Roslyn (C# 13) compares only argument-corresponding parameters before the
     /// non-generic tie-break, so omitted optional parameters and empty params
     /// tails do not block it: `OmitMixed(1)` and `TailMixed(1)` pick the
-    /// non-generic overload, and `TailCarrier(1)` picks span. The final
+    /// non-generic overload. `TailCarrier(1)` keeps the released array. The final
     /// params-collection rule compares whole carriers, so `TailSpecific(1)` and
     /// `TailSpecific(1, 2)` pick `params List<T>` over `params IEnumerable<T>`.
     /// The more-specific rule pairs the parameters that receive the same named
@@ -495,7 +495,7 @@ Console.WriteLine(Contracts.TailSpecific(1))
 Console.WriteLine(Contracts.TailSpecific(1, 2))
 Console.WriteLine(Contracts.NamedSpecific(b: Object(), a: List[int]()))
 Console.WriteLine(Contracts.NamedSpecific(a: List[int](), b: Object()))
-`, "nongeneric\nnongeneric\nspan\nlist\nlist\nlist\nlist\n")
+`, "nongeneric\nnongeneric\narray\nlist\nlist\nlist\nlist\n")
     }
 
     /// Roslyn reports CS0121 for both calls: the candidates differ only in an
@@ -538,60 +538,33 @@ func f() string -> Contracts.NormalChoice(nil, Object(), []object{Object()})
     }
 
     @Fact
-    func BaseInitializerRequiresIdenticalSymbolicElements() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import Probe
-class A { }
-class B { }
-class Derived : Dual[A, B] { init() : base() { } }
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-            Assert.Contains("App.gs(4,", log, StringComparison.Ordinal)
-        }
+    func BaseInitializerKeepsTheReleasedArray() {
         AssertRuntime(`import System
 import Probe
 class A { }
+class B { }
 class Derived : Dual[A, A] { init() : base() { } }
+class Other : Dual[A, B] { init() : base() { } }
 Console.WriteLine(Derived().Kind)
-`, "span\n")
+Console.WriteLine(Other().Kind)
+`, "array\narray\n")
     }
 
     @Fact
-    func IncomparableExpandedTargetsAreAmbiguous() {
-        // #6676: Roslyn reports CS0121 for each call; each candidate is better
-        // for a different argument, or neither target converts to the other.
-        using let fixture = Fixture()
-        let unexpected = List[string]()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            for source in[]string{`import Probe
-func f() string -> Rank.F(1, 1)
-`, `import Probe
-class A { }
-class B { }
-class Derived : Dual[A, B] { init() : base(0) { } }
-func f() string -> Derived().Pick()
-`, `import Probe
-func f() string -> Rank.Pick(1)
-`} {
-                let (exit, log) = fixture.Compile(source, library: true)
-                if exit == 0 || !log.Contains("GS0160", StringComparison.Ordinal) {
-                    unexpected.Add("$mode $source")
-                }
-            }
-        }
-        Assert.True(unexpected.Count == 0, string.Join("\n", unexpected))
+    func ExpandedSpansDoNotMakeReleasedCallsAmbiguous() {
         AssertRuntime(`import System
 import Probe
 class A { }
+class B { }
 class Derived : Dual[A, A] { init() : base(0) { } }
+class Other : Dual[A, B] { init() : base(0) { } }
+Console.WriteLine(Rank.F(1, 1))
+Console.WriteLine(Other().Pick())
+Console.WriteLine(Rank.Pick(1))
 Console.WriteLine(Rank.G(1, 2))
 Console.WriteLine(Rank.Choose(1))
 Console.WriteLine(Derived().Pick())
-`, "array\nspan:1\nspan\n")
+`, "array\narray\ncomparable\narray\nobject\narray\n")
     }
 
     @Fact
@@ -770,18 +743,13 @@ Console.WriteLine(X().Value)
     }
 
     @Fact
-    func SymbolicArrayAndInterfaceTargetsRemainAmbiguous() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import Probe
+    func SymbolicArrayWinsBeforeInterfaceCarrierExpansion() {
+        AssertRuntime(`import System
+import Probe
 class A { }
 class B { }
-func f() string -> Dual[A, B](0).Mixed(nil)
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-        }
+Console.WriteLine(Dual[A, B](0).Mixed(nil))
+`, "array\n")
     }
 
     @Fact
@@ -796,24 +764,90 @@ Console.WriteLine(MetadataTokens.GetToken(MetadataTokens.TypeDefinitionHandle(1)
     }
 
     @Fact
-    func ExpandedAndNormalCandidatesUseBetterConversions() {
-        // Roslyn C# 13 selects the array, span, and array overloads respectively.
+    func ExpandedCarriersDoNotCompeteWithAReleasedWinner() {
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.ObjectOrArray(1))
 Console.WriteLine(Contracts.ObjectOrSpan(1))
 Console.WriteLine(Contracts.LongOrArray(1))
-`, "array\nspan\narray\n")
+`, "object\nobject\nlong\n")
     }
 
     @Fact
-    func NullableConversionTiePrefersApplicableOptionalOverload() {
+    func CarrierExpansionRunsOnlyWithoutAReleasedWinner() {
         AssertRuntime(`import System
 import Probe
-Console.WriteLine(Contracts.NullableOptionalOrDoubleParams(1))
-Console.WriteLine(Contracts.NullableOptionalOrLongParams(a: 1))
-Console.WriteLine(Contracts.LiftedOptionalOrDoubleParams(1))
-`, "optional\noptional\noptional\n")
+func Value() uint32 {
+    Console.WriteLine("value")
+    return 5
+}
+Console.WriteLine(Contracts.ReleasedCarrier(Value()))
+Console.WriteLine(Contracts.CarrierBreaksArrayTie(Value()))
+`, "value\narray\nvalue\nspan\n")
+    }
+
+    @Fact
+    func ReleasedFormsKeepArrayExpansionAndBoxedLambdaResults() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ArrayOrSpan([]int32{1, 2}))
+let value int64 = 1
+Console.WriteLine(Contracts.BoxedCallback(() -> 5, value))
+`, "array\nboxed\n")
+    }
+
+    @Theory
+    @InlineData("Contracts.CrossedSpan(SpanChoice.A, []int32{1})")
+    @InlineData("NullableArrayIndex().CrossedSpan([]string{\"a\"}, \"a\")")
+    func SpanPreferenceDoesNotSettleCrossedArgumentConversions(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile("import Probe\nlet result = " + call + "\n")
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func CarrierExpansionCanSupplyALambdaTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ContextualCarrier((x) -> x))
+`, "span\n")
+    }
+
+    @Fact
+    func IndexerFallsBackWhenReleasedArrayCannotBeMaterialized() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(NullableArrayIndex()[typeof(int32)])
+`, "collection\n")
+    }
+
+    @Fact
+    func OptionalArgumentsBeatArrayExpansion() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.F2(1))
+Console.WriteLine(Contracts.G2(1))
+`, "nullable+optional\nnullable+optional\n")
+    }
+
+    @Fact
+    func ArrayFallbackPreservesReleasedSelections() {
+        AssertRuntime(`import System
+import Probe
+let values = []int32{1}
+let fn Func[int32] = () -> 1
+let n int32? = 1
+Console.WriteLine(Contracts.ByteOrExpanded(5))
+Console.WriteLine(Contracts.SpanOrExpanded(values))
+Console.WriteLine(Contracts.DelegateBase(fn))
+Console.WriteLine(Contracts.NullableOrExpanded(n))
+Console.WriteLine(Contracts.FuncOrExpanded((x int32) -> x + 1))
+Console.WriteLine(Contracts.FixedPairOrExpanded(5, "a"))
+`, "byte\nspan\nmulticast\nnullable-long\nfunc\nfixed\n")
     }
 
     @Fact
@@ -858,27 +892,20 @@ func f() int32 -> Contracts.RequiredSpan()
     }
 
     @Fact
-    func NormalFormBreaksOnlyEqualConversionTies() {
-        // Roslyn C# 13 prefers the non-generic overload first, then normal form.
+    func ArrayExpansionDoesNotCompeteWithANormalForm() {
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.GenericOrArray(1))
 Console.WriteLine(Contracts.OptionalOrArray(1))
-`, "array\nnormal\n")
+`, "generic\nnormal\n")
     }
 
     @Fact
-    func MixedFormsWithIncomparableConversionsStayAmbiguous() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            // Roslyn C# 13 reports CS0121: each overload has a better conversion.
-            let (exit, log) = fixture.Compile(`import Probe
-func f() string -> Contracts.CrossedConversions(1, 1)
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-        }
+    func ArrayExpansionDoesNotCompeteWithCrossedConversions() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.CrossedConversions(1, 1))
+`, "normal\n")
     }
 
     @Fact
@@ -959,23 +986,14 @@ Console.WriteLine(Dual[A, A]().Numeric(x -> uint32(1)))
     }
 
     @Fact
-    func StaticExtensionEmptyTailRetainsReceiverSymbols() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f() string -> Dual[A, B].BlockPick()
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-        }
+    func StaticExtensionEmptyTailKeepsTheReleasedArray() {
         AssertRuntime(`import System
 import Probe
 class A { }
+class B { }
+Console.WriteLine(Dual[A, B].BlockPick())
 Console.WriteLine(Dual[A, A].BlockPick())
-`, "span\n")
+`, "array\narray\n")
     }
 
     @Fact
@@ -1004,7 +1022,7 @@ Console.WriteLine(name[Local](Local()))
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Dual[int32, int32](0).Pick(VALUES))
-`.Replace("VALUES", values), "span\n")
+`.Replace("VALUES", values), "array\n")
     }
 
     @Fact
@@ -1025,17 +1043,10 @@ func reflected() Attribute? -> typeof(String).GetCustomAttribute[Attribute]()
     }
 
     @Fact
-    func FixedSymbolicTargetsMustMatchBeforeCarrierPreference() {
+    func FixedSymbolicTargetAmbiguitiesStayAmbiguous() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f() string -> Dual[A, B](0).PickFixed(nil)
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
             let (sameExit, sameLog) = fixture.Compile(`import Probe
 class A { }
 class B { }
@@ -1055,14 +1066,16 @@ class B { }
 func f() string -> Dual[A, B](0).PickOptional()
 `, library: true)
             Assert.NotEqual(0, optionalExit)
-            Assert.Contains("GS0160", optionalLog, StringComparison.Ordinal)
+            Assert.Contains("GS0156", optionalLog, StringComparison.Ordinal)
         }
         AssertRuntime(`import System
 import Probe
 class A { }
+class B { }
 Console.WriteLine(Dual[A, A](0).PickFixed(nil))
+Console.WriteLine(Dual[A, B](0).PickFixed(nil))
 Console.WriteLine(Dual[A, A](0).PickOptional(nil))
-`, "span\nspan\n")
+`, "array\narray\narray\n")
     }
 
     @Fact
@@ -1083,80 +1096,45 @@ func safe(x int32) int32 -> Contracts.EchoRetained(x, x).Length
     }
 
     @Fact
-    func SymbolicCarrierPreferenceRequiresIdenticalElements() {
+    func SymbolicArrayOverloadsWinBeforeCarrierExpansion() {
+        AssertRuntime(`import System
+import Probe
+class A { }
+class B { }
+func constrained[T IDual[A, B] notnull](x T) string -> x.Pick()
+func sameConstraint[T IDual[A, A] notnull](x T) string -> x.Pick()
+Console.WriteLine(Contracts.Dual[A, B]())
+Console.WriteLine(Dual[A, B]().Kind)
+Console.WriteLine(Dual[A, B](0).Pick())
+Console.WriteLine(Dual[A, B](0)[0])
+Console.WriteLine(Contracts.Dual[A, A]())
+Console.WriteLine(Dual[A, A]().Kind)
+Console.WriteLine(Dual[A, A](0).Pick())
+Console.WriteLine(Dual[A, A](0)[A()])
+Console.WriteLine(Dual[A, A](0)[0])
+`, "array\narray\narray\narray\narray\narray\narray\narray\narray\n")
+    }
+
+    @Fact
+    func SymbolicArrayIndexerKeepsTheReleasedNilDiagnostic() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
             let (exit, log) = fixture.Compile(`import Probe
 class A { }
 class B { }
-func f() string -> Dual[A, B](0).Pick()
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-            let (staticExit, staticLog) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f() string -> Contracts.Dual[A, B]()
-`, library: true)
-            Assert.NotEqual(0, staticExit)
-            Assert.Contains("GS0160", staticLog, StringComparison.Ordinal)
-            let (constraintExit, constraintLog) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f[T IDual[A, B] notnull](x T) string -> x.Pick()
-`, library: true)
-            Assert.NotEqual(0, constraintExit)
-            Assert.Contains("GS0160", constraintLog, StringComparison.Ordinal)
-            let (constraintSafeExit, constraintSafeLog) = fixture.Compile(`import Probe
-class A { }
-func f[T IDual[A, A] notnull](x T) string -> x.Pick()
-`, library: true)
-            Assert.True(constraintSafeExit == 0, "$mode: $constraintSafeLog")
-            let (ctorExit, ctorLog) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f() Dual[A, B] -> Dual[A, B]()
-`, library: true)
-            Assert.NotEqual(0, ctorExit)
-            Assert.Contains("GS0160", ctorLog, StringComparison.Ordinal)
-            let (indexExit, indexLog) = fixture.Compile(`import Probe
-class A { }
-class B { }
 func f() string -> Dual[A, B](0)[nil]
 `, library: true)
-            Assert.NotEqual(0, indexExit)
-            Assert.True(indexLog.Contains("GS0160", StringComparison.Ordinal), indexLog)
-            let (emptyIndexExit, emptyIndexLog) = fixture.Compile(`import Probe
-class A { }
-class B { }
-func f() string -> Dual[A, B](0)[0]
-`, library: true)
-            Assert.NotEqual(0, emptyIndexExit)
-            Assert.True(emptyIndexLog.Contains("GS0160", StringComparison.Ordinal), emptyIndexLog)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0155", log, StringComparison.Ordinal)
         }
-        AssertRuntime(`import System
-import Probe
-class A { }
-Console.WriteLine(Contracts.Dual[A, A]())
-Console.WriteLine(Dual[A, A]().Kind)
-Console.WriteLine(Dual[A, A](0).Pick())
-Console.WriteLine(Dual[A, A](0)[A()])
-Console.WriteLine(Dual[A, A](0)[0])
-`, "span\nspan\nspan\nspan\nspan\n")
     }
 
     @Fact
-    func EmptySpanOverloadsWithDifferentElementsAreAmbiguous() {
-        using let fixture = Fixture()
-        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
-            using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(`import System
-func f() string -> String.Join(",")
-`, library: true)
-            Assert.NotEqual(0, exit)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
-        }
+    func EmptyJoinUsesTheReleasedArrayOverload() {
+        AssertRuntime(`import System
+Console.WriteLine(String.Join(","))
+`, "\n")
     }
 
     @Fact
@@ -1681,7 +1659,44 @@ namespace Probe {
   public IEnumerator<int> GetEnumerator() { yield break; }
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
  }
+ public class NullableArrayIndex {
+  public string this[Type type, params IEnumerable<int> items] => "collection";
+  public string this[object type, object other = null, params int?[] items] => "array";
+ }
+ public enum SpanChoice { A }
  public static class Contracts {
+  public static string ArrayOrSpan<T>(T value, params object[] items) => "array";
+  public static string ArrayOrSpan<T>(ReadOnlySpan<T> value, System.Threading.CancellationToken token = default) => "span";
+  public static string BoxedCallback(Func<int> callback, object value, object tail = null) => "exact";
+  public static string BoxedCallback(Func<object> callback, double value, int? tail = null) => "wider";
+  public static string BoxedCallback(Func<object> callback, float value) => "boxed";
+  public static string CrossedSpan(SpanChoice? value, Span<int> items, object tail = null) => "span";
+  public static string CrossedSpan(object value, ReadOnlySpan<int> items, int? tail = null) => "readonly";
+  public static string CrossedSpan<T>(this NullableArrayIndex receiver, T items, IEnumerable<char> text) => "other";
+  public static string CrossedSpan<T>(this NullableArrayIndex receiver, ReadOnlySpan<string> items, T text) => "readonly";
+  public static string ContextualCarrier(params object[] items) => "array";
+  public static string ContextualCarrier(Func<int, object> f, params ReadOnlySpan<int> items) => "span";
+  public static string ReleasedCarrier<T>(T value, params int?[] items) => "array";
+  public static string ReleasedCarrier<T>(T value, params List<int> items) => "list";
+  public static string CarrierBreaksArrayTie(params IComparable[] items) => "comparable";
+  public static string CarrierBreaksArrayTie(params IFormattable[] items) => "formattable";
+  public static string CarrierBreaksArrayTie(params ReadOnlySpan<uint> items) => "span";
+  public static string F2(int? a, int b = 7) => "nullable+optional";
+  public static string F2(double a, params string[] b) => "double+params";
+  public static string G2(int? a, int b = 7) => "nullable+optional";
+  public static string G2(long a, params string[] b) => "long+params";
+  public static string ByteOrExpanded(byte a) => "byte";
+  public static string ByteOrExpanded(params object[] a) => "expanded";
+  public static string SpanOrExpanded(ReadOnlySpan<int> a) => "span";
+  public static string SpanOrExpanded(IEnumerable<int> a, params string[] b) => "expanded";
+  public static string DelegateBase(MulticastDelegate a) => "multicast";
+  public static string DelegateBase(Delegate a) => "delegate";
+  public static string NullableOrExpanded(long? a) => "nullable-long";
+  public static string NullableOrExpanded(decimal? a, params object[] b) => "expanded";
+  public static string FuncOrExpanded(Func<int, long> a) => "func";
+  public static string FuncOrExpanded(Delegate a, params object[] b) => "expanded";
+  public static string FixedPairOrExpanded(byte a, string b) => "fixed";
+  public static string FixedPairOrExpanded(object a, params object[] b) => "expanded";
   public static string Original(params OriginalAdd xs) => string.Join(",", xs.Items);
   public static string Optional(params OptionalAdd xs) => xs.Last;
   public static string Untyped(params UntypedAdd xs) => xs.Last;
@@ -1749,12 +1764,6 @@ namespace Probe {
   public static string GenericOrArray(params int[] xs) => "array";
   public static string OptionalOrArray(int x, int y = 0) => "normal";
   public static string OptionalOrArray(params int[] xs) => "array";
-  public static string NullableOptionalOrDoubleParams(int? a, int b = 7) => "optional";
-  public static string NullableOptionalOrDoubleParams(double a, params string[] b) => "expanded";
-  public static string NullableOptionalOrLongParams(int? a, int b = 7) => "optional";
-  public static string NullableOptionalOrLongParams(long a, params string[] b) => "expanded";
-  public static string LiftedOptionalOrDoubleParams(long? a, int b = 7) => "optional";
-  public static string LiftedOptionalOrDoubleParams(double a, params string[] b) => "expanded";
   public static string CrossedConversions(int a, object b) => "normal";
   public static string CrossedConversions(object a, int b, params int[] tail) => "expanded";
   public static string SignedLambda(Func<uint, long> f) => "long";

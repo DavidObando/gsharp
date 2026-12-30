@@ -335,7 +335,7 @@ func Use() string {
     }
 
     @Fact
-    func OmittedInWithDefaultAndGeneric_PrefersCandidateNotRequiringDefault() {
+    func Issue6466_OmittedInWithDefaultAndGeneric_IncomparableConversions_ReportsGS0160AtCallSpan() {
         const source = `package p
 func F(a string, in b object, c int32 = 0) int32 -> 1
 func F[T](a object, b T) int32 -> 2
@@ -343,10 +343,11 @@ func Use() int32 -> F("a", "b")
 `
         let compilation = Compile(source)
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
-        let selected = FindCall(compilation, "F")
-        Assert.NotNull(selected)
-        Assert.Equal(TypeSymbol.Object, selected!!.Parameters[0].Type)
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0160")
+        Assert.Equal(3, ambiguous.Location.StartLine)
+        Assert.Equal(20, ambiguous.Location.StartCharacter)
+        Assert.Equal(3, ambiguous.Location.EndLine)
+        Assert.Equal(21, ambiguous.Location.EndCharacter)
     }
 
     @Fact

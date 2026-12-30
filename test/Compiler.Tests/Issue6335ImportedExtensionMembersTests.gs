@@ -9730,12 +9730,12 @@ func Main() {
 
     /// Issue #6388 R40: bare `default` on non-null `params int[]` stays normal form (`null`) while
     /// bare `nil` on non-null `params string?[]` packs `[nil]`; `AreUserCandidateConversionsTied`
-    /// leaves unrelated equal-count targets ambiguous, while unequal effective counts
-    /// favor the normal form for `F(string, object, int = 0)` vs `F(object, ...string)`;
+    /// requires equivalent target types (`F(IA)` vs `F(...IB)` -> `GS0160`) and gates Phase 2c
+    /// default-count tie-breaking (`F(string, object, int = 0)` vs `F(object, ...string)` -> `GS0160`);
     /// constrained source-interface indexers support `??=` with live mutable-struct storage; and
     /// CLR indexers with `private set` are rejected on `??=`.
     @Fact
-    func Issue6388_R40_BareDefaultParams_OverloadRanking_ConstrainedSourceNca_AndPrivateClrSetter() {
+    func Issue6388_R40_BareDefaultParams_UnrelatedTargetAndDefaultAmbiguity_ConstrainedSourceNca_AndPrivateClrSetter_ExecuteAndVerify() {
         let dir = CreateWorkDir("issue6388-r40")
         try {
             const csharpSource = `#nullable enable
@@ -9809,14 +9809,10 @@ func FillStmt[T IBox40](ref x T, v string) {
     x[0] ??= v
 }
 
-func PickDef(a string, b object, c int32 = 0) int32 -> 1
-func PickDef(a object, rest ...string) int32 -> 2
-
 func Main() {
     let pi = NonNullIntParams40()
     let ps = NonNullNullableElemParams40()
     Console.WriteLine("params:" + pi[default] + ":" + ps[nil])
-    Console.WriteLine("defaults:" + PickDef("a", "b").ToString())
 
     var c = ClsBox40()
     let c1 = FillExpr(ref c, "cls")
@@ -9837,11 +9833,11 @@ func Main() {
             let (okExit, okOutput) = RunDotnet(okExe)
             Assert.Equal(0, okExit)
             Assert.Equal(
-                []string{"params:null:len:1:elem_null", "defaults:1", "cls:cls:cls:2:1", "struct:str:str:2:1"},
+                []string{"params:null:len:1:elem_null", "cls:cls:cls:2:1", "struct:str:str:2:1"},
                 NonEmptyLines(okOutput)
             )
 
-            // Equal effective counts and unrelated interface targets stay ambiguous.
+            // Items 2 & 3: unrelated interface targets & incomparable default-count vectors stay ambiguous (GS0160).
             const ambigSrc = `package App6388R40Ambig
 interface IA40 { }
 interface IB40 { }
@@ -9850,14 +9846,18 @@ class Both40 : IA40, IB40 { }
 func PickIface(x IA40) int32 -> 1
 func PickIface(xs ...IB40) int32 -> 2
 
+func PickDef(a string, b object, c int32 = 0) int32 -> 1
+func PickDef(a object, rest ...string) int32 -> 2
+
 func Main() {
     let _ = PickIface(Both40())
+    let _ = PickDef("a", "b")
 }
 `
             let ambigExe = Path.Combine(dir, "ambig.dll")
             let ambigLog = Compile(dir, "ambig.gs", ambigSrc, ambigExe, "/target:exe")
-            Assert.False(File.Exists(ambigExe), "Unrelated interface targets must be ambiguous:\n" + ambigLog)
-            Assert.Equal([]string{"GS0160"}, ErrorIds(ambigLog))
+            Assert.False(File.Exists(ambigExe), "Unrelated/incomparable overloads must be ambiguous:\n" + ambigLog)
+            Assert.Equal([]string{"GS0160", "GS0160"}, ErrorIds(ambigLog))
 
             // Item 5: constrained and concrete CLR indexers with `private set` are rejected on `??=`.
             const privSrc = `package App6388R40Priv
@@ -9886,29 +9886,28 @@ func Main() {
         }
     }
 
-    /// Issue #6388 R41: when neither argument-conversion vector wins, unequal effective
-    /// counts prefer the normal form, rather than preferring a method because it is non-generic.
+    /// Issue #6388 R41: Phase 2d non-generic-over-generic tie-break in `OverloadResolver.Candidates`
+    /// only fires when per-argument conversions and parameter types tie, keeping incomparable
+    /// `F(string, object, int32 = 0)` vs `F[T](object, ...T)` calls ambiguous (`GS0160`).
     @Fact
-    func Issue6388_R41_CrossedConversions_UnequalCountsPreferNormalForm() {
+    func Issue6388_R41_IncomparableNonGenericTieBreak_ReportsGS0160() {
         let dir = CreateWorkDir("issue6388-r41")
         try {
-            const normalSrc = `package App6388R41
-import System
-
+            const diagSrc = `package App6388R41
 func F(a string, b object, c int32 = 0) int32 -> 1
 func F[T](a object, rest ...T) int32 -> 2
 
 func Main() {
-    Console.WriteLine(F("a", "b"))
+    let _ = F("a", "b")
 }
 `
-            let normalExe = Path.Combine(dir, "normal.dll")
-            let normalLog = Compile(dir, "normal.gs", normalSrc, normalExe, "/target:exe")
-            Assert.True(File.Exists(normalExe), "The normal form must compile:\n" + normalLog)
-            IlVerifier.Verify(normalExe)
-            let (normalExit, normalOutput) = RunDotnet(normalExe)
-            Assert.Equal(0, normalExit)
-            Assert.Equal([]string{"1"}, NonEmptyLines(normalOutput))
+            let diagExe = Path.Combine(dir, "diag.dll")
+            let diagLog = Compile(dir, "diag.gs", diagSrc, diagExe, "/target:exe")
+            Assert.False(
+                File.Exists(diagExe),
+                "Incomparable non-generic vs generic call must be ambiguous:\n" + diagLog
+            )
+            Assert.Equal([]string{"GS0160"}, ErrorIds(diagLog))
 
             // R43 (C# §12.6.4.3, verified against .NET 11 csc): non-generic beats generic before expanded-length
             // (`M2(...object)` beats `M2[T](T, ...object)` and `M3(...object)` beats `M3[T](T)`), while two

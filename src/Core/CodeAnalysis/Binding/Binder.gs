@@ -166,6 +166,8 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            recoverBareMethodGroup: (name NameExpressionSyntax, target TypeSymbol) ->
+            Expressions.TryRecoverBareMethodGroup(name, target),
             isFormattableStringTargetType: ExpressionBinder.IsFormattableStringTargetType,
             bindInterpolatedStringAsFormattable: (syntax InterpolatedStringExpressionSyntax, targetType TypeSymbol) -> {
                 return Expressions.BindInterpolatedStringAsFormattable(syntax, targetType)
@@ -271,7 +273,8 @@ partial class Binder {
                 explicitTypeArgs []?Type,
                 typeArgSymbols ImmutableArray[TypeSymbol],
                 argumentNames ImmutableArray[string],
-                allowProtectedInherited bool
+                allowProtectedInherited bool,
+                recoveryStatic bool?
             ) -> {
                 result = nil
                 let success = Expressions.TryBindInheritedClrInstanceCall(
@@ -284,7 +287,8 @@ partial class Binder {
                     explicitTypeArgs,
                     typeArgSymbols,
                     argumentNames,
-                    allowProtectedInherited: allowProtectedInherited
+                    allowProtectedInherited: allowProtectedInherited,
+                    recoveryStatic: recoveryStatic
                 )
                 return success
             },
@@ -341,8 +345,18 @@ partial class Binder {
                 structSym StructSymbol,
                 ce CallExpressionSyntax,
                 arguments ImmutableArray[BoundExpression],
-                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
+                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+                selectedOverload FunctionSymbol?
             ) -> {
+                if selectedOverload != nil {
+                    return Expressions.BindSelectedBareStaticCall(
+                        structSym,
+                        ce,
+                        arguments,
+                        preArgumentsNarrowing,
+                        selectedOverload
+                    )
+                }
                 return Expressions.BindUserTypeStaticCall(
                     structSym,
                     ce,

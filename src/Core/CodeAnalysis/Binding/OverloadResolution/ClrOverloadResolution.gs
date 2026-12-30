@@ -53,6 +53,8 @@ internal shared class ClrOverloadResolution {
         // Use this callback result only when an inferred slot has no ordinary conversion.
         ContextualLambdaApplicability,
         MixedNilLambdaApplicability,
+        ArrayToSpan,
+        ExpressionTreeArrayReference,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -119,6 +121,13 @@ internal shared class ClrOverloadResolution {
             if MissingConstraintMethod == nil && method != nil {
                 MissingConstraintMethod = method
             }
+        }
+
+        internal func Include(other MissingArgHierarchyBox) {
+            First ??= other.First
+            MissingConstraintMethod ??= other.MissingConstraintMethod
+            DefaultConstructorConstraintFailed |= other.DefaultConstructorConstraintFailed
+            DefaultConstructorFailure ??= other.DefaultConstructorFailure
         }
     }
 
@@ -871,7 +880,10 @@ internal shared class ClrOverloadResolution {
         preferDerivedDeclaringType bool = false,
         boundArguments IReadOnlyList[BoundExpression]? = nil,
         boundArgumentOffset int32 = 0,
-        requireUniqueApplicable bool = false
+        requireUniqueApplicable bool = false,
+        staticRecoveryContext bool = false,
+        contextualProbe bool = false,
+        releasedIndexerRanking bool = false
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -879,6 +891,7 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        var currentHierarchy = missingArgHierarchy
         // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
         // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
         // candidate is applicable apart from `new()`.
@@ -892,7 +905,7 @@ internal shared class ClrOverloadResolution {
                     out var deferred
                 )
                 if deferred && !relaxDefaultConstructorConstraint {
-                    missingArgHierarchy.DefaultConstructorConstraintFailed = true
+                    currentHierarchy.DefaultConstructorConstraintFailed = true
                 }
                 return recovered
             }
@@ -905,6 +918,8 @@ internal shared class ClrOverloadResolution {
             CallCandidateRecorder.RecordMethods(candidateList)
         }
         let expandedCandidates = List[T]()
+        let nonArrayCarriers = HashSet[T]()
+        var hasParamsCandidate = false
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
                 continue
@@ -927,6 +942,7 @@ internal shared class ClrOverloadResolution {
                     explicitTypeArgs,
                     projectTypeArgument,
                     applicable,
+                    out var carrier,
                     interpolatedStringArgs,
                     argumentNames,
                     recoverSymbols,
@@ -947,6 +963,12 @@ internal shared class ClrOverloadResolution {
                     trailingParameterCountToIgnore,
                     missingArgHierarchy
                 )
+                if carrier != nil {
+                    hasParamsCandidate = true
+                    if !carrier.IsArray {
+                        nonArrayCarriers.Add(rawCandidate)
+                    }
+                }
             } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
                 if firstMissingRef == nil &&
                     ShouldRecordUnprojectableMissingRef(
@@ -979,15 +1001,122 @@ internal shared class ClrOverloadResolution {
                 expandedCandidates.Add(rawCandidate)
             }
         }
-        // Each candidate contributes its normal form if applicable, otherwise its expanded form.
-        for rawCandidate in expandedCandidates {
+        var symbolicSpanArguments []?bool = nil
+        if symbolicArgTypes != nil {
+            for var i = 0; i < symbolicArgTypes.Count; i++ {
+                if Conversion.NeedsSymbolicNominalProof(symbolicArgTypes[i]) &&
+                    applicable.Any(
+                        candidate -> i < candidate.Conversions.Length &&
+                            UnwrapDiagnosticConversion(candidate.Conversions[i]) == ImplicitConversionKind.ArrayToSpan
+                    ) {
+                    symbolicSpanArguments ??= [argTypes.Count]bool
+                    symbolicSpanArguments[i] = true
+                }
+            }
+        }
+        // Stage A uses the released pool: expand only arrays, and only if no normal form applies.
+        let legacy = List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]()
+        var unmaterializedSpans List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]? = nil
+        let AddReleasedForm = func(
+            candidate(Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ) {
+            if TryGetReleasedConversions(
+                candidate.Method,
+                candidate.ParamTypes,
+                candidate.Mapping,
+                argTypes,
+                explicitTypeArgs,
+                constantNarrowingArgumentCheck,
+                candidate.IsExpanded,
+                functionLiteralArgumentCheck,
+                anonymousFunctionArgumentCheck,
+                candidate.Conversions,
+                symbolicArgTypes,
+                symbolicParameterType,
+                symbolicSpanArguments,
+                out var conversions,
+                out var needsSpanMaterialization
+            ) {
+                let form = (
+                    candidate.Method,
+                    conversions,
+                    candidate.ParamTypes,
+                    candidate.Mapping,
+                    candidate.IsExpanded
+                )
+                if needsSpanMaterialization {
+                    unmaterializedSpans ??= List[
+                        (
+                            Method T,
+                            Conversions[]ImplicitConversionKind,
+                            ParamTypes[]Type,
+                            Mapping[]?int32,
+                            IsExpanded bool
+                        )
+                    ]()
+                    unmaterializedSpans.Add(form)
+                } else {
+                    legacy.Add(form)
+                }
+            }
+        }
+        for candidate in applicable {
+            AddReleasedForm(candidate)
+        }
+        // The current binder may have supplied the parameter or async result types.
+        // Do not use these contextual probes as evidence of released applicability.
+        let contextualLambda = contextualProbe ||
+            boundArguments?.Any(RequiresContextualOverloadRanking) == true ||
+            symbolicArgTypes?.Any(
+                type -> type is FunctionTypeSymbol function &&
+                    MemberLookupHandleQueries.IsTaskShapedReturnImported(function.ReturnType)
+            ) == true ||
+            !hasParamsCandidate &&
+            HasLaterFixedTargetRanking(applicable, argTypes, anonymousFunctionArgumentCheck)
+        let legacyHierarchy = MissingArgHierarchyBox()
+        let expandedForms = Dictionary[
+            T,
+            (
+                Forms List[
+                    (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+                ],
+                Missing MissingAssemblyReferenceInfo?,
+                Hierarchy MissingArgHierarchyBox,
+                Carrier Type?
+            )
+        ]()
+        let Expand = func(rawCandidate T)(
+            Forms List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ],
+            Missing MissingAssemblyReferenceInfo?,
+            Hierarchy MissingArgHierarchyBox,
+            Carrier Type?
+        ) {
+            if expandedForms.TryGetValue(rawCandidate, out var cached) {
+                return cached
+            }
+            let forms = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]()
+            let hierarchy = MissingArgHierarchyBox(){
+                RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+            }
+            var missing MissingAssemblyReferenceInfo? = nil
+            var carrier Type? = nil
+            currentHierarchy = hierarchy
             try {
                 EvaluateExpandedParamsCandidate(
                     rawCandidate,
                     argTypes,
                     explicitTypeArgs,
                     projectTypeArgument,
-                    applicable,
+                    forms,
+                    out carrier,
                     interpolatedStringArgs,
                     argumentNames,
                     recoverSymbols,
@@ -1005,62 +1134,125 @@ internal shared class ClrOverloadResolution {
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore,
-                    missingArgHierarchy
+                    hierarchy
                 )
-            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
-                ex,
-                out var expandedUnprojectableInfo
-            ) {
-                if firstMissingRef == nil &&
-                    ShouldRecordUnprojectableMissingRef(
-                        rawCandidate,
-                        argTypes,
-                        trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-                        expanded: true
-                    ) {
-                    firstMissingRef = expandedUnprojectableInfo
+            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectable) {
+                if ShouldRecordUnprojectableMissingRef(
+                    rawCandidate,
+                    argTypes,
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    expanded: true
+                ) {
+                    missing = unprojectable
                 }
-                continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
-                continue
+                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, hierarchy)
+            } finally {
+                currentHierarchy = missingArgHierarchy
             }
+            let result = (Forms: forms, Missing: missing, Hierarchy: hierarchy, Carrier: carrier)
+            expandedForms.Add(rawCandidate, result)
+            return result
         }
-        if applicable.Any(
-            (
-                candidate(
-                    Method T,
-                    Conversions[]ImplicitConversionKind,
-                    ParamTypes[]Type,
-                    Mapping[]?int32,
-                    IsExpanded bool
-                )
-            ) ->
-            candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
-        ) {
-            let treeSlots = [argTypes.Count]bool
-            for candidate in applicable {
-                if candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+        var legacyMissingRef = firstMissingRef
+        // Expansion cannot establish a released winner when normal applicability
+        // depends on an array element that CLR reflection has erased.
+        if !contextualLambda &&
+            symbolicSpanArguments == nil &&
+            !legacy.Any(
+                candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
+                    !HasDelegateRefKindMismatch(candidate.Conversions) &&
+                    !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) &&
+                    !HasSymbolicConversionMismatch(candidate.Conversions) &&
+                    !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+            ) {
+            for candidate in candidateList {
+                if object.ReferenceEquals(candidate, nil) || nonArrayCarriers.Contains(candidate) {
                     continue
                 }
-                for var i = 0; i < candidate.ParamTypes.Length; i++ {
-                    treeSlots[i] |= MemberLookup.TryGetExpressionTreeDelegateType(candidate.ParamTypes[i], out _)
+                let expanded = Expand(candidate)
+                if expanded.Carrier is {IsArray: false} {
+                    continue
                 }
+                for form in expanded.Forms {
+                    AddReleasedForm(form)
+                }
+                legacyMissingRef ??= expanded.Missing
+                legacyHierarchy.Include(expanded.Hierarchy)
             }
-            for var c = applicable.Count - 1; c >= 0; c-- {
-                let conversions = applicable[c].Conversions
-                for var i = 0; i < conversions.Length; i++ {
-                    if conversions[i] != ImplicitConversionKind.MixedNilLambdaApplicability {
-                        continue
-                    }
-                    if !treeSlots[i] {
-                        applicable.RemoveAt(c)
-                        break
-                    }
-                    conversions[i] = ImplicitConversionKind.DelegateReturnCovariance
+        }
+        if !contextualLambda &&
+            legacyMissingRef == nil &&
+            missingArgHierarchy.MissingConstraintMethod == nil &&
+            missingArgHierarchy.First == nil &&
+            legacyHierarchy.MissingConstraintMethod == nil &&
+            legacyHierarchy.First == nil {
+            FinalizeMixedNilApplicability(legacy, argTypes.Count)
+            let SelectReleased = func(
+                pool List[
+                    (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+                ]
+            ) Result[T] {
+                return SelectApplicable(
+                    pool,
+                    argTypes,
+                    argumentNames,
+                    trailingParameterCountToIgnore,
+                    symbolicParameterType,
+                    recoverSymbols,
+                    symbolicArgTypes,
+                    anonymousFunctionArgumentCheck,
+                    preferDerivedDeclaringType,
+                    requireUniqueApplicable,
+                    staticRecoveryContext,
+                    modernRanking: false
+                )
+            }
+            let released = SelectReleased(legacy)
+            if released.Outcome == ResolutionOutcome.Resolved &&
+                !(
+                    releasedIndexerRanking &&
+                        released.IsExpanded &&
+                        released.Best is {} indexGetter &&
+                        expandedForms.TryGetValue(indexGetter, out var indexForm) &&
+                        IsUnsupportedReleasedIndexerCarrier(indexForm.Carrier)
+                ) &&
+                (
+                    boundArguments == nil ||
+                        legacy.Any(
+                            candidate -> object.ReferenceEquals(candidate.Method, released.Best) &&
+                                candidate.IsExpanded == released.IsExpanded &&
+                                !HasContainerNullabilityMismatch(candidate.Conversions) &&
+                                !HasDelegateRefKindMismatch(candidate.Conversions) &&
+                                !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) &&
+                                !HasSymbolicConversionMismatch(candidate.Conversions)
+                        )
+                ) {
+                let pendingSpans = unmaterializedSpans
+                if released.IsExpanded || pendingSpans == nil {
+                    return released
+                }
+                // The old ranker could see a CLR span operator even when it could not
+                // emit the conversion. Do not let removing that form create a winner
+                // in an otherwise ambiguous normal-form call. Never select the form.
+                let diagnosticPool = legacy.ToList()
+                for form in pendingSpans {
+                    diagnosticPool.Add(form)
+                }
+                if SelectReleased(diagnosticPool).Outcome != ResolutionOutcome.Ambiguous {
+                    return released
                 }
             }
         }
+
+        // Stage B admits each candidate in its applicable form, including expanded collections.
+        for candidate in expandedCandidates {
+            let expanded = Expand(candidate)
+            applicable.AddRange(expanded.Forms)
+            firstMissingRef ??= expanded.Missing
+            missingArgHierarchy.Include(expanded.Hierarchy)
+        }
+        FinalizeMixedNilApplicability(applicable, argTypes.Count)
         if applicable.Count == 0 ||
             firstMissingRef != nil ||
             missingArgHierarchy.MissingConstraintMethod != nil ||
@@ -1164,7 +1356,10 @@ internal shared class ClrOverloadResolution {
                             relaxDefaultConstructorConstraint,
                             anonymousFunctionArgumentCheck,
                             preferDerivedDeclaringType: preferDerivedDeclaringType,
-                            requireUniqueApplicable: mixed
+                            requireUniqueApplicable: mixed,
+                            staticRecoveryContext: staticRecoveryContext,
+                            contextualProbe: contextualProbe,
+                            releasedIndexerRanking: releasedIndexerRanking
                         )
                         if retry.Outcome == ResolutionOutcome.Resolved {
                             return retry
@@ -1209,7 +1404,10 @@ internal shared class ClrOverloadResolution {
                     symbolicParameterType,
                     relaxDefaultConstructorConstraint: true,
                     preferDerivedDeclaringType: preferDerivedDeclaringType,
-                    requireUniqueApplicable: requireUniqueApplicable
+                    requireUniqueApplicable: requireUniqueApplicable,
+                    staticRecoveryContext: staticRecoveryContext,
+                    contextualProbe: contextualProbe,
+                    releasedIndexerRanking: releasedIndexerRanking
                 )
                 if relaxed.Outcome == ResolutionOutcome.NoneApplicable {
                     return Result[T].NoneApplicable()
@@ -1239,6 +1437,282 @@ internal shared class ClrOverloadResolution {
                 missingArgHierarchy.MissingConstraintMethod
             )
         }
+        return SelectApplicable(
+            applicable,
+            argTypes,
+            argumentNames,
+            trailingParameterCountToIgnore,
+            symbolicParameterType,
+            recoverSymbols,
+            symbolicArgTypes,
+            anonymousFunctionArgumentCheck,
+            preferDerivedDeclaringType,
+            requireUniqueApplicable,
+            staticRecoveryContext,
+            modernRanking: true
+        )
+    }
+
+    internal func RequiresContextualOverloadRanking(argument BoundExpression) bool ->
+    LambdaBinder.TryGetNilOnlyLambda(argument, out _) ||
+        LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
+        (literal.Function.IsAsync || RequiresContextualLambdaSyntax(literal.Syntax as ExpressionSyntax)) ||
+        RequiresContextualLambdaSyntax(argument.Syntax as ExpressionSyntax)
+
+    internal func CallRequiresContextualOverloadRanking(call CallExpressionSyntax) bool ->
+    call.Arguments.Any(argument -> RequiresContextualLambdaSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)))
+
+    internal func IsUnsupportedReleasedIndexerCarrier(carrier Type?) bool ->
+    carrier != nil &&
+        carrier.IsArray &&
+        carrier.GetElementType() is {} element &&
+        NullableLifting.IsValueTypeNullableClr(element)
+
+    private func RequiresContextualLambdaSyntax(syntax ExpressionSyntax?) bool ->
+    OverloadResolver.GetLambdaArgumentSyntax(syntax) is {} lambda &&
+        (lambda.IsAsync || lambda.Parameters.Any(parameter -> parameter.Type == nil))
+
+    private func HasLaterFixedTargetRanking[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        arguments IReadOnlyList[Type?],
+        anonymousFunctionArgumentCheck((int32) -> bool)?
+    ) bool {
+        if candidates.Count < 2 {
+            return false
+        }
+        // #6752 and #6799 compare fixed delegate or literal targets. Keep
+        // those fixes when no other supplied argument distinguishes the signatures.
+        var targetArgument = false
+        for var i = 0; i < arguments.Count; i++ {
+            let literal = anonymousFunctionArgumentCheck?(i) == true ||
+                arguments[i] == nil ||
+                object.ReferenceEquals(arguments[i], DefaultLiteralArgumentType)
+            if literal {
+                targetArgument = true
+            } else {
+                let first = candidates[0].ParamTypes[i]
+                if candidates.Any(candidate -> !ClrTypeUtilities.AreSame(first, candidate.ParamTypes[i])) {
+                    return false
+                }
+            }
+        }
+        return targetArgument
+    }
+
+    private func TryGetReleasedConversions(
+        method MethodBase,
+        targets []Type,
+        mapping []?int32,
+        sources IReadOnlyList[Type?],
+        explicitTypeArgs IReadOnlyList[Type]?,
+        constantNarrowingArgumentCheck((int32, Type) -> bool)?,
+        expanded bool,
+        functionLiteralArgumentCheck((int32) -> bool)?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?,
+        conversions []ImplicitConversionKind,
+        symbolicSources IReadOnlyList[TypeSymbol]?,
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
+        symbolicSpanArguments []?bool,
+        out released []ImplicitConversionKind,
+        out needsSpanMaterialization bool
+    ) bool {
+        released = conversions
+        needsSpanMaterialization = false
+        let openMethod = if explicitTypeArgs == nil && method is MethodInfo{IsGenericMethod: true} generic {
+            GetOpenMethodDefinition(generic)
+        } else {
+            nil
+        }
+        let parameters = openMethod?.GetParameters()
+        for var i = 0; i < targets.Length; i++ {
+            let target = PeelByRef(targets[i]) ?? targets[i]
+            let kind = UnwrapDiagnosticConversion(conversions[i])
+            let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count {
+                symbolicSources[i]
+            } else {
+                nil
+            }
+            if kind == ImplicitConversionKind.ArrayToSpan {
+                // #7099 preserves symbolic array element types. The released pass can
+                // only use an actual CLR conversion, not one proved from an erased type.
+                if sources[i] is not{} array ||
+                    !array.IsArray ||
+                    symbolicSource != nil &&
+                    Conversion.NeedsSymbolicNominalProof(symbolicSource) {
+                    return false
+                }
+                let conversion = ClassifyImplicit(target, array)
+                if conversion == ImplicitConversionKind.None {
+                    return false
+                }
+                if symbolicSource != nil && !expanded && !ClrTypeUtilities.SafeIsValueType(array.GetElementType()) {
+                    let slot = mapping?[i] ?? i
+                    let symbolicTarget = symbolicParameterType?(method, slot, false) ??
+                        ClrNullability.GetParameterTypeSymbol(method.GetParameters()[slot])
+                    if !ConversionClassifier.HasUserDefinedOperatorForTypes(
+                        symbolicSource,
+                        symbolicTarget,
+                        allowExplicit: false
+                    ) {
+                        needsSpanMaterialization = true
+                    }
+                }
+                if object.ReferenceEquals(released, conversions) {
+                    released = conversions.ToArray()
+                }
+                released[i] = conversion
+            }
+            // An erased reference upcast cannot settle a ranking that depends
+            // on the nominal element type of a competing span.
+            if kind == ImplicitConversionKind.Reference && symbolicSpanArguments?[i] == true {
+                return false
+            }
+            let underlying = NullableLifting.GetValueTypeNullableUnderlyingClr(target) ?? target
+            if sources[i] is {} delegateSource &&
+                !HasReleasedDelegateReturnConversion(
+                    target,
+                    delegateSource,
+                    expanded,
+                    functionLiteralArgumentCheck?(i) == true,
+                    anonymousFunctionArgumentCheck?(i) == true
+                ) {
+                return false
+            }
+            if underlying.IsEnum &&
+                sources[i] is {} source &&
+                !ClrTypeUtilities.SafeIsEnum(NullableLifting.GetValueTypeNullableUnderlyingClr(source) ?? source) &&
+                constantNarrowingArgumentCheck?(i, target) == true {
+                // #7034 added the implicit enum-zero conversion.
+                return false
+            }
+            if openMethod != nil && parameters != nil && sources[i]?.IsArray == true && IsSpanTarget(target) {
+                let slot = mapping?[i] ?? i
+                if slot >= 0 && slot < parameters.Length {
+                    for typeParameter in openMethod.GetGenericArguments() {
+                        if !MentionsGenericParameter(parameters[slot].ParameterType, typeParameter) {
+                            continue
+                        }
+                        var inferredElsewhere = false
+                        for var j = 0; j < targets.Length; j++ {
+                            let otherSlot = mapping?[j] ?? j
+                            if j != i &&
+                                otherSlot >= 0 &&
+                                otherSlot < parameters.Length &&
+                                sources[j] != nil &&
+                                !IsSpanTarget(targets[j]) &&
+                                MentionsGenericParameter(parameters[otherSlot].ParameterType, typeParameter) {
+                                inferredElsewhere = true
+                                break
+                            }
+                        }
+                        if !inferredElsewhere {
+                            return false
+                        }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    internal func HasReleasedDelegateReturnConversion(
+        target Type,
+        source Type,
+        expanded bool,
+        literal bool,
+        anonymous bool = false
+    ) bool {
+        if !ClrTypeUtilities.IsDelegateType(target) || !ClrTypeUtilities.IsDelegateType(source) {
+            return true
+        }
+        let direct = ClassifyImplicit(target, source)
+        if direct != ImplicitConversionKind.None &&
+            (
+                direct != ImplicitConversionKind.DelegateReturnNumericWidening ||
+                    !ClrLoadContext.TryGetDelegateSignature(target, out _, out var result) ||
+                    !NullableLifting.IsValueTypeNullableClr(result)
+            ) {
+            return true
+        }
+        // The released normal form can box an anonymous function's result,
+        // but a lifted numeric delegate conversion was added later.
+        let bodyConversion = literal ||
+            anonymous &&
+            direct == ImplicitConversionKind.None &&
+            ClrLoadContext.TryGetDelegateSignature(target, out _, out var returnType) &&
+            !ClrTypeUtilities.SafeIsValueType(returnType)
+        return !expanded && bodyConversion && IsLambdaBodyConvertibleToDelegate(target, source, nil)
+    }
+
+    private func FinalizeMixedNilApplicability[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        argumentCount int32
+    ) {
+        if !candidates.Any(
+            candidate -> candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability)
+        ) {
+            return
+        }
+        let treeSlots = [argumentCount]bool
+        for candidate in candidates {
+            if candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+                continue
+            }
+            for var i = 0; i < candidate.ParamTypes.Length; i++ {
+                treeSlots[i] |= MemberLookup.TryGetExpressionTreeDelegateType(candidate.ParamTypes[i], out _)
+            }
+        }
+        for var c = candidates.Count - 1; c >= 0; c-- {
+            let candidate = candidates[c]
+            if !candidate.Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
+                continue
+            }
+            let conversions = candidate.Conversions.ToArray()
+            var valid = true
+            for var i = 0; i < conversions.Length; i++ {
+                if conversions[i] != ImplicitConversionKind.MixedNilLambdaApplicability {
+                    continue
+                }
+                if !treeSlots[i] {
+                    valid = false
+                    break
+                }
+                conversions[i] = ImplicitConversionKind.DelegateReturnCovariance
+            }
+            if valid {
+                candidates[c] = (
+                    candidate.Method,
+                    conversions,
+                    candidate.ParamTypes,
+                    candidate.Mapping,
+                    candidate.IsExpanded
+                )
+            } else {
+                candidates.RemoveAt(c)
+            }
+        }
+    }
+
+    private func SelectApplicable[T MethodBase](
+        applicable List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        argTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        trailingParameterCountToIgnore((MethodBase) -> int32)?,
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
+        recoverSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        symbolicArgTypes IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?,
+        preferDerivedDeclaringType bool,
+        requireUniqueApplicable bool,
+        staticRecoveryContext bool,
+        modernRanking bool
+    ) Result[T] {
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1300,10 +1774,19 @@ internal shared class ClrOverloadResolution {
             }
         }
         // Collection Add hides applicable base methods before comparing conversions.
-        let pool = if preferDerivedDeclaringType {
+        let derived = if preferDerivedDeclaringType {
             FilterToMostDerivedDeclaringType(applicable, useBaseSlotOwners: true)
         } else {
             applicable
+        }
+        // An instance can hide a farther tier, but cannot win a static call.
+        let pool = if staticRecoveryContext {
+            derived.Where(candidate -> candidate.Method.IsStatic).ToList()
+        } else {
+            derived
+        }
+        if pool.Count == 0 {
+            return Result[T].NoneApplicable()
         }
         if pool.Count == 1 {
             let only = pool[0]
@@ -1321,7 +1804,8 @@ internal shared class ClrOverloadResolution {
             recoverSymbols,
             symbolicArgTypes,
             anonymousFunctionArgumentCheck,
-            preferDerivedDeclaringType
+            preferDerivedDeclaringType,
+            modernRanking
         )
     }
 
@@ -1967,6 +2451,14 @@ internal shared class ClrOverloadResolution {
             if requiresIdentity {
                 return ClrTypeUtilities.AreSame(parameterType, receiverClr)
             }
+            if !parameters[0].ParameterType.IsByRef &&
+                IsSpanTarget(parameterType) &&
+                Conversion.OneDimensionalArrayElement(receiver) != nil {
+                return VariadicCarriers.GetImplicitArraySpanOperand(
+                    receiver,
+                    ClrNullability.GetParameterTypeSymbol(parameters[0])
+                ) != nil
+            }
             return ClassifyImplicit(parameterType, receiverClr) != ImplicitConversionKind.None ||
                 Conversion
                     .ClassifyNonStructural(receiver, ClrNullability.GetParameterTypeSymbol(parameters[0]))
@@ -2005,6 +2497,11 @@ internal shared class ClrOverloadResolution {
                 )
                 .ToHashSet(GenericParameterIdentityComparer.Instance)
             return ExtensionReceiverBoundsMayApply(method, receiver, parameterType, bounds, independent)
+        }
+        if !parameters[0].ParameterType.IsByRef &&
+            IsSpanTarget(parameterType) &&
+            Conversion.OneDimensionalArrayElement(receiver) != nil {
+            return ExtensionReceiverBoundsMayApply(method, receiver, parameterType, bounds, argumentDependent)
         }
         let operators = List[MethodInfo]()
         ClrOperatorResolution.CollectOperators(receiverClr, "op_Implicit", operators)
@@ -4766,6 +5263,15 @@ internal shared class ClrOverloadResolution {
             parameterType
         }
         let receiverClr = GetEffectiveExtensionReceiverClrType(receiver)
+        if !parameterType.IsByRef &&
+            !closedReceiver.ContainsGenericParameters &&
+            IsSpanTarget(closedReceiver) &&
+            Conversion.OneDimensionalArrayElement(receiver) != nil {
+            return VariadicCarriers.GetImplicitArraySpanOperand(
+                receiver,
+                ClrNullability.GetParameterTypeSymbol(parameter)
+            ) != nil
+        }
         return if closedReceiver.ContainsGenericParameters {
             receiverClr is {} source && OpenExtensionReceiverStandardShapeMayApply(source, closedReceiver)
         } else {
@@ -6646,6 +7152,7 @@ internal shared class ClrOverloadResolution {
         applicable List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
+        out paramsCarrier Type?,
         interpolatedStringArgs IReadOnlyList[bool]? = nil,
         argumentNames IReadOnlyList[string?]? = nil,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = nil,
@@ -6680,6 +7187,12 @@ internal shared class ClrOverloadResolution {
             let ignoredCount = trailingParameterCountToIgnore?(rawCandidate) ?? 0
             let rawParameters = rawCandidate.GetParameters()
             let ignoredTrailingParameters = Math.Clamp(ignoredCount, 0, rawParameters.Length)
+            let paramsIndex = rawParameters.Length - ignoredTrailingParameters - 1
+            paramsCarrier = if paramsIndex >= 0 && IsParamsArrayParameter(rawParameters[paramsIndex]) {
+                rawParameters[paramsIndex].ParameterType
+            } else {
+                nil
+            }
             // Issue #1325: when a candidate must be closed over a
             // same-compilation user value type — erased to a `System.Object`
             // placeholder — live-reflection `MakeGenericMethod` rejects the
@@ -7139,6 +7652,7 @@ internal shared class ClrOverloadResolution {
                 // constructed generic class — `List[T].Add`, `Dictionary[K,
                 // V].TryGetValue` — on the hot path.
                 if conv != ImplicitConversionKind.None &&
+                    conv != ImplicitConversionKind.ArrayToSpan &&
                     erasedArgumentMismatchCheck != nil &&
                     erasedArgumentMismatchCheck(i, paramTypes[i]) &&
                     (
@@ -7408,6 +7922,7 @@ internal shared class ClrOverloadResolution {
         applicable List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
+        out paramsCarrier Type?,
         interpolatedStringArgs IReadOnlyList[bool]? = nil,
         argumentNames IReadOnlyList[string?]? = nil,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])? = nil,
@@ -7429,12 +7944,14 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
         missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
+        paramsCarrier = nil
         let rawParameters = rawCandidate.GetParameters()
         let rawIgnored = Math.Clamp(trailingParameterCountToIgnore?(rawCandidate) ?? 0, 0, rawParameters.Length)
         let rawParamsIndex = rawParameters.Length - rawIgnored - 1
         if rawParamsIndex < 0 || !IsParamsArrayParameter(rawParameters[rawParamsIndex]) {
             return
         }
+        paramsCarrier = rawParameters[rawParamsIndex].ParameterType
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
@@ -7774,6 +8291,7 @@ internal shared class ClrOverloadResolution {
             // genuine `object` element rather than an erased one, so the top-
             // level-`object` narrowing inside the callback keeps it applicable.
             if conv != ImplicitConversionKind.None &&
+                conv != ImplicitConversionKind.ArrayToSpan &&
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
@@ -8198,7 +8716,8 @@ internal shared class ClrOverloadResolution {
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
         symbolicArgTypes IReadOnlyList[TypeSymbol]?,
         anonymousFunctionArgumentCheck((int32) -> bool)?,
-        alreadyFilteredDeclaringTypes bool
+        alreadyFilteredDeclaringTypes bool,
+        hasParamsCollection bool
     ) Result[T] {
         let ignoredTrailingParameterCounts = Dictionary[MethodBase, int32]()
         let IgnoredTrailingParameterCount = func(method T) int32 {
@@ -8280,7 +8799,8 @@ internal shared class ClrOverloadResolution {
                     ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length),
                     ArgumentTargets(c.Method, c.Mapping, c.IsExpanded, c.ParamTypes.Length),
                     symbolicArgTypes,
-                    anonymousFunctionArgumentCheck
+                    anonymousFunctionArgumentCheck,
+                    hasParamsCollection
                 ) {
                     dominated = true
                     break
@@ -8301,50 +8821,23 @@ internal shared class ClrOverloadResolution {
         // When argument target types are identical, the C# tie-breaks run in
         // Roslyn's order (CompareTiedFunctionForms); none can override better
         // conversions.
-        if pool.Count > 1 {
+        if hasParamsCollection && pool.Count > 1 {
             let tiedPreferred = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ]()
             for candidate in pool {
                 var dominated = false
                 for other in pool {
-                    if object.ReferenceEquals(candidate.Method, other.Method) {
-                        continue
-                    }
-                    let candidateCount = ParametersUsed(
-                        candidate.Method.GetParameters().Length - IgnoredTrailingParameterCount(candidate.Method),
-                        argTypes.Count,
-                        candidate.IsExpanded,
-                        candidate.Mapping
-                    )
-                    let otherCount = ParametersUsed(
-                        other.Method.GetParameters().Length - IgnoredTrailingParameterCount(other.Method),
-                        argTypes.Count,
-                        other.IsExpanded,
-                        other.Mapping
-                    )
-                    if candidateCount != otherCount {
-                        if CompareUnequalFunctionForms(
-                            otherCount,
-                            other.IsExpanded,
-                            candidateCount,
-                            candidate.IsExpanded,
-                            argTypes.Count
-                        ) > 0 {
-                            dominated = true
-                            break
-                        }
-                        continue
-                    }
-                    if !HaveIdenticalSymbolicTargets(
-                        ArgumentTargets(
-                            candidate.Method,
-                            candidate.Mapping,
-                            candidate.IsExpanded,
-                            candidate.ParamTypes.Length
-                        ),
-                        ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
-                    ) {
+                    if object.ReferenceEquals(candidate.Method, other.Method) ||
+                        !HaveIdenticalSymbolicTargets(
+                            ArgumentTargets(
+                                candidate.Method,
+                                candidate.Mapping,
+                                candidate.IsExpanded,
+                                candidate.ParamTypes.Length
+                            ),
+                            ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
+                        ) {
                         continue
                     }
                     let candidateDefaults = DefaultedParameterCount(
@@ -8407,21 +8900,13 @@ internal shared class ClrOverloadResolution {
                 )
             }
         }
-        // The remaining tie-breaks need equal effective counts. An expanded
-        // form also needs equivalent argument targets (#6676).
+        // The legacy tie-break phases below assume equivalent argument targets.
+        // A pair involving an expanded form with incomparable conversions must
+        // not reach those phases: a smaller parameter count or a non-generic
+        // method cannot win them (#6676).
         for candidate in pool {
             for other in pool {
-                if ParametersUsed(
-                    candidate.Method.GetParameters().Length - IgnoredTrailingParameterCount(candidate.Method),
-                    argTypes.Count,
-                    candidate.IsExpanded,
-                    candidate.Mapping
-                ) != ParametersUsed(
-                    other.Method.GetParameters().Length - IgnoredTrailingParameterCount(other.Method),
-                    argTypes.Count,
-                    other.IsExpanded,
-                    other.Mapping
-                ) ||
+                if hasParamsCollection &&
                     (candidate.IsExpanded || other.IsExpanded) &&
                     !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
@@ -8452,7 +8937,7 @@ internal shared class ClrOverloadResolution {
         }
         // For equally converted expanded forms, prefer the declaration with
         // more parameters when neither candidate omitted a fixed parameter.
-        if pool.Count > 1 {
+        if hasParamsCollection && pool.Count > 1 {
             let preferred = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ]()
@@ -8548,7 +9033,8 @@ internal shared class ClrOverloadResolution {
                             other.Mapping,
                             argTypes.Count,
                             rankSymbolicParameterType,
-                            rankRecoverTypeArgSymbols
+                            rankRecoverTypeArgSymbols,
+                            hasParamsCollection
                         ) {
                         atLeastAsSpecific = false
                         break
@@ -8589,27 +9075,35 @@ internal shared class ClrOverloadResolution {
             let nonGenericCount = kept.Count
             for candidate in pool {
                 if IsGenericMethod(candidate.Method) &&
-                    !kept
-                        .Take(nonGenericCount)
-                        .Any(
-                            (
-                                other(
-                                    Method T,
-                                    Conversions[]ImplicitConversionKind,
-                                    ParamTypes[]Type,
-                                    Mapping[]?int32,
-                                    IsExpanded bool
+                    (
+                        nonGenericCount == 0 ||
+                            !kept
+                                .Take(nonGenericCount)
+                                .Any(
+                                    (
+                                        other(
+                                            Method T,
+                                            Conversions[]ImplicitConversionKind,
+                                            ParamTypes[]Type,
+                                            Mapping[]?int32,
+                                            IsExpanded bool
+                                        )
+                                    ) -> HaveIdenticalSymbolicTargets(
+                                        ArgumentTargets(
+                                            candidate.Method,
+                                            candidate.Mapping,
+                                            candidate.IsExpanded,
+                                            candidate.ParamTypes.Length
+                                        ),
+                                        ArgumentTargets(
+                                            other.Method,
+                                            other.Mapping,
+                                            other.IsExpanded,
+                                            other.ParamTypes.Length
+                                        )
+                                    )
                                 )
-                            ) -> HaveIdenticalSymbolicTargets(
-                                ArgumentTargets(
-                                    candidate.Method,
-                                    candidate.Mapping,
-                                    candidate.IsExpanded,
-                                    candidate.ParamTypes.Length
-                                ),
-                                ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
-                            )
-                        ) {
+                    ) {
                     kept.Add(candidate)
                 }
             }
@@ -9465,47 +9959,6 @@ internal shared class ClrOverloadResolution {
         return 0
     }
 
-    // Roslyn counts supplied arguments and omitted optional slots, but not an unused params slot.
-    private func ParametersUsed(declaredCount int32, argumentCount int32, expanded bool, mapping []?int32) int32 {
-        return EffectiveParameterCount(
-            declaredCount,
-            argumentCount,
-            expanded,
-            mapping?.Contains(declaredCount - 1) == true
-        )
-    }
-
-    internal func EffectiveParameterCount(
-        declaredCount int32,
-        argumentCount int32,
-        expanded bool,
-        paramsSupplied bool
-    ) int32 -> if expanded {
-        Math.Max(argumentCount, declaredCount - (if paramsSupplied { 0 } else { 1 }))
-    } else {
-        declaredCount
-    }
-
-    // Roslyn applies this rule after better conversions, even if the argument targets differ.
-    internal func CompareUnequalFunctionForms(
-        aCount int32,
-        aExpanded bool,
-        bCount int32,
-        bExpanded bool,
-        argumentCount int32
-    ) int32 {
-        if aCount == bCount {
-            return 0
-        }
-        if aExpanded != bExpanded {
-            return if aExpanded { -1 } else { 1 }
-        }
-        if aCount == argumentCount || bCount == argumentCount {
-            return if aCount == argumentCount { 1 } else { -1 }
-        }
-        return 0
-    }
-
     /// The number of fixed parameters that no argument supplies: the
     /// parameters a call fills with default values.
     private func DefaultedParameterCount(
@@ -9623,8 +10076,19 @@ internal shared class ClrOverloadResolution {
         symbolsA ImmutableArray[TypeSymbol],
         symbolsB ImmutableArray[TypeSymbol],
         symbolicSources IReadOnlyList[TypeSymbol]?,
-        anonymousFunctionArgumentCheck((int32) -> bool)?
+        anonymousFunctionArgumentCheck((int32) -> bool)?,
+        hasParamsCollection bool
     ) bool {
+        var comparesSpanTargets = false
+        if hasParamsCollection {
+            for var i = 0; i < a.Length; i++ {
+                if UnwrapDiagnosticConversion(a[i]) == ImplicitConversionKind.ArrayToSpan &&
+                    UnwrapDiagnosticConversion(b[i]) == ImplicitConversionKind.ArrayToSpan {
+                    comparesSpanTargets = true
+                    break
+                }
+            }
+        }
         var hasStrictlyBetter = false
         for var i = 0; i < a.Length; i++ {
             // A null source is an argument with no CLR type -- `nil` is the
@@ -9635,8 +10099,10 @@ internal shared class ClrOverloadResolution {
             // every overload set containing a `nil` argument ambiguous:
             // `Timer(cb, nil, 0, 1000)` stopped preferring .ctor(_, _, int, int)
             // over the Int64/UInt32 overloads and failed to bind at all.
-            let kindA = UnwrapDiagnosticConversion(a[i])
-            let kindB = UnwrapDiagnosticConversion(b[i])
+            let treeArrayA = a[i] == ImplicitConversionKind.ExpressionTreeArrayReference
+            let treeArrayB = b[i] == ImplicitConversionKind.ExpressionTreeArrayReference
+            let kindA = if treeArrayA { ImplicitConversionKind.Reference } else { UnwrapDiagnosticConversion(a[i]) }
+            let kindB = if treeArrayB { ImplicitConversionKind.Reference } else { UnwrapDiagnosticConversion(b[i]) }
             let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count {
                 symbolicSources[i]
             } else {
@@ -9649,35 +10115,52 @@ internal shared class ClrOverloadResolution {
                 kindB,
                 paramsB[i],
                 sources[i],
-                isAnonymousFunction,
+                isAnonymousFunction && hasParamsCollection,
                 symbolicSource
             )
+            if !hasParamsCollection &&
+                cmp == 0 &&
+                kindA == ImplicitConversionKind.DelegateReturnNumericWidening &&
+                kindB == kindA {
+                cmp = CompareReleasedDelegateReturnTargets(paramsA[i], paramsB[i], sources[i])
+            }
             // C# gives the untyped `default` and `nil` literals no exact match, so
             // they rank by better conversion target, never by conversion mechanism:
             // `int?` beats `object`, and `int?` against `string` stays ambiguous
             // (#6799).
-            if IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindA) &&
+            if hasParamsCollection &&
+                IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindA) &&
                 IsUntypedNullOrDefaultLiteral(sources[i], isAnonymousFunction, kindB) {
                 cmp = CompareReferenceTargets(paramsA[i], paramsB[i])
             }
-            if IsNullableTargetRankedPair(
-                kindA,
-                kindB,
-                symbolsA[i].IsValueTypeNullable || symbolsB[i].IsValueTypeNullable
-            ) &&
-                symbolsA[i] != TypeSymbol.Error &&
-                symbolsB[i] != TypeSymbol.Error {
-                cmp = CompareNullableTargets(symbolsA[i], symbolsB[i], cmp)
-            }
             // C# ranks these conversions by better conversion target, not by
             // mechanism: when neither target converts to the other, neither
-            // conversion is better (#6676). Array/string-to-span conversions
-            // keep their mechanism order; C# 13 does not apply them to an
-            // extension receiver at all. A G# structural projection has no C#
+            // conversion is better (#6676). Array-to-span conversions rank below.
+            // A G# structural projection has no C#
             // counterpart and keeps its mechanism order against a user-defined
             // conversion.
-            if IsTargetRankedConversion(kindA) &&
-                IsTargetRankedConversion(kindB) &&
+            let compareSymbolicTargets = hasParamsCollection ||
+                TypeSymbol.ContainsSameCompilationUserType(symbolsA[i]) ||
+                TypeSymbol.ContainsSameCompilationUserType(symbolsB[i])
+            // A better span target does not settle a call whose other argument
+            // prefers the nullable target over boxing.
+            if (
+                compareSymbolicTargets ||
+                    kindA == ImplicitConversionKind.UserDefinedImplicit ||
+                    kindB == ImplicitConversionKind.UserDefinedImplicit
+            ) &&
+                (
+                    IsTargetRankedConversion(kindA) ||
+                        comparesSpanTargets &&
+                        kindA == ImplicitConversionKind.NullableWrap &&
+                        kindB == ImplicitConversionKind.Boxing
+                ) &&
+                (
+                    IsTargetRankedConversion(kindB) ||
+                        comparesSpanTargets &&
+                        kindB == ImplicitConversionKind.NullableWrap &&
+                        kindA == ImplicitConversionKind.Boxing
+                ) &&
                 (
                     kindA == kindB ||
                         !IsSpanTarget(paramsA[i]) &&
@@ -9698,14 +10181,41 @@ internal shared class ClrOverloadResolution {
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsB[i], symbolsA[i])
                 if aToB != bToA {
                     cmp = if aToB { -1 } else { 1 }
-                } else if kindA == kindB ||
-                    !aToB &&
-                    kindA != ImplicitConversionKind.StructuralProjection &&
-                    kindB != ImplicitConversionKind.StructuralProjection {
+                } else if compareSymbolicTargets &&
+                    (
+                        kindA == kindB ||
+                            !aToB &&
+                            kindA != ImplicitConversionKind.StructuralProjection &&
+                            kindB != ImplicitConversionKind.StructuralProjection
+                    ) {
                     cmp = 0
                 }
             }
-            if symbolicSources != nil &&
+            let aIsSpan = kindA == ImplicitConversionKind.ArrayToSpan
+            let bIsSpan = kindB == ImplicitConversionKind.ArrayToSpan
+            if aIsSpan || bIsSpan {
+                let aIsIdentity = !aIsSpan &&
+                    symbolicSource != nil &&
+                    VariadicCarriers.IsExactArraySpanAlternative(symbolicSource, symbolsA[i])
+                let bIsIdentity = !bIsSpan &&
+                    symbolicSource != nil &&
+                    VariadicCarriers.IsExactArraySpanAlternative(symbolicSource, symbolsB[i])
+                cmp = if aIsIdentity != bIsIdentity {
+                    if aIsIdentity {
+                        -1
+                    } else {
+                        1
+                    }
+                } else if aIsSpan != bIsSpan {
+                    if aIsSpan {
+                        -1
+                    } else {
+                        1
+                    }
+                } else {
+                    VariadicCarriers.CompareImplicitArraySpanTargets(symbolsA[i], symbolsB[i])
+                }
+            } else if symbolicSources != nil &&
                 i < symbolicSources.Count &&
                 symbolicSources[i] is not FunctionTypeSymbol &&
                 symbolsA[i] != TypeSymbol.Error &&
@@ -9717,6 +10227,23 @@ internal shared class ClrOverloadResolution {
                     cmp = if aIsIdentity { -1 } else { 1 }
                 }
             }
+            if !aIsSpan &&
+                !bIsSpan &&
+                symbolicSource != nil &&
+                Conversion.NeedsSymbolicNominalProof(symbolicSource) &&
+                Conversion.OneDimensionalArrayElement(symbolicSource) is {} element {
+                if PreferSymbolicExactArray(element, symbolsA[i], symbolsB[i], kindA, kindB) {
+                    cmp = -1
+                } else if PreferSymbolicExactArray(element, symbolsB[i], symbolsA[i], kindB, kindA) {
+                    cmp = 1
+                }
+            }
+            // Expression trees cannot encode a span. Keep the array view before the enumeration fallback.
+            if treeArrayA && kindB == ImplicitConversionKind.Reference && IsGenericEnumerable(paramsB[i]) {
+                cmp = -1
+            } else if treeArrayB && kindA == ImplicitConversionKind.Reference && IsGenericEnumerable(paramsA[i]) {
+                cmp = 1
+            }
             if cmp > 0 {
                 return false
             }
@@ -9727,6 +10254,40 @@ internal shared class ClrOverloadResolution {
         return hasStrictlyBetter
     }
 
+    private func CompareReleasedDelegateReturnTargets(a Type, b Type, source Type?) int32 {
+        if source != nil &&
+            ClrLoadContext.TryGetDelegateSignature(a, out _, out var aReturn) &&
+            ClrLoadContext.TryGetDelegateSignature(b, out _, out var bReturn) &&
+            ClrLoadContext.TryGetDelegateSignature(source, out _, out var sourceReturn) &&
+            aReturn != nil &&
+            bReturn != nil &&
+            sourceReturn != nil {
+            return CompareNumericTargets(aReturn, bReturn, sourceReturn)
+        }
+        return 0
+    }
+
+    // An exact array carrier beats a covariant array carrier.
+    private func PreferSymbolicExactArray(
+        sourceElement TypeSymbol,
+        better TypeSymbol,
+        worse TypeSymbol,
+        betterKind ImplicitConversionKind,
+        worseKind ImplicitConversionKind
+    ) bool {
+        if worseKind != ImplicitConversionKind.Reference ||
+            Conversion.OneDimensionalArrayElement(worse) is not{} wider ||
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, wider) ||
+            !Conversion.ProvesNominalReference(sourceElement, wider) {
+            return false
+        }
+        if (betterKind == ImplicitConversionKind.Identity || betterKind == ImplicitConversionKind.Reference) &&
+            Conversion.OneDimensionalArrayElement(better) is {} exact {
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElement, exact)
+        }
+        return false
+    }
+
     private func IsTargetRankedConversion(
         kind ImplicitConversionKind
     ) bool -> kind is ImplicitConversionKind.Reference or
@@ -9734,34 +10295,12 @@ internal shared class ClrOverloadResolution {
         ImplicitConversionKind.StructuralProjection or
         ImplicitConversionKind.UserDefinedImplicit
 
-    internal func IsNullableTargetRankedPair(
-        a ImplicitConversionKind,
-        b ImplicitConversionKind,
-        hasNullableTarget bool
-    ) bool ->
-    (hasNullableTarget || a == ImplicitConversionKind.NullableWrap || b == ImplicitConversionKind.NullableWrap) &&
-        IsStandardNullableCompetitor(a) &&
-        IsStandardNullableCompetitor(b)
-
-    private func IsStandardNullableCompetitor(kind ImplicitConversionKind) bool -> kind is
-    ImplicitConversionKind.NullableWrap or
-        ImplicitConversionKind.NumericWidening or
-        ImplicitConversionKind.ConstantNarrowing or
-        ImplicitConversionKind.Boxing or
-        ImplicitConversionKind.Reference
-
-    internal func CompareNullableTargets(a TypeSymbol, b TypeSymbol, fallback int32) int32 {
-        let aToB = Conversion.ClassifyNonStructural(a, b).IsImplicit
-        let bToA = Conversion.ClassifyNonStructural(b, a).IsImplicit
-        if aToB != bToA {
-            return if aToB { -1 } else { 1 }
-        }
-        return fallback
-    }
-
     private func IsSpanTarget(type Type) bool -> PeelByRef(type) is {IsGenericType: true} generic &&
         generic.GetGenericTypeDefinition().FullName is "System.ReadOnlySpan`1" or
         "System.Span`1"
+
+    private func IsGenericEnumerable(type Type) bool -> type.IsGenericType &&
+        type.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1"
 
     /// A `default` argument (identity to every non-by-ref target) or a `nil`
     /// argument (no CLR type; a reference or `Nullable<T>` target).
@@ -9917,14 +10456,6 @@ internal shared class ClrOverloadResolution {
         if numericTarget != 0 {
             return numericTarget
         }
-        if IsNullableTargetRankedPair(
-            ka,
-            kb,
-            NullableLifting.IsValueTypeNullableClr(PeelByRef(paramA)) ||
-                NullableLifting.IsValueTypeNullableClr(PeelByRef(paramB))
-        ) {
-            return CompareReferenceTargets(paramA, paramB)
-        }
         if ka != kb {
             return (int32(ka)).CompareTo(int32(kb))
         }
@@ -9993,7 +10524,8 @@ internal shared class ClrOverloadResolution {
         bMapping []?int32,
         argumentCount int32,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
-        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        hasParamsCollection bool
     ) bool {
         let closedA = a
         let closedB = b
@@ -10016,6 +10548,19 @@ internal shared class ClrOverloadResolution {
         }
         if trailingParametersToIgnoreFromB > 0 {
             pb = pb[.. ^trailingParametersToIgnoreFromB]
+        }
+        if !hasParamsCollection &&
+            !IsGenericMethod(closedA) &&
+            !IsGenericMethod(closedB) &&
+            closedA.DeclaringType?.IsGenericType != true &&
+            closedB.DeclaringType?.IsGenericType != true {
+            let shared = Math.Min(pa.Length, pb.Length)
+            for var i = 0; i < shared; i++ {
+                if !IsParameterTypeAtLeastAsSpecific(pa[i].ParameterType, pb[i].ParameterType) {
+                    return false
+                }
+            }
+            return true
         }
         // Issue #327/#321: like C#, compare the parameters that receive the same
         // argument; omitted optionals and empty params tails do not affect
@@ -10080,6 +10625,40 @@ internal shared class ClrOverloadResolution {
             }
         }
         return true
+    }
+
+    private func IsParameterTypeAtLeastAsSpecific(candidate Type, other Type) bool {
+        let candidate = PeelByRef(candidate) ?? candidate
+        let other = PeelByRef(other) ?? other
+        if candidate.IsGenericParameter || other.IsGenericParameter {
+            return other.IsGenericParameter
+        }
+        if ClrTypeUtilities.AreSame(candidate, other) {
+            return true
+        }
+        if candidate.IsArray && other.IsArray && candidate.GetArrayRank() == other.GetArrayRank() {
+            let candidateElement = candidate.GetElementType()
+            let otherElement = other.GetElementType()
+            return candidateElement != nil &&
+                otherElement != nil &&
+                IsParameterTypeAtLeastAsSpecific(candidateElement, otherElement)
+        }
+        if candidate.IsGenericType &&
+            other.IsGenericType &&
+            ClrTypeUtilities.AreSame(candidate.GetGenericTypeDefinition(), other.GetGenericTypeDefinition()) {
+            let candidateArguments = candidate.GetGenericArguments()
+            let otherArguments = other.GetGenericArguments()
+            if candidateArguments.Length != otherArguments.Length {
+                return false
+            }
+            for var i = 0; i < candidateArguments.Length; i++ {
+                if !IsParameterTypeAtLeastAsSpecific(candidateArguments[i], otherArguments[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        return ClrTypeUtilities.IsAssignableByName(other, candidate)
     }
 
     /// Maps a source argument to the parameter that receives it; arguments in

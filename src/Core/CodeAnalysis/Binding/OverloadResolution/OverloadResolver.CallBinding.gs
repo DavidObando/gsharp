@@ -774,7 +774,7 @@ internal partial class OverloadResolver {
             !TypeMemberModel
                 .GetMethods(owner, syntax.Identifier.ValueText, MemberQuery.InheritedStatic(MemberKinds.Method))
                 .IsDefaultOrEmpty {
-            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing)
+            return bindUserTypeStaticCall!!(owner, syntax, arguments, preArgumentsNarrowing, nil)
         }
         if !arguments.IsDefault {
             RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
@@ -787,7 +787,8 @@ internal partial class OverloadResolver {
             owner,
             syntax,
             default(ImmutableArray[BoundExpression]),
-            default(StatementBinder.NarrowingBindSnapshot)
+            default(StatementBinder.NarrowingBindSnapshot),
+            nil
         )
     }
 
@@ -1751,6 +1752,8 @@ internal partial class OverloadResolver {
             }
             let initialArguments = boundArguments.ToImmutable()
             let overloadDiagMark = Diagnostics.Count
+            let argumentsHaveErrors = Diagnostics.HasErrorSince(prebindDiagMark)
+            using let resolution = Diagnostics.TrackCallResolution(syntax)
             var result = BindCallExpressionAfterArguments(
                 syntax,
                 resolvedType,
@@ -1765,6 +1768,7 @@ internal partial class OverloadResolver {
             )
             if layoutOk && conversions.TryRefreshReboundArguments(initialArguments, out var refreshedArguments) {
                 Diagnostics.TruncateNonReboundSince(overloadDiagMark)
+                resolution.Reset()
                 result = BindCallExpressionAfterArguments(
                     syntax,
                     resolvedType,
@@ -1791,6 +1795,27 @@ internal partial class OverloadResolver {
                     BoundErrorExpression.FindFailedCall(result) ?? BoundErrorExpression(nil)
                 }
             }
+            resolution.Complete()
+            var recovered BoundExpression? = nil
+            if resolvedType == nil &&
+                (symbol == nil || symbol is FunctionSymbol{Package: {}}) &&
+                !binderCtx.InConstructorInitializer &&
+                !argumentsHaveErrors &&
+                resolution.RejectionDiagnostics != nil {
+                recovered = TryRecoverBareCall(
+                    syntax,
+                    initialArguments,
+                    argumentNames,
+                    preArgumentsNarrowing,
+                    deferredArrowLambdas,
+                    resolution
+                )
+            }
+            if recovered != nil {
+                result = recovered
+            } else {
+                resolution.BindUntargetedArguments()
+            }
             if syntax.NullableQuestionToken != nil {
                 intersectNarrowingWithSnapshot?(preArgumentsNarrowing)
             }
@@ -1800,6 +1825,314 @@ internal partial class OverloadResolver {
                 let _ = Diagnostics.ReplaceCallFrameKind(syntax, oldFrameKind)
             }
         }
+    }
+
+    private func TryRecoverBareCall(
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        deferredArrowLambdas HashSet[LambdaExpressionSyntax]?,
+        resolution DiagnosticBag.CallResolution
+    ) BoundExpression? {
+        let receiver = GetEffectiveThisParameter()
+        if (receiver?.Type ?? GetImplicitStaticSelfOwner()) is not{} receiverType ||
+            receiverType is not StructSymbol owner ||
+            ExpressionBinder.GetInheritedClrBaseType(owner, binderCtx.References) is not{} importedBase {
+            return nil
+        }
+        if resolution.RejectionDiagnostics is not{Count: > 0} errors ||
+            arguments.Any(
+                (arg BoundExpression) -> arg is BoundErrorExpression && arg.Syntax is not LambdaExpressionSyntax
+            ) {
+            return nil
+        }
+        let restoreFlow = captureCallArgumentPrebindRollback?(syntax)
+        let probeMark = Diagnostics.Count
+        using let probe = Diagnostics.BeginTransaction()
+        let recovered = BindBareCallRecoveryCandidates(
+            owner,
+            receiver,
+            importedBase,
+            syntax,
+            arguments,
+            argumentNames,
+            preArgumentsNarrowing,
+            deferredArrowLambdas
+        )
+        let isAmbiguous = recovered is BoundErrorExpression{IsRecoveredCallAmbiguity: true}
+        // A placeholder matches only the delegate shape, not the lambda body.
+        if recovered == nil ||
+            (isAmbiguous && deferredArrowLambdas is {Count: > 0}) ||
+            (!isAmbiguous && (recovered is BoundErrorExpression || Diagnostics.HasErrorSince(probeMark))) ||
+            IsSameRecoveredMethod(recovered, resolution.RejectedCandidate) {
+            restoreFlow?.Invoke()
+            return nil
+        }
+        probe.Commit()
+        for error in errors {
+            Diagnostics.SuppressRecoveredDiagnostic(error)
+        }
+        return recovered
+    }
+
+    private func IsSameRecoveredMethod(expression BoundExpression, candidate object?) bool {
+        if candidate == nil {
+            return false
+        }
+        var call = expression
+        while true {
+            if call is BoundBlockExpression block {
+                call = block.Expression
+            } else if call is BoundConversionExpression conversion {
+                call = conversion.Expression
+            } else {
+                break
+            }
+        }
+        if candidate is FunctionSymbol source && call is BoundCallExpression bound {
+            return object.ReferenceEquals(
+                source.OriginalDefinition ?? source,
+                bound.Function.OriginalDefinition ?? bound.Function
+            )
+        }
+        if candidate is MethodInfo method {
+            let recovered = if call is BoundImportedCallExpression staticCall {
+                staticCall.Function.Method
+            } else {
+                (call as BoundImportedInstanceCallExpression)?.Method
+            }
+            return recovered != nil &&
+                recovered.Module == method.Module &&
+                recovered.MetadataToken == method.MetadataToken
+        }
+        return false
+    }
+
+    private func BindBareCallRecoveryCandidates(
+        owner StructSymbol,
+        receiver ParameterSymbol?,
+        importedBase Type,
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        deferredArrowLambdas HashSet[LambdaExpressionSyntax]?
+    ) BoundExpression? {
+        if !TryResolveImplicitInheritedTypeArguments(syntax.TypeArgumentList, out var clrTypes, out var typeSymbols) {
+            return nil
+        }
+        let name = syntax.Identifier.ValueText
+        let SelectSource = func(level StructSymbol, includeInstance bool, staticRecoveryContext bool)(
+            HasApplicableTier bool,
+            Method FunctionSymbol?,
+            Ambiguous bool
+        ) {
+            let candidates = TypeMemberModel
+                .GetMethods(level, name, MemberQuery(includeInstance, true, false, MemberKinds.Method))
+                .Where(
+                    (fn FunctionSymbol) -> !fn.IsOverride &&
+                        AccessibilityChecker.IsAccessible(fn.Accessibility, level, getCurrentFunction())
+                )
+                .ToImmutableArray()
+            let status = TrySelectApplicableInstanceOverload(
+                candidates,
+                arguments,
+                syntax,
+                argumentNames,
+                level,
+                typeSymbols,
+                false,
+                out var selected,
+                out var applicable,
+                staticRecoveryContext: staticRecoveryContext
+            )
+            return (
+                status != UserCandidateMatchStatus.NoApplicableCandidate ||
+                    (staticRecoveryContext && !applicable.IsEmpty) ||
+                    WouldBypassNilSafety(candidates, arguments, argumentNames, syntax),
+                selected,
+                status == UserCandidateMatchStatus.Ambiguous
+            )
+        }
+        let BindSource = func(level StructSymbol, winner FunctionSymbol) BoundExpression? {
+            if winner.IsStatic {
+                return bindUserTypeStaticCall?(level, syntax, arguments, preArgumentsNarrowing, winner)
+            }
+            return if receiver != nil {
+                BindUserInstanceCall(BoundVariableExpression(nil, receiver), winner, arguments, syntax, argumentNames)
+            } else {
+                nil
+            }
+        }
+        var sourceStatic(Owner StructSymbol, Method FunctionSymbol)? = nil
+        // A nearer applicable source declaration hides farther imported methods.
+        for level in owner.GetHierarchy() {
+            let (hasTier, method, ambiguous) = SelectSource(level, true, receiver == nil)
+            if !hasTier {
+                continue
+            }
+            if method == nil {
+                return if ambiguous { ReportRecoveredCallAmbiguity(syntax) } else { BoundErrorExpression(syntax) }
+            }
+            if !method.IsStatic {
+                return BindSource(level, method)
+            }
+            sourceStatic = (level, method)
+            break
+        }
+        if receiver != nil && sourceStatic == nil {
+            if tryBindInheritedClrInstanceCall(
+                BoundVariableExpression(nil, receiver),
+                importedBase,
+                name,
+                arguments,
+                syntax,
+                out var instanceCall,
+                clrTypes,
+                typeSymbols,
+                argumentNames,
+                allowProtectedInherited: true,
+                recoveryStatic: false
+            ) {
+                return instanceCall
+            }
+        }
+        if owner.ContainingType != nil && CanRecoverEnclosingStatic(owner, importedBase, name) {
+            for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
+                if level is StructSymbol enclosing {
+                    let (hasTier, method, ambiguous) = SelectSource(enclosing, false, false)
+                    if hasTier {
+                        return if method != nil {
+                            BindSource(enclosing, method)
+                        } else if ambiguous {
+                            ReportRecoveredCallAmbiguity(syntax)
+                        } else {
+                            BoundErrorExpression(syntax)
+                        }
+                    }
+                }
+            }
+        }
+        let packageStatus = TrySelectApplicableInstanceOverload(
+            Scope
+                .TryLookupFunctions(name)
+                .Where((fn FunctionSymbol) -> fn.Package != nil && fn.ExplicitReceiverParameter == nil)
+                .ToImmutableArray(),
+            arguments,
+            syntax,
+            argumentNames,
+            nil,
+            typeSymbols,
+            false,
+            out var packageMethod,
+            out _
+        )
+        if packageStatus == UserCandidateMatchStatus.Ambiguous {
+            return ReportRecoveredCallAmbiguity(syntax)
+        }
+        if packageMethod != nil {
+            return BindCallExpressionAfterArguments(
+                syntax,
+                nil,
+                argumentNames,
+                arguments.ToBuilder(),
+                deferredArrowLambdas,
+                nil,
+                Diagnostics.Count,
+                packageMethod,
+                nil,
+                preArgumentsNarrowing,
+                packageFallback: packageMethod
+            )
+        }
+        let sourceImports = binderCtx
+            .GetStaticImportTypes()
+            .Where((type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name))
+            .ToArray()
+        if sourceImports.Length == 1 {
+            let (hasTier, method, ambiguous) = SelectSource(sourceImports[0], false, false)
+            if hasTier {
+                return if method != nil {
+                    BindSource(sourceImports[0], method)
+                } else if ambiguous {
+                    ReportRecoveredCallAmbiguity(syntax)
+                } else {
+                    BoundErrorExpression(syntax)
+                }
+            }
+        }
+        let clrImports = Scope
+            .EnumerateStaticImportClrTypes()
+            .Where((type Type) -> BinderContext.ClrTypeExposesStaticMember(type, name))
+            .ToArray()
+        if clrImports.Length == 1 {
+            let imported = clrImports[0]
+            if tryBindInheritedClrInstanceCall(
+                BoundDefaultExpression(
+                    nil,
+                    TypeSymbol.FromClrTypeWithoutNullability(imported, NullabilityFreeReason.IdentityComparison)
+                ),
+                imported,
+                name,
+                arguments,
+                syntax,
+                out var importedStatic,
+                clrTypes,
+                typeSymbols,
+                argumentNames,
+                recoveryStatic: true
+            ) {
+                return importedStatic
+            }
+        }
+        if sourceStatic is {} source {
+            return BindSource(source.Owner, source.Method)
+        }
+        if tryBindInheritedClrInstanceCall(
+            BoundDefaultExpression(nil, owner),
+            importedBase,
+            name,
+            arguments,
+            syntax,
+            out var staticCall,
+            clrTypes,
+            typeSymbols,
+            argumentNames,
+            allowProtectedInherited: true,
+            recoveryStatic: true
+        ) {
+            return staticCall
+        }
+        return nil
+    }
+
+    private func ReportRecoveredCallAmbiguity(syntax CallExpressionSyntax) BoundErrorExpression {
+        Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, syntax.Identifier.ValueText)
+        return BoundErrorExpression(syntax){IsRecoveredCallAmbiguity = true}
+    }
+
+    private func CanRecoverEnclosingStatic(owner StructSymbol, importedBase Type, name string) bool {
+        if !TypeMemberModel.GetMethods(owner, name, MemberQuery(true, true, true, MemberKinds.Method)).IsEmpty {
+            return false
+        }
+        // The released lookup can continue to an enclosing type past an Object member.
+        // Other inherited declarations keep their name in the class scope.
+        for var level Type? = importedBase;
+            level != nil && !level.IsSameAs(typeof(object));
+            level = ClrTypeUtilities.SafeGetBaseType(level) {
+            let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.Static | BindingFlags.Instance
+            if ClrTypeUtilities
+                .SafeGetMethods(level, flags)
+                .Any(
+                    (method MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(method, name) &&
+                        (method.IsPublic || method.IsFamily || method.IsFamilyOrAssembly)
+                ) {
+                return false
+            }
+        }
+        return true
     }
 
     private func BindCallExpressionAfterArguments(
@@ -1812,7 +2145,8 @@ internal partial class OverloadResolver {
         prebindDiagMark int32,
         symbol Symbol?,
         narrowedCallTargetType TypeSymbol?,
-        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        packageFallback FunctionSymbol? = nil
     ) BoundExpression {
         var boundArguments = boundArguments
         // Issue #1566: an accessible in-scope member of the enclosing type
@@ -1846,7 +2180,7 @@ internal partial class OverloadResolver {
             shadowCandidateFunction.Package != nil &&
             !resolvedIsExtensionOnly &&
             HasEnclosingMemberCallableCandidate(syntax.Identifier.ValueText)
-        if symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember {
+        if packageFallback == nil && (symbol == nil || resolvedIsExtensionOnly || resolvedIsShadowedByEnclosingMember) {
             if binderCtx.InConstructorInitializer &&
                 GetConstructorInitializerReceiverType() is {} initializerReceiverType {
                 let staticMethods = TypeMemberModel.GetMethods(
@@ -2301,11 +2635,14 @@ internal partial class OverloadResolver {
                     return fallbackIndexedCall
                 }
                 RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
-                Diagnostics.ReportUndefinedFunction(
-                    syntax.Identifier.Location,
-                    syntax.Identifier.ValueText,
-                    Scope,
-                    getCurrentFunction()
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportUndefinedFunction(
+                        syntax.Identifier.Location,
+                        syntax.Identifier.ValueText,
+                        Scope,
+                        getCurrentFunction()
+                    )
                 )
                 return BoundErrorExpression(nil)
             }
@@ -2637,14 +2974,18 @@ internal partial class OverloadResolver {
         // perform overload selection over the supplied argument shape (count
         // and, where useful, types). The legacy `TryLookupSymbol` returned the
         // first declared overload; we now consult the overload-set store.
-        var overloadSet = Scope.TryLookupFunctions(syntax.Identifier.ValueText)
+        var overloadSet = if packageFallback != nil {
+            ImmutableArray.Create(packageFallback)
+        } else {
+            Scope.TryLookupFunctions(syntax.Identifier.ValueText)
+        }
         CallCandidateRecorder.RecordFunctions(overloadSet)
         // No candidate has type parameters: the type arguments are wrong whatever the value
         // arguments are (#6186).
         if syntax.TypeArgumentList is {} unexpectedTypeArguments &&
             !function.IsGeneric &&
             !HasGenericCandidate(overloadSet) {
-            ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, function.Name)
+            ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, function.Name, rejectedCall: syntax)
             return BoundErrorExpression(nil)
         }
         var explicitOverloadTypeArguments = default(ImmutableArray[TypeSymbol])
@@ -2737,7 +3078,13 @@ internal partial class OverloadResolver {
                     explicitOverloadTypeArguments,
                     receiverPrepended: false
                 ) {
-                    Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, syntax.Identifier.ValueText)
+                    Diagnostics.ReportInapplicableCall(
+                        syntax,
+                        () -> Diagnostics.ReportNoApplicableOverload(
+                            syntax.Identifier.Location,
+                            syntax.Identifier.ValueText
+                        )
+                    )
                 }
                 return BoundErrorExpression(nil)
             }
@@ -2765,7 +3112,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 function.Name,
-                typeArgumentsBound: !explicitOverloadTypeArguments.IsDefault
+                typeArgumentsBound: !explicitOverloadTypeArguments.IsDefault,
+                rejectedCall: syntax
             )
             return BoundErrorExpression(nil)
         }
@@ -2808,11 +3156,16 @@ internal partial class OverloadResolver {
         }
         if isVariadic {
             if syntax.Arguments.Count < requiredFixedParamCount {
-                Diagnostics.ReportTooFewArgumentsForVariadic(
-                    syntax.Identifier.Location,
-                    function.Name,
-                    requiredFixedParamCount,
-                    syntax.Arguments.Count
+                let selected = function
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportTooFewArgumentsForVariadic(
+                        syntax.Identifier.Location,
+                        selected.Name,
+                        requiredFixedParamCount,
+                        syntax.Arguments.Count
+                    ),
+                    selected
                 )
                 return BoundErrorExpression(nil)
             }
@@ -2838,18 +3191,24 @@ internal partial class OverloadResolver {
             } else {
                 span = syntax.CloseParenthesisToken.Span
             }
-            Diagnostics.ReportWrongArgumentCount(
-                TextLocation(
-                    Invariant.Required(
-                        syntax.Location.Text,
-                        "a call syntax location has source text",
-                        expression: "syntax.Location.Text"
-                    ),
-                    span
+            let location = TextLocation(
+                Invariant.Required(
+                    syntax.Location.Text,
+                    "a call syntax location has source text",
+                    expression: "syntax.Location.Text"
                 ),
-                function.Name,
-                function.Parameters.Length,
-                syntax.Arguments.Count
+                span
+            )
+            let selected = function
+            Diagnostics.ReportInapplicableCall(
+                syntax,
+                () -> Diagnostics.ReportWrongArgumentCount(
+                    location,
+                    selected.Name,
+                    selected.Parameters.Length,
+                    syntax.Arguments.Count
+                ),
+                selected
             )
             return BoundErrorExpression(nil)
         }
@@ -3398,7 +3757,8 @@ internal partial class OverloadResolver {
                     location,
                     delegateLiteral!!,
                     expectedType,
-                    callParameter: parameter
+                    callParameter: parameter,
+                    rejection: (Call: syntax, Candidate: cast[object](function))
                 )
                 boundArguments[i] = converted
                 hasErrors |= converted is BoundErrorExpression
@@ -3443,29 +3803,25 @@ internal partial class OverloadResolver {
             // inference or an explicit `[string]`) and `expectedType` was the
             // fully closed `Func[int32, string]`. The group then fell through
             // every branch below still unresolved and Error-typed, and reached
-            // the emitter as GS9998 (internal compiler error). Only a target
-            // that is STILL open after substitution has no signature to drive
-            // the pick, and only that case may skip.
+            // the emitter as GS9998. An open target may still supply a callable
+            // signature. Use that signature to resolve the group.
             if (
                 argument is BoundMethodGroupExpression ||
                     argument is BoundClrMethodGroupExpression &&
                     argument.ResolvedMethod == nil
             ) &&
-                !(substitution != nil && (expectedType == nil || TypeSymbol.ContainsTypeParameter(expectedType))) {
+                expectedType != nil &&
+                (
+                    substitution == nil ||
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out _)
+                ) {
                 let groupLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} groupSyntax {
                     groupSyntax.Location
                 } else {
                     syntax.Identifier.Location
                 }
-                let resolvedGroupArg = conversions.BindConversion(
-                    groupLoc,
-                    argument,
-                    Invariant.Required(
-                        expectedType,
-                        "a method group argument has a target type",
-                        expression: "expectedType"
-                    )
-                )
+                let resolvedGroupArg = conversions.BindConversion(groupLoc, argument, expectedType)
                 boundArguments[i] = resolvedGroupArg
                 if resolvedGroupArg is BoundErrorExpression {
                     hasErrors = true
@@ -3521,6 +3877,15 @@ internal partial class OverloadResolver {
             } else {
                 argument.Type
             }
+            if structuralArgumentType is TypeParameterSymbol recoveringParameter &&
+                binderCtx.WasSourceNullableAnnotationRejected(recoveringParameter) &&
+                argument.Type.IsStatedNullable &&
+                object.ReferenceEquals(recoveringParameter, expectedType) {
+                continue
+            }
+            let isContextualCallable = structuralArgumentType is FunctionTypeSymbol &&
+                expectedType != nil &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out _)
             if nominalDelegateCallTarget is DelegateTypeSymbol && structuralArgumentType is FunctionTypeSymbol {
                 let namedDelegateLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} namedDelegateSyntax {
                     namedDelegateSyntax.Location
@@ -3538,53 +3903,18 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
-            // Issue #3988: the `ContainsTypeParameter` clause below is a
-            // deliberate bypass — when the substituted parameter type still
-            // mentions a type parameter, `Conversion.Classify` is not asked at
-            // all and the argument flows through unchecked. That is right for
-            // the general lattice (an open pair has no closed answer to give),
-            // but it also swallowed the ONE rule that needs no closed answer:
-            // Kotlin-model null safety. `IsNullableReferenceGateRejected` is a
-            // pure SHAPE question — "is the argument a nullable REFERENCE and
-            // the parameter a non-null-tolerant reference?" — and both halves
-            // are decidable on an open type (`chan[T]` is a reference in every
-            // instantiation; a `[T class]` parameter is one by constraint).
-            // Without this the `chan[T]?` spelling was silently accepted where
-            // the closed `chan[int32]?` correctly reported GS0154, and a `nil`
-            // reached the non-nullable slot with no diagnostic — measured, it
-            // throws `close of nil channel` at run time. `[]T?`, `D?` over an
-            // open element and a reference-constrained `T?` had the identical
-            // hole. An UNCONSTRAINED `T?` stays ungated, because the gate's
-            // reference-likeness test (now `Conversion.IsReferenceLikeTarget`
-            // itself — see #3988's other half) deliberately answers false for
-            // it: its `T?` erases to `Nullable<T>` and it keeps the value-type
-            // rules.
-            // Issue #4010: the same bypass swallows the OTHER half of the same
-            // rule. #3988 taught it to look at a `NullableTypeSymbol` argument,
-            // but a bare `nil` LITERAL has type `TypeSymbol.Null` — not a
-            // nullable annotation — so the gate above never sees it and the
-            // argument again flowed through unchecked. `nil` at a non-nullable
-            // slot is a pure SHAPE question too, and `Conversion.Classify`
-            // already decides it for EVERY target without needing the pair
-            // closed: `Classify(nil, X)` answers
-            // from `X`'s nullability alone (issue #4316): a nullable target
-            // accepts `nil`; every bare target — a G#-declared class, an
-            // interface, `chan[T]`, `[]T`, `map[K,V]`, `sequence[T]`, `[4]T`,
-            // `(T) -> T`, a type parameter — does not. Asking it
-            // is therefore not a closed-world judgement — it makes the OPEN
-            // spelling answer exactly what the CLOSED spelling already
-            // answered. Measured on the parent: `takesMap[K, V](nil)` forwarded
-            // out of a generic compiled with no diagnostic, IL-verified, and
-            // threw `NullReferenceException` when the callee read `m.Count`.
+            // Check the substituted shape even when it still contains an enclosing
+            // type parameter. Contextual callables use their own target binding.
             if argument.Type != expectedType &&
                 (
-                    !TypeSymbol.ContainsTypeParameter(
-                        Invariant.Required(
-                            expectedType,
-                            "an argument conversion has a target type",
-                            expression: "expectedType"
-                        )
-                    ) ||
+                    (substitution != nil && !isContextualCallable) ||
+                        !TypeSymbol.ContainsTypeParameter(
+                            Invariant.Required(
+                                expectedType,
+                                "an argument conversion has a target type",
+                                expression: "expectedType"
+                            )
+                        ) ||
                         argument.Type == TypeSymbol.Null ||
                         IsNullableReferenceGateRejected(
                             argument.Type,
@@ -3685,12 +4015,21 @@ internal partial class OverloadResolver {
                     continue
                 }
                 if argument.Type != TypeSymbol.Error {
-                    conversions.ReportCallArgumentConversionFailure(
-                        voidDelegateLoc,
-                        parameter,
-                        targetType,
-                        argument.Type
-                    )
+                    if MemberLookup.HasExpressionTreeRepresentationMismatch(argument.Type, targetType) {
+                        Diagnostics.ReportInapplicableCall(
+                            syntax,
+                            () -> Diagnostics.ReportCannotConvert(voidDelegateLoc, argument.Type, targetType),
+                            cast[object](function)
+                        )
+                    } else {
+                        conversions.ReportCallArgumentConversionFailure(
+                            voidDelegateLoc,
+                            parameter,
+                            targetType,
+                            argument.Type,
+                            rejection: (Call: syntax, Candidate: cast[object](function))
+                        )
+                    }
                 }
                 hasErrors = true
             } else if argument.Type != expectedType && expectedType != nil && expectedType.IsValueTypeNullable {
@@ -3753,6 +4092,7 @@ internal partial class OverloadResolver {
                 !(
                     substitution != nil &&
                         parameter.Type is TypeParameterSymbol &&
+                        isContextualCallable &&
                         TypeSymbol.ContainsTypeParameter(
                             Invariant.Required(
                                 expectedType,
@@ -3802,26 +4142,7 @@ internal partial class OverloadResolver {
                 // (`int32 → int64`) and other representation-changing
                 // implicit conversions.
                 //
-                // Issue #3222: only a BARE erased slot whose substituted target
-                // remains open is skipped. Once explicit substitution closes
-                // the slot, this branch must materialize conversions such as
-                // value-type boxing, matching the instance and extension paths.
-                // A parameter that merely CONTAINS a type parameter (e.g. a
-                // constructed generic interface `IHolder[T]`) emits as a real
-                // constructed slot (`IHolder<!!T>`), so a value-type argument
-                // still needs its materialized conversion (`box StringBox` →
-                // `IHolder<string>`); skipping it produced
-                // InvalidProgramException at the call site. Substituted
-                // non-bare slots whose conversion is NOT implicit keep the
-                // historical skip (status quo) rather than surfacing new
-                // diagnostics from this branch. A FUNCTION-shaped argument
-                // (lambda/method group into a substituted delegate slot like
-                // `Func[A, T]`) also keeps the historical skip: the emitter's
-                // delegate-materialization path already builds the accurate
-                // nullable-preserving `Func<…,Nullable<T>>` shape (#1518), and
-                // re-materializing it here rebuilt the delegate from the
-                // collapsed structural shape (`Func<int32,int32>`), tripping
-                // ilverify's DelegateCtor check.
+                // The delegate path keeps the exact nullable slots of the constructed delegate (#1518).
                 let argLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} implicitArgSyntax {
                     implicitArgSyntax.Location
                 } else {
@@ -4110,17 +4431,26 @@ internal partial class OverloadResolver {
     /// @param typeArgumentList The type-argument list of the call.
     /// @param name The function name.
     /// @param typeArgumentsBound Whether overload selection already bound the type arguments.
+    /// @param rejectedCall The call whose candidate set rejected the type arguments.
     internal func ReportTypeArgumentsOnNonGenericFunction(
         typeArgumentList TypeArgumentListSyntax,
         name string,
-        typeArgumentsBound bool = false
+        typeArgumentsBound bool = false,
+        rejectedCall CallExpressionSyntax? = nil
     ) {
         if !typeArgumentsBound {
             for argument in typeArgumentList.Arguments {
                 let _ = bindTypeClause(argument)
             }
         }
-        Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+        if rejectedCall is {} call {
+            Diagnostics.ReportInapplicableCall(
+                call,
+                () -> Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+            )
+        } else {
+            Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
+        }
     }
 
     private func TryConstructConversionTarget(syntax CallExpressionSyntax, type TypeSymbol) TypeSymbol? {
