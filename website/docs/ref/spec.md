@@ -707,6 +707,10 @@ Maps are written `map[K,V]` and are backed by `Dictionary<K,V>` in the implement
 let counts = map[string,int32]{"g": 1, "sharp": 2}
 ```
 
+The CLR key and value types retain their complete generic arguments. For
+example, `map[string, List[A]]` uses `Dictionary<string, List<A>>` even when
+`A` is declared in the same assembly.
+
 ### Sequences
 
 `sequence[T]` is the sequence type and projects to `IEnumerable<T>`. A function returning `sequence[T]` can use `yield` to produce values. `async sequence[T]` projects to asynchronous enumeration. There is no dedicated sequence literal syntax today; use arrays, slices, iterator functions, or imported CLR sequence producers.
@@ -716,6 +720,9 @@ let counts = map[string,int32]{"g": 1, "sharp": 2}
 Channels are written `chan[T]` — the element type inside brackets, like `sequence[T]` and `map[K, V]`. `in chan[T]` is a receive-only handle and `out chan[T]` a send-only one; a `chan[T]` converts implicitly to either, never the reverse, which is what makes channel ownership checkable. A channel value is constructed by applying the type clause to arguments: `chan[T]()` is a **rendezvous** channel (capacity 0 — a send completes only when a receiver takes the value), `chan[T](capacity)` is buffered, and `Chan.Unbounded[T]()` is the one unbounded form, spelled through the runtime class deliberately because an unbounded buffer is a memory-leak risk that Go does not offer. Prefix receive is `<-ch` (the element's zero value on a closed, drained channel — no exception); send statements are `ch <- value`; `ch.Close()` closes (closing twice throws; `Dispose()` is the idempotent close, so `using let` works); `select` multiplexes receive and send cases. `chan[T]` **is** `System.Threading.Channels.Channel<T>` (`in`/`out` are `ChannelReader<T>`/`ChannelWriter<T>`), so any BCL channel flows in with no adapter, and the conversions run in both directions and across assemblies: the lattice reads the types, not the spelling, so a `Channel<T>` — from C#, from NuGet, or read back from a G# library's own metadata — converts implicitly to a `ChannelWriter<T>` or `ChannelReader<T>` target exactly as `chan[T]` converts to `out chan[T]` or `in chan[T]`, which is also C#'s rule for the same pair (`Channel<TWrite, TRead>` declares implicit operators to both); what `chan[T](…)` constructs is the runtime's `Gsharp.Concurrency.Chan<T>` subclass, which also carries `Length()` (a racy snapshot, hence a method) and `Capacity` (fixed, hence a property). A foreign channel works through the public reader/writer protocol; only a channel that G# constructs has the rendezvous guarantee. A channel global or field **must** carry an initializer (`GS0520`). A local may be declared without one, but must be definitely assigned before use (`GS0522`). An auto-created channel has no sensible default, unlike the empty-instance values of other collection declarations. A trailing `?` marks the whole channel nullable (`chan[int32]?`); a nullable element is `chan[int32?]`.
 
 The retired spellings are rejected with a replacement named in the message: the juxtaposed type clause `chan T` (`GS0567` — use `chan[T]`), and the built-ins `make(chan T[, n])` and `close(ch)` (`GS0566` — use `chan[T](…)` / `Chan.Unbounded[T]()` and `ch.Close()`). The syntax needs no import (the `import Gsharp.Extensions.Go` gate is retired, GS0316); the concurrency library lives in the implicitly imported `Gsharp.Concurrency` namespace.
+
+Channel types, including directional views, also retain the complete CLR
+element type. For example, `in chan[List[A]]` uses `ChannelReader<List<A>>`.
 
 ```gsharp title="samples/Channels.gs"
 package GSharp.Samples.Channels

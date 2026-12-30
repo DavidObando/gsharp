@@ -1311,6 +1311,374 @@ Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "ch
         Assert.Equal("1\n2\n1\n1\nTrue\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func LazyConstructorKeepsFactoryForSymbolicOwnerSlots(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cases = [](Type string, Value string){
+            ("map[string, List[A]]", `map[string, List[A]]{"key": List[A]{A()}}`),
+            ("map[string, List[A]]?", "nil"),
+            ("map[string, A]", `map[string, A]{"key": A()}`),
+            ("chan[List[A]]", "chan[List[A]](1)"),
+            ("chan[A]", "chan[A](1)"),
+            ("[]A", "[]A{A()}"),
+            ("[1]A", "[1]A{A()}"),
+            ("List[A]", "List[A]{A()}"),
+            ("A", "A()"),
+            ("map[string, List[A]?]", `map[string, List[A]?]{"key": nil}`),
+            ("chan[List[A]]?", "nil"),
+            ("[]A?", "[]A?{nil}"),
+            ("[1]A?", "[1]A?{nil}"),
+            ("List[A]?", "nil"),
+            ("A?", "nil")
+        }
+        let source = StringBuilder(`import System
+import System.Collections.Generic
+class A {}
+`)
+        for var i = 0; i < cases.Length; i++ {
+            let (typeName, value) = cases[i]
+            source.AppendLine(`func Check@INDEX@() {
+    let value @TYPE@ = @VALUE@
+    var calls = 0
+    let factory () -> @TYPE@ = () -> {
+        calls += 1
+        return value
+    }
+    let inline = Lazy[@TYPE@](() -> {
+        calls += 1
+        return value
+    })
+    let stored = Lazy[@TYPE@](factory)
+    let deferred = !inline.IsValueCreated && !stored.IsValueCreated && calls == 0
+    let inlineMatches = object.ReferenceEquals(inline.Value, value)
+    let storedMatches = object.ReferenceEquals(stored.Value, value)
+    Console.Write(deferred && inlineMatches && storedMatches && calls == 2)
+    Console.Write(";")
+}
+`.Replace("@INDEX@", i.ToString()).Replace("@TYPE@", typeName).Replace("@VALUE@", value))
+        }
+        for var i = 0; i < cases.Length; i++ {
+            source.AppendLine("Check${i}()")
+        }
+        let assembly = fixture.Compile(source.ToString(), "lazy-symbolic-owner-slots", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("True;", cases.Length))),
+            fixture.RunBytes(assembly)
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericMemberDelegatesKeepSymbolicCollectionParameters(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cases = [](Type string, Value string){
+            ("map[string, List[A]]", `map[string, List[A]]{"key": List[A]{A()}}`),
+            ("map[string, List[A]]?", "nil"),
+            ("map[string, A]", `map[string, A]{"key": A()}`),
+            ("chan[List[A]]", "chan[List[A]](1)"),
+            ("[]A", "[]A{A()}")
+        }
+        let source = StringBuilder(`import System
+import System.Collections.Generic
+import System.Threading
+class A {}
+class ImmediateContext : SynchronizationContext {
+    override func Post(callback SendOrPostCallback, state object?) { callback(state) }
+}
+`)
+        for var i = 0; i < cases.Length; i++ {
+            let (typeName, value) = cases[i]
+            source.AppendLine(`func Check@INDEX@() {
+    let value @TYPE@ = @VALUE@
+    var hits = 0
+    let record (@TYPE@) -> void = (q @TYPE@) -> {
+        if object.ReferenceEquals(value, q) { hits += 1 }
+    }
+    let list = List[@TYPE@]{value}
+    list.ForEach((q) -> record(q))
+    list.ForEach((q @TYPE@) -> record(q))
+    list.ForEach(record)
+    let inferred = Progress[@TYPE@]((q) -> record(q))
+    let explicit = Progress[@TYPE@]((q @TYPE@) -> record(q))
+    let stored = Progress[@TYPE@](record)
+    cast[IProgress[@TYPE@]](inferred).Report(value)
+    cast[IProgress[@TYPE@]](explicit).Report(value)
+    cast[IProgress[@TYPE@]](stored).Report(value)
+    Console.Write(hits)
+    Console.Write(";")
+}
+`.Replace("@INDEX@", i.ToString()).Replace("@TYPE@", typeName).Replace("@VALUE@", value))
+        }
+        source.AppendLine("SynchronizationContext.SetSynchronizationContext(ImmediateContext())")
+        for var i = 0; i < cases.Length; i++ {
+            source.AppendLine("Check${i}()")
+        }
+        let assembly = fixture.Compile(source.ToString(), "symbolic-collection-delegate-parameters", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("6;", cases.Length))),
+            fixture.RunBytes(assembly)
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func StoredFactoriesSelectConstructorsInGenericCode(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+
+interface I {}
+class C : I {}
+class Holder[T] {
+    var Value T
+    init(value T) { this.Value = value }
+    init(factory Func[T]) { this.Value = factory() }
+}
+class Box[T] {
+    let make () -> T
+    init(factory () -> T) { make = factory }
+    func Stored() T -> Lazy[T](make).Value
+    func Inline() T -> Lazy[T](() -> make()).Value
+}
+
+func L[T class](f () -> T) T -> Lazy[T](f).Value
+func Any[T](f () -> T) T -> Lazy[T](f).Value
+func Value[T struct](f () -> T) T -> Lazy[T](f).Value
+func Unmanaged[T unmanaged](f () -> T) T -> Lazy[T](f).Value
+func Interface[T I](f () -> T) T -> Lazy[T](f).Value
+func Own[T](f () -> T) T -> Holder[T](f).Value
+func OwnValue[T](value T) T -> Holder[T](value).Value
+func RunTask[T](f () -> T) T {
+    let task = Task[T](f)
+    task.RunSynchronously()
+    return task.Result
+}
+func Find[T](items List[T], predicate (T) -> bool) int32 -> items.FindAll(predicate).Count
+func FirstSorted[T](items List[T], compare (T, T) -> int32) T {
+    items.Sort(compare)
+    return items[0]
+}
+
+let item = C()
+let create () -> C = () -> item
+let integer () -> int32 = () -> 42
+Console.WriteLine(object.ReferenceEquals(L[C](create), item))
+Console.WriteLine(Any[string](() -> "s"))
+Console.WriteLine(Any[int32](integer))
+Console.WriteLine(Value[int32](integer))
+Console.WriteLine(Unmanaged[int32](integer))
+Console.WriteLine(object.ReferenceEquals(Interface[C](create), item))
+Console.WriteLine(Box[string](() -> "b").Stored())
+Console.WriteLine(Box[int32](integer).Inline())
+Console.WriteLine(object.ReferenceEquals(Own[C](create), item))
+Console.WriteLine(Own[int32](integer))
+Console.WriteLine(OwnValue[int32](42))
+Console.WriteLine(object.ReferenceEquals(RunTask[C](create), item))
+Console.WriteLine(RunTask[int32](integer))
+let numbers = List[int32]{3, 1, 2}
+let predicate (int32) -> bool = (n int32) -> n > 1
+let compare (int32, int32) -> int32 = (x int32, y int32) -> x - y
+Console.WriteLine(Find[int32](numbers, predicate))
+Console.WriteLine(FirstSorted[int32](numbers, compare))`, "stored-generic-factories", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal("True\ns\n42\n42\n42\nTrue\nb\n42\nTrue\n42\n42\nTrue\n42\n2\n1\n", fixture.Run(assembly))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func NullableMapKeepsItsReferenceShapeInConstructorArguments(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+class A {}
+let mapValue = map[string, List[A]]{"key": List[A]{A()}}
+let items = []map[string, List[A]]?{mapValue, nil}
+let lazy = Lazy[map[string, List[A]]?](() -> mapValue)
+let list = List[map[string, List[A]]?](items)
+let queue = Queue[map[string, List[A]]?](items)
+Console.WriteLine(lazy.Value?.Count ?? -1)
+Console.WriteLine(list.Count)
+Console.WriteLine(queue.Count)`, "nullable-map-constructor-arguments", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal("1\n2\n2\n", fixture.Run(assembly))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func StoredFunctionsKeepTheirResultsAndNestedCollectionParameters(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`using System;
+using System.Collections.Generic;
+namespace Delegates;
+public class Calls<T> {
+    public string Pick(T value, Action<T> f) => "Action";
+    public int Pick(T value, Func<T, int> f) => f(value);
+    public void Nested(T value, Action<List<T>> f) => f(new List<T> { value });
+}
+public class CopySlot<T> {
+    public string Tag { get; }
+    public CopySlot(T value) => Tag = "value";
+    public CopySlot(IEnumerable<T> values) => Tag = "sequence";
+}
+public static class Methods {
+    public static string Pick<T>(T seed, T arg) => "value";
+    public static string Pick<T>(T seed, Func<T> arg) => "factory";
+    public static string Pick<T>(T seed, object arg) => "object";
+    public static string Pick<T>(T seed, params T[] arg) => "params";
+    public static string Extend<T>(this T seed, object arg) => "object";
+    public static string Extend<T>(this T seed, Func<T> arg) => "factory";
+}`, "DelegateOverloads")
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+import Delegates
+class A {}
+func Copy[T](items []T) string -> CopySlot[T](items).Tag
+func Check[T](value T, factory () -> T) {
+    Console.WriteLine(Methods.Pick[T](value, factory))
+    Console.WriteLine(Methods.Pick[T](value, (text string) -> text))
+    Console.WriteLine(value.Extend(factory))
+}
+let values = []List[A]{List[A]{A()}}
+let length ([]List[A]) -> int32 = (v []List[A]) -> v.Length + v[0].Count
+Console.WriteLine(Calls[[]List[A]]().Pick(values, length))
+let m = map[string, List[A]]{"key": List[A]{A()}}
+let c chan[List[A]] = chan[List[A]](1)
+let maps (List[map[string, List[A]]]) -> void = (v List[map[string, List[A]]]) -> {
+    Console.WriteLine(object.ReferenceEquals(v[0], m))
+}
+let channels (List[chan[List[A]]]) -> void = (v List[chan[List[A]]]) -> {
+    Console.WriteLine(object.ReferenceEquals(v[0], c))
+}
+Calls[map[string, List[A]]]().Nested(m, maps)
+Calls[chan[List[A]]]().Nested(c, channels)
+Console.WriteLine(Copy[int32]([]int32{1, 2}))
+Check[int32](42, () -> 42)`, "stored-nested-delegates", executable: true, "/r:" + library)
+        IlVerifier.Verify(assembly, []string{library})
+        Assert.Equal("2\nTrue\nTrue\nsequence\nfactory\nobject\nfactory\n", fixture.Run(assembly))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func StoredVariantFunctionsAndForwardedBoundsStayApplicable(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+class A {}
+delegate Dg(x int32) int32;
+interface I { func Get() int32; }
+struct V : I { func Get() int32 -> 3 }
+
+func ThroughBound[T I, U T](value U) int32 {
+    let items = List[I]()
+    items.Insert(0, value)
+    return items[0].Get()
+}
+
+let visit (IEnumerable[A]) -> void = (_ IEnumerable[A]) -> { Console.Write("wide|") }
+let items = List[List[A]]{List[A]{A()}}
+items.ForEach(visit)
+Array.ForEach[List[A]](items.ToArray(), visit)
+let actions = List[Action[List[A]]]()
+actions.Add(visit)
+actions[0](items[0])
+let count (IEnumerable[A]) -> int32 = (_ IEnumerable[A]) -> 7
+let functions = Dictionary[string, Func[List[A], int32]]()
+functions.Add("key", count)
+Console.Write(functions["key"](items[0]))
+Console.Write("|")
+let increment Dg = (x int32) -> x + 1
+let lazy = Lazy[Dg](() -> increment)
+let fromLazy = lazy.Value
+Console.Write(fromLazy(1))
+Console.Write("|")
+Console.Write(ThroughBound[V, V](V{}))`, "stored-variance-and-forwarded-bounds", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("wide|wide|wide|7|2|3"), fixture.RunBytes(assembly))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func OverloadsKeepSymbolicDelegateAndEnumerableRanking(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+using System.Collections.Generic;
+namespace Variance;
+
+public class Slots<T> {
+    public string Pick(T value, Action<T> f) => "Action";
+    public string Pick(T value, Func<T, int> f) => "Func:" + f(value);
+    public string Wide(Action<List<T>> f) => "List";
+    public string Wide(object f) => "object";
+    public string Result(Func<List<T>, object> f) => "object-result";
+    public string Result(Func<List<T>, T> f) => "T-result";
+}
+
+public class Copy<T> {
+    public string Tag { get; }
+    public Copy(T value) => Tag = "value";
+    public Copy(IEnumerable<T> values) => Tag = "sequence";
+}`, "VariantDelegateOverloads")
+        let assembly = fixture.Compile(`import System
+import System.Collections.Generic
+import Variance
+class A {}
+struct V { var X int32 }
+enum K { One }
+
+func Pick[T](value T) string -> Slots[T]().Pick(value, (q) -> 5)
+func Wide[T](value T) string {
+    let f (IEnumerable[T]) -> void = (_ IEnumerable[T]) -> {}
+    return Slots[T]().Wide(f)
+}
+
+let objectResult (List[A]) -> object = (_ List[A]) -> A()
+let typedResult (List[A]) -> A = (_ List[A]) -> A()
+Console.Write(Pick[int32](1) + "|")
+Console.Write(Wide[A](A()) + "|")
+Console.Write(Slots[A]().Result(objectResult) + "|")
+Console.Write(Slots[A]().Result(typedResult) + "|")
+Console.Write(Copy[V](List[V]{V{X: 1}}).Tag + "|")
+Console.Write(Copy[K](List[K]{K.One}).Tag)`, "symbolic-delegate-overloads", executable: true, "/r:" + contract)
+        IlVerifier.Verify(assembly, []string{contract})
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("Func:5|List|object-result|T-result|sequence|sequence"),
+            fixture.RunBytes(assembly)
+        )
+    }
+
+    @Fact
+    func ImmutableArrayWhereAcceptsAVariantStoredPredicate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Immutable
+import System.Linq
+open class Base {}
+class Item : Base {}
+let items = ImmutableArray.Create[Item](Item())
+let keep (Base) -> bool = (_ Base) -> true
+for item in items.Where(keep) { Console.Write(item is Item) }`, "variant-immutable-array-predicate", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("True"), fixture.RunBytes(assembly))
+    }
+
     @Fact
     func StringArraysConvertToImportedReadOnlySpanParameters() {
         using let fixture = NativeSliceLanguageTests.Fixture()

@@ -17888,6 +17888,9 @@ partial class Binder {
                 effectiveClassConstraint,
                 allowSymbolicErasure: true
             ) is {} constraintClr {
+                if MemberLookup.TryGetSymbolicOpenReceiverView(typeArgument, out var view) {
+                    return SatisfiesImportedClassConstraint(view, effectiveClassConstraint, constraintClr)
+                }
                 if MemberLookupHandleQueries.HasImportedClrMemberSurface(typeArgument) {
                     return SatisfiesImportedClassConstraint(typeArgument!!, effectiveClassConstraint, constraintClr)
                 }
@@ -18825,7 +18828,11 @@ partial class Binder {
                 return metaConstraintOk
             }
             let typeArgClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                typeArgument,
+                if MemberLookup.TryGetSymbolicOpenReceiverView(typeArgument, out var view) {
+                    view
+                } else {
+                    typeArgument
+                },
                 allowSymbolicErasure: true
             )
             let constraintClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
