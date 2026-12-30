@@ -3327,6 +3327,9 @@ internal partial class ExpressionBinder {
         if clrType != nil {
             return clrType
         }
+        if typeSymbol.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            return GetEffectiveArgumentClrTypeForOverloadResolution(referenceUnderlying)
+        }
         if typeSymbol is TypeParameterSymbol {
             return typeof(object)
         }
@@ -4095,9 +4098,6 @@ internal partial class ExpressionBinder {
             includeInternal
         )
         let candidates = ImmutableArray.CreateBuilder[MethodInfo]()
-        // Issue #529: use interface-aware method enumeration so that
-        // methods declared on a base interface are included in the
-        // method group for delegate conversions / member access.
         for method in ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(declaringType, flags) {
             if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) ||
                 !ClrMemberVisibility.IsVisible(method, CanAccessInternalsOf(method.DeclaringType)) {
@@ -4131,7 +4131,33 @@ internal partial class ExpressionBinder {
         if candidates.Count == 0 {
             return false
         }
-        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, candidates.ToImmutable())
+        let visible = candidates.ToImmutable()
+        var preferredGroups = default(ImmutableArray[BoundExpression])
+        if !wantStatic &&
+            visible.Any((candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate)) {
+            let preferred = ImmutableArray.CreateBuilder[BoundExpression]()
+            let ordinary = visible
+                .Where((candidate MethodInfo) -> !MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate))
+                .ToImmutableArray()
+            if !ordinary.IsEmpty {
+                preferred.Add(BoundClrMethodGroupExpression(nil, receiver, declaringType, name, ordinary))
+            }
+            let source = $scope.TryLookupExtensionFunctions(receiver.Type, name)
+            if !source.IsDefaultOrEmpty {
+                preferred.Add(BoundMethodGroupExpression(nil, receiver, source))
+            } else {
+                let imported = CollectApplicableExtensionTypeArgumentCandidates(
+                    receiver.Type,
+                    name,
+                    hasDirectInstanceCandidates: true
+                )
+                if imported.Count > 0 {
+                    preferred.Add(BoundClrMethodGroupExpression(nil, receiver, nil, name, imported.ToImmutableArray()))
+                }
+            }
+            preferredGroups = preferred.ToImmutable()
+        }
+        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, visible, preferredGroups)
         return true
     }
 
@@ -4384,6 +4410,9 @@ internal partial class ExpressionBinder {
         }
         if Conversion.HasIncompatibleCheckedReferenceContract(resolvedFrom, resolvedTo) {
             return false
+        }
+        if Conversion.HasErasedCheckedReferenceOverlap(resolvedFrom, resolvedTo) {
+            return true
         }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) ||
             Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {
@@ -4876,7 +4905,25 @@ internal partial class ExpressionBinder {
         if Conversion.Classify(valueType, referenceType).IsImplicit {
             return true
         }
-        return hasTypeParameter && ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions)
+        return hasTypeParameter &&
+            (
+                ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions) ||
+                    (
+                        !TypeSymbol.ContainsReferenceNullableAnnotation(valueType) &&
+                            !TypeSymbol.ContainsReferenceNullableAnnotation(referenceType) &&
+                            Conversion.IsConstructedImportedReferenceTarget(referenceType) &&
+                            Conversion.TryProjectTypeArgumentsToSupertype(
+                                valueType,
+                                referenceType,
+                                out _,
+                                out var targetArguments,
+                                includeAllPositions: true
+                            ) &&
+                            targetArguments.Any(
+                                (argument TypeSymbol) -> argument.StripToBareShape() is TypeParameterSymbol
+                            )
+                    )
+            )
     }
 
     private func CanOpenValueTypesMatchForAs(
@@ -6625,7 +6672,22 @@ internal partial class ExpressionBinder {
                 if sourceIndex < 0 || sourceIndex >= arguments.Count {
                     return nil
                 }
-                return ResolveMethodGroupInferenceSignature(arguments[sourceIndex], delegateParameterTypes, projectType)
+                let argument = arguments[sourceIndex]
+                if ResolveMethodGroupInferenceSignature(argument, delegateParameterTypes, projectType) is {} signature {
+                    return signature
+                }
+                if argument is BoundClrMethodGroupExpression group && !group.PreferredGroups.IsDefaultOrEmpty {
+                    for preferred in group.PreferredGroups {
+                        if ResolveMethodGroupInferenceSignature(
+                            preferred,
+                            delegateParameterTypes,
+                            projectType
+                        ) is {} preferredSignature {
+                            return preferredSignature
+                        }
+                    }
+                }
+                return nil
             }
         }
 

@@ -2393,7 +2393,10 @@ internal partial class OverloadResolver {
                     RefKind.None
                 }
                 if argRefKind == RefKind.None &&
-                    (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
+                    (
+                        argument is BoundAddressOfExpression{IsUnmanaged: false} ||
+                            argument is BoundConditionalAddressExpression
+                    ) &&
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
@@ -2410,12 +2413,25 @@ internal partial class OverloadResolver {
                     convertedArgs.Add(argument)
                     continue
                 }
+                if parameter.RefKind != RefKind.None &&
+                    !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                    RefCapabilities.IsReadOnlyStorage(argument) {
+                    Diagnostics.ReportReadOnlyArgumentForWritableRef(
+                        argLocation,
+                        i + 1,
+                        "init",
+                        refKindToString(parameter.RefKind)
+                    )
+                    hadErrors = true
+                    convertedArgs.Add(argument)
+                    continue
+                }
             }
             // ADR-0060: when the parameter is ref-kind, the bound argument is
             // a BoundAddressOfExpression of type *T; bypass the standard
             // convertibility check so the address is forwarded as-is.
             argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
-            if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression addrInit {
+            if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression{IsUnmanaged: false} addrInit {
                 let pointee TypeSymbol? = addrInit.Operand?.Type
                 if pointee == TypeSymbol.Error &&
                     argumentSyntax is RefArgumentExpressionSyntax{

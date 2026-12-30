@@ -1759,12 +1759,14 @@ internal shared class ConversionMetadataHelpers {
             }
             return true
         }
-        if MetadataTypeSymbolQueries.TryGetReflectionType(
-            bare,
-            references: nil,
-            out var legacyClr,
-            allowSymbolicErasure: true
-        ) {
+        if !TypeSymbol.ContainsTypeParameter(bare) &&
+            !TypeSymbol.ContainsSameCompilationUserType(bare) &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                bare,
+                references: nil,
+                out var legacyClr,
+                allowSymbolicErasure: false
+            ) {
             return AreSameReflectionTypeStrict(legacyClr, reflectionType)
         }
         return false
