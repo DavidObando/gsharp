@@ -5074,6 +5074,15 @@ internal partial class ExpressionBinder {
                 if argIndex < 0 || argIndex >= boundArguments.Count || clrParameterType == nil {
                     return nil
                 }
+                // A collection literal argument needs the real Invoke signature, not the erased CLR type.
+                let requireSubstitutedParameter = requireSubstitutedParameter ||
+                    (
+                        !clrParameterType.IsByRef &&
+                            parameter.Member.Name == "Add" &&
+                            receiverType != nil &&
+                            Conversion.NeedsSymbolicNominalProof(receiverType) &&
+                            LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _)
+                    )
                 if clrParameterType.IsByRef {
                     let argument = boundArguments[argIndex]
                     let paramRefKind = RefCapabilities.GetParameterRefKind(parameter)
@@ -5105,7 +5114,7 @@ internal partial class ExpressionBinder {
                     if effectiveStorageType != nil && effectiveStorageType != TypeSymbol.Error {
                         var symbolicPointee = if requireSubstitutedParameter &&
                             receiverType != nil &&
-                            parameter.Member is MethodInfo byRefMethod {
+                            parameter.Member is MethodBase byRefMethod {
                             let slot = MemberLookup.GetClrMethodParameterTypeSymbol(
                                 receiverType,
                                 byRefMethod,
@@ -5255,6 +5264,13 @@ internal partial class ExpressionBinder {
                 }
                 if nativeTarget == nil {
                     return nil
+                }
+                if nativeConversions != nil && !clrParameterType.IsByRef && !isExpandedParams {
+                    nativeTarget = nativeConversions.PreserveImportedGenericReferenceInput(
+                        parameter,
+                        sourceType,
+                        nativeTarget
+                    )
                 }
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None
@@ -5421,7 +5437,83 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
-                if requireSubstitutedParameter &&
+                if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true &&
+                    !clrParameterType.IsByRef &&
+                    Conversion.OneDimensionalArrayElement(nativeTarget) is {} element &&
+                    ConversionMetadataHelpers.IsObjectType(element.StripToBareShape()) &&
+                    Conversion.OneDimensionalArrayElement(sourceType) != nil &&
+                    !VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) &&
+                    Conversion.ProvesNominalReference(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExpressionTreeArrayReference
+                }
+                if !clrParameterType.IsByRef &&
+                    !isExpandedParams &&
+                    ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.Identity
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.Reference
+                    }
+                }
+                if !requireSubstitutedParameter &&
+                    !clrParameterType.IsByRef &&
+                    sourceType != TypeSymbol.Error &&
+                    ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                }
+                let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
+                if !clrParameterType.IsByRef &&
+                    VariadicCarriers.GetImplicitArraySpanOperand(sourceType, nativeTarget) != nil {
+                    return if nativeConversions?.CurrentFunction?.IsExpressionTreeBody == true {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.ArrayToSpan
+                    }
+                }
+                let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
+                let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
+                let hasOpenSlot = TypeSymbol.ContainsTypeParameter(sourceType) ||
+                    TypeSymbol.ContainsTypeParameter(nativeTarget)
+                let ownerHasTypeArguments = receiverType != nil &&
+                    Conversion.IsConstructedImportedReferenceTarget(receiverType)
+                // A direct owner slot can erase a source class to object and compete with a real overload.
+                let erasedNominalConstructorSlot = parameter.Member is ConstructorInfo &&
+                    !clrParameterType.IsByRef &&
+                    bareNativeTarget is StructSymbol{IsClass: true} &&
+                    sourceType != TypeSymbol.Null &&
+                    ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
+                if (
+                    requireSubstitutedParameter ||
+                        erasedNominalConstructorSlot ||
+                        (
+                            (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
+                                !(
+                                    boundArguments[argIndex] is BoundMethodGroupExpression or
+                                        BoundClrMethodGroupExpression
+                                ) &&
+                                !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                                (
+                                    parameter.Member is not ConstructorInfo ||
+                                        Conversion.NeedsSymbolicNominalProof(sourceType)
+                                ) &&
+                                sourceType.StripToBareShape() is not StructSymbol &&
+                                !Conversion.IsRejectedFixedArrayShapeMismatch(sourceType, nativeTarget) &&
+                                !ChannelTypeSymbol.TryGetChannelShape(sourceType, out _, out _, out _) &&
+                                sourceType.StripToBareShape() is not MapTypeSymbol &&
+                                (
+                                    hasOpenSlot ||
+                                        (sourceIsArray && ownerHasTypeArguments) ||
+                                        (
+                                            targetIsArray &&
+                                                !ClrNullability
+                                                    .GetOpenParameterDefinition(parameter)
+                                                    .ParameterType
+                                                    .ContainsGenericParameters
+                                        )
+                                )
+                        )
+                ) &&
                     (RequiresSymbolicCallSlot(sourceType) || RequiresSymbolicCallSlot(nativeTarget)) &&
                     sourceType != TypeSymbol.Error &&
                     !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(boundArguments[argIndex]) {
@@ -5431,7 +5523,8 @@ internal partial class ExpressionBinder {
                 // beat an incompatible invariant container or wrong-result operator overload while still resolving a
                 // sole mismatched overload so argument lowering reports GS0154.
                 if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error {
-                    if ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                    if requireSubstitutedParameter &&
+                        ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
                         return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
                     }
                     if ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
@@ -5467,7 +5560,6 @@ internal partial class ExpressionBinder {
                             }
                         }
                     }
-                    let bareNativeTarget = nativeTarget.StripToBareShape()
                     if isExpandedParams &&
                         bareNativeTarget is StructSymbol &&
                         !symbolicConversion.IsImplicit &&
@@ -5575,6 +5667,12 @@ internal partial class ExpressionBinder {
             let source = argument.Type
             let conversion = conversions?.ClassifyArgumentConversion(argument, target) ??
                 Conversion.Classify(source, target)
+            if conversion.IsImplicit &&
+                ChannelTypeSymbol.TryGetChannelShape(source, out _, out _, out _) &&
+                ChannelTypeSymbol.TryGetChannelShape(target, out _, out _, out _) &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
             if conversion.IsIdentity {
                 return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
                     ClrOverloadResolution.ImplicitConversionKind.Identity
@@ -5583,15 +5681,8 @@ internal partial class ExpressionBinder {
                 }
             }
             if conversion.IsImplicit {
-                if !Conversion.ProvesSymbolicTupleElementConversions(source, target) {
-                    return ClrOverloadResolution.ImplicitConversionKind.None
-                }
                 if conversion.IsStructuralProjection {
-                    return if Conversion.ShareImportedGenericDefinition(source, target) {
-                        ClrOverloadResolution.ImplicitConversionKind.None
-                    } else {
-                        ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
-                    }
+                    return ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
                 }
                 let referenceTarget = target.StripReferenceNullability(deep: false)
                 if Conversion.OneDimensionalArrayElement(source) is {} element &&
@@ -5642,6 +5733,9 @@ internal partial class ExpressionBinder {
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
             let arrayTarget = target.StripReferenceNullability(deep: false)
+            if Conversion.CanUseObliviousClrArgumentView(source, target) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
             if Conversion.IsCovariantArrayUpcast(source, arrayTarget) &&
                 Conversion.OneDimensionalArrayElement(source) is {} sourceElement &&
                 Conversion.OneDimensionalArrayElement(arrayTarget) is {} targetElement &&
@@ -6024,7 +6118,11 @@ internal partial class ExpressionBinder {
         /// @param sourceType The argument's real (symbolic) type.
         /// @param clrParameterType The candidate's closed parameter type.
         /// @returns True when the erased match is spurious.
-        internal func IsErasedArgumentApplicabilityMismatch(sourceType TypeSymbol?, clrParameterType Type?) bool {
+        internal func IsErasedArgumentApplicabilityMismatch(
+            sourceType TypeSymbol?,
+            clrParameterType Type?,
+            requireImplicit bool = false
+        ) bool {
             if sourceType == nil ||
                 clrParameterType == nil ||
                 clrParameterType.IsPointer ||
@@ -6123,7 +6221,10 @@ internal partial class ExpressionBinder {
             // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
             // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
             // inner nullability against the real explicit/inferred type arguments.
-            return !Conversion.Classify(sourceType, targetType).Exists &&
+            let conversion = Conversion.ClassifyNonStructural(sourceType, targetType)
+            let applies = if requireImplicit { conversion.IsImplicit } else { conversion.Exists }
+            return !applies &&
+                !Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) &&
                 !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
                 !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
         }

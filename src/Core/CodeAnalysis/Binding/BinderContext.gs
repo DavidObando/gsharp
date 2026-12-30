@@ -366,6 +366,9 @@ internal class BinderContext {
         sourceNullableAnnotationErrors
     )
 
+    internal func WasSourceNullableAnnotationRejected(parameter TypeParameterSymbol) bool ->
+    sourceNullableAnnotationErrors.Contains(parameter) || Services.SourceNullableAnnotationErrors.Contains(parameter)
+
     internal func BindSourceNullable(type TypeSymbol, location TextLocation, isOperator bool = false) TypeSymbol {
         let nullable = NullableTypeSymbol.Get(type)
         if nullable.UnderlyingType is TypeParameterSymbol parameter {
@@ -398,11 +401,7 @@ internal class BinderContext {
         canonicalParameter TypeParameterSymbol? = nil
     ) bool {
         if !parameter.HasKnownSourceNullableKind {
-            if !isOperator ||
-                (
-                    !sourceNullableAnnotationErrors.Contains(parameter) &&
-                        !Services.SourceNullableAnnotationErrors.Contains(parameter)
-                ) {
+            if !isOperator || !WasSourceNullableAnnotationRejected(parameter) {
                 Diagnostics.ReportNullableTypeParameterRequiresKind(location, parameter.Name)
             }
             if !isOperator {

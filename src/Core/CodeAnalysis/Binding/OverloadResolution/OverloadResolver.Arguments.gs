@@ -876,7 +876,18 @@ internal partial class OverloadResolver {
                 }
             }
             if paramIdx < 0 {
-                Diagnostics.ReportNamedArgumentParameterNotFound(named.NameToken.Location, calleeName, name)
+                if named.Parent is CallExpressionSyntax call {
+                    Diagnostics.ReportInapplicableCall(
+                        call,
+                        () -> Diagnostics.ReportNamedArgumentParameterNotFound(
+                            named.NameToken.Location,
+                            calleeName,
+                            name
+                        )
+                    )
+                } else {
+                    Diagnostics.ReportNamedArgumentParameterNotFound(named.NameToken.Location, calleeName, name)
+                }
                 ok = false
                 continue
             }
@@ -943,10 +954,10 @@ internal partial class OverloadResolver {
             }
             if sourceIndex >= fixedParameterCount ||
                 !string.Equals(parameterNameAt(sourceIndex), name, StringComparison.Ordinal) {
-                Diagnostics.ReportNamedArgumentParameterNotFound(
-                    syntax.Arguments[sourceIndex].Location,
-                    calleeName,
-                    name
+                let location = syntax.Arguments[sourceIndex].Location
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportNamedArgumentParameterNotFound(location, calleeName, name)
                 )
                 return false
             }
@@ -986,7 +997,10 @@ internal partial class OverloadResolver {
                 } else {
                     ce.Arguments[i].Location
                 }
-                Diagnostics.ReportNamedArgumentParameterNotFound(location, methodName, name)
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportNamedArgumentParameterNotFound(location, methodName, name)
+                )
                 return true
             }
         }
@@ -1529,10 +1543,6 @@ internal partial class OverloadResolver {
                 }
                 hasErrors = true
                 return BoundErrorExpression(argument.Syntax)
-            }
-            // Open element types follow the type-erased model.
-            if elementType is TypeParameterSymbol {
-                return argument
             }
             if argType == elementType {
                 return argument

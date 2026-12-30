@@ -1863,24 +1863,7 @@ internal partial class OverloadResolver {
                     continue
                 }
                 if TypeSymbol.ContainsTypeParameter(expectedType) {
-                    // Issue #3932: the skip below is right for a BARE open `T`
-                    // slot (erased to System.Object, emitter boxes), but it
-                    // fired for anything that merely CONTAINS a type parameter
-                    // — including `Memory[T]`, which emits as a REAL
-                    // constructed slot `Memory`1<!!0>`, not as `object`. A
-                    // `[]T` argument there needs `Memory`1::op_Implicit` and
-                    // got nothing, so the raw array reached the slot and
-                    // ILVerify reported `[found ref 'T0[]'][expected value
-                    // 'Memory`1<T0>']`. The identical call with a CONCRETE
-                    // element type has always emitted the operator — the
-                    // conversion was only ever lost when the element was open.
-                    // This is the same bare-vs-constructed distinction #3222
-                    // taught the plain-function argument path; the extension
-                    // path never learned it.
-                    //
-                    // Only APPLIES a conversion that resolves; when none does,
-                    // the historical unconverted pass-through is unchanged, so
-                    // the bare-`T` case this skip exists for is untouched.
+                    // Symbolic arguments can still use imported conversions, such as []T to Memory[T].
                     if permutedArgument.Type is {} openArgumentType &&
                         openArgumentType != TypeSymbol.Error &&
                         openArgumentType != expectedType &&
@@ -1892,11 +1875,10 @@ internal partial class OverloadResolver {
                         convertedArgs.Add(openTargetConverted)
                         continue
                     }
-                    // A parameter typed as an open T is encoded as System.Object in
-                    // the emitted signature; pass the argument unconverted so the
-                    // emitter inserts box / unbox.any around the erased boundary.
-                    convertedArgs.Add(permutedArgument)
-                    continue
+                    if permutedArgument is BoundErrorExpression || permutedArgument.Type == expectedType {
+                        convertedArgs.Add(permutedArgument)
+                        continue
+                    }
                 }
             }
             let argLoc = if i < permutedSyntax.Length {
@@ -2079,7 +2061,8 @@ internal partial class OverloadResolver {
             ReportTypeArgumentsOnNonGenericFunction(
                 unexpectedTypeArguments,
                 method.Name,
-                typeArgumentsBound: typeArgumentsAlreadyBound
+                typeArgumentsBound: typeArgumentsAlreadyBound,
+                rejectedCall: ce
             )
             return BoundErrorExpression(nil)
         }
@@ -2129,16 +2112,29 @@ internal partial class OverloadResolver {
         }
         if isVariadic {
             if arguments.Length < requiredFixedCallableParamCount {
-                Diagnostics.ReportTooFewArgumentsForVariadic(
-                    ce.Identifier.Location,
-                    method.Name,
-                    requiredFixedCallableParamCount,
-                    arguments.Length
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportTooFewArgumentsForVariadic(
+                        ce.Identifier.Location,
+                        method.Name,
+                        requiredFixedCallableParamCount,
+                        arguments.Length
+                    ),
+                    method
                 )
                 return BoundErrorExpression(nil)
             }
         } else if arguments.Length < requiredCallableParamCount || arguments.Length > callableParameterCount {
-            Diagnostics.ReportWrongArgumentCount(ce.Location, method.Name, callableParameterCount, arguments.Length)
+            Diagnostics.ReportInapplicableCall(
+                ce,
+                () -> Diagnostics.ReportWrongArgumentCount(
+                    ce.Location,
+                    method.Name,
+                    callableParameterCount,
+                    arguments.Length
+                ),
+                method
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #343: reorder named arguments into the method's parameter
@@ -2438,8 +2434,8 @@ internal partial class OverloadResolver {
             // resolved (substituted) out-parameter pointee type and leaks into
             // the enclosing block scope. This mirrors the free-function path
             // and the imported-method RebindInlineOutVarArguments helper, and
-            // must run BEFORE the open-type-parameter shortcut below so generic
-            // out-parameters (`func M[T](out result T)`) are handled too.
+            // must run before the argument conversion so generic out-parameters
+            // (`func M[T](out result T)`) are handled too.
             if permutedArguments[i] is BoundAddressOfExpression inlineOutAddr &&
                 inlineOutAddr.Operand.Type == TypeSymbol.Error {
                 let slotSyntax = if i < permutedSyntax.Length { permutedSyntax[i] } else { default(ExpressionSyntax?) }
@@ -2468,13 +2464,6 @@ internal partial class OverloadResolver {
                         targetedTuple
                     }
                 )
-                continue
-            }
-            // An argument bound to an open type parameter is left untouched —
-            // the emitter boxes value types at the call boundary (the parameter
-            // is encoded as System.Object under the type-erased model).
-            if paramType is TypeParameterSymbol && TypeSymbol.ContainsTypeParameter(expectedType) {
-                convertedArgs.Add(permutedArguments[i])
                 continue
             }
             // Bind open nil results with the substituted signature before adapting the delegate.
@@ -2599,7 +2588,8 @@ internal partial class OverloadResolver {
                     finalizedInstanceArg,
                     expectedType,
                     method.Parameters[i + parameterOffset],
-                    i + 1
+                    i + 1,
+                    rejection: (Call: ce, Candidate: cast[object](method))
                 )
             )
         }
