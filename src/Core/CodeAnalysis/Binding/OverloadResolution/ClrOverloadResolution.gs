@@ -8926,7 +8926,6 @@ internal shared class ClrOverloadResolution {
                 if IsGenericMethod(candidate.Method) &&
                     (
                         nonGenericCount == 0 ||
-                            hasParamsCollection &&
                             !kept
                                 .Take(nonGenericCount)
                                 .Any(
