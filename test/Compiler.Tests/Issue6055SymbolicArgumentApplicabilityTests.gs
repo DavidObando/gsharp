@@ -1665,6 +1665,21 @@ Console.Write(Copy[K](List[K]{K.One}).Tag)`, "symbolic-delegate-overloads", exec
     }
 
     @Fact
+    func ImmutableArrayWhereAcceptsAVariantStoredPredicate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Collections.Immutable
+import System.Linq
+open class Base {}
+class Item : Base {}
+let items = ImmutableArray.Create[Item](Item())
+let keep (Base) -> bool = (_ Base) -> true
+for item in items.Where(keep) { Console.Write(item is Item) }`, "variant-immutable-array-predicate", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(Encoding.UTF8.GetBytes("True"), fixture.RunBytes(assembly))
+    }
+
+    @Fact
     func StringArraysConvertToImportedReadOnlySpanParameters() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = fixture.CompileCSharp(`using System;

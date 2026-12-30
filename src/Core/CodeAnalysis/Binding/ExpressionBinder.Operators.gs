@@ -5518,10 +5518,7 @@ internal partial class ExpressionBinder {
                         ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
                         .IsImplicit == true {
                         if usesVariance {
-                            return if MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                                sourceSignature,
-                                out var sourceClr
-                            ) &&
+                            return if MemberLookup.TryProjectErasedClrType(sourceSignature, out var sourceClr) &&
                                 ClrTypeUtilities.AreSame(sourceClr, clrParameterType) {
                                 ClrOverloadResolution.ImplicitConversionKind.Identity
                             } else {
