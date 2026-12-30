@@ -1677,6 +1677,7 @@ internal class LambdaBinder {
         }
         let placeholder = FunctionSymbol(syntheticName, parameterSymbols.ToImmutable(), placeholderReturnType)
         placeholder.IsAsync = isAsync
+        placeholder.IsExpressionTreeBody = isExpressionTreeTarget
         placeholder.IsReturnTypeInferred = placeholderReturnType == TypeSymbol.Error
         // Issue #5569: a speculative bind converts its `return` values after the body, so the body binds once for
         // both the target and the natural function type.

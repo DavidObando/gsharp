@@ -347,6 +347,20 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         return false
     }
 
+    internal func HasErrorIn(owner TextLocation) bool {
+        for diagnostic in diagnostics {
+            if diagnostic.Severity == DiagnosticSeverity.Error &&
+                object.ReferenceEquals(diagnostic.Location.Text, owner.Text) &&
+                diagnostic.Location.Span.Start >= owner.Span.Start &&
+                diagnostic.Location.Span.End <= owner.Span.End &&
+                !cascadeSuppressed.Contains(diagnostic) &&
+                !reboundSuppressed.Contains(diagnostic) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal func RemoveDiagnosticsIn(owner TextLocation) {
         let existingCount = diagnostics.Count
         for var i = existingCount - 1; i >= 0; i-- {

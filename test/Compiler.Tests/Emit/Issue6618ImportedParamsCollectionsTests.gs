@@ -787,6 +787,29 @@ Console.WriteLine(Contracts.CarrierBreaksArrayTie(Value()))
     }
 
     @Fact
+    func ReleasedFormsKeepArrayExpansionAndBoxedLambdaResults() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ArrayOrSpan([]int32{1, 2}))
+let value int64 = 1
+Console.WriteLine(Contracts.BoxedCallback(() -> 5, value))
+`, "array\nboxed\n")
+    }
+
+    @Theory
+    @InlineData("Contracts.CrossedSpan(SpanChoice.A, []int32{1})")
+    @InlineData("NullableArrayIndex().CrossedSpan([]string{\"a\"}, \"a\")")
+    func SpanPreferenceDoesNotSettleCrossedArgumentConversions(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile("import Probe\nlet result = " + call + "\n")
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
     func CarrierExpansionCanSupplyALambdaTarget() {
         AssertRuntime(`import System
 import Probe
@@ -1640,7 +1663,17 @@ namespace Probe {
   public string this[Type type, params IEnumerable<int> items] => "collection";
   public string this[object type, object other = null, params int?[] items] => "array";
  }
+ public enum SpanChoice { A }
  public static class Contracts {
+  public static string ArrayOrSpan<T>(T value, params object[] items) => "array";
+  public static string ArrayOrSpan<T>(ReadOnlySpan<T> value, System.Threading.CancellationToken token = default) => "span";
+  public static string BoxedCallback(Func<int> callback, object value, object tail = null) => "exact";
+  public static string BoxedCallback(Func<object> callback, double value, int? tail = null) => "wider";
+  public static string BoxedCallback(Func<object> callback, float value) => "boxed";
+  public static string CrossedSpan(SpanChoice? value, Span<int> items, object tail = null) => "span";
+  public static string CrossedSpan(object value, ReadOnlySpan<int> items, int? tail = null) => "readonly";
+  public static string CrossedSpan<T>(this NullableArrayIndex receiver, T items, IEnumerable<char> text) => "other";
+  public static string CrossedSpan<T>(this NullableArrayIndex receiver, ReadOnlySpan<string> items, T text) => "readonly";
   public static string ContextualCarrier(params object[] items) => "array";
   public static string ContextualCarrier(Func<int, object> f, params ReadOnlySpan<int> items) => "span";
   public static string ReleasedCarrier<T>(T value, params int?[] items) => "array";

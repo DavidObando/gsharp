@@ -1544,10 +1544,6 @@ internal partial class OverloadResolver {
                 hasErrors = true
                 return BoundErrorExpression(argument.Syntax)
             }
-            // Open element types follow the type-erased model.
-            if elementType is TypeParameterSymbol {
-                return argument
-            }
             if argType == elementType {
                 return argument
             }

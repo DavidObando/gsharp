@@ -3337,6 +3337,7 @@ internal partial class ExpressionBinder {
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments, argumentOffset: 1),
                 symbolicArgTypes: extensionSymbolicArgs,
                 symbolicArgumentConversionClassifier: MakeExtensionReceiverAndArgumentClassifier(
+                    receiver,
                     receiver.Type,
                     arguments,
                     argumentOffset: 1,
