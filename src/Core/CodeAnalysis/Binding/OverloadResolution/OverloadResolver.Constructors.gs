@@ -1415,6 +1415,13 @@ internal partial class OverloadResolver {
             } else {
                 syntax.Identifier.Location
             }
+            if argument is BoundDefaultExpression{
+                Type: var defaultType,
+                Syntax: DefaultExpressionSyntax{TypeClause: nil}
+            } &&
+                defaultType == TypeSymbol.Error {
+                boundArguments[i] = (argument = conversions.BindConversion(argLocation, argument, paramType))
+            }
             let isImplicitIn = RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                 !(argument is BoundAddressOfExpression) &&
                 !(argument is BoundConditionalAddressExpression)
@@ -1482,7 +1489,14 @@ internal partial class OverloadResolver {
                 convertedArguments.Add(argument)
                 continue
             }
-            if argument.Type != paramType && !conversions.ClassifyArgumentConversion(argument, paramType).IsImplicit {
+            let lambdaSyntax = GetLambdaArgumentSyntax(argumentSyntax)
+            let needsContextualReturn = lambdaSyntax != nil &&
+                argument.Type is FunctionTypeSymbol naturalLambda &&
+                naturalLambda.ReturnType == TypeSymbol.Void &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var lambdaTarget) &&
+                lambdaTarget.ReturnType != TypeSymbol.Void
+            if argument.Type != paramType &&
+                (needsContextualReturn || !conversions.ClassifyArgumentConversion(argument, paramType).IsImplicit) {
                 if TryConvertLiteralArgumentToExpressionTree(
                     argument,
                     paramType,
@@ -1505,6 +1519,7 @@ internal partial class OverloadResolver {
                         paramType,
                         argLocation,
                         out var targetTypedLambda,
+                        lambdaSyntax: lambdaSyntax,
                         parameter: parameter
                     ) {
                     convertedArguments.Add(

@@ -1126,7 +1126,7 @@ The binder picks a callee in three steps: (1) collect every name- and arity-comp
 
 Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. Matching erased CLR types does not make an otherwise invalid argument conversion applicable.
 
-When source overloads differ on a lambda or contextual constant argument, inconclusive conversions can use the call form to break the tie: with different effective parameter counts, prefer normal form over expanded form, then a call that needs no optional defaults. A by-value parameter can also beat an omitted `in` parameter.
+For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. Otherwise the compiler uses the current applicability and ranking rules. Expression-tree lambdas always use the current rules. This does not change how imported overloads are ranked.
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 

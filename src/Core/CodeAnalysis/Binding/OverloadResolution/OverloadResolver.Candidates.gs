@@ -1314,7 +1314,8 @@ internal partial class OverloadResolver {
         out inferReturnTypeFromBody bool,
         out hasApplicableCandidate bool,
         validateRecoveryUnresolvedTypeParameters bool = false,
-        allowMixedInStorage bool = false
+        allowMixedInStorage bool = false,
+        releasedRanking bool = false
     ) bool {
         target = nil
         targetParameterRefKinds = default(ImmutableArray[RefKind])
@@ -1323,6 +1324,54 @@ internal partial class OverloadResolver {
         hasApplicableCandidate = false
         if candidates.IsDefaultOrEmpty {
             return false
+        }
+        let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
+        if !releasedRanking &&
+            candidates.Length > 1 &&
+            !skipContextualAsyncLambdaPlaceholderCheck &&
+            !validateRecoveryUnresolvedTypeParameters &&
+            !allowMixedInStorage &&
+            effectiveArgIndex < arguments.Length &&
+            arguments[effectiveArgIndex] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambda} &&
+            !HasContextualExpressionTreeArgument(candidates, arguments, argumentNames) {
+            let snapshot = CaptureNarrowingBindSnapshot()
+            using let diagnostics = Diagnostics.BeginTransaction()
+            try {
+                if TryResolveDeferredLambdaTargetFromUserCandidatesCore(
+                    candidates,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    receiverType,
+                    explicitTypeArguments,
+                    deferredArgumentIndex,
+                    lambdaArity,
+                    receiverPrepended,
+                    filterInaccessible,
+                    skipContextualAsyncLambdaPlaceholderCheck,
+                    out var releasedTarget,
+                    out var releasedRefKinds,
+                    out var releasedTree,
+                    out var releasedInferReturn,
+                    out _,
+                    releasedRanking: true
+                ) &&
+                    releasedTarget != nil &&
+                    !releasedTree &&
+                    !releasedInferReturn &&
+                    (
+                        releasedRefKinds.IsDefaultOrEmpty ||
+                            releasedRefKinds.All((kind RefKind) -> kind == RefKind.None)
+                    ) &&
+                    conversions.IsLambdaApplicableToTarget(lambda, releasedTarget, releasedTarget) {
+                    target = releasedTarget
+                    targetParameterRefKinds = releasedRefKinds
+                    hasApplicableCandidate = true
+                    return true
+                }
+            } finally {
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
         }
         let explicitTypeArgCount = ce.TypeArgumentList?.Arguments.Count ?? 0
         let argumentCount = arguments.Length
@@ -1335,15 +1384,15 @@ internal partial class OverloadResolver {
             default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
         }
         let currentFunction = getCurrentFunction()
-        let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
-        let arityApplicable = if candidates.Length > 2 {
+        let arityApplicable = if !releasedRanking && candidates.Length > 2 {
             candidates
                 .Where((candidate FunctionSymbol) -> IsApplicableUserCallable(candidate, argumentCount, argumentNames))
                 .ToImmutableArray()
         } else {
             candidates
         }
-        let treePair = !validateRecoveryUnresolvedTypeParameters &&
+        let treePair = !releasedRanking &&
+            !validateRecoveryUnresolvedTypeParameters &&
             arityApplicable.Length == 2 &&
             effectiveArgIndex < arguments.Length &&
             IsExpressionTreeOverloadPair(
@@ -1408,7 +1457,8 @@ internal partial class OverloadResolver {
                     receiverSubstitution,
                     requireAllBound: false,
                     out var partialInferred,
-                    inferFromOutput: !treePair
+                    inferFromOutput: !treePair,
+                    releasedRanking: releasedRanking
                 ) {
                     continue
                 }
@@ -1481,7 +1531,8 @@ internal partial class OverloadResolver {
                 receiverPrepended,
                 skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
                 deferExpressionTreeLambdas: treePair,
-                allowMixedInStorage: allowMixedInStorage
+                allowMixedInStorage: allowMixedInStorage,
+                releasedRanking: releasedRanking
             ) {
                 continue
             }
@@ -1509,7 +1560,7 @@ internal partial class OverloadResolver {
                 }
             }
             let paramType = if combinedSubstitution != nil {
-                GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(rawParamType, combinedSubstitution)
+                SubstituteSourceRankingType(rawParamType, combinedSubstitution, releasedRanking)
             } else {
                 rawParamType
             }
@@ -2042,10 +2093,43 @@ internal partial class OverloadResolver {
         receiverType TypeSymbol? = nil,
         receiverPrepended bool = false,
         bindLambdasPerCandidate bool = true,
-        requireApplicable bool = false
+        requireApplicable bool = false,
+        releasedRanking bool = false
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
+        // Stage A uses the source selection policy before #6752 (8e702ff9).
+        // Reuse the bound arguments and discard trial diagnostics and narrowing effects.
+        if !releasedRanking &&
+            bindLambdasPerCandidate &&
+            !requireApplicable &&
+            candidates.Length > 1 &&
+            !HasContextualExpressionTreeArgument(candidates, boundArguments, argumentNames) {
+            let snapshot = CaptureNarrowingBindSnapshot()
+            using let diagnostics = Diagnostics.BeginTransaction()
+            try {
+                let released = SelectBestUserOverloadCore(
+                    candidates,
+                    argumentCount,
+                    argumentNames,
+                    boundArguments.ToImmutable().ToBuilder(),
+                    callSyntax,
+                    out _,
+                    out _,
+                    explicitTypeArgCount,
+                    explicitTypeArguments,
+                    receiverType,
+                    receiverPrepended,
+                    bindLambdasPerCandidate: false,
+                    releasedRanking: true
+                )
+                if released != nil {
+                    return released
+                }
+            } finally {
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
+        }
         // Issue #1632: the #1124 applicability filter and the Phase-2 scoring
         // below both infer a generic candidate's method-type-parameter
         // substitution from the SAME (candidate, boundArguments, argumentCount)
@@ -2064,7 +2148,10 @@ internal partial class OverloadResolver {
         } else {
             default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
         }
-        let GetCandidateSubstitution = func(candidate FunctionSymbol) Dictionary[TypeParameterSymbol, TypeSymbol]? {
+        let GetCandidateSubstitution = func(candidate FunctionSymbol, useReleasedInference bool) Dictionary[
+            TypeParameterSymbol,
+            TypeSymbol
+        ]? {
             var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
             if !explicitTypeArguments.IsDefaultOrEmpty &&
                 candidate.TypeParameters.Length == explicitTypeArguments.Length {
@@ -2081,14 +2168,21 @@ internal partial class OverloadResolver {
                         (pair(parameter TypeParameterSymbol, argument TypeSymbol)) -> pair.Item2
                     )
             } else if candidate.IsGeneric {
-                if !GetCachedCandidateSubstitution(
-                    candidate,
-                    boundArguments,
-                    argumentCount,
-                    argumentNames,
-                    substitutionCache,
-                    out var inferred
-                ) {
+                var inferred Dictionary[TypeParameterSymbol, TypeSymbol]
+                let inferredAll = if useReleasedInference == releasedRanking {
+                    GetCachedCandidateSubstitution(
+                        candidate,
+                        boundArguments,
+                        argumentCount,
+                        argumentNames,
+                        substitutionCache,
+                        out inferred,
+                        useReleasedInference
+                    )
+                } else {
+                    TryInferCandidateSubstitution(candidate, boundArguments, argumentCount, argumentNames, out inferred)
+                }
+                if !inferredAll {
                     return nil
                 }
                 methodSubstitution = inferred
@@ -2106,55 +2200,67 @@ internal partial class OverloadResolver {
             }
             return combined
         }
+        let IsApplicable = func(candidate FunctionSymbol, allowMixed bool, treePair bool) bool {
+            let substitution = GetCandidateSubstitution(candidate, false)
+            return (
+                !candidate.IsGeneric ||
+                    (
+                        substitution != nil &&
+                            candidate.TypeParameters.All(
+                                (tp TypeParameterSymbol) ->
+                                substitution.TryGetValue(tp, out var typeArg) &&
+                                    (!releasedRanking || !MemberLookup.IsSymbolicInferenceConflict(typeArg)) &&
+                                    satisfiesConstraint(typeArg, tp, substitution)
+                            )
+                    )
+            ) &&
+                IsRefKindApplicable(
+                    candidate,
+                    argumentCount,
+                    argumentNames,
+                    boundArguments,
+                    callSyntax,
+                    receiverPrepended
+                ) &&
+                IsConvertibilityApplicable(
+                    candidate,
+                    argumentCount,
+                    argumentNames,
+                    boundArguments,
+                    substitution,
+                    callSyntax,
+                    receiverPrepended,
+                    compareExpressionTreeTargets: treePair,
+                    allowMixedInStorage: allowMixed,
+                    verifyContextualLambdaBodies: releasedRanking
+                )
+        }
+        // The historical selector can return a diagnostic candidate after all
+        // its candidates fail applicability. It must not bypass today's checks.
+        let CanCommit = (candidate FunctionSymbol) -> !releasedRanking ||
+            (
+                (explicitTypeArgCount == 0 || candidate.TypeParameters.Length == explicitTypeArgCount) &&
+                    HasMatchingExpressionTreeArity(candidate, argumentNames, boundArguments) &&
+                    IsApplicable(candidate, false, false)
+            )
         // Phase 1: applicability.
         var applicable = List[FunctionSymbol]()
         for cand in candidates {
             if IsApplicableUserCallable(cand, argumentCount, argumentNames) &&
-                HasMatchingExpressionTreeArity(cand, argumentNames, boundArguments) {
+                (releasedRanking || HasMatchingExpressionTreeArity(cand, argumentNames, boundArguments)) {
                 applicable.Add(cand)
             }
         }
         let hasDeclaredAlternative = boundArguments.Any(
             (argument BoundExpression) -> argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
         )
-        if requireApplicable || hasDeclaredAlternative {
+        if !releasedRanking && (requireApplicable || hasDeclaredAlternative) {
             let treePair = HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
-            let IsApplicable = func(candidate FunctionSymbol, allowMixed bool) bool {
-                let substitution = GetCandidateSubstitution(candidate)
-                return (
-                    !candidate.IsGeneric ||
-                        (
-                            substitution != nil &&
-                                candidate.TypeParameters.All(
-                                    (tp TypeParameterSymbol) ->
-                                    substitution.TryGetValue(tp, out var typeArg) &&
-                                        satisfiesConstraint(typeArg, tp, substitution)
-                                )
-                        )
-                ) &&
-                    IsRefKindApplicable(
-                        candidate,
-                        argumentCount,
-                        argumentNames,
-                        boundArguments,
-                        callSyntax,
-                        receiverPrepended
-                    ) &&
-                    IsConvertibilityApplicable(
-                        candidate,
-                        argumentCount,
-                        argumentNames,
-                        boundArguments,
-                        substitution,
-                        callSyntax,
-                        receiverPrepended,
-                        compareExpressionTreeTargets: treePair,
-                        allowMixedInStorage: allowMixed
-                    )
-            }
             if requireApplicable {
-                applicable = applicable.Where((candidate FunctionSymbol) -> IsApplicable(candidate, false)).ToList()
-            } else if !applicable.Any((candidate FunctionSymbol) -> IsApplicable(candidate, false)) {
+                applicable = applicable
+                    .Where((candidate FunctionSymbol) -> IsApplicable(candidate, false, treePair))
+                    .ToList()
+            } else if !applicable.Any((candidate FunctionSymbol) -> IsApplicable(candidate, false, treePair)) {
                 let declared = ByRefStorageMatching.WithDeclaredInStorage(boundArguments.ToImmutable())
                 let retry = SelectBestUserOverloadCore(
                     candidates,
@@ -2182,7 +2288,10 @@ internal partial class OverloadResolver {
                     argument is BoundAddressOfExpression{DeclaredInStorage: != nil}
                 ) > 1 {
                     let mixed = applicable
-                        .Where((candidate FunctionSymbol) -> !candidate.IsGeneric && IsApplicable(candidate, true))
+                        .Where(
+                            (candidate FunctionSymbol) -> !candidate.IsGeneric &&
+                                IsApplicable(candidate, true, treePair)
+                        )
                         .ToList()
                     if mixed.Count == 1 {
                         return mixed[0]
@@ -2233,7 +2342,8 @@ internal partial class OverloadResolver {
                         argumentCount,
                         argumentNames,
                         substitutionCache,
-                        out _
+                        out _,
+                        releasedRanking
                     ) {
                         filtered.Add(cand)
                     }
@@ -2253,7 +2363,7 @@ internal partial class OverloadResolver {
             for cand in applicable {
                 if !cand.IsGeneric ||
                     (
-                        GetCandidateSubstitution(cand) is {} substitution &&
+                        GetCandidateSubstitution(cand, releasedRanking) is {} substitution &&
                             cand.TypeParameters.All(
                                 (tp TypeParameterSymbol) -> satisfiesConstraint(substitution[tp], tp, substitution)
                             )
@@ -2277,17 +2387,19 @@ internal partial class OverloadResolver {
         // the unique applicable overload is selected without a spurious GS0160.
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
-            let treePair = HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
+            let treePair = !releasedRanking &&
+                HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
             for cand in applicable {
                 if IsConvertibilityApplicable(
                     cand,
                     argumentCount,
                     argumentNames,
                     boundArguments,
-                    GetCandidateSubstitution(cand),
+                    GetCandidateSubstitution(cand, releasedRanking),
                     callSyntax,
                     receiverPrepended,
-                    compareExpressionTreeTargets: treePair
+                    compareExpressionTreeTargets: treePair,
+                    releasedRanking: releasedRanking
                 ) {
                     convertible.Add(cand)
                 }
@@ -2348,7 +2460,7 @@ internal partial class OverloadResolver {
             return nil
         }
         if applicable.Count == 1 {
-            return applicable[0]
+            return if CanCommit(applicable[0]) { applicable[0] } else { nil }
         }
         // Phase 2 (issue #1631): rank by C# §7.5.3.2 "better function member"
         // pairwise domination over per-argument conversion kind, reusing the
@@ -2386,7 +2498,10 @@ internal partial class OverloadResolver {
             }
             // Close both receiver- and method-level type parameters before
             // classifying conversions and comparing their target types.
-            let candSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = GetCandidateSubstitution(cand)
+            let candSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = GetCandidateSubstitution(
+                cand,
+                releasedRanking
+            )
             // Classify each supplied argument's conversion to its ACTUAL
             // target slot. Issue #1628: boundArguments[i] is source order,
             // not parameter order — under named arguments the source-order
@@ -2421,7 +2536,7 @@ internal partial class OverloadResolver {
             // is ever consulted, so an expanded tail slot can misrank without
             // the reference "better conversion target" tie-break participating.
             if elementType != nil && candSubstitution != nil {
-                elementType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(elementType, candSubstitution)
+                elementType = SubstituteSourceRankingType(elementType, candSubstitution, releasedRanking)
             }
             // Issue #3880: a single trailing argument that already IS the
             // variadic carrier (`F(existingArray)` against `F(xs ...string)`)
@@ -2448,12 +2563,11 @@ internal partial class OverloadResolver {
                 default(TypeSymbol?)
             }
             if variadicCarrierType != nil && candSubstitution != nil {
-                variadicCarrierType = GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .Binder
-                    .SubstituteType(variadicCarrierType, candSubstitution)
+                variadicCarrierType = SubstituteSourceRankingType(
+                    variadicCarrierType,
+                    candSubstitution,
+                    releasedRanking
+                )
             }
             let singleVariadicArgument = if isVariadic {
                 GetSingleVariadicArgumentIndex(cand, argumentNames, Math.Min(argumentCount, boundArguments.Count))
@@ -2533,7 +2647,12 @@ internal partial class OverloadResolver {
                 openParamTypes[i] = openParamType
                 var paramType = openParamType
                 if candSubstitution != nil {
-                    paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, candSubstitution)
+                    paramType = SubstituteSourceRankingType(
+                        paramType,
+                        candSubstitution,
+                        releasedRanking,
+                        boundArguments[i]?.Type
+                    )
                 }
                 paramTypes[i] = paramType
                 var lambdaBodyFails = false
@@ -2655,7 +2774,8 @@ internal partial class OverloadResolver {
         // promote an incomparable bystander `D` (#6388, #6466).
         let anonymousFunctionArgs = [boundArguments.Count]bool
         for var i = 0; i < boundArguments.Count; i++ {
-            anonymousFunctionArgs[i] = ExpressionBinder.IsAnonymousFunctionArgument(boundArguments[i])
+            anonymousFunctionArgs[i] = !releasedRanking &&
+                ExpressionBinder.IsAnonymousFunctionArgument(boundArguments[i])
         }
         // Better conversion from a lambda is pairwise (C# §12.6.4.5): each pair compares with the function type the
         // lambda infers against both candidates, which agree exactly when their delegate parameters do.
@@ -2677,33 +2797,20 @@ internal partial class OverloadResolver {
         }
         let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
             let argTypes = PairArgTypes(w, o)
-            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs) {
+            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes, anonymousFunctionArgs, releasedRanking) {
                 return true
             }
-            if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs) {
-                if IsUserCandidateAtLeastAsGoodAs(o, w, argTypes, anonymousFunctionArgs) ||
-                    !HasContextualArgumentComparison(w, o, boundArguments, anonymousFunctionArgs) {
-                    return false
-                }
-                // Roslyn compares call forms after inconclusive conversions if the effective parameter counts differ.
-                if w.DefaultsUsed != o.DefaultsUsed {
-                    if w.IsExpanded != o.IsExpanded {
-                        return !w.IsExpanded
-                    }
-                    if w.DefaultsUsed == 0 || o.DefaultsUsed == 0 {
-                        return w.DefaultsUsed == 0
-                    }
-                }
-            } else {
-                let tieCmp = CompareTiedUserCandidates(w, o)
-                if tieCmp != 0 {
-                    return tieCmp > 0
-                }
-                let wBetterTask = IsBetterTaskShapedDelegateForTaskLambda(w, o, boundArguments)
-                let oBetterTask = IsBetterTaskShapedDelegateForTaskLambda(o, w, boundArguments)
-                if wBetterTask != oBetterTask {
-                    return wBetterTask
-                }
+            if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs, releasedRanking) {
+                return false
+            }
+            let tieCmp = CompareTiedUserCandidates(w, o, releasedRanking)
+            if tieCmp != 0 {
+                return tieCmp > 0
+            }
+            let wBetterTask = IsBetterTaskShapedDelegateForTaskLambda(w, o, boundArguments)
+            let oBetterTask = IsBetterTaskShapedDelegateForTaskLambda(o, w, boundArguments)
+            if wBetterTask != oBetterTask {
+                return wBetterTask
             }
             return IsBetterOmittedInPassingMode(w, o, argumentNames, boundArguments) &&
                 !IsBetterOmittedInPassingMode(o, w, argumentNames, boundArguments)
@@ -2720,40 +2827,11 @@ internal partial class OverloadResolver {
                 }
             }
             if beatsAll {
-                return w.Candidate
+                return if CanCommit(w.Candidate) { w.Candidate } else { nil }
             }
         }
         ambiguous = true
         return nil
-    }
-
-    // Keep ordinary crossed conversions ambiguous (#6466). Contextual arguments use C#'s call-form fallbacks.
-    private func HasContextualArgumentComparison(
-        a UserCandidateRankData,
-        b UserCandidateRankData,
-        arguments ImmutableArray[BoundExpression].Builder,
-        anonymousFunctionArgs []bool
-    ) bool {
-        let RequiresConstantConversion = (argument BoundExpression, target TypeSymbol?) ->
-        target != nil &&
-            !Conversion.ClassifyNonStructural(argument.Type, target).IsImplicit &&
-            ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, target)
-        for var i = 0; i < arguments.Count; i++ {
-            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) {
-                continue
-            }
-            if anonymousFunctionArgs[i] ||
-                (
-                    arguments[i] is {} argument &&
-                        (
-                            RequiresConstantConversion(argument, a.ParamTypes[i]) ||
-                                RequiresConstantConversion(argument, b.ParamTypes[i])
-                        )
-                ) {
-                return true
-            }
-        }
-        return false
     }
 
     /// Issue #6748: a lambda argument is applicable to a candidate only when it binds against that candidate's
@@ -2950,7 +3028,9 @@ internal partial class OverloadResolver {
         skipContextualAsyncLambdaPlaceholderCheck bool = false,
         compareExpressionTreeTargets bool = false,
         deferExpressionTreeLambdas bool = false,
-        allowMixedInStorage bool = false
+        allowMixedInStorage bool = false,
+        releasedRanking bool = false,
+        verifyContextualLambdaBodies bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -3007,7 +3087,7 @@ internal partial class OverloadResolver {
                 if (!RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) || hasAddress) &&
                     ByRefStorageMatching.TryGetStorageType(boundArguments[i], parameter.RefKind) is {} storageType {
                     let byRefParameterType = if substitution != nil {
-                        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(parameter.Type, substitution)
+                        SubstituteSourceRankingType(parameter.Type, substitution, releasedRanking, storageType)
                     } else {
                         parameter.Type
                     }
@@ -3040,7 +3120,7 @@ internal partial class OverloadResolver {
             let argType TypeSymbol? = boundArguments[i]?.Type
             var paramType TypeSymbol? = parameter.Type
             if substitution != nil {
-                paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType!!, substitution)
+                paramType = SubstituteSourceRankingType(paramType!!, substitution, releasedRanking, argType)
             }
             if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArguments[i], out _) {
                 if !ExpressionBinder.CanDeferredBranchyArgumentConvertTo(boundArguments[i], paramType!!, conversions) {
@@ -3081,12 +3161,33 @@ internal partial class OverloadResolver {
                     continue
                 }
             }
-            if !(skipContextualAsyncLambdaPlaceholderCheck && argType == TypeSymbol.Error) &&
-                lambdaSyntax?.IsAsync == true &&
+            if lambdaSyntax != nil &&
+                (
+                    verifyContextualLambdaBodies ||
+                        (
+                            lambdaSyntax.IsAsync &&
+                                !(skipContextualAsyncLambdaPlaceholderCheck && argType == TypeSymbol.Error)
+                        )
+                ) &&
                 bindLambdaWithTarget != nil &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var asyncTarget) &&
-                !TypeSymbol.ContainsTypeParameter(asyncTarget) {
-                if !conversions.IsLambdaApplicableToTarget(lambdaSyntax, asyncTarget, paramType!!) {
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var contextualTarget) &&
+                !TypeSymbol.ContainsTypeParameter(contextualTarget) {
+                // Reuse a non-async body that accepts the target inputs and has an implicit conversion.
+                let canReuse = !lambdaSyntax.IsAsync &&
+                    boundArguments[i] is BoundFunctionLiteralExpression{
+                        FunctionType: FunctionTypeSymbol natural
+                    } literal &&
+                    natural.ReturnType != TypeSymbol.Error &&
+                    (natural.ReturnType != TypeSymbol.Void || contextualTarget.ReturnType == TypeSymbol.Void) &&
+                    natural.ParameterTypes.SequenceEqual(contextualTarget.ParameterTypes) &&
+                    conversions.ClassifyArgumentConversion(literal, paramType!!).IsImplicit
+                if !canReuse &&
+                    !conversions.IsLambdaApplicableToTarget(
+                        lambdaSyntax,
+                        contextualTarget,
+                        paramType!!,
+                        if verifyContextualLambdaBodies { boundArguments[i] } else { nil }
+                    ) {
                     return false
                 }
                 continue
@@ -3157,27 +3258,21 @@ internal partial class OverloadResolver {
             // — consistently, in every BindConversion position, not just this
             // multi-candidate positional filter.
             let conversion = if boundArguments[i] is {} argument {
-                conversions.ClassifyArgumentConversion(argument, paramType)
+                conversions.ClassifyArgumentConversion(
+                    argument,
+                    paramType,
+                    allowStandardLiteralReturn: !releasedRanking
+                )
             } else {
                 conversions.ClassifyArgumentConversion(argType, paramType)
             }
             if conversion.Exists && (conversion.IsImplicit || conversion.IsIdentity) {
                 continue
             }
-            // A literal return can convert to the target even when its natural return type cannot.
-            if lambdaSyntax != nil &&
-                argType is FunctionTypeSymbol sourceFunction &&
-                bindLambdaWithTarget != nil &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var literalTarget) &&
-                sourceFunction.ParameterTypes.SequenceEqual(literalTarget.ParameterTypes) &&
-                !TypeSymbol.ContainsTypeParameter(literalTarget) &&
-                conversions.IsLambdaApplicableToTarget(lambdaSyntax, literalTarget, paramType, boundArguments[i]) {
-                continue
-            }
             // Issue #1281: a constant integer argument that fits a narrower /
             // cross-sign integer parameter is implicitly convertible there
             // (C# §10.2.11), so it must not disqualify the candidate.
-            if ExpressionBinder.IsImplicitConstantNarrowingArgument(boundArguments[i], paramType) {
+            if IsUserConstantNarrowingApplicable(boundArguments[i], paramType, releasedRanking) {
                 continue
             }
             if conversions.CanApplyUserDefinedImplicitArgumentConversion(boundArguments[i], paramType) {
@@ -3199,7 +3294,11 @@ internal partial class OverloadResolver {
             TypeSymbol.Error
         }
         if substitution != nil {
-            carrierType = substituteType(carrierType, substitution)
+            carrierType = if releasedRanking {
+                SubstituteSourceRankingType(carrierType, substitution, releasedRanking)
+            } else {
+                substituteType(carrierType, substitution)
+            }
         }
         if isVariadic &&
             VariadicCarriers.GetElementType(carrierType) is {} variadicTailElement &&
@@ -3266,14 +3365,18 @@ internal partial class OverloadResolver {
                         continue
                     }
                     let conversion = if tailArg is {} argument {
-                        conversions.ClassifyArgumentConversion(argument, elementType)
+                        conversions.ClassifyArgumentConversion(
+                            argument,
+                            elementType,
+                            allowStandardLiteralReturn: !releasedRanking
+                        )
                     } else {
                         conversions.ClassifyArgumentConversion(argType, elementType)
                     }
                     if conversion.Exists && (conversion.IsImplicit || conversion.IsIdentity) {
                         continue
                     }
-                    if ExpressionBinder.IsImplicitConstantNarrowingArgument(tailArg, elementType) {
+                    if IsUserConstantNarrowingApplicable(tailArg, elementType, releasedRanking) {
                         continue
                     }
                     if conversions.CanApplyUserDefinedImplicitArgumentConversion(tailArg, elementType) {
@@ -3288,6 +3391,54 @@ internal partial class OverloadResolver {
             }
         }
         return true
+    }
+
+    private func IsUserConstantNarrowingApplicable(
+        argument BoundExpression?,
+        target TypeSymbol?,
+        releasedRanking bool
+    ) bool ->
+    ExpressionBinder.TryAdaptConstantInteger(argument, target, out _, out var integerType) &&
+        (!releasedRanking || ExpressionBinder.IsIntegerType(integerType))
+
+    private func SubstituteSourceRankingType(
+        type TypeSymbol,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        releasedRanking bool,
+        argumentType TypeSymbol? = nil
+    ) TypeSymbol -> if releasedRanking &&
+        // Keep the #6801 correction for an argument with the same nominal definition.
+    (argumentType == nil || !Conversion.ShareImportedGenericDefinition(type, argumentType)) {
+        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteTypeForReleasedRanking(type, substitution)
+    } else {
+        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(type, substitution)
+    }
+
+    // Keep one contextual body bind and the natural result of an expression-tree lambda (#6980).
+    private func HasContextualExpressionTreeArgument(
+        candidates ImmutableArray[FunctionSymbol],
+        arguments IReadOnlyList[BoundExpression],
+        names ImmutableArray[string]
+    ) bool {
+        for var i = 0; i < arguments.Count; i++ {
+            if !ExpressionBinder.IsAnonymousFunctionArgument(arguments[i]) {
+                continue
+            }
+            for candidate in candidates {
+                if !IsApplicableUserCallable(candidate, arguments.Count, names) {
+                    continue
+                }
+                let offset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
+                let count = candidate.Parameters.Length - offset
+                let slot = MapArgumentIndexToParameterSlot(candidate, names, i, offset, count)
+                if slot >= 0 &&
+                    count > 0 &&
+                    MemberLookup.ContainsExpressionTree(candidate.Parameters[Math.Min(slot, count - 1) + offset].Type) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func HasExpressionTreeOverloadPair(
@@ -3560,7 +3711,8 @@ internal partial class OverloadResolver {
         argumentCount int32,
         argumentNames ImmutableArray[string],
         cache Dictionary[FunctionSymbol, (Ok bool, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])],
-        out substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        out substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        releasedRanking bool = false
     ) bool {
         if cache.TryGetValue(candidate, out var cached) {
             substitution = cached.Substitution
@@ -3571,7 +3723,8 @@ internal partial class OverloadResolver {
             boundArguments,
             argumentCount,
             argumentNames,
-            out substitution
+            out substitution,
+            releasedRanking: releasedRanking
         )
         cache[candidate] = (ok, substitution)
         return ok
@@ -3649,7 +3802,8 @@ internal partial class OverloadResolver {
         argumentCount int32,
         argumentNames ImmutableArray[string],
         out substitution Dictionary[TypeParameterSymbol, TypeSymbol],
-        receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
+        releasedRanking bool = false
     ) bool -> TryInferCandidateSubstitutionCore(
         candidate,
         boundArguments,
@@ -3657,7 +3811,8 @@ internal partial class OverloadResolver {
         argumentNames,
         receiverSubstitution,
         requireAllBound: true,
-        out substitution
+        out substitution,
+        releasedRanking: releasedRanking
     )
 
     private func TryInferCandidateSubstitutionCore(
@@ -3668,7 +3823,8 @@ internal partial class OverloadResolver {
         receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
         requireAllBound bool,
         out substitution Dictionary[TypeParameterSymbol, TypeSymbol],
-        inferFromOutput bool = true
+        inferFromOutput bool = true,
+        releasedRanking bool = false
     ) bool {
         substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
         if !candidate.IsGeneric {
@@ -3724,7 +3880,19 @@ internal partial class OverloadResolver {
         }
         // Retry unbound method type parameters through method-group and lambda
         // arguments, matching BindUserInstanceCall (#3760, #6283, #6788).
-        if inferFromOutput {
+        if releasedRanking {
+            if HasUnboundTypeParameter(candidate.TypeParameters, substitution) {
+                for var i = 0; i < fixedArguments.Length; i++ {
+                    if fixedArguments[i] is {} methodGroupArg {
+                        InferFromUserMethodGroupArgument(
+                            candidate.Parameters[i + parameterOffset].Type,
+                            methodGroupArg,
+                            substitution
+                        )
+                    }
+                }
+            }
+        } else if inferFromOutput {
             InferFromOutputArguments(
                 candidate.TypeParameters,
                 fixedArguments.Length,
@@ -3927,7 +4095,8 @@ internal partial class OverloadResolver {
             a UserCandidateRankData,
             b UserCandidateRankData,
             argTypes []TypeSymbol?,
-            anonymousFunctionArgs []bool
+            anonymousFunctionArgs []bool,
+            releasedRanking bool
         ) bool {
             var hasStrictlyBetter = false
             for var i = 0; i < a.Kinds.Length; i++ {
@@ -3939,7 +4108,8 @@ internal partial class OverloadResolver {
                     b.ParamTypes[i],
                     b.IsTailSlot[i],
                     argTypes[i],
-                    anonymousFunctionArgs[i]
+                    anonymousFunctionArgs[i],
+                    releasedRanking
                 )
                 if cmp > 0 {
                     return false
@@ -3951,7 +4121,11 @@ internal partial class OverloadResolver {
             return hasStrictlyBetter
         }
 
-        private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
+        private func CompareTiedUserCandidates(
+            w UserCandidateRankData,
+            o UserCandidateRankData,
+            releasedRanking bool
+        ) int32 {
             let wHasDef = w.DefaultsUsed > 0
             let forms = ClrOverloadResolution.CompareTiedFunctionForms(
                 w.Candidate.IsGeneric,
@@ -3971,7 +4145,7 @@ internal partial class OverloadResolver {
                 if w.IsVariadic != o.IsVariadic {
                     return if !w.IsVariadic { 1 } else { -1 }
                 }
-                return CompareOpenParameterSpecificity(w, o)
+                return if releasedRanking { 0 } else { CompareOpenParameterSpecificity(w, o) }
             }
             if !wHasDef {
                 let wParams = w
@@ -3986,7 +4160,7 @@ internal partial class OverloadResolver {
                     return if wParams > oParams { 1 } else { -1 }
                 }
             }
-            return CompareOpenParameterSpecificity(w, o)
+            return if releasedRanking { 0 } else { CompareOpenParameterSpecificity(w, o) }
         }
 
         /// C# §12.6.4.3: when the substituted parameter types tie, the candidate
@@ -4009,7 +4183,8 @@ internal partial class OverloadResolver {
             a UserCandidateRankData,
             b UserCandidateRankData,
             argTypes []TypeSymbol?,
-            anonymousFunctionArgs []bool
+            anonymousFunctionArgs []bool,
+            releasedRanking bool
         ) bool {
             for var i = 0; i < a.Kinds.Length; i++ {
                 if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
@@ -4021,7 +4196,8 @@ internal partial class OverloadResolver {
                         b.ParamTypes[i],
                         b.IsTailSlot[i],
                         argTypes[i],
-                        anonymousFunctionArgs[i]
+                        anonymousFunctionArgs[i],
+                        releasedRanking
                     ) != 0 {
                     return false
                 }
@@ -4107,7 +4283,8 @@ internal partial class OverloadResolver {
             paramB TypeSymbol?,
             tailB bool,
             source TypeSymbol?,
-            sourceIsAnonymousFunction bool = false
+            sourceIsAnonymousFunction bool = false,
+            releasedRanking bool = false
         ) int32 {
             // ADR-0186 §3's tie-break, stated here because it cannot fall out of
             // the ranking below. A `T!` argument is applicable to a `T` parameter
@@ -4196,7 +4373,7 @@ internal partial class OverloadResolver {
                 paramA != nil &&
                 paramB != nil &&
                 !object.ReferenceEquals(paramA, paramB) {
-                return CompareReferenceTargets(paramA, paramB)
+                return CompareReferenceTargets(paramA, paramB, releasedRanking)
             }
             // Issue #3866: the user-symbolic path was missing the UserDefinedImplicit
             // arm that `ClrOverloadResolution.CompareConversions` has had since
@@ -4213,7 +4390,7 @@ internal partial class OverloadResolver {
                 paramA != nil &&
                 paramB != nil &&
                 !object.ReferenceEquals(paramA, paramB) {
-                return CompareReferenceTargets(paramA, paramB)
+                return CompareReferenceTargets(paramA, paramB, releasedRanking)
             }
             return 0
         }
@@ -4261,7 +4438,7 @@ internal partial class OverloadResolver {
         /// (cref:Conversion.Classify) rather than hand-rolled type checks so
         /// user classes, interfaces, and imported/BCL reference types are all
         /// handled uniformly.
-        private func CompareReferenceTargets(targetA TypeSymbol, targetB TypeSymbol) int32 {
+        private func CompareReferenceTargets(targetA TypeSymbol, targetB TypeSymbol, releasedRanking bool) int32 {
             // Finite insertion coverage is not a nominal target-type relation.
             let aToB = if targetA != targetB && NativeProtocolOperations.GetProtocol(targetB) != nil {
                 Conversion.None
@@ -4273,8 +4450,22 @@ internal partial class OverloadResolver {
             } else {
                 Conversion.Classify(targetB, targetA)
             }
-            let aToBImplicit = aToB.IsImplicit && !aToB.IsIdentity
-            let bToAImplicit = bToA.IsImplicit && !bToA.IsIdentity
+            var aToBImplicit = aToB.IsImplicit && !aToB.IsIdentity
+            var bToAImplicit = bToA.IsImplicit && !bToA.IsIdentity
+            // The release's target comparison also saw the reference relation
+            // of the backing types. This comparison never authorizes a conversion.
+            if releasedRanking &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(targetA, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(targetB, out _) &&
+                Conversion.ShareImportedGenericDefinition(targetA, targetB) &&
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(targetA) is {} aBacking &&
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(targetB) is {} bBacking {
+                if aToB.IsIdentity || bToA.IsIdentity || ClrTypeUtilities.AreSame(aBacking, bBacking) {
+                    return 0
+                }
+                aToBImplicit |= ClrTypeUtilities.IsAssignableByName(bBacking, aBacking)
+                bToAImplicit |= ClrTypeUtilities.IsAssignableByName(aBacking, bBacking)
+            }
             if aToBImplicit && !bToAImplicit {
                 // A converts to B but not vice versa => A is more derived => A better.
                 return -1

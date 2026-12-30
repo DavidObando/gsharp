@@ -17073,15 +17073,30 @@ partial class Binder {
             type TypeSymbol,
             substitution Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, mapClrType, releasedRanking: false)
+
+        // Use the pre-#6801 backing only to select an overload, never to bind an argument.
+        internal func SubstituteTypeForReleasedRanking(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, nil, releasedRanking: true)
+
+        private func SubstituteTypeCore(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            releasedRanking bool
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
                 return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
-            if TypeSymbol.TrySubstituteCompositeType(
-                type,
-                (nested TypeSymbol) -> SubstituteType(nested, substitution, mapClrType),
-                out var composite
-            ) {
+            let SubstituteNested = (nested TypeSymbol) -> SubstituteTypeCore(
+                nested,
+                substitution,
+                mapClrType,
+                releasedRanking
+            )
+            if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
             // Issue #1250: a member-signature type that is itself a constructed
@@ -17097,13 +17112,7 @@ partial class Binder {
                 ss.Definition != nil &&
                 !object.ReferenceEquals(ss.Definition, ss) &&
                 !ss.TypeArguments.IsDefaultOrEmpty {
-                return StructSymbol.SubstituteConstructionArguments(
-                    ss,
-                    (arg TypeSymbol) -> {
-                        return SubstituteType(arg, substitution, mapClrType)
-                    },
-                    mapClrType
-                )
+                return StructSymbol.SubstituteConstructionArguments(ss, SubstituteNested, mapClrType)
             }
             // Issue #1521: a member-signature type that is a reference to a type
             // nested inside the generic being constructed (e.g. the return type
@@ -17112,9 +17121,7 @@ partial class Binder {
             // it surfaces as `Box[int32].Tag`. `Tag` declares no own type arguments,
             // so the emitter parents its use-site references/slots at
             // `Box`1+Tag`1<int32>` rather than the open `Box`1+Tag`1<!0>`.
-            let substituteEnclosingType(TypeSymbol) -> TypeSymbol = (nestedType TypeSymbol) -> {
-                return SubstituteType(nestedType, substitution, mapClrType)
-            }
+            let substituteEnclosingType = SubstituteNested
             if type is StructSymbol nestedRef && nestedRef.TypeArguments.IsDefaultOrEmpty {
                 let newEnclosing = StructSymbol.SubstituteEnclosingArguments(nestedRef, substituteEnclosingType)
                 if !newEnclosing.IsDefault {
@@ -17168,7 +17175,7 @@ partial class Binder {
                 let newDelegateArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var delegateChanged = false
                 for arg in del.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     delegateChanged |= !object.ReferenceEquals(substituted, arg)
                     newDelegateArgs.Add(substituted)
                 }
@@ -17183,7 +17190,7 @@ partial class Binder {
                 let substitutedMetaArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructedMeta.TypeArguments.Length)
                 var metaChanged = false
                 for arg in constructedMeta.TypeArguments {
-                    let sub = SubstituteType(arg, substitution, mapClrType)
+                    let sub = SubstituteNested(arg)
                     metaChanged |= !object.ReferenceEquals(sub, arg)
                     substitutedMetaArgs.Add(sub)
                 }
@@ -17204,7 +17211,7 @@ partial class Binder {
                 return type
             }
             if type is MetadataArrayTypeSymbol metaArr {
-                let subElem = SubstituteType(metaArr.ElementType, substitution, mapClrType)
+                let subElem = SubstituteNested(metaArr.ElementType)
                 if !object.ReferenceEquals(subElem, metaArr.ElementType) {
                     let set = metaArr.OwnerImageSet
                     if set != nil && set.IsConsumerIndependent(subElem) {
@@ -17229,7 +17236,7 @@ partial class Binder {
                 var changed = false
                 var anyFree = false
                 for arg in it.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     if !object.ReferenceEquals(substituted, arg) {
                         changed = true
                     }
@@ -17248,7 +17255,8 @@ partial class Binder {
                 // projection, MakeGenericType rejected the mix and the nested
                 // closure fell back to an `object`-erased CLR type, so
                 // `List[List[T]]` over `T = int32` became `List[List[object]]`.
-                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
+                let projectClr((Type) -> Type)? = mapClrType ??
+                    (if releasedRanking { nil } else { DefaultClrProjection(it.OpenDefinition) })
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17326,7 +17334,8 @@ partial class Binder {
                             // Issue #6801: a load-context mismatch is not a constraint
                             // violation. The erased form below would silently stand
                             // `object` in for these concrete arguments, so fail closed.
-                            if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
+                            if !releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
                                 throw UnprojectableArgument(assertMessage, clrArgs)
                             }
                         }

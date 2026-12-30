@@ -352,15 +352,19 @@ Console.WriteLine(api.Verify((x Service) -> x.Work()))
     @InlineData(4, 2)
     @InlineData(6, 2)
     @InlineData(8, 2)
-    func NestedSourceTreeOverloadsBindEachBodyOnce(depth int32, shape int32) {
+    @InlineData(2, 3)
+    @InlineData(8, 3)
+    func NestedSourceLambdaOverloadsBindEachBodyOnce(depth int32, shape int32) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let overloads = switch shape {
             case 0: `func Pick(f Expression[Func[int64]]) int32 -> 2
 func Pick(f Expression[Func[int32]]) int32 -> 1`
             case 1: `func Pick(f Expression[Action]) int32 -> 2
 func Pick(f Expression[Func[int32]]) int32 -> 1`
-            default: `func Pick[T](v T, f Expression[Action[T]]) int32 -> 2
+            case 2: `func Pick[T](v T, f Expression[Action[T]]) int32 -> 2
 func Pick[T, R](v T, f Expression[Func[T, R]]) int32 -> 1`
+            default: `func Pick(f Action) int32 -> 2
+func Pick(f Func[int32]) int32 -> 1`
         }
         var expression = "0"
         for var i = 0; i < depth; i++ {

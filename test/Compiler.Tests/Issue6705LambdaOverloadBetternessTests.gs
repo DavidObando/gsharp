@@ -89,8 +89,9 @@ Console.WriteLine(Api.Q(Api.MakeTagged()))`, "betterness6705consumer", true, "/r
     }
 
     @Fact
-    func SourceOverloadsKeepLiteralReturnsApplicableAndUseCallFormTieBreaks() {
+    func SourceOverloadsKeepReleasedSelectionsAndUseCurrentFallbackForInvalidLiteralReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
         let consumer = fixture.Compile(`import System
 import System.Collections.Generic
 func F(a IEnumerable[int32], b () -> int32?) string -> "IEnumerable ${b()}"
@@ -111,21 +112,87 @@ var value int32? = 3
 Console.WriteLine(G(value, () -> 5, c: (x int32) -> x + 1))
 let wide int64 = 3
 Console.WriteLine(H(List[int32](), 0, wide))
-`, "source-return-and-default-betterness", executable: true)
+`, "source-return-and-default-betterness", true, references)
         IlVerifier.Verify(consumer)
         Assert.Equal("List 5\nIEnumerable 256\nint 5\nvalue\nlist\n", fixture.Run(consumer))
     }
 
     @Fact
-    func SourceOverloadsWithConflictingConversionsAndEqualArityRemainAmbiguous() {
+    func SourceOverloadsKeepReleasedSelectionsForNestedAndDiscardedResults() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, diagnostics) = fixture.TryCompile(`import System
+        let consumer = fixture.Compile(`import System
+class Svc {
+    func Run(k string, f Action) string -> "action"
+    func Run(k object, f Func[int32]) string -> "func"
+}
+func Nested(f Func[int32, object]) string -> "object"
+func Nested(f Func[int32, Func[int32]]) string -> "nested"
+func Discard(f Func[object]) string -> "object"
+func Discard(f Func[Action]) string -> "action"
+func Variadic(p ...object) string -> "params"
+func Variadic[T](p0 Func[uint32], p1 T) string -> "generic"
+let n = 5
+Console.WriteLine(Svc().Run("job", () -> n))
+Console.WriteLine(Nested((x) -> () -> x))
+Console.WriteLine(Discard(() -> () -> 5))
+Console.WriteLine(Variadic(() -> 300, default))
+`, "source-released-contextual-lambdas", executable: true)
+        IlVerifier.Verify(consumer)
+        Assert.Equal("func\nnested\nobject\nparams\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func SourceConstructorBindsThrowOnlyBlockToSelectedValueReturningDelegate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let consumer = fixture.Compile(`import System
+class C {
+    let F Func[object]
+    let Selected string
+    let Empty int32?
+    init(f Func[object], empty int32?, extra int32 = 0) {
+        F = f
+        Selected = "defaulted"
+        Empty = empty
+    }
+    init(f Func[object], empty int32?) {
+        F = f
+        Selected = "exact"
+        Empty = empty
+    }
+}
+let c = C(f: () -> { throw InvalidOperationException("threw") }, empty: default)
+Console.WriteLine(c.Selected)
+Console.WriteLine(c.Empty == nil)
+try { let _ = c.F() } catch (e InvalidOperationException) { Console.WriteLine(e.Message) }
+`, "source-released-throwing-constructor", executable: true)
+        IlVerifier.Verify(consumer)
+        Assert.Equal("exact\nTrue\nthrew\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func SourceOverloadsUseCurrentGenericWhenReleasedChoiceIsAmbiguous() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
+        let consumer = fixture.Compile(`import System
+class C { shared {
+    func M(f Func[object]) string -> "object"
+    func M(f Func[string], extra object? = nil) string -> "optional"
+    func M[T](f Func[T]) string -> "generic"
+} }
+Console.WriteLine(C.M(() -> "a"))
+`, "source-released-ambiguous-generic", true, references)
+        Assert.Equal("generic\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func SourceOverloadsKeepReleasedWinnerWithConflictingConversions() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let consumer = fixture.Compile(`import System
 func F(a object, b Func[int64]) string -> "object"
 func F(a int32, b Func[float64]) string -> "int"
 Console.WriteLine(F(3, () -> 5))
 `, "source-return-conflict", executable: true)
-        Assert.NotEqual(0, code)
-        Assert.Contains("source-return-conflict.gs(4,19,4,20): error GS0160:", diagnostics)
+        Assert.Equal("int\n", fixture.Run(consumer))
     }
 
     @Theory
@@ -210,10 +277,18 @@ let selected int32 = r`, "betterness6705sourceexpr", true)
         Assert.True(code == 0, output)
     }
 
+    @Fact
+    func SourceOverloadsKeepReleasedNullableNumericWinner() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let consumer = fixture.Compile(`import System
+func F(f Func[uint32, float32?]) string -> "float?"
+func F(f Func[uint32, decimal?]) string -> "decimal?"
+Console.WriteLine(F((x uint32) -> x))
+`, "source-return-nullable-numeric", executable: true)
+        Assert.Equal("decimal?\n", fixture.Run(consumer))
+    }
+
     @Theory
-    @InlineData(
-        "func F(f Func[uint32, float32?]) string -> \"float?\"\nfunc F(f Func[uint32, decimal?]) string -> \"decimal?\"\nlet r = F((x uint32) -> x)"
-    )
     @InlineData(
         "func F(f Func[uint32, decimal?]) string -> \"decimal?\"\nfunc F(f Func[uint32, float32]) string -> \"float\"\nlet r = F((x uint32) -> x)"
     )
