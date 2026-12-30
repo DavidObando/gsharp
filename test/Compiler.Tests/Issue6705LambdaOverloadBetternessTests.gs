@@ -15,6 +15,7 @@ import Xunit
 open class Issue6705LambdaOverloadBetternessTests {
     const ImportedApi = `namespace Betterness6705 {
     using System;
+    using System.Collections.Generic;
     using System.Linq.Expressions;
     using System.Threading.Tasks;
     public struct Box {
@@ -56,11 +57,107 @@ open class Issue6705LambdaOverloadBetternessTests {
         public static Tagged<Derived> MakeTagged() => () => 3;
         public static string Q(Tagged<object> f) => "Tagged<object>";
         public static string Q(Tagged<Base> f, int extra = 0) => "Tagged<Base> " + f();
+        public static string Narrow(Func<byte> f) => "byte " + f();
+        public static string Narrow(params ReadOnlySpan<object> values) => "span";
+        public static string NarrowWithTail(Func<short> f, string label) => label + " " + f();
+        public static string NarrowWithTail(params IEnumerable<object> values) => "enumerable";
+        public static string NarrowUnsigned(Func<uint> f) => "uint " + f();
+        public static string NarrowUnsigned(params ReadOnlySpan<object> values) => "span";
+        public static string NamedNarrow(Func<byte> a, int b = 2) => "named " + a() + " " + b;
+        public static string NamedNarrow(params IEnumerable<object> a) => "enumerable";
+        public static string BlockObject(Action f) { f(); return "action"; }
+        public static string BlockObject(Func<object> f) => "object";
+        public static string BlockTask(Action f) { f(); return "action"; }
+        public static string BlockTask(Func<Task> f) => "task";
+        public static string BlockInt(Action f) => "action";
+        public static string BlockInt(Func<int> f) => "int " + f();
+        public static string Text() => "a";
+        public static int Number() => 5;
+        public static Task<int> TaskNumber() => Task.FromResult(5);
+        public static Task ExactTask() => Task.CompletedTask;
+        public static Mutation State { get; } = new Mutation();
+        public static int Count;
+        public static void Tick() => Count++;
+        public class Mutation {
+            public int Field;
+            public int Property { get; set; }
+            public string? Text;
+            public event Action? Changed;
+            public void Raise() => Changed?.Invoke();
+        }
     }
     public class Base { }
     public class Derived : Base { }
     public delegate int Tagged<out T>();
 }`
+
+    @Fact
+    func ImportedParams_KeepReleasedLambdaConversions() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "ReleasedParamsLambda")
+        let consumer = fixture.Compile(`import System
+import Betterness6705
+Console.WriteLine(Api.Narrow(() -> 5))
+Console.WriteLine(Api.Narrow(() -> 256))
+Console.WriteLine(Api.NarrowWithTail(() -> 5, "short"))
+Console.WriteLine(Api.NarrowUnsigned(() -> 5))
+Console.WriteLine(Api.NamedNarrow(b: 1, a: () -> 5))
+Console.WriteLine(Api.NamedNarrow(() -> { 5 }, 1))
+`, "released-params-lambda", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal("byte 5\nspan\nshort 5\nuint 5\nnamed 5 1\nnamed 5 1\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func ImportedParams_InferredDelegateArrayDoesNotInspectCollectionAttributes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Collections.Generic;
+namespace VariadicCrash {
+    public static class Api {
+        public static string F<T>(params T[] values) => "array " + values.Length;
+        public static string F(Func<IEnumerable<char>> f, params string[] labels) => "interface";
+    }
+}
+`, "VariadicCrash")
+        let consumer = fixture.Compile(`import System
+import VariadicCrash
+Console.WriteLine(Api.F(() -> "a"))
+`, "inferred-delegate-array", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal("array 1\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func ImportedBlockLambdas_KeepReleasedTargets() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "ReleasedBlockLambda")
+        let consumer = fixture.Compile(`import System
+import System.Threading.Tasks
+import Betterness6705
+Console.WriteLine(Api.BlockObject(() -> { Api.Text() }))
+Console.WriteLine(Api.BlockTask(() -> { Api.TaskNumber() }))
+Console.WriteLine(Api.BlockTask(() -> { Api.ExactTask() }))
+Console.WriteLine(Api.BlockInt(() -> { Api.Number() }))
+Console.WriteLine(Task.Run(() -> { Api.TaskNumber() }).GetType().Name)
+let xs = []int32{1}
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Field++ }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Property-- }))
+Console.WriteLine(Api.BlockObject(() -> { xs[0]++ }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Field += 1 }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Property = 1 }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Text ??= "text" }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Changed += Api.Tick }))
+Api.State.Raise()
+Console.WriteLine(Api.Count)
+`, "released-block-lambda", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal(
+            "action\naction\ntask\nint 5\nUnwrapPromise`1\naction\naction\naction\naction\naction\naction\naction\n1\n",
+            fixture.Run(consumer)
+        )
+    }
 
     @Theory
     @InlineData(MetadataModelMode.Mlc)
@@ -81,9 +178,9 @@ Console.WriteLine(Api.B((x uint32) -> x))
 Console.WriteLine(Api.W((x int32) -> x))
 Console.WriteLine(Api.R((m MemberInfo) -> 5u))
 Console.WriteLine(Api.Q(Api.MakeTagged()))`, "betterness6705consumer", true, "/r:" + producer)
-        // A stored delegate keeps ordinary conversion ranking: `Tagged<Base>` is the better conversion target.
+        // A stored delegate keeps the released array-only ranking.
         Assert.Equal(
-            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\nMemberInfo long\nTagged<Base> 3\n",
+            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\nMemberInfo long\nTagged<object>\n",
             fixture.Run(consumer)
         )
     }

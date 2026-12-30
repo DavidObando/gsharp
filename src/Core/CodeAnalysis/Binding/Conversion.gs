@@ -1430,10 +1430,10 @@ class Conversion {
                     }
                     return Conversion.None
                 }
-                if ClassifyNonStructural(
-                    Invariant.Required(from, "conversion classification has a source type", expression: "from"),
-                    toNullableUnderlying
-                ).IsIdentity {
+                // Reference widening changes only the outer annotation. Value lifting uses its own rules.
+                let referenceTarget = IsReferenceLikeTarget(toNullableUnderlying)
+                let liftingSource = if referenceTarget { annotatedFrom ?? from } else { from }
+                if ClassifyNonStructural(liftingSource, toNullableUnderlying).IsIdentity {
                     return Conversion.Implicit
                 }
                 if from is TupleTypeSymbol fromTupleToNullable &&
@@ -1448,9 +1448,9 @@ class Conversion {
                     ClassifyNonStructural(fromTupleToNullable, toNullableUnderlying).IsImplicit {
                     return Conversion.Implicit
                 }
-                if IsReferenceLikeTarget(toNullableUnderlying) {
+                if referenceTarget {
                     let underlyingConversion = ClassifyCore(
-                        Invariant.Required(from, "conversion classification has a source type", expression: "from"),
+                        liftingSource,
                         toNullableUnderlying,
                         allowStructuralProjection,
                         allowExplicitReference
@@ -4667,6 +4667,12 @@ class Conversion {
                 if underlyingConversion.Exists && underlyingConversion.IsImplicit {
                     return true
                 }
+            }
+            if IsInterfaceLikeType(lookupTarget) &&
+                typeParam.TypeParameterBound is {} outer &&
+                !TypeParameterCanForwardTo(outer, typeParam) &&
+                TypeParameterConvertsTo(outer, target) {
+                return true
             }
             // Handle-backed metadata constraints (`TypeParameterSymbol.MetadataConstraintTypes`).
             if !typeParam.MetadataConstraintTypes.IsDefaultOrEmpty &&
@@ -8455,9 +8461,8 @@ class Conversion {
         /// key or value has left the map with no (cref:TypeSymbol.ClrType)
         /// for the reflective assignability rules to read.
         /// @remarks The sibling of (cref:TryClassifyStructuralSpellingConversion),
-        /// which recognises the concrete CLASS. Only the five interfaces
-        /// `Dictionary<K, V>` actually implements over its OWN key and
-        /// value participate, each matched element-wise by the same
+        /// which recognises the concrete class. Test non-generic interfaces
+        /// against the dictionary's hierarchy. Match generic interfaces by the same
         /// (cref:IsCrossContextIdenticalElement) comparison the class arm
         /// uses. `sequence[KeyValuePair[K, V]]` is included because it is the alias
         /// spelling of `IEnumerable<KeyValuePair<K, V>>`
@@ -8491,12 +8496,14 @@ class Conversion {
             if !ContainsOpenElement(from) {
                 return false
             }
-            if ConversionMetadataHelpers.IsCoreLibrarySymbol(to) &&
-                (
-                    MetadataTypeSymbolQueries.HasFullName(to, "System.Collections.IDictionary") ||
-                        MetadataTypeSymbolQueries.HasFullName(to, "System.Collections.ICollection") ||
-                        ConversionMetadataHelpers.IsNonGenericIEnumerable(to)
-                ) {
+            if (
+                DeclarationBinderHandleQueries.TryGetMetadataDefinition(to, out var interfaceDef) &&
+                    interfaceDef.IsInterface &&
+                    interfaceDef.TypeParameters.IsEmpty ||
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var interfaceClr) &&
+                        interfaceClr is {IsInterface: true, IsGenericType: false}
+            ) &&
+                Binder.SatisfiesClrInterfaceConstraint(from, to, tp: nil) {
                 conversion = Conversion.Implicit
                 return true
             }

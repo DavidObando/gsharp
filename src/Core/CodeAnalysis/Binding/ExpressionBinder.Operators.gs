@@ -5005,13 +5005,21 @@ internal partial class ExpressionBinder {
                 if ClrNullability.ContainsFunctionPointer(effectiveParameterType) || effectiveParameterType.IsPointer {
                     return false
                 }
-                return IsImplicitConstantNarrowingArgument(
-                    boundArguments[argIndex],
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        effectiveParameterType,
-                        NullabilityFreeReason.IdentityComparison
-                    )
+                let argument = boundArguments[argIndex]
+                let target = TypeSymbol.FromClrTypeWithoutNullability(
+                    effectiveParameterType,
+                    NullabilityFreeReason.IdentityComparison
                 )
+                if argument is BoundFunctionLiteralExpression{Syntax: LambdaExpressionSyntax{IsAsync: false}} literal &&
+                    literal.FunctionType.ParameterTypes.IsEmpty &&
+                    literal.Body.Statements.Length == 1 &&
+                    literal.Body.Statements[0] is BoundReturnStatement{Expression: {} result} &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var signature) &&
+                    signature.ParameterTypes.IsEmpty &&
+                    IsIntegerType(signature.ReturnType) {
+                    return IsImplicitConstantNarrowingArgument(result, signature.ReturnType)
+                }
+                return IsImplicitConstantNarrowingArgument(argument, target)
             }
         }
 
@@ -5455,15 +5463,83 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
                     Conversion.IsConstructedImportedReferenceTarget(receiverType)
-                // A direct owner slot can erase a source class to object and compete with a real overload.
-                let erasedNominalConstructorSlot = parameter.Member is ConstructorInfo &&
-                    !clrParameterType.IsByRef &&
-                    bareNativeTarget is StructSymbol{IsClass: true} &&
+                // Use the symbolic type when reflection erases a generic slot to object.
+                let erasedNominalParameterSlot = !clrParameterType.IsByRef &&
+                    (
+                        parameter.Member is ConstructorInfo &&
+                            (
+                                bareNativeTarget is TypeParameterSymbol ||
+                                    Conversion.IsReferenceLikeTarget(bareNativeTarget) ||
+                                    Conversion.IsReferenceLikeTarget(sourceType.StripToBareShape())
+                            ) ||
+                            bareNativeTarget is TypeParameterSymbol && sourceType is FunctionTypeSymbol
+                    ) &&
+                    Conversion.NeedsSymbolicNominalProof(bareNativeTarget) &&
                     sourceType != TypeSymbol.Null &&
-                    ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
+                    (
+                        if isExpandedParams {
+                            ClrNullability
+                                .GetOpenParameterDefinition(parameter)
+                                .ParameterType
+                                .GetElementType()
+                                ?.IsGenericParameter == true
+                        } else {
+                            ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
+                        }
+                    )
+                // Compare signatures by type symbols when reflection erases a slot.
+                if !clrParameterType.IsByRef &&
+                    sourceType is FunctionTypeSymbol sourceSignature &&
+                    ClrTypeUtilities.IsDelegateType(clrParameterType) &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var slotSignature) &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(slotSignature) ||
+                            slotSignature.ParameterTypes.Add(slotSignature.ReturnType).Any(ContainsErasedCollection) ||
+                            Conversion.NeedsSymbolicNominalProof(slotSignature) &&
+                                !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                    sourceSignature,
+                                    slotSignature
+                                )
+                    ) {
+                    // Delegate variance is a reference conversion: it is better than a conversion to `object`.
+                    let usesVariance = !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceSignature, slotSignature)
+                    // A stored function with a result is not a void delegate.
+                    if !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                        FunctionTypeSymbol.IsVoidReturn(sourceSignature.ReturnType) !=
+                            FunctionTypeSymbol.IsVoidReturn(slotSignature.ReturnType) {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                    if nativeConversions
+                        ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                        .IsImplicit == true {
+                        if usesVariance {
+                            return if MemberLookup.TryProjectErasedClrType(sourceSignature, out var sourceClr) &&
+                                ClrTypeUtilities.AreSame(sourceClr, clrParameterType) {
+                                ClrOverloadResolution.ImplicitConversionKind.Identity
+                            } else {
+                                ClrOverloadResolution.ImplicitConversionKind.Reference
+                            }
+                        }
+                        return if TypeSymbol.ContainsTypeParameter(slotSignature) &&
+                            MemberLookup.IsNaturalStructuralDelegateTarget(sourceSignature, bareNativeTarget) {
+                            ClrOverloadResolution.ImplicitConversionKind.Identity
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
+                        }
+                    }
+                    if TypeSymbol.ContainsTypeParameter(slotSignature) || usesVariance {
+                        return ClassifySubstitutedCallArgument(
+                            boundArguments[argIndex],
+                            nativeTarget,
+                            nativeConversions
+                        )
+                    }
+                }
                 if (
                     requireSubstitutedParameter ||
-                        erasedNominalConstructorSlot ||
+                        erasedNominalParameterSlot ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(
@@ -5630,6 +5706,15 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+        }
+
+        private func ContainsErasedCollection(type TypeSymbol) bool {
+            let bare = type.StripToBareShape()
+            if !Conversion.NeedsSymbolicNominalProof(bare) {
+                return false
+            }
+            return bare is MapTypeSymbol or ChannelTypeSymbol or SliceTypeSymbol or ArrayTypeSymbol ||
+                TypeSymbol.GetWrappedTypes(bare).Any(ContainsErasedCollection)
         }
 
         private func ClassifyArrayToSpanCallArgument(

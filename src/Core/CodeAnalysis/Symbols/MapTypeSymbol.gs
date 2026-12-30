@@ -387,8 +387,11 @@ class MapTypeSymbol : TypeSymbol {
         }
 
         private func MakeClrType(keyType TypeSymbol, valueType TypeSymbol) Type? {
-            // Nested generic arguments must use the same symbolic projection as direct type parameters (ADR-0087).
-            if TypeSymbol.ContainsTypeParameter(keyType) || TypeSymbol.ContainsTypeParameter(valueType) {
+            // Do not use erased CLR types to construct dictionary signatures or member references.
+            if TypeSymbol.ContainsTypeParameter(keyType) ||
+                TypeSymbol.ContainsTypeParameter(valueType) ||
+                TypeSymbol.ContainsSameCompilationUserType(keyType) ||
+                TypeSymbol.ContainsSameCompilationUserType(valueType) {
                 return nil
             }
             if !MetadataTypeSymbolQueries.TryGetLegacyClrType(keyType, out var keyRawClr) ||

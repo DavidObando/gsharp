@@ -2143,6 +2143,7 @@ internal partial class ExpressionBinder {
                 TryResolveSymbolicDelegateTargetForCtor(
                     openGenericDefinition,
                     symbolicTypeArgs,
+                    ctorLambdaSyntax.Parameters.Count,
                     sourceArgIndex: i,
                     argName: argName,
                     out var symbolicTarget
@@ -4649,6 +4650,7 @@ internal partial class ExpressionBinder {
         private func TryResolveSymbolicDelegateTargetForCtor(
             openGenericDefinition Type?,
             symbolicTypeArgs ImmutableArray[TypeSymbol],
+            lambdaArity int32,
             sourceArgIndex int32,
             argName string?,
             @NotNullWhen(true) out target SymbolicDelegateTarget?
@@ -4704,8 +4706,15 @@ internal partial class ExpressionBinder {
                             !object.ReferenceEquals(previousTarget.FunctionType, candidate) &&
                                 !previousTarget.FunctionType.Equals(candidate)
                         ) {
-                        target = nil
-                        return false
+                        // `Lazy[D](() -> d)` with a delegate D: only one of the slots `T` and `Func<T>` takes the literal.
+                        let previousFits = previousTarget.FunctionType.Arity == lambdaArity
+                        if previousFits == (candidate.Arity == lambdaArity) {
+                            target = nil
+                            return false
+                        }
+                        if !previousFits {
+                            target = SymbolicDelegateTarget(mappedDelegate, candidate)
+                        }
                     }
                 }
             }

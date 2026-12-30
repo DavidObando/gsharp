@@ -3332,6 +3332,9 @@ internal partial class ExpressionBinder {
         if clrType != nil {
             return clrType
         }
+        if typeSymbol.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            return GetEffectiveArgumentClrTypeForOverloadResolution(referenceUnderlying)
+        }
         if typeSymbol is TypeParameterSymbol {
             return typeof(object)
         }
