@@ -1415,7 +1415,8 @@ internal partial class ExpressionBinder {
                 ) is {} lambda &&
                     lambda.Parameters.Any(parameter -> parameter.Type == nil)
             )
-            let releasedProbe = if !hasUntypedInput ||
+            let releasedProbe = if ce.Arguments.Count == deferredIndices.Count ||
+                !hasUntypedInput ||
                 receiverType != nil &&
                 Conversion.NeedsSymbolicNominalProof(receiverType) {
                 ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
