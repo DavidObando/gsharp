@@ -3803,29 +3803,25 @@ internal partial class OverloadResolver {
             // inference or an explicit `[string]`) and `expectedType` was the
             // fully closed `Func[int32, string]`. The group then fell through
             // every branch below still unresolved and Error-typed, and reached
-            // the emitter as GS9998 (internal compiler error). Only a target
-            // that is STILL open after substitution has no signature to drive
-            // the pick, and only that case may skip.
+            // the emitter as GS9998. An open target may still supply a callable
+            // signature. Use that signature to resolve the group.
             if (
                 argument is BoundMethodGroupExpression ||
                     argument is BoundClrMethodGroupExpression &&
                     argument.ResolvedMethod == nil
             ) &&
-                !(substitution != nil && (expectedType == nil || TypeSymbol.ContainsTypeParameter(expectedType))) {
+                expectedType != nil &&
+                (
+                    substitution == nil ||
+                        !TypeSymbol.ContainsTypeParameter(expectedType) ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out _)
+                ) {
                 let groupLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} groupSyntax {
                     groupSyntax.Location
                 } else {
                     syntax.Identifier.Location
                 }
-                let resolvedGroupArg = conversions.BindConversion(
-                    groupLoc,
-                    argument,
-                    Invariant.Required(
-                        expectedType,
-                        "a method group argument has a target type",
-                        expression: "expectedType"
-                    )
-                )
+                let resolvedGroupArg = conversions.BindConversion(groupLoc, argument, expectedType)
                 boundArguments[i] = resolvedGroupArg
                 if resolvedGroupArg is BoundErrorExpression {
                     hasErrors = true
@@ -3881,6 +3877,15 @@ internal partial class OverloadResolver {
             } else {
                 argument.Type
             }
+            if structuralArgumentType is TypeParameterSymbol recoveringParameter &&
+                binderCtx.WasSourceNullableAnnotationRejected(recoveringParameter) &&
+                argument.Type.IsStatedNullable &&
+                object.ReferenceEquals(recoveringParameter, expectedType) {
+                continue
+            }
+            let isContextualCallable = structuralArgumentType is FunctionTypeSymbol &&
+                expectedType != nil &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out _)
             if nominalDelegateCallTarget is DelegateTypeSymbol && structuralArgumentType is FunctionTypeSymbol {
                 let namedDelegateLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} namedDelegateSyntax {
                     namedDelegateSyntax.Location
@@ -3898,53 +3903,18 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
-            // Issue #3988: the `ContainsTypeParameter` clause below is a
-            // deliberate bypass — when the substituted parameter type still
-            // mentions a type parameter, `Conversion.Classify` is not asked at
-            // all and the argument flows through unchecked. That is right for
-            // the general lattice (an open pair has no closed answer to give),
-            // but it also swallowed the ONE rule that needs no closed answer:
-            // Kotlin-model null safety. `IsNullableReferenceGateRejected` is a
-            // pure SHAPE question — "is the argument a nullable REFERENCE and
-            // the parameter a non-null-tolerant reference?" — and both halves
-            // are decidable on an open type (`chan[T]` is a reference in every
-            // instantiation; a `[T class]` parameter is one by constraint).
-            // Without this the `chan[T]?` spelling was silently accepted where
-            // the closed `chan[int32]?` correctly reported GS0154, and a `nil`
-            // reached the non-nullable slot with no diagnostic — measured, it
-            // throws `close of nil channel` at run time. `[]T?`, `D?` over an
-            // open element and a reference-constrained `T?` had the identical
-            // hole. An UNCONSTRAINED `T?` stays ungated, because the gate's
-            // reference-likeness test (now `Conversion.IsReferenceLikeTarget`
-            // itself — see #3988's other half) deliberately answers false for
-            // it: its `T?` erases to `Nullable<T>` and it keeps the value-type
-            // rules.
-            // Issue #4010: the same bypass swallows the OTHER half of the same
-            // rule. #3988 taught it to look at a `NullableTypeSymbol` argument,
-            // but a bare `nil` LITERAL has type `TypeSymbol.Null` — not a
-            // nullable annotation — so the gate above never sees it and the
-            // argument again flowed through unchecked. `nil` at a non-nullable
-            // slot is a pure SHAPE question too, and `Conversion.Classify`
-            // already decides it for EVERY target without needing the pair
-            // closed: `Classify(nil, X)` answers
-            // from `X`'s nullability alone (issue #4316): a nullable target
-            // accepts `nil`; every bare target — a G#-declared class, an
-            // interface, `chan[T]`, `[]T`, `map[K,V]`, `sequence[T]`, `[4]T`,
-            // `(T) -> T`, a type parameter — does not. Asking it
-            // is therefore not a closed-world judgement — it makes the OPEN
-            // spelling answer exactly what the CLOSED spelling already
-            // answered. Measured on the parent: `takesMap[K, V](nil)` forwarded
-            // out of a generic compiled with no diagnostic, IL-verified, and
-            // threw `NullReferenceException` when the callee read `m.Count`.
+            // Check the substituted shape even when it still contains an enclosing
+            // type parameter. Contextual callables use their own target binding.
             if argument.Type != expectedType &&
                 (
-                    !TypeSymbol.ContainsTypeParameter(
-                        Invariant.Required(
-                            expectedType,
-                            "an argument conversion has a target type",
-                            expression: "expectedType"
-                        )
-                    ) ||
+                    (substitution != nil && !isContextualCallable) ||
+                        !TypeSymbol.ContainsTypeParameter(
+                            Invariant.Required(
+                                expectedType,
+                                "an argument conversion has a target type",
+                                expression: "expectedType"
+                            )
+                        ) ||
                         argument.Type == TypeSymbol.Null ||
                         IsNullableReferenceGateRejected(
                             argument.Type,
@@ -4045,13 +4015,21 @@ internal partial class OverloadResolver {
                     continue
                 }
                 if argument.Type != TypeSymbol.Error {
-                    conversions.ReportCallArgumentConversionFailure(
-                        voidDelegateLoc,
-                        parameter,
-                        targetType,
-                        argument.Type,
-                        rejection: (Call: syntax, Candidate: cast[object](function))
-                    )
+                    if MemberLookup.HasExpressionTreeRepresentationMismatch(argument.Type, targetType) {
+                        Diagnostics.ReportInapplicableCall(
+                            syntax,
+                            () -> Diagnostics.ReportCannotConvert(voidDelegateLoc, argument.Type, targetType),
+                            cast[object](function)
+                        )
+                    } else {
+                        conversions.ReportCallArgumentConversionFailure(
+                            voidDelegateLoc,
+                            parameter,
+                            targetType,
+                            argument.Type,
+                            rejection: (Call: syntax, Candidate: cast[object](function))
+                        )
+                    }
                 }
                 hasErrors = true
             } else if argument.Type != expectedType && expectedType != nil && expectedType.IsValueTypeNullable {
@@ -4114,6 +4092,7 @@ internal partial class OverloadResolver {
                 !(
                     substitution != nil &&
                         parameter.Type is TypeParameterSymbol &&
+                        isContextualCallable &&
                         TypeSymbol.ContainsTypeParameter(
                             Invariant.Required(
                                 expectedType,
@@ -4163,26 +4142,7 @@ internal partial class OverloadResolver {
                 // (`int32 → int64`) and other representation-changing
                 // implicit conversions.
                 //
-                // Issue #3222: only a BARE erased slot whose substituted target
-                // remains open is skipped. Once explicit substitution closes
-                // the slot, this branch must materialize conversions such as
-                // value-type boxing, matching the instance and extension paths.
-                // A parameter that merely CONTAINS a type parameter (e.g. a
-                // constructed generic interface `IHolder[T]`) emits as a real
-                // constructed slot (`IHolder<!!T>`), so a value-type argument
-                // still needs its materialized conversion (`box StringBox` →
-                // `IHolder<string>`); skipping it produced
-                // InvalidProgramException at the call site. Substituted
-                // non-bare slots whose conversion is NOT implicit keep the
-                // historical skip (status quo) rather than surfacing new
-                // diagnostics from this branch. A FUNCTION-shaped argument
-                // (lambda/method group into a substituted delegate slot like
-                // `Func[A, T]`) also keeps the historical skip: the emitter's
-                // delegate-materialization path already builds the accurate
-                // nullable-preserving `Func<…,Nullable<T>>` shape (#1518), and
-                // re-materializing it here rebuilt the delegate from the
-                // collapsed structural shape (`Func<int32,int32>`), tripping
-                // ilverify's DelegateCtor check.
+                // The delegate path keeps the exact nullable slots of the constructed delegate (#1518).
                 let argLoc = if i < parameterSyntax.Length && parameterSyntax[i] is {} implicitArgSyntax {
                     implicitArgSyntax.Location
                 } else {

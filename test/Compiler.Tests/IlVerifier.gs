@@ -86,6 +86,9 @@ internal shared class IlVerifier {
     private const ToolProbeTimeoutMilliseconds int32 = 30_000
     private const KillGraceMilliseconds int32 = 10_000
     private const UnavailableOutput string = "<unavailable: output pipe held by a surviving descendant>"
+    /// The arguments of `dotnet` that start the local tool. After `--`, `dotnet` passes a response file on to ilverify
+    /// instead of expanding it.
+    internal let DotnetToolRunArguments []string = []string{"tool", "run", "ilverify", "--"}
     private let ToolLocateSync object = SystemObject()
     private let RuntimeReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
         BuildDefaultRuntimeReferences
@@ -180,7 +183,7 @@ internal shared class IlVerifier {
         allowUnmanagedConstraint bool = true,
         excludedUnmanagedModules HashSet[string]? = nil
     ) {
-        let args = List[string](leadingArgs){assemblyPath, "-s", "System.Private.CoreLib"}
+        let args = List[string]{assemblyPath, "-s", "System.Private.CoreLib"}
         for reference in references {
             args.Add("-r")
             args.Add(reference)
@@ -206,17 +209,7 @@ internal shared class IlVerifier {
             args.Add("-e")
             args.Add(excludedScope)
         }
-        let psi = ProcessStartInfo(command){
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = FindRepoRoot()
-        }
-        for a in args {
-            psi.ArgumentList.Add(a)
-        }
-        let (exitCode, stdout, stderr) = RunProcess(psi, assemblyPath, VerifyTimeoutMilliseconds)
+        let (exitCode, stdout, stderr) = RunVerifier(command, leadingArgs, args, assemblyPath)
         let upstreamReturn = stdout.Contains("[ReturnPtrToStack]", StringComparison.Ordinal)
         if report != nil || upstreamReturn {
             let policy = if exitCode == 2 && stderr.Length == 0 {
@@ -234,7 +227,7 @@ internal shared class IlVerifier {
             let details = "ilverify invocation: " +
                 command +
                 " " +
-                string.Join(" ", args) +
+                string.Join(" ", leadingArgs.Concat(args)) +
                 "${Environment.NewLine}raw exit: $exitCode${Environment.NewLine}raw stdout:${Environment.NewLine}" +
                 stdout +
                 "${Environment.NewLine}raw stderr:${Environment.NewLine}" +
@@ -303,7 +296,7 @@ internal shared class IlVerifier {
                 .ToString()
             throw XunitException(message)
         }
-        let successMarker = "All Classes and Methods in ${Path.GetFullPath(assemblyPath, psi.WorkingDirectory)} Verified."
+        let successMarker = "All Classes and Methods in ${Path.GetFullPath(assemblyPath, FindRepoRoot())} Verified."
         if stdout.Trim() != successMarker {
             throw XunitException(
                 "ilverify exited successfully without confirming verification of '$assemblyPath'.${Environment.NewLine}" +
@@ -311,6 +304,41 @@ internal shared class IlVerifier {
                     Environment.NewLine +
                     stderr.TrimEnd()
             )
+        }
+    }
+
+    /// Runs ilverify with its arguments in a response file. The references of two shared frameworks alone nearly fill
+    /// the 32,767 characters of a Windows command line, and `dotnet tool run` starts a second process with all of them.
+    private func RunVerifier(
+        command string,
+        leadingArgs IReadOnlyList[string],
+        args IReadOnlyList[string],
+        assemblyPath string
+    )(ExitCode int32, Stdout string, Stderr string) {
+        let responseFile = Path.GetTempFileName()
+        try {
+            // ilverify reads each line as one argument, also with a blank in it.
+            File.WriteAllLines(responseFile, args.Select((argument string) -> "\"" + argument + "\""))
+            let psi = ProcessStartInfo(command){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = FindRepoRoot()
+            }
+            for argument in leadingArgs {
+                psi.ArgumentList.Add(argument)
+            }
+            psi.ArgumentList.Add("@$responseFile")
+            return RunProcess(psi, assemblyPath, VerifyTimeoutMilliseconds)
+        } finally {
+            try {
+                File.Delete(responseFile)
+            } catch (IOException) {
+                /* Failure to remove the response file must not replace the test result. */
+            } catch (UnauthorizedAccessException) {
+                /* Keep the test result if permissions prevent removing the file. */
+            }
         }
     }
 
@@ -556,7 +584,7 @@ internal shared class IlVerifier {
         psi.ArgumentList.Add("ilverify")
         psi.ArgumentList.Add("--version")
         if TryProbe(psi) {
-            args = []string{"tool", "run", "ilverify"}
+            args = DotnetToolRunArguments
             return true
         }
         args = Array.Empty[string]()

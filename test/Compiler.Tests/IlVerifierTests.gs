@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Core.Tests
+import GSharp.Tests
 import Gsharp.Values
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -734,9 +735,42 @@ open class IlVerifierTests {
             Assert.NotEqual(outPath, assemblyPath)
             IlVerifier.VerifyCore(
                 "dotnet",
-                []string{"tool", "run", "ilverify"},
+                IlVerifier.DotnetToolRunArguments,
                 assemblyPath,
                 []string{typeof(object).Assembly.Location},
+                ignoredErrorCodes: nil,
+                includedScope: nil,
+                excludedScope: nil
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    /// Windows refuses a command line of 32,767 characters or more. The dotted folders lengthen each path without
+    /// another set of libraries, and the folder of the assembly has blanks in its name.
+    @Fact
+    func VerifyCore_AcceptsReferencesLongerThanAWindowsCommandLine() {
+        const CommandLineLimit = 32_767
+        let tempDir = Directory.CreateTempSubdirectory("gs ilv long ").FullName
+        try {
+            let source = Path.Combine(tempDir, "long.gs")
+            let assembly = Path.Combine(tempDir, "long.dll")
+            File.WriteAllText(source, "package P\n\nfunc Main() {\n}\n")
+            Assert.Equal(
+                0,
+                Program.Main([]string{"/out:$assembly", "/target:library", "/targetframework:net10.0", source})
+            )
+            let framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            let detour = Path.Combine("..", Path.GetFileName(framework))
+            let folder = Path.Combine([]string{framework}.Concat(Enumerable.Repeat(detour, 12)).ToArray())
+            let references = HostRuntime.ManagedAssembliesIn(folder)
+            Assert.True(references.Sum((path string) -> path.Length) > CommandLineLimit)
+            IlVerifier.VerifyCore(
+                "dotnet",
+                IlVerifier.DotnetToolRunArguments,
+                assembly,
+                references,
                 ignoredErrorCodes: nil,
                 includedScope: nil,
                 excludedScope: nil
