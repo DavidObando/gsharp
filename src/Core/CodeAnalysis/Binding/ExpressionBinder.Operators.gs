@@ -5016,13 +5016,24 @@ internal partial class ExpressionBinder {
                 if ClrNullability.ContainsFunctionPointer(effectiveParameterType) || effectiveParameterType.IsPointer {
                     return false
                 }
-                return IsImplicitConstantNarrowingArgument(
-                    boundArguments[argIndex],
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        effectiveParameterType,
-                        NullabilityFreeReason.IdentityComparison
-                    )
+                let argument = boundArguments[argIndex]
+                let target = TypeSymbol.FromClrTypeWithoutNullability(
+                    effectiveParameterType,
+                    NullabilityFreeReason.IdentityComparison
                 )
+                if argument is BoundFunctionLiteralExpression{
+                    Syntax: LambdaExpressionSyntax{IsAsync: false} lambda
+                } literal &&
+                    lambda.Body is not BlockExpressionSyntax &&
+                    literal.FunctionType.ParameterTypes.IsEmpty &&
+                    literal.Body.Statements.Length == 1 &&
+                    literal.Body.Statements[0] is BoundReturnStatement{Expression: {} result} &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var signature) &&
+                    signature.ParameterTypes.IsEmpty &&
+                    IsIntegerType(signature.ReturnType) {
+                    return IsImplicitConstantNarrowingArgument(result, signature.ReturnType)
+                }
+                return IsImplicitConstantNarrowingArgument(argument, target)
             }
         }
 

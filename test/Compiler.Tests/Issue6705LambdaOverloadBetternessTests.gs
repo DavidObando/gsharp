@@ -15,6 +15,7 @@ import Xunit
 open class Issue6705LambdaOverloadBetternessTests {
     const ImportedApi = `namespace Betterness6705 {
     using System;
+    using System.Collections.Generic;
     using System.Linq.Expressions;
     using System.Threading.Tasks;
     public struct Box {
@@ -56,11 +57,80 @@ open class Issue6705LambdaOverloadBetternessTests {
         public static Tagged<Derived> MakeTagged() => () => 3;
         public static string Q(Tagged<object> f) => "Tagged<object>";
         public static string Q(Tagged<Base> f, int extra = 0) => "Tagged<Base> " + f();
+        public static string Narrow(Func<byte> f) => "byte " + f();
+        public static string Narrow(params ReadOnlySpan<object> values) => "span";
+        public static string NarrowWithTail(Func<short> f, string label) => label + " " + f();
+        public static string NarrowWithTail(params IEnumerable<object> values) => "enumerable";
+        public static string NarrowUnsigned(Func<uint> f) => "uint " + f();
+        public static string NarrowUnsigned(params ReadOnlySpan<object> values) => "span";
+        public static string BlockObject(Action f) { f(); return "action"; }
+        public static string BlockObject(Func<object> f) => "object";
+        public static string BlockTask(Action f) { f(); return "action"; }
+        public static string BlockTask(Func<Task> f) => "task";
+        public static string BlockInt(Action f) => "action";
+        public static string BlockInt(Func<int> f) => "int " + f();
+        public static string Text() => "a";
+        public static int Number() => 5;
+        public static Task<int> TaskNumber() => Task.FromResult(5);
+        public static Task ExactTask() => Task.CompletedTask;
     }
     public class Base { }
     public class Derived : Base { }
     public delegate int Tagged<out T>();
 }`
+
+    @Fact
+    func ImportedParams_KeepReleasedLambdaConversions() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "ReleasedParamsLambda")
+        let consumer = fixture.Compile(`import System
+import Betterness6705
+Console.WriteLine(Api.Narrow(() -> 5))
+Console.WriteLine(Api.Narrow(() -> 256))
+Console.WriteLine(Api.NarrowWithTail(() -> 5, "short"))
+Console.WriteLine(Api.NarrowUnsigned(() -> 5))
+`, "released-params-lambda", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal("byte 5\nspan\nshort 5\nuint 5\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func ImportedParams_InferredDelegateArrayDoesNotInspectCollectionAttributes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Collections.Generic;
+namespace VariadicCrash {
+    public static class Api {
+        public static string F<T>(params T[] values) => "array " + values.Length;
+        public static string F(Func<IEnumerable<char>> f, params string[] labels) => "interface";
+    }
+}
+`, "VariadicCrash")
+        let consumer = fixture.Compile(`import System
+import VariadicCrash
+Console.WriteLine(Api.F(() -> "a"))
+`, "inferred-delegate-array", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal("array 1\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func ImportedBlockLambdas_KeepReleasedTargets() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "ReleasedBlockLambda")
+        let consumer = fixture.Compile(`import System
+import System.Threading.Tasks
+import Betterness6705
+Console.WriteLine(Api.BlockObject(() -> { Api.Text() }))
+Console.WriteLine(Api.BlockTask(() -> { Api.TaskNumber() }))
+Console.WriteLine(Api.BlockTask(() -> { Api.ExactTask() }))
+Console.WriteLine(Api.BlockInt(() -> { Api.Number() }))
+Console.WriteLine(Task.Run(() -> { Api.TaskNumber() }).GetType().Name)
+`, "released-block-lambda", true, "/r:" + producer)
+        IlVerifier.Verify(consumer, []string{producer})
+        Assert.Equal("action\naction\ntask\nint 5\nUnwrapPromise`1\n", fixture.Run(consumer))
+    }
 
     @Theory
     @InlineData(MetadataModelMode.Mlc)

@@ -1093,6 +1093,8 @@ Imported CLR params collections support expanded calls for spans, `List[T]`, the
 
 For an imported call, the compiler first considers non-array params carriers only in normal form. In this pass it expands params arrays only when no candidate applies in normal form. An array-to-span conversion that requires the newer array view instead of an existing implicit operator does not make an overload applicable in this pass. If this pass finds no unique overload, the compiler compares each candidate in its applicable normal or expanded form, including expanded non-array carriers and the newer conversions.
 
+A fixed delegate parameter can use an integer constant returned by a lambda that takes no arguments. A newer expanded params collection does not displace a unique fixed overload available in the first pass.
+
 A one-dimensional array or slice argument can use `Span[T]` with its exact element type or `ReadOnlySpan[T]` with an exact or covariant reference element type. In fallback ranking, an exact array parameter wins over a span conversion, including when reference element annotations differ or the argument is a fixed array passed to a CLR array parameter. Otherwise the span conversion ranks above a non-span conversion, and `ReadOnlySpan[T]` wins over `Span[T]` for the same element type. Array-to-span conversions do not participate in expression trees; there a covariant conversion to `[]object` ranks above a generic enumeration conversion.
 
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
