@@ -115,7 +115,7 @@ namespace Demo
             },
             verifyIL: true,
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             nullableContextOptions: NullableContextOptions.Disable,
             expectedOutput: "null|node|node|bad|True|False|True|True|False|False|True|5"
@@ -241,7 +241,7 @@ namespace Demo
             },
             verifyIL: true,
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|True|True|True|True|True|True|True|True|True|True|True|True|True|True"
         )
@@ -465,7 +465,7 @@ namespace Demo
             },
             verifyIL: true,
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|True|True|True|True|True|nre|True|True|True|True|False|True|True|True|True|True|True|True|True|True|True|True"
         )

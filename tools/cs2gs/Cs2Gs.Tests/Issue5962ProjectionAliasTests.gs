@@ -2,7 +2,6 @@
 
 package Cs2Gs.Tests
 
-import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Core.CodeAnalysis.Compilation
@@ -32,7 +31,7 @@ open class Issue5962ProjectionAliasTests {
                 )
                 Assert.Contains("rows[0]!!.Name", printed)
             },
-            verifyAssembly: VerifyStrictIL
+            verifyAssembly: StrictIlVerifier.Verify
         )
     }
 
@@ -59,7 +58,9 @@ public static class P {
         });
         Console.Write(query.Single()());
     }
-}`, verifyTranslation: (printed string) -> Assert.Contains("c[0]!!.Name", printed), verifyAssembly: VerifyStrictIL)
+}`, verifyTranslation: (
+            printed string
+        ) -> Assert.Contains("c[0]!!.Name", printed), verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Theory
@@ -331,20 +332,6 @@ public static class P {
     }
 
     shared {
-        private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
-        }
-
         private func Query(visitor object, value ExpressionSyntax) ITypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
                 visitor

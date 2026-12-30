@@ -398,17 +398,8 @@ namespace Demo
                 let actual = run!!.CreateDelegate[() -> int32]()()
                 this.output.WriteLine(Path.GetFileName(path) + " Run=" + actual.ToString())
                 Assert.Equal(expected, actual)
-                let arguments = List[string]{"tool", "run", "ilverify", path, "-s", "System.Private.CoreLib"}
                 let references = Assert.IsType[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
-                for reference in references.Split(Path.PathSeparator) {
-                    arguments.Add("-r")
-                    arguments.Add(reference)
-                }
-                let verified = ProcessRunner.Run("dotnet", arguments)
-                this.output.WriteLine(Path.GetFileName(path) + " strict ILVerify exit=" + verified.ExitCode.ToString())
-                this.output.WriteLine(verified.Output)
-                Assert.False(verified.TimedOut, verified.Output)
-                Assert.Equal(0, verified.ExitCode)
+                this.output.WriteLine(StrictIlVerifier.VerifyAgainst(path, references.Split(Path.PathSeparator)))
             }
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -475,15 +466,8 @@ namespace Demo
                 Array.Empty[string]()
             )
             Assert.True(compiled.Succeeded, compiled.Output)
-            let verifyArgs = List[string]{"tool", "run", "ilverify", assemblyPath, "-s", "System.Private.CoreLib"}
             let references = Assert.IsType[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
-            for reference in references.Split(Path.PathSeparator) {
-                verifyArgs.Add("-r")
-                verifyArgs.Add(reference)
-            }
-            let verified = ProcessRunner.Run("dotnet", verifyArgs)
-            Assert.False(verified.TimedOut, verified.Output)
-            Assert.Equal(0, verified.ExitCode)
+            StrictIlVerifier.VerifyAgainst(assemblyPath, references.Split(Path.PathSeparator))
             let run = ProcessRunner.Run("dotnet", []string{assemblyPath})
             Assert.False(run.TimedOut, run.Output)
             Assert.Equal(0, run.ExitCode)

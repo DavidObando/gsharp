@@ -833,7 +833,7 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 Path.ChangeExtension(dll, ".runtimeconfig.json"),
                 "{\"runtimeOptions\":{\"tfm\":\"net10.0\",\"framework\":{\"name\":\"Microsoft.NETCore.App\",\"version\":\"10.0.0\"}}}"
             )
-            VerifyOutputIL(dll, extra)
+            StrictIlVerifier.VerifyWith(dll, extra.ToArray())
             for reference in extra {
                 File.Copy(reference, Path.Combine(directory, Path.GetFileName(reference)), overwrite: true)
             }
@@ -863,31 +863,13 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 Path.ChangeExtension(dll, ".runtimeconfig.json"),
                 "{\"runtimeOptions\":{\"tfm\":\"net10.0\",\"framework\":{\"name\":\"Microsoft.NETCore.App\",\"version\":\"10.0.0\"}}}"
             )
-            VerifyOutputIL(dll, Array.Empty[string]())
+            StrictIlVerifier.Verify(dll)
             let (exit, output) = RunDotnet("\"" + dll + "\"")
             Assert.True(exit == 0, output)
             Assert.Equal(Encoding.UTF8.GetBytes(expected + Environment.NewLine), Encoding.UTF8.GetBytes(output))
         } finally {
             Directory.Delete(directory, recursive: true)
         }
-    }
-
-    private func VerifyOutputIL(dll string, extra IReadOnlyList[string]) {
-        let references = string.Join(
-            " ",
-            Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .Select((path string) -> "-r \"" + path + "\"")
-        )
-        let (verifyExit, verifyOutput) = RunDotnet(
-            "tool run ilverify \"" +
-                dll +
-                "\" -s System.Private.CoreLib " +
-                references +
-                " " +
-                string.Join(" ", extra.Select((path string) -> "-r \"" + path + "\""))
-        )
-        Assert.True(verifyExit == 0, verifyOutput)
     }
 
     @Fact

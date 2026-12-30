@@ -115,15 +115,11 @@ class Issue4802RecursiveHelperActivationTests {
                 []string{compiler!!, "/target:library", "/out:" + translatedImage, translatedSource}
             )
             for image in[]string{nativeImage, translatedImage} {
-                let verify = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
-                for reference in Directory.EnumerateFiles(
-                    Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                    "*.dll"
-                ) {
-                    verify.Add("-r")
-                    verify.Add(reference)
-                }
-                this.Run(directory, Path.GetFileNameWithoutExtension(image) + "-strict-ilverify", verify)
+                let label = Path.GetFileNameWithoutExtension(image) + "-strict-ilverify"
+                using let verify = IlVerifyCommand(image, HostRuntime.Assemblies())
+                // The response file is gone when the evidence is read.
+                File.WriteAllLines(Path.Combine(directory, label + ".arguments"), verify.Arguments)
+                this.Run(directory, label, verify.DotnetArguments)
             }
             this.AssertContract(translatedImage, method, expected)
         } finally {

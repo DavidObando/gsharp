@@ -1235,7 +1235,7 @@ namespace Demo {
                     },
                     root
                 )
-                VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
                 Assert.Equal(native, RunProgram(assembly))
             } finally {
                 Directory.Delete(directory, recursive: true)
@@ -1271,20 +1271,6 @@ namespace Demo {
             stdout.GetAwaiter().GetResult()
             Assert.True(process.ExitCode == 0, stderr.GetAwaiter().GetResult())
             return output.ToArray()
-        }
-
-        private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

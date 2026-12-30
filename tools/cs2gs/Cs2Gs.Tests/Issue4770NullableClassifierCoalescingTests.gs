@@ -346,21 +346,8 @@ public static class Probe
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.True(compiled.ExitCode == 0, compiled.Output + "\n" + printed)
             for path in[]string{contractsPath, nativePath, translatedPath} {
-                let verify = List[string]{"tool", "run", "ilverify", path, "-s", "System.Private.CoreLib"}
-                for reference in HostRuntime.Assemblies().Concat(extraReferences).Append(contractsPath).Distinct() {
-                    verify.Add("-r")
-                    verify.Add(reference)
-                }
-                this.output.WriteLine("STRICT ILVerify: dotnet " + string.Join(" ", verify))
-                let verified = ProcessRunner.Run("dotnet", verify, IlVerifyRunner().RepoRoot)
-                Assert.False(verified.TimedOut, verified.Output)
-                Assert.True(verified.ExitCode == 0, verified.Output)
                 this.output.WriteLine(
-                    Path.GetFileName(path) +
-                        " strict ILVerify exit=" +
-                        verified.ExitCode.ToString() +
-                        "\n" +
-                        verified.Output
+                    StrictIlVerifier.VerifyWith(path, extraReferences.Append(contractsPath).ToArray())
                 )
                 this.output.WriteLine(Path.GetFileName(path) + " SHA256=" + Hash(File.ReadAllBytes(path)))
             }

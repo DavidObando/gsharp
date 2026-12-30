@@ -19,6 +19,7 @@ import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 import System.Runtime.Loader
 import Xunit
+import Xunit.Sdk
 
 /// #4489: the self-migration ilverify stage ignores exactly one ilverify
 /// 10.0.8 false positive (upstream dotnet/runtime#134711), a
@@ -118,6 +119,8 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             Assert.Contains("Demo.Outer+Inner::Run(string, int32)", cleanResult.Output, StringComparison.Ordinal)
             Assert.True(cleanResult.Succeeded, cleanResult.Output)
             Assert.Empty(cleanResult.Errors)
+            let strict = Assert.ThrowsAny[XunitException](() -> StrictIlVerifier.Verify(clean))
+            Assert.Contains("[StackUnderflow]", strict.Message, StringComparison.Ordinal)
             let context = AssemblyLoadContext("issue4489-" + Guid.NewGuid().ToString("N"), isCollectible: true)
             try {
                 let inner Type? = context

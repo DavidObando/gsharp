@@ -127,20 +127,7 @@ public enum Driver { Decoy = 91 }
             this.output.WriteLine(compiled.Output)
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.True(compiled.ExitCode == 0, compiled.Output)
-            let verify = []string{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
-                .Concat(
-                    references.SelectMany(
-                        func(path string) IEnumerable[string] {
-                            return []string{"-r", path}
-                        }
-                    )
-                )
-                .ToArray()
-            let verified = ProcessRunner.Run("dotnet", verify, root)
-            this.output.WriteLine("STRICT ILVerify: dotnet " + string.Join(" ", verify))
-            this.output.WriteLine(verified.Output)
-            Assert.False(verified.TimedOut, verified.Output)
-            Assert.True(verified.ExitCode == 0, verified.Output)
+            this.output.WriteLine(StrictIlVerifier.VerifyAgainst(image, references))
             Assert.Equal("0,1,2", ReadTheoryData(EmittedFixture.Load(image)))
             this.output.WriteLine("G# theory data: nested Driver(0), Driver(1), Driver(2)")
         } finally {
