@@ -2451,11 +2451,12 @@ internal partial class ExpressionBinder {
                     boundArguments[index] is BoundAddressOfExpression{Operand: {Type: var operandType}} &&
                     operandType == TypeSymbol.Error
             )
-            // Issue #6933: a waiting argument has the error type too, but nothing
-            // was reported for it, so it must not silence the failure of this call.
+            // Issue #6933: a waiting argument and a `default` without a type have the error type too, but nothing
+            // was reported for them, so they must not silence the failure of this call.
             let hasErrorArgument = boundArguments.Any(
                 (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
-                    !IsDeferredBranchyClrArgumentPlaceholder(argument)
+                    !IsDeferredBranchyClrArgumentPlaceholder(argument) &&
+                    !(argument is BoundDefaultExpression)
             )
             if TryReportClrConstructorInlineOutTypeMismatch(
                 syntax,
