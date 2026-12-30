@@ -2681,16 +2681,29 @@ internal partial class OverloadResolver {
                 return true
             }
             if !AreUserCandidateConversionsTied(w, o, argTypes, anonymousFunctionArgs) {
-                return false
-            }
-            let tieCmp = CompareTiedUserCandidates(w, o)
-            if tieCmp != 0 {
-                return tieCmp > 0
-            }
-            let wBetterTask = IsBetterTaskShapedDelegateForTaskLambda(w, o, boundArguments)
-            let oBetterTask = IsBetterTaskShapedDelegateForTaskLambda(o, w, boundArguments)
-            if wBetterTask != oBetterTask {
-                return wBetterTask
+                if IsUserCandidateAtLeastAsGoodAs(o, w, argTypes, anonymousFunctionArgs) ||
+                    !HasContextualArgumentComparison(w, o, boundArguments, anonymousFunctionArgs) {
+                    return false
+                }
+                // Roslyn compares call forms after inconclusive conversions if the effective parameter counts differ.
+                if w.DefaultsUsed != o.DefaultsUsed {
+                    if w.IsExpanded != o.IsExpanded {
+                        return !w.IsExpanded
+                    }
+                    if w.DefaultsUsed == 0 || o.DefaultsUsed == 0 {
+                        return w.DefaultsUsed == 0
+                    }
+                }
+            } else {
+                let tieCmp = CompareTiedUserCandidates(w, o)
+                if tieCmp != 0 {
+                    return tieCmp > 0
+                }
+                let wBetterTask = IsBetterTaskShapedDelegateForTaskLambda(w, o, boundArguments)
+                let oBetterTask = IsBetterTaskShapedDelegateForTaskLambda(o, w, boundArguments)
+                if wBetterTask != oBetterTask {
+                    return wBetterTask
+                }
             }
             return IsBetterOmittedInPassingMode(w, o, argumentNames, boundArguments) &&
                 !IsBetterOmittedInPassingMode(o, w, argumentNames, boundArguments)
@@ -2712,6 +2725,35 @@ internal partial class OverloadResolver {
         }
         ambiguous = true
         return nil
+    }
+
+    // Keep ordinary crossed conversions ambiguous (#6466). Contextual arguments use C#'s call-form fallbacks.
+    private func HasContextualArgumentComparison(
+        a UserCandidateRankData,
+        b UserCandidateRankData,
+        arguments ImmutableArray[BoundExpression].Builder,
+        anonymousFunctionArgs []bool
+    ) bool {
+        let RequiresConstantConversion = (argument BoundExpression, target TypeSymbol?) ->
+        target != nil &&
+            !Conversion.ClassifyNonStructural(argument.Type, target).IsImplicit &&
+            ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, target)
+        for var i = 0; i < arguments.Count; i++ {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) {
+                continue
+            }
+            if anonymousFunctionArgs[i] ||
+                (
+                    arguments[i] is {} argument &&
+                        (
+                            RequiresConstantConversion(argument, a.ParamTypes[i]) ||
+                                RequiresConstantConversion(argument, b.ParamTypes[i])
+                        )
+                ) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #6748: a lambda argument is applicable to a candidate only when it binds against that candidate's
@@ -3120,6 +3162,16 @@ internal partial class OverloadResolver {
                 conversions.ClassifyArgumentConversion(argType, paramType)
             }
             if conversion.Exists && (conversion.IsImplicit || conversion.IsIdentity) {
+                continue
+            }
+            // A literal return can convert to the target even when its natural return type cannot.
+            if lambdaSyntax != nil &&
+                argType is FunctionTypeSymbol sourceFunction &&
+                bindLambdaWithTarget != nil &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var literalTarget) &&
+                sourceFunction.ParameterTypes.SequenceEqual(literalTarget.ParameterTypes) &&
+                !TypeSymbol.ContainsTypeParameter(literalTarget) &&
+                conversions.IsLambdaApplicableToTarget(lambdaSyntax, literalTarget, paramType, boundArguments[i]) {
                 continue
             }
             // Issue #1281: a constant integer argument that fits a narrower /

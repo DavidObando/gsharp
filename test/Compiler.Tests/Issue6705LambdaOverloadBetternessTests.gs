@@ -88,6 +88,46 @@ Console.WriteLine(Api.Q(Api.MakeTagged()))`, "betterness6705consumer", true, "/r
         )
     }
 
+    @Fact
+    func SourceOverloadsKeepLiteralReturnsApplicableAndUseCallFormTieBreaks() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let consumer = fixture.Compile(`import System
+import System.Collections.Generic
+func F(a IEnumerable[int32], b () -> int32?) string -> "IEnumerable ${b()}"
+func F(a List[int32], b () -> uint8) string -> "List ${b()}"
+class K { shared {
+    func F(a object, b Func[int64], c int32 = 7) string -> "object"
+    func F(a int32, b Func[float64]) string -> "int ${b()}"
+} }
+func G(a int64?, b Func[int32], c Func[int32, int64]) string -> "value"
+func G(a ValueType, in b Func[object], c Func[int32, int32]) string -> "in"
+enum Kind { Zero }
+func H(a object, in b Kind, c float32) string -> "enum"
+func H(a IList[int32], b object, c object) string -> "list"
+Console.WriteLine(F(List[int32](), () -> 5))
+Console.WriteLine(F(List[int32](), () -> 256))
+Console.WriteLine(K.F(3, () -> 5))
+var value int32? = 3
+Console.WriteLine(G(value, () -> 5, c: (x int32) -> x + 1))
+let wide int64 = 3
+Console.WriteLine(H(List[int32](), 0, wide))
+`, "source-return-and-default-betterness", executable: true)
+        IlVerifier.Verify(consumer)
+        Assert.Equal("List 5\nIEnumerable 256\nint 5\nvalue\nlist\n", fixture.Run(consumer))
+    }
+
+    @Fact
+    func SourceOverloadsWithConflictingConversionsAndEqualArityRemainAmbiguous() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System
+func F(a object, b Func[int64]) string -> "object"
+func F(a int32, b Func[float64]) string -> "int"
+Console.WriteLine(F(3, () -> 5))
+`, "source-return-conflict", executable: true)
+        Assert.NotEqual(0, code)
+        Assert.Contains("source-return-conflict.gs(4,19,4,20): error GS0160:", diagnostics)
+    }
+
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)

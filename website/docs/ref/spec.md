@@ -1126,6 +1126,8 @@ The binder picks a callee in three steps: (1) collect every name- and arity-comp
 
 Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. Matching erased CLR types does not make an otherwise invalid argument conversion applicable.
 
+When source overloads differ on a lambda or contextual constant argument, inconclusive conversions can use the call form to break the tie: with different effective parameter counts, prefer normal form over expanded form, then a call that needs no optional defaults. A by-value parameter can also beat an omitted `in` parameter.
+
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
 A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
