@@ -1490,11 +1490,7 @@ internal partial class OverloadResolver {
                 continue
             }
             let lambdaSyntax = GetLambdaArgumentSyntax(argumentSyntax)
-            let needsContextualReturn = lambdaSyntax != nil &&
-                argument.Type is FunctionTypeSymbol naturalLambda &&
-                naturalLambda.ReturnType == TypeSymbol.Void &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var lambdaTarget) &&
-                lambdaTarget.ReturnType != TypeSymbol.Void
+            let needsContextualReturn = NeedsContextualLambdaReturn(argument, paramType, lambdaSyntax)
             if argument.Type != paramType &&
                 (needsContextualReturn || !conversions.ClassifyArgumentConversion(argument, paramType).IsImplicit) {
                 if TryConvertLiteralArgumentToExpressionTree(

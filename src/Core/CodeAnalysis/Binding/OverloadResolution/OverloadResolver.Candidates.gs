@@ -2387,10 +2387,24 @@ internal partial class OverloadResolver {
         // nullable/reference widening (e.g. []uint8 -> []?uint8). Drop such
         // non-convertible candidates here, conservatively (see skips below), so
         // the unique applicable overload is selected without a spurious GS0160.
+        var retryReleasedQuotations = false
         if applicable.Count > 1 {
             let convertible = List[FunctionSymbol](applicable.Count)
-            let treePair = !releasedRanking &&
-                HasExpressionTreeOverloadPair(applicable, boundArguments, argumentCount, argumentNames)
+            let treePair = HasExpressionTreeOverloadPair(
+                applicable,
+                boundArguments,
+                argumentCount,
+                argumentNames,
+                requireContextualLambda: releasedRanking
+            )
+            var rejectedReleasedQuote = false
+            let onRejectedReleasedQuote = if releasedRanking && treePair {
+                () -> {
+                    rejectedReleasedQuote = true
+                }
+            } else {
+                default(Action?)
+            }
             for cand in applicable {
                 if IsConvertibilityApplicable(
                     cand,
@@ -2400,12 +2414,14 @@ internal partial class OverloadResolver {
                     GetCandidateSubstitution(cand, releasedRanking),
                     callSyntax,
                     receiverPrepended,
-                    compareExpressionTreeTargets: treePair,
-                    releasedRanking: releasedRanking
+                    compareExpressionTreeTargets: !releasedRanking && treePair,
+                    releasedRanking: releasedRanking,
+                    onRejectedReleasedQuote: onRejectedReleasedQuote
                 ) {
                     convertible.Add(cand)
                 }
             }
+            retryReleasedQuotations = convertible.Count == 0 && rejectedReleasedQuote
             // Mirror the #1124 pattern: only adopt the narrowed set when it
             // leaves at least one candidate. An empty result means the call is
             // genuinely unsatisfiable; keep the prior list so the pre-existing
@@ -2832,6 +2848,26 @@ internal partial class OverloadResolver {
                 return if CanCommit(w.Candidate) { w.Candidate } else { nil }
             }
         }
+        if retryReleasedQuotations {
+            // A contextual pair can bind once its incompatible quotation is
+            // rejected. Retry only when historical ranking is ambiguous.
+            let contextual = applicable
+                .Where(
+                    (candidate FunctionSymbol) -> {
+                        let snapshot = CaptureNarrowingBindSnapshot()
+                        using let diagnostics = Diagnostics.BeginTransaction()
+                        try {
+                            return CanCommit(candidate)
+                        } finally {
+                            RestoreNarrowingBindSnapshot(snapshot)
+                        }
+                    }
+                )
+                .ToList()
+            if contextual.Count == 1 {
+                return contextual[0]
+            }
+        }
         ambiguous = true
         return nil
     }
@@ -3032,7 +3068,8 @@ internal partial class OverloadResolver {
         deferExpressionTreeLambdas bool = false,
         allowMixedInStorage bool = false,
         releasedRanking bool = false,
-        verifyContextualLambdaBodies bool = false
+        verifyContextualLambdaBodies bool = false,
+        onRejectedReleasedQuote Action? = nil
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -3043,6 +3080,37 @@ internal partial class OverloadResolver {
         let paramLen = candidate.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
         let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
+        let adaptsQuotedResult = candidate.IsInstanceMethod && !receiverPrepended && substitution != nil
+        if verifyContextualLambdaBodies || onRejectedReleasedQuote != nil {
+            // Detect a rejected quotation even after an earlier argument
+            // would fail the inexpensive conversion check.
+            for var i = 0; i < argumentCount && i < boundArguments.Count; i++ {
+                if boundArguments[i]?.Type is not FunctionTypeSymbol natural {
+                    continue
+                }
+                let slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
+                if slot < 0 || (!isVariadic && slot >= paramLen) {
+                    return false
+                }
+                let expanded = isVariadic && slot >= fixedParamCount
+                let targetSlot = if expanded { fixedParamCount } else { slot }
+                var target = candidate.Parameters[targetSlot + parameterOffset].Type
+                if substitution != nil {
+                    target = SubstituteSourceRankingType(target, substitution, releasedRanking, natural)
+                }
+                if expanded {
+                    target = VariadicCarriers.GetElementType(target)
+                }
+                let lambda = GetLambdaArgumentSyntax(
+                    GetCallArgumentSyntax(callSyntax, i, receiverPrepended) ??
+                        boundArguments[i]?.Syntax as ExpressionSyntax
+                )
+                if !HasReleasedQuotedReturn(lambda, natural, target, adaptsQuotedResult && !expanded) {
+                    onRejectedReleasedQuote?()
+                    return false
+                }
+            }
+        }
         let count = Math.Min(argumentCount, paramLen)
         for var i = 0; i < count && i < boundArguments.Count; i++ {
             let parameterSlot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
@@ -3179,7 +3247,7 @@ internal partial class OverloadResolver {
                 // A contextual body on a generic quoted call can contain output
                 // inference that the released selector could not perform.
                 if verifyContextualLambdaBodies &&
-                    candidate.IsGeneric &&
+                    ContainsAnyTypeParameter(parameter.Type, candidate.TypeParameters) &&
                     IsUntypedArrowLambda(lambdaSyntax) &&
                     contextualTarget.ReturnType == TypeSymbol.Void &&
                     argType is FunctionTypeSymbol naturalFunction &&
@@ -3187,22 +3255,18 @@ internal partial class OverloadResolver {
                     MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
                     return false
                 }
-                if verifyContextualLambdaBodies &&
-                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) &&
-                    argType != contextualTarget {
-                    let mark = Diagnostics.Count
-                    let converted = bindExpressionWithTargetType(lambdaSyntax, paramType!!)
-                    if converted is BoundErrorExpression || Diagnostics.HasErrorSince(mark) {
-                        return false
-                    }
-                    continue
+                let applicable = if verifyContextualLambdaBodies {
+                    IsReleasedLambdaApplicable(
+                        lambdaSyntax,
+                        boundArguments[i],
+                        contextualTarget,
+                        paramType!!,
+                        adaptsQuotedResult
+                    )
+                } else {
+                    conversions.IsLambdaApplicableToTarget(lambdaSyntax, contextualTarget, paramType!!)
                 }
-                if !conversions.IsLambdaApplicableToTarget(
-                    lambdaSyntax,
-                    contextualTarget,
-                    paramType!!,
-                    if verifyContextualLambdaBodies { boundArguments[i] } else { nil }
-                ) {
+                if !applicable {
                     return false
                 }
                 continue
@@ -3359,12 +3423,7 @@ internal partial class OverloadResolver {
                     if verifyContextualLambdaBodies && tailLambdaSyntax != nil && tailArg != nil {
                         if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementType, out var tailTarget) &&
                             !TypeSymbol.ContainsTypeParameter(tailTarget) {
-                            if !conversions.IsLambdaApplicableToTarget(
-                                tailLambdaSyntax,
-                                tailTarget,
-                                elementType,
-                                tailArg
-                            ) {
+                            if !IsReleasedLambdaApplicable(tailLambdaSyntax, tailArg, tailTarget, elementType) {
                                 return false
                             }
                             continue
@@ -3429,6 +3488,63 @@ internal partial class OverloadResolver {
         return true
     }
 
+    // Without instance substitution, the released quotation retained an
+    // already-bound body unless its return used a user-defined conversion.
+    private func HasReleasedQuotedReturn(
+        lambda LambdaExpressionSyntax?,
+        natural FunctionTypeSymbol,
+        parameterType TypeSymbol?,
+        adaptsQuotedResult bool
+    ) bool {
+        if adaptsQuotedResult ||
+            lambda == nil ||
+            !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var quotedDelegate) ||
+            IsUntypedArrowLambda(lambda) ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(quotedDelegate, out var target) {
+            return true
+        }
+        return target.ReturnType == TypeSymbol.Void ||
+            TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(natural.ReturnType, target.ReturnType) ||
+            Conversion.IsRepresentationPreservingImplicit(natural.ReturnType, target.ReturnType) ||
+            ConversionClassifier.HasUserDefinedImplicitConversionForTypes(natural.ReturnType, target.ReturnType)
+    }
+
+    private func IsReleasedLambdaApplicable(
+        lambda LambdaExpressionSyntax,
+        argument BoundExpression?,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol,
+        adaptsQuotedResult bool = false
+    ) bool {
+        if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out _) {
+            if lambda.IsAsync {
+                return false
+            }
+            if argument?.Type != target {
+                let mark = Diagnostics.Count
+                let converted = bindExpressionWithTargetType(lambda, parameterType)
+                if converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark) {
+                    return true
+                }
+                if adaptsQuotedResult &&
+                    argument is BoundFunctionLiteralExpression literal &&
+                    literal.FunctionType is FunctionTypeSymbol source &&
+                    CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, source, target) {
+                    Diagnostics.TruncateTo(mark)
+                    let adapted = createErasedFunctionLiteralAdapter(
+                        literal,
+                        LambdaBinder.QuotedLambdaAdapterTarget(literal, target)
+                    )
+                    let quoted = conversions.BindConversion(lambda.Location, adapted, parameterType)
+                    return quoted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark)
+                }
+                return false
+            }
+        }
+        return conversions.IsLambdaApplicableToTarget(lambda, target, parameterType, argument)
+    }
+
     private func IsUserConstantNarrowingApplicable(
         argument BoundExpression?,
         target TypeSymbol?,
@@ -3454,13 +3570,18 @@ internal partial class OverloadResolver {
         candidates List[FunctionSymbol],
         arguments ImmutableArray[BoundExpression].Builder,
         argumentCount int32,
-        names ImmutableArray[string]
+        names ImmutableArray[string],
+        requireContextualLambda bool = false
     ) bool {
         if candidates.Count != 2 || arguments.Count != argumentCount {
             return false
         }
         for var i = 0; i < argumentCount; i++ {
-            if IsExpressionTreeOverloadPair(candidates[0], candidates[1], arguments[i], names, i) {
+            if (
+                !requireContextualLambda ||
+                    (arguments[i]?.Syntax is ExpressionSyntax syntax && IsUntypedArrowLambda(syntax))
+            ) &&
+                IsExpressionTreeOverloadPair(candidates[0], candidates[1], arguments[i], names, i) {
                 return true
             }
         }

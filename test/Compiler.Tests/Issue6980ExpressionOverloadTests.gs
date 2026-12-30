@@ -14,6 +14,75 @@ import Xunit
 
 class Issue6980ExpressionOverloadTests {
     @Fact
+    func InapplicableHistoricalQuotationDoesNotHideAnApplicableContextualCall() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Api { shared {
+    func Pick(a Expression[Func[float64]], in b Expression[Func[int32, int32?]], c Func[int32, int32]) string -> "tree"
+    func Pick(a Func[float64], b Expression[Func[int32, object]], c Func[int32, object]) string ->
+        a().ToString() + ":" + b.Compile()(11).ToString() + ":" + c(19).ToString()
+    func Late(a Expression[Func[int32, object]], b Func[int32]) string -> a.Compile()(11).ToString() + ":" + b().ToString()
+    func Late(a Expression[Func[int32, int64]], b Expression[Func[object]]) string -> "tree"
+} }
+Console.WriteLine(Api.Pick(() -> 5, x -> x, x -> x))
+Console.WriteLine(Api.Late((x) -> x, () -> 5))
+`, "HistoricalContextualTree", true)
+        Assert.Equal("5:11:19\n11:5\n", fixture.Run(program))
+    }
+
+    @Fact
+    func HistoricalTreeChoiceCannotDependOnANewReturnConversion() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+func Pick[T](e Expression[Func[T]], tail ...Func[int32, int32]) string -> "natural"
+func Pick(e Expression[Func[int64]], tail ...Func[int32, int32]) string -> "widened"
+func Pack(e Expression[Func[int32, int64]], optional string = "d") string -> "fixed"
+func Pack(tail ...Expression[Func[int32, int32]]) string -> "variadic"
+class Api {
+    func Nested(e Expression[Func[object]]) string -> "object"
+    func Nested(e Expression[Func[Func[int64]]], tail ...float64) string -> "nested"
+}
+Console.WriteLine(Pick(e: () -> 5))
+Console.WriteLine(Pack((x int32) -> x + 1))
+Console.WriteLine(Api().Nested(e: () -> () -> 5))
+`, "HistoricalTreeReturnConversion", true)
+        Assert.Equal("natural\nfixed\nnested\n", fixture.Run(program))
+    }
+
+    @Fact
+    func HistoricalInstanceTreeChoiceChecksTheActualAdaptedReturn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Api[Owner] {
+    func Pick(value object, e Expression[Func[int32]]) int32 -> -1
+    func Pick(value ValueType, e Expression[Func[uint8]], optional int32? = nil, tail ...int64) uint8 -> e.Compile()()
+}
+Console.WriteLine(Api[int32]().Pick(3, () -> 5))
+Console.WriteLine(Api[int32]().Pick(3, () -> 300))
+`, "HistoricalInstanceTreeReturn", true)
+        Assert.Equal("5\n-1\n", fixture.Run(program))
+    }
+
+    @Fact
+    func GenericMethodRebindsThrowOnlyArgumentBeforeAdaptingItsDelegate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq.Expressions
+class Api[Owner] {
+    func Pick(items IList[int32], f Func[int32], e Expression[Func[float64]], optional int32 = 7) int32 -> -1
+    func Pick[T](items T, f Func[int32], e Expression[Func[int32?]]) int32? -> e.Compile()()
+}
+let items = []int32{ 1, 2 }
+Console.WriteLine(Api[int32]().Pick(items, () -> { throw Exception() }, () -> 5))
+`, "ThrowOnlyInstanceLambda", true)
+        Assert.Equal("5\n", fixture.Run(program))
+    }
+
+    @Fact
     func NarrowedInStorageDoesNotHideAValueReturningTreeOverload() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

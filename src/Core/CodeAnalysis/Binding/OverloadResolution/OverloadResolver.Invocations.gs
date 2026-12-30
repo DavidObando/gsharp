@@ -2466,13 +2466,22 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
-            // Bind open nil results with the substituted signature before adapting the delegate.
-            let needsNilResultTarget = substitution != nil &&
-                TypeSymbol.ContainsNullLiteralType(permutedArguments[i].Type) &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var nilTarget) &&
-                !TypeSymbol.ContainsTypeParameter(nilTarget)
+            let argSyntaxForLocation ExpressionSyntax? = if i < permutedSyntax.Length {
+                permutedSyntax[i]
+            } else {
+                default(ExpressionSyntax?)
+            }
+            let argLoc = argSyntaxForLocation?.Location ?? ce.Location
+            let lambdaSyntax = GetLambdaArgumentSyntax(argSyntaxForLocation)
+            // Rebind incomplete result types before adapting the inferred delegate.
+            let needsContextualResult = NeedsContextualLambdaReturn(permutedArguments[i], expectedType, lambdaSyntax) ||
+                (
+                    TypeSymbol.ContainsNullLiteralType(permutedArguments[i].Type) &&
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(expectedType, out var nilTarget) &&
+                        !TypeSymbol.ContainsTypeParameter(nilTarget)
+                )
             if substitution != nil &&
-                !needsNilResultTarget &&
+                !needsContextualResult &&
                 tryGetFunctionLiteral(permutedArguments[i], out var functionLiteralArgument) {
                 let literal = functionLiteralArgument!!
                 if paramType is FunctionTypeSymbol openFunctionParameter {
@@ -2533,17 +2542,6 @@ internal partial class OverloadResolver {
                     }
                     permutedArguments = permutedArguments.SetItem(i, adapted)
                 }
-            }
-            let argSyntaxForLocation ExpressionSyntax? = if i < permutedSyntax.Length {
-                permutedSyntax[i]
-            } else {
-                default(ExpressionSyntax?)
-            }
-            let argLoc = argSyntaxForLocation?.Location ?? ce.Location
-            let lambdaSyntax = if argSyntaxForLocation is {} sourceArgument {
-                GetLambdaArgumentSyntax(sourceArgument)
-            } else {
-                default(LambdaExpressionSyntax?)
             }
             if ((parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind))) &&
                 TryConvertLambdaArgumentWithTarget(
