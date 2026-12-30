@@ -10,11 +10,22 @@ import Xunit
 /// MultiLineStringWidthTests checks the layout of a line on which a string with newlines starts: the line is measured
 /// up to the first newline of the string, as the same line without a string.
 class MultiLineStringWidthTests {
-    // The first line has 120 columns with 99 characters in the name.
-    @Fact
-    func Format_KeepsAListWhoseFirstLineEndsAtTheLimit() {
-        let statement = "Verify(\"" + String('x', 99) + "\", `first\nsecond`)"
-        FormatterAssertions.Formats(Function(statement), Function(statement))
+    // The first line has 120 columns with 99 characters in the name. A carriage return in the string is no column.
+    @Theory
+    @InlineData("\n")
+    @InlineData("\r\n")
+    func Format_KeepsAListWhoseFirstLineEndsAtTheLimit(newline string) {
+        let source = Function("Verify(\"" + String('x', 99) + "\", `first" + newline + "second`)")
+        FormatterAssertions.Formats(source, source)
+    }
+
+    // The first line has 120 columns with 79 characters in the string of the if-expression.
+    @Theory
+    @InlineData("\n")
+    @InlineData("\r\n")
+    func Format_KeepsAnIfExpressionBeforeAStringWhoseFirstLineEndsAtTheLimit(newline string) {
+        let source = Function("Verify(if a { b } else { \"" + String('x', 79) + "\" }, `first" + newline + "second`)")
+        FormatterAssertions.Formats(source, source)
     }
 
     @Fact

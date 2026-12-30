@@ -217,7 +217,7 @@ shared class GSharpFormatter {
         }
 
         private func NewlineAfter(text string, offset int32) int32 {
-            let newline = text.IndexOf('\n', offset)
+            let newline = text.IndexOfAny([]char{'\r', '\n'}, offset)
             return if newline < 0 { text.Length } else { newline }
         }
 
