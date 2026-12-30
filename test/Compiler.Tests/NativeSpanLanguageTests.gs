@@ -501,6 +501,37 @@ async func Read(a []int32, value Task[int32]) Task[int32] {
     }
 
     @Fact
+    func SpanParamsNormalFormDoesNotExpandAcrossSuspension() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace SpanParamsLifetime;
+public static class A {
+    public static string PR(int a, params ReadOnlySpan<object> r) => "n" + r.Length;
+}`, "SpanParamsLifetimeContract")
+        let assembly = fixture.Compile(`import System
+import SpanParamsLifetime
+Console.WriteLine(A.PR(r: []object{1, 2, 3}, a: 1))
+`, "span-params-normal", executable: true, "/r:" + contract)
+        IlVerifier.Verify(assembly, []string{contract})
+        Assert.Equal("n3\n", fixture.Run(assembly))
+
+        for expression in[]string{"await gi()", "<-ch"} {
+            let (code, output) = fixture.TryCompile(`import System.Threading.Tasks
+import SpanParamsLifetime
+async func gi() Task[int32] {
+    await Task.Yield()
+    return 1
+}
+async func Read(ch chan[int32]) Task[string] {
+    return A.PR(r: []object{1, 2, 3}, a: ` + expression + `)
+}`, "span-params-suspension", executable: false, "/r:" + contract)
+            Assert.NotEqual(0, code)
+            Assert.Equal(2, output.Split(": error ").Length)
+            Assert.Contains("error GS0219:", output)
+        }
+    }
+
+    @Fact
     func ReadonlyAliasRejectsElementStores() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`package NativeSpanReadonly

@@ -974,7 +974,6 @@ internal shared class ClrOverloadResolution {
             for var i = normalStart; i < applicable.Count; i++ {
                 if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
                     !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) &&
-                    !applicable[i].Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension) &&
                     !applicable[i].Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
                     hasUsableNormalForm = true
                     break

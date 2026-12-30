@@ -105,6 +105,8 @@ For an array receiver, an applicable extension method takes precedence over a me
 
 If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
 
+For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
+
 ```gsharp
 import System
 import System.Linq
