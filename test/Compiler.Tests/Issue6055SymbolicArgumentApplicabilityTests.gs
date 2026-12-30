@@ -1225,6 +1225,65 @@ Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "ch
         Assert.Equal("1\n2\n1\n1\nTrue\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func LazyConstructorKeepsFactoryForSymbolicOwnerSlots(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cases = [](Type string, Value string){
+            ("map[string, List[A]]", `map[string, List[A]]{"key": List[A]{A()}}`),
+            ("map[string, A]", `map[string, A]{"key": A()}`),
+            ("chan[List[A]]", "chan[List[A]](1)"),
+            ("chan[A]", "chan[A](1)"),
+            ("[]A", "[]A{A()}"),
+            ("[1]A", "[1]A{A()}"),
+            ("List[A]", "List[A]{A()}"),
+            ("A", "A()"),
+            ("map[string, List[A]?]", `map[string, List[A]?]{"key": nil}`),
+            ("chan[List[A]]?", "nil"),
+            ("[]A?", "[]A?{nil}"),
+            ("[1]A?", "[1]A?{nil}"),
+            ("List[A]?", "nil"),
+            ("A?", "nil")
+        }
+        let source = StringBuilder(`import System
+import System.Collections.Generic
+class A {}
+`)
+        for var i = 0; i < cases.Length; i++ {
+            let (typeName, value) = cases[i]
+            source.AppendLine(`func Check@INDEX@() {
+    let value @TYPE@ = @VALUE@
+    var calls = 0
+    let factory () -> @TYPE@ = () -> {
+        calls += 1
+        return value
+    }
+    let inline = Lazy[@TYPE@](() -> {
+        calls += 1
+        return value
+    })
+    let stored = Lazy[@TYPE@](factory)
+    let deferred = !inline.IsValueCreated && !stored.IsValueCreated && calls == 0
+    let inlineMatches = object.ReferenceEquals(inline.Value, value)
+    let storedMatches = object.ReferenceEquals(stored.Value, value)
+    Console.Write(deferred && inlineMatches && storedMatches && calls == 2)
+    Console.Write(";")
+}
+`.Replace("@INDEX@", i.ToString()).Replace("@TYPE@", typeName).Replace("@VALUE@", value))
+        }
+        for var i = 0; i < cases.Length; i++ {
+            source.AppendLine("Check${i}()")
+        }
+        let assembly = fixture.Compile(source.ToString(), "lazy-symbolic-owner-slots", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("True;", cases.Length))),
+            fixture.RunBytes(assembly)
+        )
+    }
+
     @Fact
     func StringArraysConvertToImportedReadOnlySpanParameters() {
         using let fixture = NativeSliceLanguageTests.Fixture()
