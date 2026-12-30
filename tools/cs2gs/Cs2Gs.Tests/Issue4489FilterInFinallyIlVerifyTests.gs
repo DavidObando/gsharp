@@ -119,8 +119,6 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             Assert.Contains("Demo.Outer+Inner::Run(string, int32)", cleanResult.Output, StringComparison.Ordinal)
             Assert.True(cleanResult.Succeeded, cleanResult.Output)
             Assert.Empty(cleanResult.Errors)
-            let strict = Assert.ThrowsAny[XunitException](() -> StrictIlVerifier.Verify(clean))
-            Assert.Contains("[StackUnderflow]", strict.Message, StringComparison.Ordinal)
             let context = AssemblyLoadContext("issue4489-" + Guid.NewGuid().ToString("N"), isCollectible: true)
             try {
                 let inner Type? = context
@@ -140,6 +138,21 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let remaining = Assert.Single(brokenResult.Errors)
             Assert.Equal("StackUnderflow", remaining.Code)
             Assert.Equal("Demo.Outer+Inner::Broken()", remaining.Method)
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
+    /// The strict verifier of the tests has no such rule, and reports the false positive. It runs only the tool of the
+    /// repository, so this is not part of the test above, which also accepts an installed ilverify.
+    @Fact
+    func StrictVerifier_ReportsFilterInFinallyUnderflow() {
+        let directory = NewDirectory()
+        try {
+            let clean = Path.Combine(directory, "Clean.dll")
+            File.WriteAllBytes(clean, CompileFixture())
+            let strict = Assert.ThrowsAny[XunitException](() -> StrictIlVerifier.Verify(clean))
+            Assert.Contains("[StackUnderflow]", strict.Message, StringComparison.Ordinal)
         } finally {
             Directory.Delete(directory, recursive: true)
         }
