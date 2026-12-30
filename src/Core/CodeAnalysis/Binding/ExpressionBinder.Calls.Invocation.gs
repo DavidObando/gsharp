@@ -1408,8 +1408,69 @@ internal partial class ExpressionBinder {
                 receiverType: receiverType,
                 explicitMethodTypeArguments: explicitTypeArgSymbols
             )
+            let hasUntypedInput = deferredIndices.Any(
+                idx ->
+                OverloadResolver.GetLambdaArgumentSyntax(
+                    OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                ) is {} lambda &&
+                    lambda.Parameters.Any(parameter -> parameter.Type == nil)
+            )
+            let releasedProbe = if !hasUntypedInput ||
+                receiverType != nil &&
+                Conversion.NeedsSymbolicNominalProof(receiverType) ||
+                ce.Arguments.Count == deferredIndices.Count &&
+                !methods.Any(
+                    method -> method
+                        .GetParameters()
+                        .Any(
+                            parameter -> ClrOverloadResolution.IsOptionalParameter(parameter) ||
+                                ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                        )
+                ) {
+                ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
+            } else {
+                ClrOverloadResolution.Resolve(
+                    methods,
+                    argTypes,
+                    explicitTypeArgs,
+                    $scope.References!!.MapClrTypeToReferences,
+                    argumentNames: deferredArgumentNames,
+                    symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                    anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
+                        deferred.Contains(index - offset),
+                    boundArgumentOffset: offset,
+                    contextualCall: ce,
+                    releasedOnly: true
+                )
+            }
+            var useReleasedProbe = false
+            if releasedProbe.Best is {} releasedMethod {
+                let parameters = releasedMethod.GetParameters()
+                useReleasedProbe = deferredIndices.All(
+                    idx -> {
+                        let slot = MapSourceArgumentToParameter(parameters, ce, idx, offset)
+                        let lambda = OverloadResolver.GetLambdaArgumentSyntax(
+                            OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                        )
+                        if lambda == nil || slot < 0 || slot >= parameters.Length {
+                            return false
+                        }
+                        let delegateType = StripTopLevelNullability(
+                            if receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, releasedMethod, slot)
+                            } else {
+                                ClrNullability.GetParameterTypeSymbol(parameters[slot])
+                            }
+                        )
+                        return MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) &&
+                            target != nil &&
+                            conversions.IsLambdaApplicableToTarget(lambda, target, delegateType)
+                    }
+                )
+            }
             // Issue #6748: rank with every literal bound against each candidate before any candidate is dropped.
-            if methods.Count > 1 &&
+            if !useReleasedProbe &&
+                methods.Count > 1 &&
                 TryBindDeferredLambdasPerCandidate(
                     methods,
                     offset,
@@ -1425,14 +1486,19 @@ internal partial class ExpressionBinder {
                 ) {
                 return
             }
-            let resolution = ClrOverloadResolution.Resolve(
-                methods,
-                argTypes,
-                explicitTypeArgs,
-                $scope.References!!.MapClrTypeToReferences,
-                argumentNames: deferredArgumentNames,
-                symbolicArgumentConversionClassifier: symbolicArgumentClassifier
-            )
+            let resolution = if useReleasedProbe {
+                releasedProbe
+            } else {
+                ClrOverloadResolution.Resolve(
+                    methods,
+                    argTypes,
+                    explicitTypeArgs,
+                    $scope.References!!.MapClrTypeToReferences,
+                    argumentNames: deferredArgumentNames,
+                    symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
+                    contextualProbe: true
+                )
+            }
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                 resolution.Best is not{} probeMethod {
                 continue
@@ -1851,7 +1917,8 @@ internal partial class ExpressionBinder {
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
                 anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
-                    deferredIndices.Contains(index - offset)
+                    deferredIndices.Contains(index - offset),
+                contextualProbe: true
             )
         }
         let survivorShapes = List[MethodInfo]()
@@ -1889,7 +1956,8 @@ internal partial class ExpressionBinder {
                     ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                 }
                 let delegateType = StripTopLevelNullability(parameterType)
-                if TypeSymbol.ContainsTypeParameter(delegateType) ||
+                if method.IsGenericMethod &&
+                    TypeSymbol.ContainsTypeParameter(delegateType) ||
                     !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
                     target == nil {
                     return false
@@ -3543,7 +3611,16 @@ internal partial class ExpressionBinder {
                                 methodName
                             )
                         }
-                        var effectiveDelegateCandidateParams = delegateTargetCandidateParams!!
+                        var effectiveDelegateCandidateParams = if argumentNames.IsDefault {
+                            delegateTargetCandidateParams!!
+                        } else {
+                            delegateTargetCandidateParams!!
+                                .Where(
+                                    (parameters []ParameterInfo) ->
+                                    ClrOverloadResolution.TryMapSourceArgumentsToParameters(parameters, ce, 0, out _)
+                                )
+                                .ToList()
+                        }
                         var hasClosedTarget = TryResolveDelegateTargetFromCandidates(
                             effectiveDelegateCandidateParams,
                             paramOffset: 0,
@@ -6311,7 +6388,8 @@ internal partial class ExpressionBinder {
                         requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                     ),
                     anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-                    boundArguments: if retryMixedInStorage { arguments } else { nil }
+                    boundArguments: if retryMixedInStorage { arguments } else { nil },
+                    contextualCall: ce
                 )
                 // Issue #3745: a user-declared class argument erases to
                 // `System.Object`, which gives an imported generic method no
@@ -6380,7 +6458,8 @@ internal partial class ExpressionBinder {
                                 requireSubstitutedParameter: effectiveReceiverClr.IsInterface
                             ),
                             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-                            boundArguments: if retryMixedInStorage { arguments } else { nil }
+                            boundArguments: if retryMixedInStorage { arguments } else { nil },
+                            contextualCall: ce
                         )
                         if projectedResolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                             resolution = projectedResolution

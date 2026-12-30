@@ -297,7 +297,10 @@ class ChannelTypeSymbol : TypeSymbol {
         }
 
         private func MakeClrType(elementType TypeSymbol, direction ChannelDirection) Type? {
-            if !MetadataTypeSymbolQueries.HasLegacyClrType(elementType) {
+            // Do not use erased CLR types to construct channel type tokens.
+            if !MetadataTypeSymbolQueries.HasLegacyClrType(elementType) ||
+                TypeSymbol.ContainsTypeParameter(elementType) ||
+                TypeSymbol.ContainsSameCompilationUserType(elementType) {
                 return nil
             }
             let elementClrType Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)
