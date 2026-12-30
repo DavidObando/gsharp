@@ -236,7 +236,8 @@ func NewTest() {
         let uri = DocumentUri.FromFileSystemPath(file)!!
         // Simulate the user typing a brand-new test into the open buffer; discovery must
         // reflect the in-memory edit rather than the (now stale) on-disk content.
-        await server.DidOpenAsync(DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: uri, Text: `class EditableTests {
+        await server.DidOpenAsync(
+            DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: uri, Text: `class EditableTests {
   @Fact
   func Original() {
   }
@@ -245,7 +246,8 @@ func NewTest() {
   func Added() {
   }
 }
-`}})
+`}}
+        )
         let tests = await server.DiscoverTestsAsync()
         let projectGroup = Assert.Single(tests)
         Assert.Equal("Demo", projectGroup.Label)

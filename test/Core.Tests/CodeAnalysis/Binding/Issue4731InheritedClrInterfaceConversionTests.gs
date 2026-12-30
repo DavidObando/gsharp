@@ -101,7 +101,12 @@ class Issue4731InheritedClrInterfaceConversionTests {
     @InlineData("INamedTypeSymbol", "value.InstanceConstructors")
     @InlineData("IMethodSymbol", "value.ExplicitInterfaceImplementations")
     func ImportedValueWrapper_InterfaceProjectionPreservesCovariance(sourceType string, expression string) {
-        let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From((`package Issue4731.ImportedValueProjection
+        let tree = GSharp
+            .Core
+            .CodeAnalysis
+            .Syntax
+            .SyntaxTree
+            .Parse(SourceText.From((`package Issue4731.ImportedValueProjection
 import System.Collections.Generic
 import System.Collections.Immutable
 import Microsoft.CodeAnalysis

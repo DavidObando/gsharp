@@ -51,12 +51,15 @@ let t = Tagged{Id: 11}`))
 
     @Fact
     func CompatEcho_NestedClassWithNilField_RendersRecursively() {
-        Assert.Equal("Node{Name: \"root\", Next: Node{Name: \"leaf\", Next: nil}}${Environment.NewLine}", EchoOf(`class Node {
+        Assert.Equal(
+            "Node{Name: \"root\", Next: Node{Name: \"leaf\", Next: nil}}${Environment.NewLine}",
+            EchoOf(`class Node {
     var Name string
     var Next Node?
 }
 let leaf = Node{Name: "leaf"}
-let root = Node{Name: "root", Next: leaf}`))
+let root = Node{Name: "root", Next: leaf}`)
+        )
     }
 
     @Fact

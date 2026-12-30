@@ -221,12 +221,15 @@ stderr:
         private func CompileCsReference(source string, assemblyName string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_2390_ref_").FullName
             File.WriteAllText(Path.Combine(tempDir, "Lib.cs"), source)
-            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(tempDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
+            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
+                Path.Combine(tempDir, "Lib.csproj"),
+                (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>` + "$assemblyName" + `</AssemblyName>
   </PropertyGroup>
-</Project>`))
+</Project>`)
+            )
             RunDotnet(tempDir, "restore")
             RunDotnet(tempDir, "build", "-c", "Release", "--nologo", "--no-restore")
             let dllPath = Path.Combine(tempDir, "bin", "Release", "net10.0", assemblyName + ".dll")

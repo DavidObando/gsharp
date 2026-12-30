@@ -31,8 +31,10 @@ internal shared class GSharpSourceSyntax {
         let errors = tree.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError).ToList()
         let compilerSource = TestSource.RelativeStem(path).StartsWith("src/Core/", StringComparison.Ordinal)
         if compilerSource && errors.Count > 0 {
-            throw InvalidOperationException(("$path" + ` does not parse, so a source guard cannot trust what it finds there:
-  `) + string.Join("\n  ", errors.Take(5)))
+            throw InvalidOperationException(
+                ("$path" + ` does not parse, so a source guard cannot trust what it finds there:
+  `) + string.Join("\n  ", errors.Take(5))
+            )
         }
         return tree
     }

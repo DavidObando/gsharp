@@ -84,10 +84,13 @@ let invalid = CountText[int32](1)`))
                 let exitCode = Program.Main(
                     []string{"/out:" + outputPath, "/target:exe", "/targetframework:net10.0", sourcePath}
                 )
-                Assert.True(exitCode == 0, (`Exact GS9998 fingerprint ` + "$ExactOahuCoreFingerprint" + ` must fall from 1 to 0.
+                Assert.True(
+                    exitCode == 0,
+                    (`Exact GS9998 fingerprint ` + "$ExactOahuCoreFingerprint" + ` must fall from 1 to 0.
 `) + (`compile failed (` + "$exitCode" + `):
 ` + "$stdout" + `
-` + "$stderr"))
+` + "$stderr")
+                )
             } finally {
                 Console.SetOut(previousOut)
                 Console.SetError(previousError)

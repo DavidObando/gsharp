@@ -404,9 +404,12 @@ namespace System.Runtime.CompilerServices {
         File.Copy(genuineLinqPath, packLinqPath)
         File.Copy(genuineLinqPath, externalLinqPath)
 
-        File.WriteAllText(Path.Combine(packDataDir, "FrameworkList.xml"), `<FileList TargetFrameworkIdentifier=".NETCoreApp" TargetFrameworkVersion="10.0">
+        File.WriteAllText(
+            Path.Combine(packDataDir, "FrameworkList.xml"),
+            `<FileList TargetFrameworkIdentifier=".NETCoreApp" TargetFrameworkVersion="10.0">
   <File Type="Managed" AssemblyName="System.Linq" Path="ref/net10.0/System.Linq.dll" />
-</FileList>`)
+</FileList>`
+        )
 
         // Supply ONLY the unchanged external copy of System.Linq.dll via /r: (not inside packRoot).
         let externalRefs = RuntimeReferences()

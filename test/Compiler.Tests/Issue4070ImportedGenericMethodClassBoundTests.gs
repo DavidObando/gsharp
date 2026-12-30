@@ -172,8 +172,11 @@ open class Issue4070ImportedGenericMethodClassBoundTests {
             // violation into several identical errors and the count becomes a
             // function of how many internal paths the binder took.
             let occurrences = appLog.Split("GS0159", StringSplitOptions.None).Length - 1
-            Assert.True(occurrences == 1, (`'` + "$name" + `' must report GS0159 exactly once, saw ` + "$occurrences" + `. Log:
-` + "$appLog"))
+            Assert.True(
+                occurrences == 1,
+                (`'` + "$name" + `' must report GS0159 exactly once, saw ` + "$occurrences" + `. Log:
+` + "$appLog")
+            )
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

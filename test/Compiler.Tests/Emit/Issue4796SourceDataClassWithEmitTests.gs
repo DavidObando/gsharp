@@ -74,7 +74,9 @@ class Issue4796SourceDataClassWithEmitTests {
     public int Initialized() => initialized;
 }`)
             if shape == "nested" {
-                record = "public class Outer<T> { " + record + `public static Row Create(string field, T value, object owner) =>
+                record = "public class Outer<T> { " +
+                    record +
+                    `public static Row Create(string field, T value, object owner) =>
     new Row(field, value, owner) { IsDeclarationInitializer = true };
 public static Row Create(bool property, T value) =>
     new Row(property, value) { IsDeclarationInitializer = true };

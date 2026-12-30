@@ -465,7 +465,10 @@ let authored = cast[object](Make(4)).Tag()
                 .CSharpCompilation
                 .Create(
                     "StaticContextContracts",
-                    []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
+                    []Microsoft
+                        .CodeAnalysis
+                        .SyntaxTree{
+                            Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
 using Gsharp.Concurrency;
 namespace StaticContextContracts {
     public static class Api<T> {
@@ -473,7 +476,8 @@ namespace StaticContextContracts {
         [Suspending] public static ValueTask<string> Written(int value, Context authored) => new("written");
         [Suspending] public static ValueTask<string> Other(int value, Context authored) => new("other");
     }
-}`)},
+}`)
+                        },
                     references,
                     Microsoft
                         .CodeAnalysis

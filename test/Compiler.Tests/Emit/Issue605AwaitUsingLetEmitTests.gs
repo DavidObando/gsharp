@@ -678,14 +678,17 @@ stderr:
                 let csDir = Path.Combine(tempDir, "csref")
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "Lib.cs"), csHelper)
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Lib.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
+                    Path.Combine(csDir, "Lib.csproj"),
+                    `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>Helper</AssemblyName>
   </PropertyGroup>
-</Project>`)
+</Project>`
+                )
                 RunDotnet(csDir, "restore")
                 RunDotnet(csDir, "build", "-c", "Release", "--nologo", "--no-restore")
                 let csDll = Path.Combine(csDir, "bin", "Release", "net10.0", "Helper.dll")

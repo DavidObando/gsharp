@@ -118,7 +118,8 @@ class Issue6107ReceiverAssignmentNarrowingTests {
     }
 
     shared {
-        private func ConsumerSource(initial string, call string, imported bool = false) string -> (`shared class Consumer {
+        private func ConsumerSource(initial string, call string, imported bool = false) string -> (
+            `shared class Consumer {
     var Calls int32
     var Effects int32
     var Arguments int32
@@ -144,7 +145,8 @@ class Issue6107ReceiverAssignmentNarrowingTests {
         return value.Length.ToString() + ":" + CALLS.ToString() + ":" + Effects.ToString() + ":" + Arguments.ToString() + ":" + TRACE
     }
 }
-Console.WriteLine(Consumer.Run())`)
+Console.WriteLine(Consumer.Run())`
+        )
             .Replace("CALLS", if imported { "Extensions.Calls" } else { "Calls" })
             .Replace("TRACE", if imported { "Trace + Extensions.Trace" } else { "Trace" })
 

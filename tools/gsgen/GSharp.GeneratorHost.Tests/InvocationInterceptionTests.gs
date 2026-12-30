@@ -2237,8 +2237,11 @@ func Run() string {
         func Initialize(context IncrementalGeneratorInitializationContext) {
             context.RegisterPostInitializationOutput(
                 (output IncrementalGeneratorPostInitializationContext) -> {
-                    output.AddSource("Bad.g.cs", `namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method)] internal class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } }
-internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unmapped")] public static void Method() {} }`)
+                    output.AddSource(
+                        "Bad.g.cs",
+                        `namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method)] internal class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } }
+internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unmapped")] public static void Method() {} }`
+                    )
                     output.AddSource("Good.g.cs", "internal class Good {}")
                 }
             )

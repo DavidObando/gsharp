@@ -354,13 +354,15 @@ public static class Probe {
     @InlineData(false)
     @InlineData(true)
     func ImportedMarkerWithoutAccessibleClone_ReportsLocatedDiagnosticAndNoOutput(privateClone bool) {
-        using let native = CSharpFixture(`[assembly: System.Reflection.AssemblyMetadata("GSharp.TypeSemantics", "33554434|class|1|")]
+        using let native = CSharpFixture(
+            `[assembly: System.Reflection.AssemblyMetadata("GSharp.TypeSemantics", "33554434|class|1|")]
 namespace Native {
     public class Broken {
         public int Value;
         private Broken Clone___() => this;
     }
-}`)
+}`
+        )
         if privateClone {
             // C# cannot spell the reserved CLR clone name. Rename only its
             // equal-length heap entry, retaining Roslyn's private method body.

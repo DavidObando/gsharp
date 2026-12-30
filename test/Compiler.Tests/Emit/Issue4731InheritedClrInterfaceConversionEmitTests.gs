@@ -511,16 +511,19 @@ public func Constructors(value INamedTypeSymbol) IEnumerable[ISymbol] -> value.I
 public func Implementations(value IMethodSymbol) IEnumerable[ISymbol] -> value.ExplicitInterfaceImplementations`, roslynReference)
         Assert.True(result.ExitCode == 0, result.Output)
         IlVerifier.Verify(result.AssemblyPath, additionalReferences: []string{fixture.AssemblyPath, roslynReference})
-        let compilation = CSharpCompilation.Create("Issue4731.SymbolProducer", []SyntaxTree{CSharpSyntaxTree.ParseText(`interface IContract { void Read(); }
+        let compilation = CSharpCompilation.Create(
+            "Issue4731.SymbolProducer",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(`interface IContract { void Read(); }
 sealed class Sample : IContract
 {
     public Sample() { }
     void IContract.Read() { }
-}`)}, ReferenceResolver
-            .HostTrustedPlatformAssemblyPaths()
-            .Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+}`)},
+            ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> MetadataReference.CreateFromFile(path)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error

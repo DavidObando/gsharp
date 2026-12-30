@@ -34,9 +34,11 @@ class Issue4765ImportedPropertyInitOverrideTests {
     @InlineData(true, true)
     func ImportedWriteAccessorKindMismatchIsRejected(baseInit bool, reabstract bool) {
         let contract = ContractSource(baseInit)
-        let mirror = (`public ` + "${(if reabstract { "abstract " } else { "" })}" + `class Mirror : ImportedKinds.Contract<int> {
+        let mirror = (
+            `public ` + "${(if reabstract { "abstract " } else { "" })}" + `class Mirror : ImportedKinds.Contract<int> {
     public ` + "${(if reabstract { "abstract " } else { "" })}" + `override int Value { get; protected ` + "${(if baseInit { "set" } else { "init" })}" + `; }
-}`)
+}`
+        )
         let csharp = CSharpCompilation.Create(
             "MismatchMirror",
             []SyntaxTree{CSharpSyntaxTree.ParseText(contract), CSharpSyntaxTree.ParseText(mirror)},

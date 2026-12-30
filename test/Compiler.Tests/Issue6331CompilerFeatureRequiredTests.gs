@@ -1515,13 +1515,16 @@ namespace FeatureLib6331 {
             File.WriteAllBytes(path, bytes)
         }
 
-        private func CompileMarkerShim(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(`using System;
+        private func CompileMarkerShim(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(
+            `using System;
 namespace RequiredConstraintShim {
     [AttributeUsage(AttributeTargets.All)]
     public sealed class FeatureMarkerAttribute : Attribute {
         public FeatureMarkerAttribute(string name) { }
     }
-}`, "RequiredConstraintShim")
+}`,
+            "RequiredConstraintShim"
+        )
 
         private func DemoteRequiredConstructorMarker(path string) {
             let bytes = File.ReadAllBytes(path)

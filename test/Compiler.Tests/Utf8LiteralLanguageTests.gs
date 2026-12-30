@@ -1521,7 +1521,8 @@ func Bad() ref readonly byte {
     var local byte = 65
     return ref Pick(u8"A", in local)[0]
 }`, "GS0254", 8)
-    @InlineData(`func PickScopedRef(safe readonly span[byte], scoped ref other readonly span[byte]) readonly span[byte] {
+    @InlineData(
+        `func PickScopedRef(safe readonly span[byte], scoped ref other readonly span[byte]) readonly span[byte] {
     let _ = other.Length
     return safe
 }
@@ -1529,7 +1530,10 @@ func Bad() ref readonly byte {
     var stack span[byte] = stackalloc [1]byte
     var local readonly span[byte] = stack
     return ref PickScopedRef(u8"A", ref local)[0]
-}`, "GS0254", 9)
+}`,
+        "GS0254",
+        9
+    )
     @InlineData(`func PickScopedIn(safe readonly span[byte], scoped in other readonly span[byte]) readonly span[byte] {
     let _ = other.Length
     return safe
@@ -2245,7 +2249,8 @@ namespace Utf8ImportContracts {
         let legacyParse = CSharpParseOptions(LanguageVersion.CSharp11).WithFeatures(
             []KeyValuePair[string, string]{KeyValuePair[string, string]("noRefSafetyRulesAttribute", "true")}
         )
-        let legacyEmit = CSharpCompilation.Create("Utf8LegacyContracts", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
+        let legacyEmit = CSharpCompilation
+            .Create("Utf8LegacyContracts", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
 namespace Utf8Legacy {
     public static class Legacy {
         public static ReadOnlySpan<byte> SliceTail(ReadOnlySpan<byte> value) => value.Slice(1);
@@ -2256,7 +2261,8 @@ namespace Utf8Legacy {
         public LegacyMutator(ReadOnlySpan<byte> data) => Data = data;
         public void Store(ReadOnlySpan<byte> next) { Data = next; }
     }
-}`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).Emit(legacyPath)
+}`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .Emit(legacyPath)
         Assert.True(legacyEmit.Success, string.Join(Environment.NewLine, legacyEmit.Diagnostics))
         return (updated, legacyPath)
     }

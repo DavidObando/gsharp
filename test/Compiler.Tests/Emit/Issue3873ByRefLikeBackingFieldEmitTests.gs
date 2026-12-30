@@ -159,8 +159,11 @@ class Holder {
     shared {
         private func AssertRejected(source string, testName string) {
             let (exitCode, diagnostics) = Compile(source, testName)
-            Assert.True(exitCode != 0, ("$testName" + `: the source must be rejected — it emits an assembly the CLR cannot load. Output:
-`) + diagnostics)
+            Assert.True(
+                exitCode != 0,
+                ("$testName" + `: the source must be rejected — it emits an assembly the CLR cannot load. Output:
+`) + diagnostics
+            )
             Assert.Contains("GS0219", diagnostics, StringComparison.Ordinal)
         }
 

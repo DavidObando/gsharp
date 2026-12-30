@@ -279,7 +279,9 @@ class Api {
 
         private func EmitNative(directory string) string {
             let path = Path.Combine(directory, "NativePrimaryTree4755.dll")
-            let compilation = CSharpCompilation.Create("NativePrimaryTree4755", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
+            let compilation = CSharpCompilation.Create(
+                "NativePrimaryTree4755",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
 using System.Linq.Expressions;
 namespace NativePrimaryTree4755;
 public static class Effects
@@ -325,11 +327,10 @@ public static class Oracle
             Expression.Assign(b, second.Body), Expression.Assign(a, first.Body),
             Expression.MemberInit(construction, Expression.Bind(typeof(Pair<int>).GetField("Extra"), extra.Body))));
     }
-}`)}, HostRuntime
-                .Assemblies()
-                .Select(
-                    (reference string) -> MetadataReference.CreateFromFile(reference)
-                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+}`)},
+                HostRuntime.Assemblies().Select((reference string) -> MetadataReference.CreateFromFile(reference)),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
             let result = compilation.Emit(path)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             IlVerifier.Verify(path)

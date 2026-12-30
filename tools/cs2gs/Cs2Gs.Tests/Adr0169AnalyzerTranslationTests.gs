@@ -1596,8 +1596,11 @@ public sealed class ArgumentListSpanAnalyzer : DiagnosticAnalyzer
                 .Diagnostics
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-        Assert.True(translationIsLoud, `ArgumentList/ParameterList access other than .Arguments/.Parameters should fail loudly, not silently observe a different node:
-` + printed)
+        Assert.True(
+            translationIsLoud,
+            `ArgumentList/ParameterList access other than .Arguments/.Parameters should fail loudly, not silently observe a different node:
+` + printed
+        )
     }
 
     @Fact
@@ -1671,8 +1674,11 @@ public sealed class OtherArgumentListReceiversAnalyzer : DiagnosticAnalyzer
                 .Diagnostics
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-        Assert.True(translationIsLoud, `ElementAccessExpressionSyntax/ObjectCreationExpressionSyntax '.ArgumentList' reads should fail loudly, not silently reference a nonexistent 'Arguments' member:
-` + printed)
+        Assert.True(
+            translationIsLoud,
+            `ElementAccessExpressionSyntax/ObjectCreationExpressionSyntax '.ArgumentList' reads should fail loudly, not silently reference a nonexistent 'Arguments' member:
+` + printed
+        )
     }
 
     @Fact

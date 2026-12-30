@@ -215,9 +215,15 @@ var t = Probe.MakeViaParams()
 Console.WriteLine(t.name)
 Console.WriteLine(Probe.CountTags(t))
 Console.WriteLine(Probe.FirstTag(t))`
-        let output = CompileAndRunWithGsLibAndSiblingCs(gsLibName: "GsPrimaryCtorVariadicLib", gsLibSource: `package GsPrimaryCtorVariadicLib
+        let output = CompileAndRunWithGsLibAndSiblingCs(
+            gsLibName: "GsPrimaryCtorVariadicLib",
+            gsLibSource: `package GsPrimaryCtorVariadicLib
 
-public class Tags(name string, tags ...string) { }`, csSiblingSource: sibling, csSiblingName: "Probe.CSharp", gsSource: gsource)
+public class Tags(name string, tags ...string) { }`,
+            csSiblingSource: sibling,
+            csSiblingName: "Probe.CSharp",
+            gsSource: gsource
+        )
         Assert.Equal("x${Environment.NewLine}3${Environment.NewLine}alpha${Environment.NewLine}", output)
     }
 
@@ -332,7 +338,9 @@ stderr:
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "Lib.cs"), csSiblingSource)
                 let targetFramework = "net${Environment.Version.Major}.0"
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
+                    Path.Combine(csDir, "Lib.csproj"),
+                    (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>` + "$targetFramework" + `</TargetFramework>
@@ -349,7 +357,8 @@ stderr:
       <HintPath>` + "$gsLibDll" + `</HintPath>
     </Reference>
   </ItemGroup>
-</Project>`))
+</Project>`)
+                )
                 RunDotnet(csDir, "restore")
                 RunDotnet(csDir, "build", "-c", "Release", "--nologo", "--no-restore")
                 let csDll = Path.Combine(csDir, "bin", "Release", targetFramework, csSiblingName + ".dll")

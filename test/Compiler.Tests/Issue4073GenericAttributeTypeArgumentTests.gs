@@ -397,9 +397,13 @@ class Target {
             yield []object{"named-argument", `@Marker(typeof(string), Named: typeof(Box[Status]))
 class Target {
 }`, []string{"System.String@System.Private.CoreLib", "HelperLib4073.Box`1@HelperLib4073[P.Status@P]"}}
-            yield []object{"array-element-in-named-argument", `@Marker(typeof(string), Many: []Type{typeof(Box[Status])})
+            yield []object{
+                "array-element-in-named-argument",
+                `@Marker(typeof(string), Many: []Type{typeof(Box[Status])})
 class Target {
-}`, []string{"System.String@System.Private.CoreLib", "HelperLib4073.Box`1@HelperLib4073[P.Status@P]"}}
+}`,
+                []string{"System.String@System.Private.CoreLib", "HelperLib4073.Box`1@HelperLib4073[P.Status@P]"}
+            }
             yield []object{"array-positional-argument", `@Many([]Type{typeof(Box[Status]), typeof(Local)})
 class Target {
 }`, []string{"HelperLib4073.Box`1@HelperLib4073[P.Status@P]", "P.Local@P"}}

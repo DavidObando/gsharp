@@ -747,13 +747,15 @@ public record Item(int Value);`
 
     @Fact
     func CharArrayRecordPrinting_MatchesCSharpBaseline() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("ArrayRecord.cs", `public record Item(char[] Value) {
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("ArrayRecord.cs", `public record Item(char[] Value) {
     public static string Run() {
         var builder = new System.Text.StringBuilder();
         new Item(new[] { 'a', 'b' }).PrintMembers(builder);
         return builder.ToString();
     }
-}`)})
+}`)}
+        )
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)
@@ -771,7 +773,8 @@ public record Item(int Value);`
 
     @Fact
     func DelegateRecordPrinting_MatchesCSharpBaseline() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("CallbackRecord.cs", `namespace Corpus.Issue4675 {
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("CallbackRecord.cs", `namespace Corpus.Issue4675 {
 public interface IKey { }
 public record Item(System.Func<IKey, bool> Callback) {
     public System.Func<int, bool>? Optional => null;
@@ -781,7 +784,8 @@ public record Item(System.Func<IKey, bool> Callback) {
         return builder.ToString();
     }
     }
-}`)})
+}`)}
+        )
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)

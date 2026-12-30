@@ -586,13 +586,20 @@ func ForwardClassTp[X class, V IEnumerable[X], W V]() {
             IlVerifier.Verify(goodPath, []string{obliviousLibPath, enabledLibPath})
 
             let badUnconstrainedPath = Path.Combine(tempDir, "BadCovariantUnconstrained.dll")
-            let badUnconstrainedLog = Compile(tempDir, "BadCovariantUnconstrained.gs", `import System.Collections.Generic
+            let badUnconstrainedLog = Compile(
+                tempDir,
+                "BadCovariantUnconstrained.gs",
+                `import System.Collections.Generic
 import ObliviousForwardingControl
 
 func Bad[X, V IEnumerable[X], W V]() {
     ObliviousApi.NeedEnumerable[object, W]()
 }
-`, badUnconstrainedPath, "/target:library", "/reference:" + obliviousLibPath)
+`,
+                badUnconstrainedPath,
+                "/target:library",
+                "/reference:" + obliviousLibPath
+            )
             Assert.False(
                 File.Exists(badUnconstrainedPath),
                 "Unconstrained X must not covariantly convert to object. Log:\n$badUnconstrainedLog"
@@ -1594,7 +1601,9 @@ Console.WriteLine(result)
             let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                 .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithSpecificDiagnosticOptions(cs8622Error)
-            let nativeGood = CSharpCompilation.Create("NativeParamNullGood", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let nativeGood = CSharpCompilation.Create(
+                "NativeParamNullGood",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using System.Collections.Generic;
 using ForwardingControl;
@@ -1609,10 +1618,15 @@ public static class Probe
         return exact(7, "ok") + widen(9, "ok");
     }
 }
-`)}, references, csOptions)
+`)},
+                references,
+                csOptions
+            )
             Assert.True(nativeGood.Emit(Path.Combine(tempDir, "NativeParamNullGood.dll")).Success)
 
-            let nativeBad = CSharpCompilation.Create("NativeParamNullBad", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let nativeBad = CSharpCompilation.Create(
+                "NativeParamNullBad",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using System.Collections.Generic;
 using ForwardingControl;
@@ -1626,7 +1640,10 @@ public static class Probe
         return bad;
     }
 }
-`)}, references, csOptions)
+`)},
+                references,
+                csOptions
+            )
             let nativeBadResult = nativeBad.Emit(Path.Combine(tempDir, "NativeParamNullBad.dll"))
             Assert.False(nativeBadResult.Success)
             Assert.Contains(nativeBadResult.Diagnostics, (d Diagnostic) -> d.Id == "CS8622")
@@ -1697,7 +1714,9 @@ func Probe() {
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
-            let nativeCs = CSharpCompilation.Create("NativeRefPick", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let nativeCs = CSharpCompilation.Create(
+                "NativeRefPick",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using ForwardingControl;
 public sealed class Item { }
@@ -1712,9 +1731,12 @@ public static class Program
         Console.WriteLine($"{pickItem(ref item)}|{pickObj(ref obj)}");
     }
 }
-`)}, references, CSharpCompilationOptions(
-                OutputKind.ConsoleApplication
-            ).WithNullableContextOptions(NullableContextOptions.Enable))
+`)},
+                references,
+                CSharpCompilationOptions(OutputKind.ConsoleApplication).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
             let nativeExe = Path.Combine(tempDir, "NativeRefPick.dll")
             Assert.True(nativeCs.Emit(nativeExe).Success)
             File.WriteAllText(Path.Combine(tempDir, "NativeRefPick.runtimeconfig.json"), `{
@@ -1851,7 +1873,9 @@ func Probe() {
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
-            let nativeCs = CSharpCompilation.Create("NativeRefReturn", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let nativeCs = CSharpCompilation.Create(
+                "NativeRefReturn",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using ForwardingControl;
 public static class Program
@@ -1865,9 +1889,12 @@ public static class Program
         Console.WriteLine(cell.Value);
     }
 }
-`)}, references, CSharpCompilationOptions(
-                OutputKind.ConsoleApplication
-            ).WithNullableContextOptions(NullableContextOptions.Enable))
+`)},
+                references,
+                CSharpCompilationOptions(OutputKind.ConsoleApplication).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
             let nativeExe = Path.Combine(tempDir, "NativeRefReturn.dll")
             Assert.True(nativeCs.Emit(nativeExe).Success)
             File.WriteAllText(Path.Combine(tempDir, "NativeRefReturn.runtimeconfig.json"), `{
@@ -2602,7 +2629,8 @@ for item in Transitive[List[string], List[string]]("transitive", items) {
 }
 `
 
-        public func ForwardedCases() IEnumerable[[]object] -> [][]object{[]object{"TransitiveInferredTypeArgs", `package P
+        public func ForwardedCases() IEnumerable[[]object] -> [][]object{
+            []object{"TransitiveInferredTypeArgs", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2612,7 +2640,8 @@ func Transitive[V IList[string], W V](value string, items W) IEnumerable[string]
 
 for item in Transitive[List[string], List[string]]("inferred", List[string]{}) {
     Console.WriteLine(item)
-}`, []string{"inferred"}}, []object{"ThreeHopTransitiveChain", `package P
+}`, []string{"inferred"}},
+            []object{"ThreeHopTransitiveChain", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2622,7 +2651,8 @@ func Deep[A IList[string], B A, C B](value string, items C) IEnumerable[string] 
 
 for item in Deep[List[string], List[string], List[string]]("deep", List[string]{}) {
     Console.WriteLine(item)
-}`, []string{"deep"}}, []object{"ClassBoundImplementingConstructedInterface", `package P
+}`, []string{"deep"}},
+            []object{"ClassBoundImplementingConstructedInterface", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2639,7 +2669,8 @@ for item in DirectClass[List[string]]("direct-class", xs) {
 }
 for item in TransitiveClass[List[string], List[string]]("transitive-class", xs) {
     Console.WriteLine(item)
-}`, []string{"direct-class", "transitive-class"}}, []object{"ConstructedBaseClassBoundDirectAndTransitive", `package P
+}`, []string{"direct-class", "transitive-class"}},
+            []object{"ConstructedBaseClassBoundDirectAndTransitive", `package P
 import System
 import ForwardingControl
 
@@ -2648,10 +2679,8 @@ func TransitiveBox[V Box[string], W V](box W) string -> Api.NeedsBox[string, W](
 
 let b = Box[string]("boxed")
 Console.WriteLine(DirectBox[Box[string]](b))
-Console.WriteLine(TransitiveBox[Box[string], Box[string]](b))`, []string{
-            "boxed",
-            "boxed"
-        }}, []object{"TransitiveWithErasedTypeParameterAndUserClass", `package P
+Console.WriteLine(TransitiveBox[Box[string], Box[string]](b))`, []string{"boxed", "boxed"}},
+            []object{"TransitiveWithErasedTypeParameterAndUserClass", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2673,7 +2702,8 @@ for x in TransitiveOpen[GsItem, List[GsItem], List[GsItem]](item, list) {
 }
 for x in TransitiveUser[List[GsItem], List[GsItem]](item, list) {
     Console.WriteLine(x.Label)
-}`, []string{"user-item", "user-item"}}, []object{"TransitiveMatchingNullableElement", `package P
+}`, []string{"user-item", "user-item"}},
+            []object{"TransitiveMatchingNullableElement", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2683,43 +2713,40 @@ func TransitiveNullable[V IList[string?], W V](value string?, items W) IEnumerab
 
 for item in TransitiveNullable[List[string?], List[string?]]("nullable-ok", List[string?]{}) {
     Console.WriteLine(item ?? "<nil>")
-}`, []string{"nullable-ok"}}}
+}`, []string{"nullable-ok"}}
+        }
 
-        public func RejectedCases() IEnumerable[[]object] -> [][]object{[]object{"WrongSubstitutedElementType", `import System.Collections.Generic
+        public func RejectedCases() IEnumerable[[]object] -> [][]object{
+            []object{"WrongSubstitutedElementType", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[V IList[int32], W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
-`, "WrongSubstitutedElementType.gs(5,9,5,38): error GS0159: Cannot find function View."}, []object{
-            "UnconstrainedTransitiveParameter",
-            `import System.Collections.Generic
+`, "WrongSubstitutedElementType.gs(5,9,5,38): error GS0159: Cannot find function View."},
+            []object{"UnconstrainedTransitiveParameter", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[V, W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
-`,
-            "UnconstrainedTransitiveParameter.gs(5,9,5,38): error GS0159: Cannot find function View."
-        }, []object{"InnerNullabilityMismatch", `import System.Collections.Generic
+`, "UnconstrainedTransitiveParameter.gs(5,9,5,38): error GS0159: Cannot find function View."},
+            []object{"InnerNullabilityMismatch", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[V IList[string?], W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
-`, "InnerNullabilityMismatch.gs(5,9,5,38): error GS0159: Cannot find function View."}, []object{
-            "WrongSubstitutedBaseClassBound",
-            `import ForwardingControl
+`, "InnerNullabilityMismatch.gs(5,9,5,38): error GS0159: Cannot find function View."},
+            []object{"WrongSubstitutedBaseClassBound", `import ForwardingControl
 
 func Bad[V Box[int32], W V](box W) string ->
     Api.NeedsBox[string, W](box)
-`,
-            "WrongSubstitutedBaseClassBound.gs(4,9,4,33): error GS0159: Cannot find function NeedsBox."
-        }, []object{"ErasedMismatchedTypeParameter", `import System.Collections.Generic
+`, "WrongSubstitutedBaseClassBound.gs(4,9,4,33): error GS0159: Cannot find function NeedsBox."},
+            []object{"ErasedMismatchedTypeParameter", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[X, Y, V IList[X], W V](value Y, items W) IEnumerable[Y] ->
     Api.View[Y, W](value, items)
-`, "ErasedMismatchedTypeParameter.gs(5,9,5,33): error GS0159: Cannot find function View."}, []object{
-            "SelfReferentialErasedGuardPreserved",
-            `import System
+`, "ErasedMismatchedTypeParameter.gs(5,9,5,33): error GS0159: Cannot find function View."},
+            []object{"SelfReferentialErasedGuardPreserved", `import System
 import ForwardingControl
 
 class GsEq : IEquatable[GsEq] {
@@ -2728,14 +2755,14 @@ class GsEq : IEquatable[GsEq] {
 
 func Bad[T GsEq]() string ->
     Api.NeedsEquatable[T]()
-`,
-            "SelfReferentialErasedGuardPreserved.gs(9,9,9,28): error GS0159: Cannot find function NeedsEquatable."
-        }, []object{"InvariantNestedTypeParameterEnabled", `import System.Collections.Generic
+`, "SelfReferentialErasedGuardPreserved.gs(9,9,9,28): error GS0159: Cannot find function NeedsEquatable."},
+            []object{"InvariantNestedTypeParameterEnabled", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
     Api.Nested[X, W](value, items)
-`, "InvariantNestedTypeParameterEnabled.gs(5,9,5,35): error GS0159: Cannot find function Nested."}}
+`, "InvariantNestedTypeParameterEnabled.gs(5,9,5,35): error GS0159: Cannot find function Nested."}
+        }
 
         private func CompileCSharpProducer(tempDir string) string {
             let references = TrustedPlatformAssemblies()

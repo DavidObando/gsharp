@@ -17,7 +17,8 @@ import Xunit
 class Issue2585SemanticQualificationPipelineTests {
     @Fact
     func MultiNamespaceDocument_CanBeSplitByDeclaredPackage() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("AudioQuality.cs", `[assembly: System.Reflection.AssemblyTitleAttribute("Oahu")]
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("AudioQuality.cs", `[assembly: System.Reflection.AssemblyTitleAttribute("Oahu")]
 
 namespace Oahu.BooksDatabase
 {
@@ -30,7 +31,8 @@ namespace Oahu.BooksDatabase
     }
 
     public record AudioQuality(int? SampleRate, int? BitRate);
-}`)})
+}`)}
+        )
         let document = Assert.Single(project.Documents)
         let packages = CSharpToGSharpTranslator.GetDeclaredPackages(document).ToArray()
         Assert.Equal([]string{"Oahu.BooksDatabase.Ex", "Oahu.BooksDatabase"}, packages)

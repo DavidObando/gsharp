@@ -143,7 +143,8 @@ var greet Action = func() {
     @Fact
     func Format_NestsABrokenOperandInsideAForClauseUnderTheClause() {
         // The header at ClrOverloadResolution.gs:4574-4575, at a depth where its condition does not fit.
-        FormatterAssertions.Formats(`func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
+        FormatterAssertions.Formats(
+            `func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
     if ready {
         if ready {
             if ready {
@@ -162,7 +163,8 @@ var greet Action = func() {
         }
     }
 }
-`, `func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
+`,
+            `func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
     if ready {
         if ready {
             if ready {
@@ -184,7 +186,8 @@ var greet Action = func() {
         }
     }
 }
-`)
+`
+        )
     }
 
     // A sample modeled on the `else if var b = Tick("b", a * 2); Check("b", b, 4)` header of
@@ -356,17 +359,20 @@ var greet Action = func() {
     // RefCapabilities.gs: the arms of a `switch` operand of a broken `||` nest under the `switch`.
     @Fact
     func Format_NestsTheArmsOfASwitchOperandUnderTheSwitch() {
-        FormatterAssertions.Formats(`func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) || IsOtherRefReturningCall(expression) || switch expression {
+        FormatterAssertions.Formats(
+            `func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) || IsOtherRefReturningCall(expression) || switch expression {
     case call is BoundFunctionPointerInvocationExpression: call.ReturnRefKind != RefKind.None
     default: false
 }
-`, `func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) ||
+`,
+            `func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) ||
     IsOtherRefReturningCall(expression) ||
     switch expression {
         case call is BoundFunctionPointerInvocationExpression: call.ReturnRefKind != RefKind.None
         default: false
     }
-`)
+`
+        )
     }
 
     // An `if` that continues a broken `&&` nests its condition and blocks under the `if`.

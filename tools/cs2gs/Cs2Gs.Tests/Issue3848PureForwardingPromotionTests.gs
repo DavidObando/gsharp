@@ -63,7 +63,9 @@ class Issue3848PureForwardingPromotionTests {
     /// the assertion is on the value the driver gets back.
     @Fact
     func TranslatedForwarderOverGeneratedNull_ReturnsNullInsteadOfThrowing() {
-        Assert.Equal(DriverNullResult, RunDriver("TranslatedForwarderOverGeneratedNull_ReturnsNullInsteadOfThrowing", `namespace Repro
+        Assert.Equal(
+            DriverNullResult,
+            RunDriver("TranslatedForwarderOverGeneratedNull_ReturnsNullInsteadOfThrowing", `namespace Repro
 {
     public static class Driver
     {
@@ -80,7 +82,8 @@ class Issue3848PureForwardingPromotionTests {
             }
         }
     }
-}`, ("Models.cs", GeneratedModelSource), ("Computer.cs", ForwarderSource)))
+}`, ("Models.cs", GeneratedModelSource), ("Computer.cs", ForwarderSource))
+        )
     }
 
     /// The same repro, read as shapes: the forwarder's return type is promoted,
@@ -125,7 +128,10 @@ class Issue3848PureForwardingPromotionTests {
     /// — i.e. let promotion propagate everywhere — and this test fails.
     @Fact
     func ForwardedValue_WrittenToHandAuthoredSink_StillGetsItsAssertion() {
-        let printed = Translate(("Models.cs", GeneratedModelSource), ("Computer.cs", ForwarderSource), ("Sink.cs", `namespace Repro
+        let printed = Translate(
+            ("Models.cs", GeneratedModelSource),
+            ("Computer.cs", ForwarderSource),
+            ("Sink.cs", `namespace Repro
 {
     public sealed class Bookmark
     {
@@ -139,7 +145,8 @@ class Issue3848PureForwardingPromotionTests {
             Target = Computer.Peek(fallback),
         };
     }
-}`))
+}`)
+        )
         // `Bookmark.Target` is hand-authored and non-null; the forwarded value
         // is `Uri?`; the bridge is the assertion, exactly as before.
         Assert.Contains("Target Uri", printed["Sink.cs"], StringComparison.Ordinal)

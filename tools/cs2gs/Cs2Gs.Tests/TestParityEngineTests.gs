@@ -87,12 +87,15 @@ open class TestParityEngineTests {
         Assert.All(parsedNet10, (r TestCaseOutcome) -> Assert.Equal("net10.0", r.TargetFramework))
         let parsedNet9 = TrxParser.ParseFile(filenameFallbackTrx, requireNames: true)
         Assert.All(parsedNet9, (r TestCaseOutcome) -> Assert.Equal("net9.0", r.TargetFramework))
-        let multiTfmOracle = CSharpTestOracle.CreateFromListTestsOutput("Sample.Tests", `Test run for /work/net9.0/Sample.Tests/bin/Release/net9.0/Sample.Tests.dll (x64)
+        let multiTfmOracle = CSharpTestOracle.CreateFromListTestsOutput(
+            "Sample.Tests",
+            `Test run for /work/net9.0/Sample.Tests/bin/Release/net9.0/Sample.Tests.dll (x64)
 Test run for /work/net9.0/Sample.Tests/bin/Release/net10.0/Sample.Tests.dll (x64)
 The following Tests are available:
     Sample.Tests.A.Cells
 The following Tests are available:
-    Sample.Tests.A.Cells`)
+    Sample.Tests.A.Cells`
+        )
         let testsByFramework = multiTfmOracle.TestsByFramework!!
         Assert.Equal(2, testsByFramework.Count)
         Assert.True(testsByFramework.ContainsKey("net9.0"))
@@ -112,9 +115,12 @@ The following Tests are available:
 </TestRun>`)
         let parsedNet35 = TrxParser.ParseFile(net35Trx, requireNames: true)
         Assert.All(parsedNet35, (r TestCaseOutcome) -> Assert.Equal("net35", r.TargetFramework))
-        let net35Oracle = CSharpTestOracle.CreateFromListTestsOutput("Sample.Tests", `Test run for /repo/out/bin/Release/net35/Sample.Tests.dll (.NETFramework,Version=v3.5)
+        let net35Oracle = CSharpTestOracle.CreateFromListTestsOutput(
+            "Sample.Tests",
+            `Test run for /repo/out/bin/Release/net35/Sample.Tests.dll (.NETFramework,Version=v3.5)
 The following Tests are available:
-    Sample.Tests.A.Cells`)
+    Sample.Tests.A.Cells`
+        )
         Assert.True(TestNameParity.Compare(net35Oracle, parsedNet35).IsMatch)
 
         let windowsTrx = Path.Combine(dir, "parity-net10.0-windows.trx")
@@ -126,17 +132,23 @@ The following Tests are available:
 </TestRun>`)
         let parsedWindows = TrxParser.ParseFile(windowsTrx, requireNames: true)
         Assert.All(parsedWindows, (r TestCaseOutcome) -> Assert.Equal("net10.0-windows", r.TargetFramework))
-        let windowsOracle = CSharpTestOracle.CreateFromListTestsOutput("Sample.Tests", `Test run for /repo/out/bin/Release/net10.0-windows/Sample.Tests.dll (x64)
+        let windowsOracle = CSharpTestOracle.CreateFromListTestsOutput(
+            "Sample.Tests",
+            `Test run for /repo/out/bin/Release/net10.0-windows/Sample.Tests.dll (x64)
 The following Tests are available:
-    Sample.Tests.A.Cells`)
+    Sample.Tests.A.Cells`
+        )
         Assert.True(TestNameParity.Compare(windowsOracle, parsedWindows).IsMatch)
 
-        let customOutOracle = CSharpTestOracle.CreateFromListTestsOutput("Own.Tests", `Test run for /work/net9.0/artifacts/current/Own.Tests.dll (.NETCoreApp,Version=v8.0)
+        let customOutOracle = CSharpTestOracle.CreateFromListTestsOutput(
+            "Own.Tests",
+            `Test run for /work/net9.0/artifacts/current/Own.Tests.dll (.NETCoreApp,Version=v8.0)
 The following Tests are available:
     Own.Tests.A.Cells
 Test run for /work/net9.0/artifacts/current/Own.Tests.dll (.NETCoreApp,Version=v10.0)
 The following Tests are available:
-    Own.Tests.A.Cells`)
+    Own.Tests.A.Cells`
+        )
         let customOutBuckets = customOutOracle.TestsByFramework!!
         Assert.Equal(2, customOutBuckets.Count)
         Assert.True(customOutBuckets.ContainsKey("net8.0"))

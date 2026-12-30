@@ -203,8 +203,21 @@ Console.WriteLine("after")`)
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
             let appLog = Compile(tempDir, "App.gs", source, appPath, "/target:exe")
-            Assert.False(File.Exists(appPath), (`'` + "$name" + `': a ` + "\u0060" + `nil` + "\u0060" + ` reaching a non-nullable slot must be a compile error, not a
-`) + "run-time NullReferenceException. Log:\n" + appLog)
+            Assert.False(
+                File.Exists(appPath),
+                (
+                    `'` +
+                        "$name" +
+                        `': a ` +
+                        "\u0060" +
+                        `nil` +
+                        "\u0060" +
+                        ` reaching a non-nullable slot must be a compile error, not a
+`
+                ) +
+                    "run-time NullReferenceException. Log:\n" +
+                    appLog
+            )
             Assert.Contains("GS0154", appLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)

@@ -223,8 +223,19 @@ main2()`
             )
             Assert.False(
                 File.Exists(controlPath),
-                (`a ` + "\u0060" + `[]Foo` + "\u0060" + ` must not reach ` + "\u0060" + `object[]` + "\u0060" + ` either. Log:
-` + "$controlLog")
+                (
+                    `a ` +
+                        "\u0060" +
+                        `[]Foo` +
+                        "\u0060" +
+                        ` must not reach ` +
+                        "\u0060" +
+                        `object[]` +
+                        "\u0060" +
+                        ` either. Log:
+` +
+                        "$controlLog"
+                )
             )
         } finally {
             Directory.Delete(tempDir, recursive: true)

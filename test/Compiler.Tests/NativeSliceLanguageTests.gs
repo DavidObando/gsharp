@@ -94,8 +94,10 @@ func Main() {
                 let invocation = if kind == "method" { "$name[int32](42)" } else { "$name[index](41)" }
                 let sourceMember = switch kind {
                     case "field": "public var $name []Func[int32, int32] = []Func[int32, int32]{func(value int32) int32 { return value + 1 } }"
-                    case "property": (`private var items []Func[int32, int32] = []Func[int32, int32]{func(value int32) int32 { return value + 1 } }
-public prop ` + "$name" + ` []Func[int32, int32] -> items`)
+                    case "property": (
+                        `private var items []Func[int32, int32] = []Func[int32, int32]{func(value int32) int32 { return value + 1 } }
+public prop ` + "$name" + ` []Func[int32, int32] -> items`
+                    )
                     default: "public func $name[T](value T) T { return value }"
                 }
                 let source = (`package SourceStaticImports

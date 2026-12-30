@@ -281,12 +281,17 @@ public static class Consumer
 
     @Fact
     func NullableRecordEnvelope_DoesNotWidenStoredMembers() {
-        let library = CSharpCompilation.Create("Issue4816.Options", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
+        let library = CSharpCompilation.Create(
+            "Issue4816.Options",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
 public sealed class Options
 {
     public string SourceRoot { get; set; }
     public string OutputRoot { get; set; }
-}`)}, CSharpProjectLoader.RuntimeReferences(), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+}`)},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
         using let image = MemoryStream()
         let emit = library.Emit(image)
         Assert.True(emit.Success, string.Join("\n", emit.Diagnostics))
@@ -334,7 +339,9 @@ public static class Fixture
 
     @Fact
     func ImportedGenericSubstitution_PreservesNullableValueContract() {
-        let library = CSharpCompilation.Create("Issue4816.Imported", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+        let library = CSharpCompilation.Create(
+            "Issue4816.Imported",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 namespace Issue4816Imported
 {
     public sealed class Box<T>
@@ -351,7 +358,10 @@ namespace Issue4816Imported
         public static string NonNullProperty { get; } = "property";
         public static int Accept(string value) => value.Length;
     }
-}`)}, CSharpProjectLoader.RuntimeReferences(), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+}`)},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
         let root = Path.Combine(Path.GetTempPath(), "cs2gs-4816-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(root)
         try {

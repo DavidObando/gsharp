@@ -531,7 +531,8 @@ public static class Obj {
     func WrappedRefStorage_UsesCentralWriteProof(target string, readOnly bool) {
         let modifier = if readOnly { "readonly " } else { string.Empty }
         let mutation = if readOnly { "_ = alias;" } else { "alias = null;" }
-        let loaded = CSharpProjectLoader.LoadInMemory([](string, string){("Wrapped.cs", (`using System.Collections.Generic;
+        let loaded = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("Wrapped.cs", (`using System.Collections.Generic;
 public static class Obj {
     public static IEnumerable<(string Text, int Code)> Rows(bool choose) {
         string text = choose ? null : "x";
@@ -541,7 +542,8 @@ public static class Obj {
             yield return (text, 1);
         }
     }
-}`))})
+}`))}
+        )
         Assert.True(loaded.BoundWithoutErrors, string.Join(Environment.NewLine, loaded.ErrorDiagnostics))
         let document = Assert.Single(loaded.Documents)
         let context = TranslationContext(loaded.Compilation, document.SemanticModel, document.FilePath)
@@ -934,14 +936,17 @@ public static class Consumer {
     @InlineData(true, false)
     @InlineData(true, true)
     func ConstructedContractReferences_UseSiblingTupleEvidence(nullableConsumer bool, siblingContract bool) {
-        let producer = CSharpProjectLoader.LoadInMemory([](string, string){("Producer.cs", `using System.Collections.Generic;
+        let producer = CSharpProjectLoader
+            .LoadInMemory([](string, string){("Producer.cs", `using System.Collections.Generic;
 public interface IRows<T> { IEnumerable<T> Rows(); }
 public sealed class MissingRows : IRows<(string Text, int Code)> {
     public IEnumerable<(string Text, int Code)> Rows() {
         string text = null;
         yield return (text, 1);
     }
-}`)}).Compilation.WithAssemblyName("ConstructedProducer")
+}`)})
+            .Compilation
+            .WithAssemblyName("ConstructedProducer")
         using let image = MemoryStream()
         let emitted = producer.Emit(image)
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))

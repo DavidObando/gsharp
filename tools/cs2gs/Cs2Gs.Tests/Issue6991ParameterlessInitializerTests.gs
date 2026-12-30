@@ -118,7 +118,8 @@ public static class Demo {
 
     @Fact
     func KeepsEquivalentPrimaryStructLiteralsAndPreservesSetterEffects() {
-        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`public struct Item { public int V; }
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+            `public struct Item { public int V; }
 public record struct Plain(int X) { public int V { get; set; } }
 public record struct Init(int X) { public int V { get; init; } }
 public record struct Nested(int X) { public Item I; }
@@ -154,7 +155,10 @@ public static class Demo {
         return $"{p.V}:{i.V}:{n.I.V}:{c.F}:{c.Log}:{captured.X}:{captured.V}:{auto.X}:{effect.V}:{count}:{s.A}:{s.F}:{r.F}";
     }
 }
-`, strictIl: true, expectedOutput: "5:5:5:0:6:0:5:5:5:0:0:0:0")
+`,
+            strictIl: true,
+            expectedOutput: "5:5:5:0:6:0:5:5:5:0:0:0:0"
+        )
         Assert.Contains("Plain{V: 5}", translated)
         Assert.Contains("Init{V: 5}", translated)
         Assert.Contains("Nested{I:", translated)

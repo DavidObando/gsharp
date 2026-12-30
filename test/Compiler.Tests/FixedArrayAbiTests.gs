@@ -10904,11 +10904,7 @@ public interface Child: Left,Right { }
 namespace MultipleInterfaces {
     public interface Parent<T> { T Echo(T value); }
     public interface Child: ` + (
-            if reverse {
-                "Parent<string>,Parent<int>"
-            } else {
-                "Parent<int>,Parent<string>"
-            }
+            if reverse { "Parent<string>,Parent<int>" } else { "Parent<int>,Parent<string>" }
         ) + ` { }
     public sealed class Implementation: Child {
         public int Echo(int value) => value + 1;

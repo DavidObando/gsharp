@@ -417,7 +417,11 @@ async func Read(ch chan[int32]) int32 {
             yield []object{"class Holder : Parent { init() : base(LAMBDA) {} }", "Holder().Read"}
         }
 
-        private func InitializerProgram(declaration string, access string, body string) string -> `package InitializerSpanTemporary
+        private func InitializerProgram(
+            declaration string,
+            access string,
+            body string
+        ) string -> `package InitializerSpanTemporary
 import System
 import System.Threading.Tasks
 class Helpers {

@@ -655,8 +655,14 @@ open class GsharpTestProjectRunner {
             "  </ItemGroup>\n" +
             "\n" +
             "  <ItemGroup>\n" +
-            (`    <ProjectReference Include="..\` + "${project.LibraryName}" + `\` + "${project.LibraryName}" + `.gsproj" />
-`) +
+            (
+                `    <ProjectReference Include="..\` +
+                    "${project.LibraryName}" +
+                    `\` +
+                    "${project.LibraryName}" +
+                    `.gsproj" />
+`
+            ) +
             "  </ItemGroup>\n" +
             "\n" +
             "</Project>\n"

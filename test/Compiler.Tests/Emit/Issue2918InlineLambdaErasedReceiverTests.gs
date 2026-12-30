@@ -1475,8 +1475,10 @@ stderr:
                     Assert.NotEmpty(EmittedFixture.Load(contractsPath).GetTypes())
                     Assert.NotEmpty(EmittedFixture.Load(assemblyPath).GetTypes())
                     let runtimeOutput = Run(assemblyPath, directory)
-                    throw XunitException("Expected ambiguous delegate overloads to be rejected, " + (`but the program ran with output:
-` + "$runtimeOutput"))
+                    throw XunitException(
+                        "Expected ambiguous delegate overloads to be rejected, " + (`but the program ran with output:
+` + "$runtimeOutput")
+                    )
                 }
                 return output
             } finally {

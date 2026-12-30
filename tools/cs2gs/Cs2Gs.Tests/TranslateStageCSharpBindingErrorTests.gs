@@ -72,8 +72,12 @@ open class TranslateStageCSharpBindingErrorTests {
             return
         }
         let projectDir = NewScratchDir("translate-csharp-missing-member")
-        let projectPath = WriteProject(projectDir, "MissingMember.csproj", `public class Entity { public string Present { get; set; } }
-public class Consumer { public string Read(Entity e) { string reason = e.FailureReason; return reason; } }`)
+        let projectPath = WriteProject(
+            projectDir,
+            "MissingMember.csproj",
+            `public class Entity { public string Present { get; set; } }
+public class Consumer { public string Read(Entity e) { string reason = e.FailureReason; return reason; } }`
+        )
         let logContent = await RunTranslateAndReadLogAsync(compiler, projectDir, projectPath, "test/MissingMember")
         Assert.Contains("CS1061", logContent)
         Assert.Contains("FailureReason", logContent)

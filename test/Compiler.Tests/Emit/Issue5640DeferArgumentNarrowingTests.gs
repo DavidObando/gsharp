@@ -272,7 +272,9 @@ func Run(ref text string?) int32 {
     return text.Length
 }
 Console.WriteLine(Run(ref Box.G))`, "", "run", "7"}
-            yield []object{"d12_5640_defer_uninvoked_function_literal_with_try_filter_keeps_external_callable_alias", `import System
+            yield []object{
+                "d12_5640_defer_uninvoked_function_literal_with_try_filter_keeps_external_callable_alias",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -291,7 +293,11 @@ func Run(callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }))`, "", "run", "7"}
+Console.WriteLine(Run(func() { }))`,
+                "",
+                "run",
+                "7"
+            }
             yield []object{"d13_5640_defer_eager_target_assigning_external_callable_keeps_alias", `import System
 class C {
     var Value int32 = 7
@@ -306,7 +312,9 @@ func Run(callback () -> void) int32 {
     return x.Value
 }
 Console.WriteLine(Run(func() { }))`, "", "run", "7"}
-            yield []object{"d14_5640_defer_invoked_function_literal_with_try_filter_removes_external_callable_alias", `import System
+            yield []object{
+                "d14_5640_defer_invoked_function_literal_with_try_filter_removes_external_callable_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -330,7 +338,11 @@ func Run(callback () -> void, ex Exception) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }, Exception("x")))`, "GS0158@23:14", "reject", ""}
+Console.WriteLine(Run(func() { }, Exception("x")))`,
+                "GS0158@23:14",
+                "reject",
+                ""
+            }
             yield []object{"d15_5640_reassigning_external_callable_after_unknown_call_keeps_alias", `import System
 class C {
     var Value int32 = 7
@@ -400,7 +412,9 @@ func Run(callback () -> void) int32 {
     return x.Value
 }
 Console.WriteLine(Run(func() { }))`, "GS0158@16:14", "reject", ""}
-            yield []object{"d18_5640_variable_declaration_evaluates_initializer_before_recording_method_group_alias", `import System
+            yield []object{
+                "d18_5640_variable_declaration_evaluates_initializer_before_recording_method_group_alias",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -419,7 +433,11 @@ func Run() int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run())`, "", "run", "7"}
+Console.WriteLine(Run())`,
+                "",
+                "run",
+                "7"
+            }
             yield []object{"d19_5640_defer_explicit_delegate_invoke_runs_after_callable_argument", `import System
 class C {
     var Value int32 = 7
@@ -439,7 +457,9 @@ func Run(callback () -> void) int32 {
     return x.Value
 }
 Console.WriteLine(Run(func() { }))`, "GS0158@17:14", "reject", ""}
-            yield []object{"d20_5640_defer_callable_argument_provenance_snapshotted_before_later_argument", `import System
+            yield []object{
+                "d20_5640_defer_callable_argument_provenance_snapshotted_before_later_argument",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -460,8 +480,14 @@ func Run(callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }))`, "GS0158@20:14", "reject", ""}
-            yield []object{"d21_5640_defer_invoked_literal_calls_passed_closure_after_external_assignment", `import System
+Console.WriteLine(Run(func() { }))`,
+                "GS0158@20:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d21_5640_defer_invoked_literal_calls_passed_closure_after_external_assignment",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -479,8 +505,14 @@ func Run(callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }))`, "GS0158@17:14", "reject", ""}
-            yield []object{"d22_5640_defer_explicit_delegate_invoke_calls_passed_closure_after_external_assignment", `import System
+Console.WriteLine(Run(func() { }))`,
+                "GS0158@17:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d22_5640_defer_explicit_delegate_invoke_calls_passed_closure_after_external_assignment",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -501,8 +533,14 @@ func Run(callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }))`, "GS0158@20:14", "reject", ""}
-            yield []object{"d23_5640_defer_ignored_callable_argument_does_not_overwrite_non_external_alias", `import System
+Console.WriteLine(Run(func() { }))`,
+                "GS0158@20:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d23_5640_defer_ignored_callable_argument_does_not_overwrite_non_external_alias",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -518,7 +556,11 @@ func Run(callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(func() { }))`, "GS0158@15:14", "reject", ""}
+Console.WriteLine(Run(func() { }))`,
+                "GS0158@15:14",
+                "reject",
+                ""
+            }
             yield []object{"d24_5640_defer_repeated_invocation_preserves_captured_parameter_provenance", `import System
 class C {
     var Value int32 = 7
@@ -581,7 +623,9 @@ func Run(stop bool, callback () -> void) int32 {
     return x.Value
 }
 Console.WriteLine(Run(true, func() { }))`, "GS0158@17:14", "reject", ""}
-            yield []object{"d27_5640_defer_repeated_noncapturing_invocation_replaces_parameter_provenance", `import System
+            yield []object{
+                "d27_5640_defer_repeated_noncapturing_invocation_replaces_parameter_provenance",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -606,7 +650,11 @@ func Run(choose bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "", "run", "7"}
+Console.WriteLine(Run(true, func() { }))`,
+                "",
+                "run",
+                "7"
+            }
             yield []object{"d28_5640_defer_conditional_out_argument_invalidates_external_callable_alias", `import System
 class C {
     var Value int32 = 7
@@ -627,7 +675,9 @@ func Run(choose bool, callback () -> void) int32 {
 }
 Console.WriteLine(Run(true, func() { }))`, "GS0158@17:14", "reject", ""}
             // Early return inside `try`/`finally` in an invoked literal joins returning callable state through `finally`.
-            yield []object{"d29_5640_defer_invoked_literal_try_finally_return_preserves_returning_branch_state", `import System
+            yield []object{
+                "d29_5640_defer_invoked_literal_try_finally_return_preserves_returning_branch_state",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -651,7 +701,11 @@ func Run(stop bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "GS0158@23:14", "reject", ""}
+Console.WriteLine(Run(true, func() { }))`,
+                "GS0158@23:14",
+                "reject",
+                ""
+            }
             yield []object{"d30_5640_defer_repeated_invocation_preserves_captured_local_provenance", `import System
 class C {
     var Value int32 = 7
@@ -678,7 +732,9 @@ func Run(callback () -> void) int32 {
     return x.Value
 }
 Console.WriteLine(Run(func() { }))`, "GS0158@24:14", "reject", ""}
-            yield []object{"d31_5640_defer_invoked_literal_terminating_finally_replays_pending_try_return", `import System
+            yield []object{
+                "d31_5640_defer_invoked_literal_terminating_finally_replays_pending_try_return",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -702,8 +758,14 @@ func Run(stop bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "GS0158@23:14", "reject", ""}
-            yield []object{"d32_5640_defer_invoked_literal_catch_entry_includes_unknown_call_invalidation", `import System
+Console.WriteLine(Run(true, func() { }))`,
+                "GS0158@23:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d32_5640_defer_invoked_literal_catch_entry_includes_unknown_call_invalidation",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -725,7 +787,11 @@ func Run(ex Exception, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(Exception("boom"), func() { }))`, "GS0158@21:14", "reject", ""}
+Console.WriteLine(Run(Exception("boom"), func() { }))`,
+                "GS0158@21:14",
+                "reject",
+                ""
+            }
             yield []object{"d33_5640_defer_repeated_callback_argument_executes_to_fixed_point", `import System
 class C {
     var Value int32 = 7
@@ -749,7 +815,9 @@ Console.WriteLine(Run(func(f Action) int32 {
     f()
     return 1
 }, func() { }))`, "GS0158@17:14", "reject", ""}
-            yield []object{"d34_5640_defer_nested_finally_returns_scale_linearly_and_preserve_return_state", `import System
+            yield []object{
+                "d34_5640_defer_nested_finally_returns_scale_linearly_and_preserve_return_state",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -807,8 +875,14 @@ func Run(stop bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "GS0158@57:14", "reject", ""}
-            yield []object{"d35_5640_defer_declaration_copy_of_mixed_external_unknown_callable_preserves_unknown", `import System
+Console.WriteLine(Run(true, func() { }))`,
+                "GS0158@57:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d35_5640_defer_declaration_copy_of_mixed_external_unknown_callable_preserves_unknown",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -828,8 +902,14 @@ func Run(stop bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "GS0158@19:14", "reject", ""}
-            yield []object{"d36_5640_defer_self_assignment_of_mixed_external_unknown_callable_preserves_unknown", `import System
+Console.WriteLine(Run(true, func() { }))`,
+                "GS0158@19:14",
+                "reject",
+                ""
+            }
+            yield []object{
+                "d36_5640_defer_self_assignment_of_mixed_external_unknown_callable_preserves_unknown",
+                `import System
 class C {
     var Value int32 = 7
 }
@@ -848,7 +928,11 @@ func Run(stop bool, callback () -> void) int32 {
     action()
     return x.Value
 }
-Console.WriteLine(Run(true, func() { }))`, "GS0158@18:14", "reject", ""}
+Console.WriteLine(Run(true, func() { }))`,
+                "GS0158@18:14",
+                "reject",
+                ""
+            }
             yield []object{"d37_5707_defer_storage_owner_effects_remove_global_fact", `import System
 class C { var Value int32 = 1 }
 struct Counter { func Bump() { } }

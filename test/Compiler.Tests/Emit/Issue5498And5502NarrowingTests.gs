@@ -673,7 +673,9 @@ func Run(stop bool) int32 {
     return x.Value + y.Value
 }
 func Main() { Console.WriteLine(Run(false)) }`, "", "run", "2"}
-            yield []object{"review_5498_subtype_proof_weakened_by_later_call_and_nil_test_restores_base_only", `import System
+            yield []object{
+                "review_5498_subtype_proof_weakened_by_later_call_and_nil_test_restores_base_only",
+                `import System
 
 open class Base {
     var BaseVal int32 = 1
@@ -699,7 +701,11 @@ func Run() int32 {
     if !TryGet(out x) || x !is Derived || Wrapper(h) || x == nil { return 0 }
     return x.BaseVal + x.DerivedVal
 }
-func Main() { Console.WriteLine(Run()) }`, "GS0158@25:26", "reject", ""}
+func Main() { Console.WriteLine(Run()) }`,
+                "GS0158@25:26",
+                "reject",
+                ""
+            }
             yield []object{"review_5502_plain_struct_literal_lexical_initializer_order", `import System
 
 class C {
@@ -729,7 +735,9 @@ func Run(callback () -> void) int32 {
     return x.Value
 }
 func Main() { Console.WriteLine(Run(func() { })) }`, "GS0158@27:14", "reject", ""}
-            yield []object{"review_5502_uncaptured_alias_saved_in_call_argument_keeps_external_classification", `import System
+            yield []object{
+                "review_5502_uncaptured_alias_saved_in_call_argument_keeps_external_classification",
+                `import System
 
 class C {
     var Value int32 = 1
@@ -753,7 +761,11 @@ func Run(callback () -> void) int32 {
     saved()
     return x.Value
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "", "run", "1"}
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "",
+                "run",
+                "1"
+            }
             yield []object{"review_5502_data_struct_parameterless_ctor_literal_invalidates_alias", `import System
 
 class C {

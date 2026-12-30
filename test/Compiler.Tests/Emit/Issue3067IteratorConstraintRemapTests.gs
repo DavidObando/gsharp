@@ -92,7 +92,12 @@ open class Issue3067IteratorConstraintRemapTests {
 
     shared {
         func ConstraintCases() sequence[[]object] {
-            yield Case("class-constraint", "ClassValues", "11", ConstraintShape.ClassReferencesMethodParameter, `package Issue3067.ClassConstraint
+            yield Case(
+                "class-constraint",
+                "ClassValues",
+                "11",
+                ConstraintShape.ClassReferencesMethodParameter,
+                `package Issue3067.ClassConstraint
 import System
 open class Box[T any] {}
 class IntBox : Box[int32] {}
@@ -101,23 +106,36 @@ func ClassValues[T any, TBox Box[T] init()](value T) sequence[T] {
 }
 for value in ClassValues[int32, IntBox](11) {
     Console.WriteLine(value)
-}`)
-            yield Case("interface-constraint", "InterfaceValues", "22", ConstraintShape.InterfaceReferencesSelf, `package Issue3067.InterfaceConstraint
+}`
+            )
+            yield Case(
+                "interface-constraint",
+                "InterfaceValues",
+                "22",
+                ConstraintShape.InterfaceReferencesSelf,
+                `package Issue3067.InterfaceConstraint
 import System
 func InterfaceValues[T IComparable[T]](value T) sequence[T] {
     yield value
 }
 for value in InterfaceValues[int32](22) {
     Console.WriteLine(value)
-}`)
-            yield Case("new-constraint", "NewValues", "33", ConstraintShape.DefaultConstructor, `package Issue3067.NewConstraint
+}`
+            )
+            yield Case(
+                "new-constraint",
+                "NewValues",
+                "33",
+                ConstraintShape.DefaultConstructor,
+                `package Issue3067.NewConstraint
 import System
 func NewValues[T init()](value T) sequence[T] {
     yield value
 }
 for value in NewValues[int32](33) {
     Console.WriteLine(value)
-}`)
+}`
+            )
             yield Case(
                 "cross-method-constraint",
                 "CrossValues",
@@ -152,7 +170,12 @@ for value in Maker[int32]().MixedValues[string, IntStringPair]("55") {
     Console.WriteLine(value)
 }`
             )
-            yield Case("nested-generic-owner", "NestedValues", "66", ConstraintShape.NestedOwnerAndMethod, `package Issue3067.NestedOwner
+            yield Case(
+                "nested-generic-owner",
+                "NestedValues",
+                "66",
+                ConstraintShape.NestedOwnerAndMethod,
+                `package Issue3067.NestedOwner
 import System
 class Outer[TOuter any] {
     struct Inner[TInner any] {
@@ -164,7 +187,8 @@ class Outer[TOuter any] {
 var inner = Outer[int32].Inner[string]{}
 for value in inner.NestedValues[int32](66) {
     Console.WriteLine(value)
-}`)
+}`
+            )
             yield Case(
                 "enclosing-parameter-constraint",
                 "EnclosingValues",
@@ -181,15 +205,26 @@ for value in Owner[int32]().EnclosingValues(77) {
     Console.WriteLine(value)
 }`
             )
-            yield Case("non-generic-control", "PlainValues", "88", ConstraintShape.NonGeneric, `package Issue3067.NonGeneric
+            yield Case(
+                "non-generic-control",
+                "PlainValues",
+                "88",
+                ConstraintShape.NonGeneric,
+                `package Issue3067.NonGeneric
 import System
 func PlainValues(value int32) sequence[int32] {
     yield value
 }
 for value in PlainValues(88) {
     Console.WriteLine(value)
-}`)
-            yield Case("async-iterator", "AsyncValues", "99", ConstraintShape.InterfaceReferencesSelf, `package Issue3067.AsyncInterfaceConstraint
+}`
+            )
+            yield Case(
+                "async-iterator",
+                "AsyncValues",
+                "99",
+                ConstraintShape.InterfaceReferencesSelf,
+                `package Issue3067.AsyncInterfaceConstraint
 import System
 import System.Collections.Generic
 import System.Threading.Tasks
@@ -203,7 +238,8 @@ async func Read[T any](values IAsyncEnumerable[T]) Task[T] {
     }
     return default(T)
 }
-Console.WriteLine(Read[int32](AsyncValues[int32](99)).GetAwaiter().GetResult())`)
+Console.WriteLine(Read[int32](AsyncValues[int32](99)).GetAwaiter().GetResult())`
+            )
         }
 
         func DriverMatrix() sequence[[]object] {

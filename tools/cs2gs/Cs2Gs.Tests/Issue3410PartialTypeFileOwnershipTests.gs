@@ -19,12 +19,14 @@ import Xunit
 open class Issue3410PartialTypeFileOwnershipTests {
     @Fact
     func StatementBinderParts_KeepMembersInDeclaringFiles_AndBindDeterministically() {
-        let files [](FileName string, Source string) = [](FileName string, Source string){("StatementBinder.Blocks.cs", `namespace Demo;
+        let files [](FileName string, Source string) = [](FileName string, Source string){
+            ("StatementBinder.Blocks.cs", `namespace Demo;
 
 internal sealed partial class StatementBinder
 {
     private static bool BindBlock(BoundExpression expression) => expression != null;
-}`), ("StatementBinder.Jumps.cs", `namespace Demo;
+}`),
+            ("StatementBinder.Jumps.cs", `namespace Demo;
 
 internal class BoundExpression { }
 
@@ -58,7 +60,8 @@ internal sealed partial class StatementBinder
 
         return false;
     }
-}`)}
+}`)
+        }
         let first = Translate(files)
         let second = Translate(files)
         Assert.Equal(first, second)

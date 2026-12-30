@@ -99,10 +99,13 @@ func Invalid(value int32?) int32 {
                 let exitCode = Program.Main(
                     []string{"/out:" + outputPath, "/target:exe", "/targetframework:net10.0", sourcePath}
                 )
-                Assert.True(exitCode == 0, (`StackUnexpected fingerprint ` + "$ExactOahuCliFingerprint" + ` must be clean.
+                Assert.True(
+                    exitCode == 0,
+                    (`StackUnexpected fingerprint ` + "$ExactOahuCliFingerprint" + ` must be clean.
 `) + (`compile failed (` + "$exitCode" + `):
 ` + "$stdout" + `
-` + "$stderr"))
+` + "$stderr")
+                )
             } finally {
                 Console.SetOut(previousOut)
                 Console.SetError(previousError)

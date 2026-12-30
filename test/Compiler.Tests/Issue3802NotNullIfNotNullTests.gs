@@ -126,8 +126,11 @@ Console.WriteLine(F("a/b/c.cs"))
 `
             let outPath = Path.Combine(tempDir, "anti.dll")
             let (compileExit, compileLog) = Compile(tempDir, source, outPath)
-            Assert.True(compileExit != 0, (`'` + "$name" + `': an unannotated nullable imported member must still be rejected:
-`) + compileLog)
+            Assert.True(
+                compileExit != 0,
+                (`'` + "$name" + `': an unannotated nullable imported member must still be rejected:
+`) + compileLog
+            )
             Assert.Contains("GS0155", compileLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)

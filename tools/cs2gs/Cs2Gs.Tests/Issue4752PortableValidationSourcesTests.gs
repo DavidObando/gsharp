@@ -742,8 +742,10 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         }
 
         private func Facts(count int32) string -> "public class Tests {\n" +
-            string.Concat(Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
-`))) +
+            string.Concat(
+                Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
+`))
+            ) +
             "}\n"
 
         private func Write(path string, text string) {

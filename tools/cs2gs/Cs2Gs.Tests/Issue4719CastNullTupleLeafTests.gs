@@ -3052,14 +3052,17 @@ public static class Obj {
         strictImplementation bool
     ) {
         let strict = strictDefinition || strictImplementation
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Rows.cs", (`public sealed partial class Rows {
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("Rows.cs", (`public sealed partial class Rows {
     #nullable ` + "${(if strictDefinition { "enable" } else { "disable" })}" + `
     public partial int this[(string Required, string? Optional, int Code) row] { get; }
     #nullable ` + "${(if strictImplementation { "enable" } else { "disable" })}" + `
     public partial int this[(string Required, string? Optional, int Code) row] {
         get { return row.Code; }
     }
-}`))}, CSharpProjectLoader.RuntimeReferences())
+}`))},
+            CSharpProjectLoader.RuntimeReferences()
+        )
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         let analyzer = Assert.IsAssignableFrom[Type](
             typeof(CSharpTypeMapper).Assembly.GetType("Cs2Gs.Translator.ObliviousNullabilityAnalyzer")
@@ -4611,7 +4614,8 @@ public static class Obj {
         ](() -> CSharpProjectLoader.RuntimeReferences().Append(CachedFixtureReference.Value).ToArray())
 
         private func CompileFixtureBytes() []uint8 {
-            let fixture = CSharpProjectLoader.LoadInMemory([](string, string){("Fixture.cs", `namespace Issue4719Fixture {
+            let fixture = CSharpProjectLoader.LoadInMemory(
+                [](string, string){("Fixture.cs", `namespace Issue4719Fixture {
     public sealed class Box {
         public static explicit operator Box(string text) => new Box();
         public static implicit operator Box(int? value) { Probe.Calls++; return new Box(); }
@@ -4851,7 +4855,8 @@ public static class Obj {
         public static string Text(bool missing) { Calls++; return missing ? null : "x"; }
         public static int? Number(bool present) { Calls++; return present ? 7 : null; }
     }
-}`)})
+}`)}
+            )
             Assert.True(fixture.BoundWithoutErrors, string.Join(Environment.NewLine, fixture.ErrorDiagnostics))
             using let stream = MemoryStream()
             let emitted = fixture

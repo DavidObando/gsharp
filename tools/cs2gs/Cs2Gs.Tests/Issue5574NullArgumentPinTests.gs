@@ -771,11 +771,7 @@ public class Payload {
 public class Sink { public virtual string Take(Payload value) => "taken"; }
 public static class Use {
     static List<Node> Create(Payload value) => new List<Node> { ` + (
-            if suppressed {
-                "((value!))"
-            } else {
-                "value"
-            }
+            if suppressed { "((value!))" } else { "value" }
         ) + ` };
     public static string Run() => Create(default(Payload)!).Count.ToString();
 }`))

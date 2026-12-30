@@ -11,13 +11,16 @@ import Xunit
 class Issue6780ChainLayoutTests {
     @Fact
     func Format_LaysOutAChainThroughANullAssertionLinkByLink() {
-        FormatterAssertions.Formats(`func Read(delta Delta) string -> typeof(Delta).GetProperty("BodyLocalFallbackReason", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(delta)?.ToString() ?? "(none)"
-`, `func Read(delta Delta) string -> typeof(Delta)
+        FormatterAssertions.Formats(
+            `func Read(delta Delta) string -> typeof(Delta).GetProperty("BodyLocalFallbackReason", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(delta)?.ToString() ?? "(none)"
+`,
+            `func Read(delta Delta) string -> typeof(Delta)
     .GetProperty("BodyLocalFallbackReason", BindingFlags.Instance | BindingFlags.NonPublic)!!
     .GetValue(delta)
     ?.ToString() ??
     "(none)"
-`)
+`
+        )
     }
 
     @Fact

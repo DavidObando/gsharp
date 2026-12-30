@@ -145,8 +145,10 @@ func Wrong() {
                 try {
                     IlVerifier.Verify(outputPath)
                 } catch (ex XunitException) {
-                    throw XunitException((`Exact issue fingerprints must fall from 3 to 0 (` + "$fingerprintContext" + `).
-` + "${ex.Message}"))
+                    throw XunitException(
+                        (`Exact issue fingerprints must fall from 3 to 0 (` + "$fingerprintContext" + `).
+` + "${ex.Message}")
+                    )
                 }
                 let startInfo = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,

@@ -544,7 +544,9 @@ func Run() int32 -> TakeNode5883(cast[Expression[Func[Card5883]]](() -> Card5883
         return (() -> x, 0)
     }
 }`)
-            yield AcceptedRow("ok-imported-annotated-nullable-delegate", `func CheckInferred[T class]() T? -> StrictSink5686.Eval(() -> MaybeRef[T]())
+            yield AcceptedRow(
+                "ok-imported-annotated-nullable-delegate",
+                `func CheckInferred[T class]() T? -> StrictSink5686.Eval(() -> MaybeRef[T]())
 func Run() string? {
     let a = StrictSink5686.TakeNullable(() -> Maybe())
     let b = StrictSink5686.TakeNullableArg((x) -> Maybe())
@@ -555,7 +557,8 @@ func Run() string? {
     let g = StrictSink5686.UseMixedTuple(MaybeBox(), (x) -> ("ok", x))
     let h = CheckInferred[string]()
     return a ?? b ?? c ?? d ?? e ?? f ?? g.Item1 ?? h
-}`)
+}`
+            )
             yield AcceptedRow("ok-fixed-expression-tree-return", `class StaticTree5686 {
     var TakeField (Expression[Func[int32, string]]) -> string? = (e Expression[Func[int32, string]]) -> e.Compile()(1)
     shared {

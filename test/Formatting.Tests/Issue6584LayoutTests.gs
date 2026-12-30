@@ -14,42 +14,54 @@ import Xunit
 class Issue6584LayoutTests {
     @Fact
     func Format_NestsTheWrappedArgumentsOfAChainLinkUnderTheLink() {
-        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim()).Where((entry string) -> entry.Length > 0).Aggregate((left string, right string) -> left + ", " + right + " and some more text to make this argument list wrap", (all string) -> all.Trim())
-`, `func Index(entries IEnumerable[string]) string -> entries
+        FormatterAssertions.Formats(
+            `func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim()).Where((entry string) -> entry.Length > 0).Aggregate((left string, right string) -> left + ", " + right + " and some more text to make this argument list wrap", (all string) -> all.Trim())
+`,
+            `func Index(entries IEnumerable[string]) string -> entries
     .Select((entry string) -> entry.Trim())
     .Where((entry string) -> entry.Length > 0)
     .Aggregate(
         (left string, right string) -> left + ", " + right + " and some more text to make this argument list wrap",
         (all string) -> all.Trim()
     )
-`)
+`
+        )
     }
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstCallWrapsLinkByLink() {
-        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough").Aggregate((left string, right string) -> left + ", " + right)
-`, `func Index(entries IEnumerable[string]) string -> entries
+        FormatterAssertions.Formats(
+            `func Index(entries IEnumerable[string]) string -> entries.Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough").Aggregate((left string, right string) -> left + ", " + right)
+`,
+            `func Index(entries IEnumerable[string]) string -> entries
     .Select((entry string) -> entry.Trim() + " with a suffix that makes this lambda long enough")
     .Aggregate((left string, right string) -> left + ", " + right)
-`)
+`
+        )
     }
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstGenericCallWrapsLinkByLink() {
-        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
-`, `func Index(entries IEnumerable[string]) string -> entries
+        FormatterAssertions.Formats(
+            `func Index(entries IEnumerable[string]) string -> entries.Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+`,
+            `func Index(entries IEnumerable[string]) string -> entries
     .Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long")
     .Aggregate((left string, right string) -> left + ", " + right)
-`)
+`
+        )
     }
 
     @Fact
     func Format_LaysOutATwoLinkChainWhoseFirstNullableGenericCallWrapsLinkByLink() {
-        FormatterAssertions.Formats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
-`, `func Index(entries IEnumerable[string]) string -> entries
+        FormatterAssertions.Formats(
+            `func Index(entries IEnumerable[string]) string -> entries.Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+`,
+            `func Index(entries IEnumerable[string]) string -> entries
     .Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long")
     .Aggregate((left string, right string) -> left + ", " + right)
-`)
+`
+        )
     }
 
     @Fact
@@ -118,8 +130,10 @@ func Literal() []int32 -> []int32{1, 2}
 
     @Fact
     func Format_KeepsTheArgumentsOfAChainReceiverCallUnderTheCall() {
-        FormatterAssertions.Formats(`let platformNilChecks = ChoiceOption("platform-nil-checks", "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).", "on", "off", "true", "false", "+", "-").WithOptionalValue().WithAliases("platformnilchecks")
-`, `let platformNilChecks = ChoiceOption(
+        FormatterAssertions.Formats(
+            `let platformNilChecks = ChoiceOption("platform-nil-checks", "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).", "on", "off", "true", "false", "+", "-").WithOptionalValue().WithAliases("platformnilchecks")
+`,
+            `let platformNilChecks = ChoiceOption(
     "platform-nil-checks",
     "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).",
     "on",
@@ -131,7 +145,8 @@ func Literal() []int32 -> []int32{1, 2}
 )
     .WithOptionalValue()
     .WithAliases("platformnilchecks")
-`)
+`
+        )
     }
 
     @Fact
@@ -452,8 +467,11 @@ func Literal() []int32 -> []int32{1, 2}
 }.Length
 `
         FormatterAssertions.Formats(brokenWithSuffix, brokenWithSuffix)
-        FormatterAssertions.Formats(`func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
-`, brokenWithSuffix)
+        FormatterAssertions.Formats(
+            `func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+`,
+            brokenWithSuffix
+        )
     }
 
     @Fact

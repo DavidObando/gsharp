@@ -192,7 +192,9 @@ public sealed class State
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
 </Project>`)
-            File.WriteAllText(Path.Combine(sourceRoot, "A.GeneratedPart.cs"), `using CommunityToolkit.Mvvm.ComponentModel;
+            File.WriteAllText(
+                Path.Combine(sourceRoot, "A.GeneratedPart.cs"),
+                `using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Issue2641.Models;
 
@@ -200,7 +202,8 @@ public partial class BookItemViewModel : ObservableObject
 {
     [ObservableProperty]
     private bool isSelected;
-}`)
+}`
+            )
             File.WriteAllText(Path.Combine(sourceRoot, "B.SourcePart.cs"), `namespace Issue2641.Models;
 
 public partial class BookItemViewModel

@@ -1078,7 +1078,9 @@ public static class Holder
     shared {
         private func CompileFilterInFinally(dir string, invalidTail bool) string {
             let dll = Path.Combine(dir, "filter.dll")
-            let compilation = CSharpCompilation.Create("filter", []SyntaxTree{CSharpSyntaxTree.ParseText(`public static class FilterFixture {
+            let compilation = CSharpCompilation.Create(
+                "filter",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`public static class FilterFixture {
 public static int Run() {
     try { return 1; }
     finally {
@@ -1086,12 +1088,13 @@ public static int Run() {
         catch (System.Exception ex) when (ex is System.InvalidOperationException) {}
     }
 }
-}`)}, []PortableExecutableReference{
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
-            }, CSharpCompilationOptions(
-                OutputKind.DynamicallyLinkedLibrary,
-                optimizationLevel: OptimizationLevel.Release
-            ))
+}`)},
+                []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)},
+                CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary,
+                    optimizationLevel: OptimizationLevel.Release
+                )
+            )
             let emit = compilation.Emit(dll)
             Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
             if invalidTail {

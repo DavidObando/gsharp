@@ -112,7 +112,8 @@ public static class Host {
 
     @Fact
     func NumericReceiverOverloadsKeepCSharpConversions() {
-        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`using System.Collections.Generic;
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(
+            `using System.Collections.Generic;
 public static class Demo {
     public static string Run() {
         const int one = 1;
@@ -127,7 +128,10 @@ public static class Demo {
                $"{EqualityComparer<nuint>.Default.Equals(native, 1 + 0)}";
     }
 }
-`, strictIl: true, expectedOutput: "True:True:True:True:True:True:False:True:True:True:True:True:0:0:1:True:1:True")
+`,
+            strictIl: true,
+            expectedOutput: "True:True:True:True:True:True:False:True:True:True:True:True:0:0:1:True:1:True"
+        )
         Assert.Contains("l.Equals(1)", translated)
         Assert.Contains("u.GetHashCode()", translated)
     }

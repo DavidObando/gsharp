@@ -75,8 +75,11 @@ open class Issue4062DependentBoundReferenceTypeTests {
             Assert.DoesNotContain("GS9998", appLog, StringComparison.Ordinal)
             // Assert the COUNT, not the presence.
             let occurrences = appLog.Split("GS0155", StringSplitOptions.None).Length - 1
-            Assert.True(occurrences == 1, (`'` + "$name" + `' must report GS0155 exactly once, saw ` + "$occurrences" + `. Log:
-` + "$appLog"))
+            Assert.True(
+                occurrences == 1,
+                (`'` + "$name" + `' must report GS0155 exactly once, saw ` + "$occurrences" + `. Log:
+` + "$appLog")
+            )
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -221,8 +224,11 @@ Console.WriteLine("x")`
             )
             // And the nil is still refused: a cleared cycle proves nothing.
             let nilOccurrences = appLog.Split("GS0155", StringSplitOptions.None).Length - 1
-            Assert.True(nilOccurrences == 1, (`the nil must report GS0155 exactly once, saw ` + "$nilOccurrences" + `. Log:
-` + "$appLog"))
+            Assert.True(
+                nilOccurrences == 1,
+                (`the nil must report GS0155 exactly once, saw ` + "$nilOccurrences" + `. Log:
+` + "$appLog")
+            )
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

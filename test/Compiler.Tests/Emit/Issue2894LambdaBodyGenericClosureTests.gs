@@ -132,7 +132,12 @@ func Main() int32 {
     Console.WriteLine(value.Value)
     return value.Value == 33 ? 0 : 2
 }`)
-            yield Case("generic-local-function-top-level", "44", 1, []string{"T", "TBox"}, `package Issue2894.GenericLocalTopLevel
+            yield Case(
+                "generic-local-function-top-level",
+                "44",
+                1,
+                []string{"T", "TBox"},
+                `package Issue2894.GenericLocalTopLevel
 import System
 open class Box {}
 open class Box[T any] : Box { var Value T = default(T) }
@@ -150,8 +155,14 @@ let Make[T any, TBox Box[T] init()] = func(input T) Descriptor {
 let descriptor = Make[int32, IntBox](44)
 let factory = descriptor.Factory!!
 let value = (factory() as IntBox)!!
-Console.WriteLine(value.Value)`)
-            yield Case("generic-local-function-in-function", "55", 1, []string{"T", "TBox"}, `package Issue2894.GenericLocalInFunction
+Console.WriteLine(value.Value)`
+            )
+            yield Case(
+                "generic-local-function-in-function",
+                "55",
+                1,
+                []string{"T", "TBox"},
+                `package Issue2894.GenericLocalInFunction
 import System
 open class Box {}
 open class Box[T any] : Box { var Value T = default(T) }
@@ -173,7 +184,8 @@ func Run() int32 {
     Console.WriteLine(value.Value)
     return value.Value == 55 ? 0 : 2
 }
-func Main() int32 -> Run()`)
+func Main() int32 -> Run()`
+            )
             yield Case("iterator-state-machine", "66", 1, []string{"TBox"}, `package Issue2894.Iterator
 import System
 open class Box { var Value int32 = 0 }

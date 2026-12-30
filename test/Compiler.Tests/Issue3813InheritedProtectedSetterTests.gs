@@ -72,11 +72,15 @@ open class Issue3813InheritedProtectedSetterTests {
         let tempDir = Directory.CreateTempSubdirectory("gs_3813_neg_").FullName
         try {
             let (exit, stdout, stderr) = Compile(tempDir, name, source)
-            Assert.True(exit != 0, "'$name' must NOT compile — the #3813 widening is scoped to inherited " + (`protected accessors on the derived type's own base.
+            Assert.True(
+                exit != 0,
+                "'$name' must NOT compile — the #3813 widening is scoped to inherited " +
+                    (`protected accessors on the derived type's own base.
 stdout:
 ` + "$stdout" + `
 stderr:
-` + "$stderr"))
+` + "$stderr")
+            )
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

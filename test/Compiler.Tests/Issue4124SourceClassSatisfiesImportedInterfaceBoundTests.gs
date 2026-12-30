@@ -127,8 +127,11 @@ open class Issue4124SourceClassSatisfiesImportedInterfaceBoundTests {
             // one violation into a number that is a function of how many
             // internal paths the binder happened to take.
             let occurrences = appLog.Split("GS0152", StringSplitOptions.None).Length - 1
-            Assert.True(occurrences == 1, (`'` + "$name" + `' must report GS0152 exactly once, saw ` + "$occurrences" + `. Log:
-` + "$appLog"))
+            Assert.True(
+                occurrences == 1,
+                (`'` + "$name" + `' must report GS0152 exactly once, saw ` + "$occurrences" + `. Log:
+` + "$appLog")
+            )
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -280,8 +283,11 @@ Console.WriteLine(f(D()))`
             Assert.False(File.Exists(ambiguousPath), (`the same-name generic extension pair must stay ambiguous. Log:
 ` + "$ambiguousLog"))
             let occurrences = ambiguousLog.Split("GS0160", StringSplitOptions.None).Length - 1
-            Assert.True(occurrences == 1, (`the ambiguity must be reported exactly once, saw ` + "$occurrences" + `. Log:
-` + "$ambiguousLog"))
+            Assert.True(
+                occurrences == 1,
+                (`the ambiguity must be reported exactly once, saw ` + "$occurrences" + `. Log:
+` + "$ambiguousLog")
+            )
             // The constrained generic already won on the parent and still does.
             let freePath = Path.Combine(tempDir, "Free.dll")
             let freeLog = Compile(tempDir, "Free.gs", FreeFunctions, freePath, "/target:exe")

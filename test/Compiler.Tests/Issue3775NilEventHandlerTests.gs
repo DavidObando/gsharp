@@ -65,11 +65,15 @@ open class Issue3775NilEventHandlerTests {
                 Console.SetOut(prevOut)
                 Console.SetError(prevErr)
             }
-            Assert.True(compileExit == 0, "gsc failed for '$name' (a GS0155 here is the #3775 defect: a nil " + (`handler rejected where C# defines a no-op):
+            Assert.True(
+                compileExit == 0,
+                "gsc failed for '$name' (a GS0155 here is the #3775 defect: a nil " +
+                    (`handler rejected where C# defines a no-op):
 stdout:
 ` + "$compileOut" + `
 stderr:
-` + "$compileErr"))
+` + "$compileErr")
+            )
             IlVerifier.Verify(outPath)
             let (exit, output) = RunDotnet(outPath)
             Assert.True(exit == 0, (`'` + "$name" + `' must run to completion. Exit ` + "$exit" + `:

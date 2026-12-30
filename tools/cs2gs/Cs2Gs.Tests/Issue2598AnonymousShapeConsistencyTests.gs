@@ -112,7 +112,8 @@ namespace Contracts {
                 let emitted = contract.Compilation.Emit(image)
                 Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
             }
-            let loaded = CSharpProjectLoader.LoadInMemory([](string, Source string){("Consumer.cs", `#nullable enable annotations
+            let loaded = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", `#nullable enable annotations
 using Contracts;
 public sealed class MigrationHolder<TOperation> where TOperation : notnull {
     private OperationBuilder<TOperation> item;
@@ -137,7 +138,9 @@ public static class Consumer {
         new { ObliviousPair = new FlexiblePairBuilder<MigrationOperation, AddColumnOperation>() };
     public static object ObliviousMultiBoundAnon() =>
         new { ObliviousBox = new MultiBoundBox<object, object, string, string>() };
-}`)}, CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(contractPath)).ToArray())
+}`)},
+                CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(contractPath)).ToArray()
+            )
             Assert.True(loaded.BoundWithoutErrors, string.Join(Environment.NewLine, loaded.ErrorDiagnostics))
             let compilation = loaded.Compilation.WithOptions(
                 loaded.Compilation.Options.WithNullableContextOptions(NullableContextOptions.Annotations)

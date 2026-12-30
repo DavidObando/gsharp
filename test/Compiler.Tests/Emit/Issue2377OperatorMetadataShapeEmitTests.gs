@@ -91,7 +91,9 @@ func (a Meters) operator >(b Meters) bool -> a.Value > b.Value`)
         // `-`/`<` syntax against a G#-authored operator — which is only
         // possible because the operator is now emitted as a public static
         // SpecialName op_* method instead of a hidden instance method.
-        let libraryPath = EmitGSharpLibrary("CSharpConsumer_CanUseGSharpAuthoredOperators_ViaNativeOperatorSyntax", `package Lib
+        let libraryPath = EmitGSharpLibrary(
+            "CSharpConsumer_CanUseGSharpAuthoredOperators_ViaNativeOperatorSyntax",
+            `package Lib
 
 struct Meters(Value float64) {
 }
@@ -106,8 +108,11 @@ class Factory {
     shared {
         func Make(v float64) Meters -> Meters{Value: v}
     }
-}`)
-        let consumerPath = EmitCSharpConsumer("CSharpConsumer_CanUseGSharpAuthoredOperators_ViaNativeOperatorSyntax", `using Lib;
+}`
+        )
+        let consumerPath = EmitCSharpConsumer(
+            "CSharpConsumer_CanUseGSharpAuthoredOperators_ViaNativeOperatorSyntax",
+            `using Lib;
 
 namespace Consumer
 {
@@ -123,7 +128,9 @@ namespace Consumer
 
         public static bool RunLess(Meters a, Meters b) => a < b;
     }
-}`, libraryPath)
+}`,
+            libraryPath
+        )
         let loadContext = AssemblyLoadContext(
             "CSharpConsumer_CanUseGSharpAuthoredOperators_ViaNativeOperatorSyntax",
             isCollectible: true
@@ -391,10 +398,13 @@ namespace Consumer
         // reject comparisons on an imported type with NO `==` operator at
         // all — the fix must not make every re-imported type universally
         // comparable.
-        let libraryPath = EmitGSharpLibrary("UndefinedOperator_OnImportedType_NegativeControl_ReportsGS0129", `package Lib
+        let libraryPath = EmitGSharpLibrary(
+            "UndefinedOperator_OnImportedType_NegativeControl_ReportsGS0129",
+            `package Lib
 
 struct Plain(Value int32) {
-}`)
+}`
+        )
         using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
         let consumer = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(`package App
 import Lib

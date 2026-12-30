@@ -282,7 +282,9 @@ class Issue3772MirrorFidelityTests : IDisposable {
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>" +
                 "<TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"
         )
-        File.WriteAllText(Path.Combine(source, "Product.sln"), `Microsoft Visual Studio Solution File, Format Version 12.00
+        File.WriteAllText(
+            Path.Combine(source, "Product.sln"),
+            `Microsoft Visual Studio Solution File, Format Version 12.00
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "App", "src\App\App.csproj", "{2E0F0D1B-5E52-4A2A-9C7C-1E5B0F6A7B31}"
 EndProject
 Global
@@ -293,7 +295,8 @@ Global
 		{2E0F0D1B-5E52-4A2A-9C7C-1E5B0F6A7B31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 	EndGlobalSection
 EndGlobal
-`)
+`
+        )
         let written = RepositorySolutionGenerator.Generate(
             source,
             destination,

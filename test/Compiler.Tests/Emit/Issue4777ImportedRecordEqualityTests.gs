@@ -454,9 +454,14 @@ public data class Leaf[T any](Extra int32) : Root[T](0), IEquatable[Leaf[T]]`, "
                 root, "/refout:" + reference, "/debug:portable")
             let nativeDirectory = Path.Combine(fixture.Directory, "native")
             Directory.CreateDirectory(nativeDirectory)
-            let native = CompileNative(nativeDirectory, "Contracts", `[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+            let native = CompileNative(
+                nativeDirectory,
+                "Contracts",
+                `[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 namespace OptionalName;
-public sealed record Leaf<T>(int Extra) : Root<T>(0);`, root)
+public sealed record Leaf<T>(int Extra) : Root<T>(0);`,
+                root
+            )
             let consumer = CompileNative(fixture.Directory, "Consumer", `using System;
 using OptionalName;
 public static class Consumer {
@@ -562,9 +567,14 @@ public data class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0), 
                 root, "/refout:" + reference, "/debug:portable")
             let nativeDirectory = Path.Combine(fixture.Directory, "native")
             Directory.CreateDirectory(nativeDirectory)
-            let native = CompileNative(nativeDirectory, "Contracts", (`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+            let native = CompileNative(
+                nativeDirectory,
+                "Contracts",
+                (`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 namespace ImportedEquality;
-public sealed record ` + "$nativeDeclaration" + `(int Extra) : ` + "$nativeBase" + `(0);`), root)
+public sealed record ` + "$nativeDeclaration" + `(int Extra) : ` + "$nativeBase" + `(0);`),
+                root
+            )
             let consumer = CompileNative(fixture.Directory, "Consumer", (`using System;
 using System.Collections.Generic;
 using ImportedEquality;

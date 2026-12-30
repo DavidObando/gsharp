@@ -394,14 +394,17 @@ data class Item {
     @Fact
     func PartialDataClass_PrintsMembersInMergedFileOrder() {
         let padding = string.Concat(Enumerable.Repeat("// padding so this member sits later in its file\n", 20))
-        let assembly = Adr0199RecordAbiWitness.CompileGSharpFiles(("a.gs", "package W\n" + padding + `partial data class P {
+        let assembly = Adr0199RecordAbiWitness.CompileGSharpFiles(
+            ("a.gs", "package W\n" + padding + `partial data class P {
     var FromA int32
 }
-`), ("b.gs", `package W
+`),
+            ("b.gs", `package W
 partial data class P {
     var FromB int32
 }
-`))
+`)
+        )
         let type = assembly.GetTypes().Single((t Type) -> t.Name == "P")
         Assert.Equal("P { FromA = 0, FromB = 0 }", Activator.CreateInstance(type)!!.ToString())
     }

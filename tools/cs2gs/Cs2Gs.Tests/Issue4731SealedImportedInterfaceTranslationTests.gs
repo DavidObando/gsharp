@@ -26,13 +26,18 @@ class Issue4731SealedImportedInterfaceTranslationTests {
         Directory.CreateDirectory(directory)
         try {
             let assemblyPath = Path.Combine(directory, "Issue4731.Renderables.dll")
-            let contract = CSharpCompilation.Create("Issue4731.Renderables", []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace Issue4731.Renderables;
+            let contract = CSharpCompilation.Create(
+                "Issue4731.Renderables",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace Issue4731.Renderables;
 public interface IRenderable { int Read(); }
 public abstract class Renderable : IRenderable
 {
     protected abstract int Measure();
     public int Read() => Measure();
-}`)}, CSharpProjectLoader.RuntimeReferences(), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+}`)},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
             {
                 using let stream = File.Create(assemblyPath)
                 let emitted = contract.Emit(stream)

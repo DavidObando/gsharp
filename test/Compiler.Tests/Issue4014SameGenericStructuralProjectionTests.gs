@@ -437,7 +437,9 @@ Console.WriteLine(lst.Capacity.ToString())`, []string{"8"}}
             // the rule cannot fire — and it must not, because here the projection
             // is FAITHFUL: a G# class's public fields ARE its state, so the value
             // arrives. Green on the parent and green here.
-            yield []object{"control-a-user-generic-class-projects-between-constructions-and-carries-the-value", `package P
+            yield []object{
+                "control-a-user-generic-class-projects-between-constructions-and-carries-the-value",
+                `package P
 import System
 
 class Box[T] {
@@ -446,7 +448,9 @@ class Box[T] {
 
 let b = Box[int32]{ Value: 7 }
 let c Box[int64] = b
-Console.WriteLine(c.Value.ToString())`, []string{"7"}}
+Console.WriteLine(c.Value.ToString())`,
+                []string{"7"}
+            }
             // #4006's counterexample, and the reason the verdict is a shape test
             // rather than a `Conversion.Classify` call. `System.Action[List[Mode]]`
             // over a same-compilation enum presents its `Invoke` parameter as

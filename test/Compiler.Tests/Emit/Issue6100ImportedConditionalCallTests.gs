@@ -58,13 +58,7 @@ namespace ConditionalNarrowing6100 {
         for symbol in[]string{"ACTIVE_6100", "OTHER_6100", ""} {
             let enabled = symbol.Length != 0
             let nativeSource = "#nullable enable\n" +
-                (
-                    if enabled {
-                        "#define " + symbol + "\n"
-                    } else {
-                        ""
-                    }
-                ) +
+                (if enabled { "#define " + symbol + "\n" } else { "" }) +
                 `using ConditionalNarrowing6100;
 public static class Consumer {
     public static int Effects;
@@ -343,13 +337,7 @@ shared class Consumer {
         let frozenBytes = File.ReadAllBytes(library)
         for symbol in[]string{"", "ACTIVE_6100", "OTHER_6100"} {
             let nativePath = fixture.CompileCSharp(
-                (
-                    if symbol.Length == 0 {
-                        ""
-                    } else {
-                        "#define " + symbol + "\n"
-                    }
-                ) +
+                (if symbol.Length == 0 { "" } else { "#define " + symbol + "\n" }) +
                     NativeConsumer +
                     csharpCall +
                     `; } catch (InvalidOperationException) { Recorder.Trace += "X"; }

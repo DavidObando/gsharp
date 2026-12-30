@@ -33,7 +33,8 @@ class Issue4300NestedDeconstructionPipelineTests {
             sourceRoot = NewDirectory("scratch-projects")
             File.WriteAllText(Path.Combine(sourceRoot, "Directory.Build.props"), "<Project></Project>")
             let supportPath = Path.Combine(sourceRoot, "Cs2Gs.InMemory.dll")
-            let support = CSharpProjectLoader.LoadInMemory([](string, string){("SideEffectingPair.cs", `namespace Support;
+            let support = CSharpProjectLoader.LoadInMemory(
+                [](string, string){("SideEffectingPair.cs", `namespace Support;
 
 public sealed class SideEffectingPair
 {
@@ -45,7 +46,9 @@ public sealed class SideEffectingPair
         left = 24;
         right = 25;
     }
-}`)}, CSharpProjectLoader.RuntimeReferences())
+}`)},
+                CSharpProjectLoader.RuntimeReferences()
+            )
             Assert.True(support.BoundWithoutErrors, string.Join(Environment.NewLine, support.ErrorDiagnostics))
             var supportEmit EmitResult
             {

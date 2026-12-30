@@ -191,7 +191,9 @@ func Run(box Box[TimeSpan], other TimeSpan) Expression[Func[TimeSpan, bool]] {
         // either way, so comparison MUST resolve via Stream C's raw CLR
         // `op_*` reflection, exactly like Oahu.Diagnostics' imported
         // `Book.Asin` comparison.
-        let libraryPath = EmitCSharpLibrary("ImportedUserDefinedStructOperator_ReachesClrFallback_LowersWithoutCrash", `namespace Lib
+        let libraryPath = EmitCSharpLibrary(
+            "ImportedUserDefinedStructOperator_ReachesClrFallback_LowersWithoutCrash",
+            `namespace Lib
 {
     public readonly struct Asin
     {
@@ -211,7 +213,8 @@ func Run(box Box[TimeSpan], other TimeSpan) Expression[Func[TimeSpan, bool]] {
     {
         public Asin Asin { get; set; }
     }
-}`)
+}`
+        )
         using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
         let consumer = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(`package Demo
 import Lib

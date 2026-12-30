@@ -65,13 +65,18 @@ open class Issue4663SymbolSourceOrderComparerTests {
             let constructors = []string{first, second}
                 .Select(
                     (parameter string) -> {
-                        let compilation = Compilation(SyntaxTree.Parse(UnrelatedFunctions(count)), SyntaxTree.Parse(`package Foo
+                        let compilation = Compilation(
+                            SyntaxTree.Parse(UnrelatedFunctions(count)),
+                            SyntaxTree.Parse(`package Foo
 class X { }
-class Box[T] { }`), SyntaxTree.Parse(`package Bar
+class Box[T] { }`),
+                            SyntaxTree.Parse(`package Bar
 class X { }
-class Box[T] { }`), SyntaxTree.Parse((`package P
+class Box[T] { }`),
+                            SyntaxTree.Parse((`package P
 import System.Collections.Generic
-class Host { init(` + "$parameter" + `) { ` + "${(if parameter == second { body } else { string.Empty })}" + ` } }`)))
+class Host { init(` + "$parameter" + `) { ` + "${(if parameter == second { body } else { string.Empty })}" + ` } }`))
+                        )
                         Assert.Empty(compilation.GlobalScope.Diagnostics.Where((d Diagnostic) -> d.IsError))
                         let bound = compilation.BoundProgram
                         Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))

@@ -467,7 +467,9 @@ func FindIn[T](xs List[T], match Predicate[T]) T -> xs.Find(match)`
     func ClassifyArgument_Follows_A_Clr_Dependent_Bound() {
         let compilation = CSharpCompilation.Create(
             "Adr0193DependentBounds",
-            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`public class Chain<U, T> where U : class where T : U { }
+            []Microsoft
+                .CodeAnalysis
+                .SyntaxTree{CSharpSyntaxTree.ParseText(`public class Chain<U, T> where U : class where T : U { }
 public class Longer<A, B, C> where A : class where B : A where C : B { }
 public class Open<U, T> where T : U { }
 public class Animal { }

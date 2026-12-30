@@ -311,25 +311,13 @@ Printed:
         private func TranslateSource(source string, nullableEnabled bool = true) string {
             let project = CSharpProjectLoader.LoadInMemory(
                 [](string, string){
-                    (
-                        "Snippet.cs",
-                        (
-                            if nullableEnabled {
-                                "#nullable enable\n"
-                            } else {
-                                string.Empty
-                            }
-                        ) +
-                            `using System;
+                    ("Snippet.cs", (if nullableEnabled { "#nullable enable\n" } else { string.Empty }) + `using System;
 
 namespace Demo
 {
-` +
-                            source +
-                            `
+` + source + `
 }
-`
-                    )
+`)
                 }
             )
             Assert.True(

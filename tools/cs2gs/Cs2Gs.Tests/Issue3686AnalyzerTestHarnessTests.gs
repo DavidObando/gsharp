@@ -177,9 +177,13 @@ public static class Tool
     /// another member is still live after the rewrite and must survive.
     @Fact
     func HarnessSupportMemberUsedElsewhere_IsKept() {
-        let shared = HarnessSource.Replace("    private static MetadataReference[] GetReferences()", `    public static string Normalize(string source) => StripMarkers(source, new List<(int Line, int Column)>());
+        let shared = HarnessSource.Replace(
+            "    private static MetadataReference[] GetReferences()",
+            `    public static string Normalize(string source) => StripMarkers(source, new List<(int Line, int Column)>());
 
-    private static MetadataReference[] GetReferences()`, StringComparison.Ordinal)
+    private static MetadataReference[] GetReferences()`,
+            StringComparison.Ordinal
+        )
         let (printed, _) = TranslateHarness(shared)
         Assert.Contains("StripMarkers", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("GetReferences", printed, StringComparison.Ordinal)

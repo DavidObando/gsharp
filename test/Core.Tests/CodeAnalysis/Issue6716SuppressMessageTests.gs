@@ -56,9 +56,11 @@ func Suppressed() int32 {
 
     @Fact
     func Global_MemberTarget_SuppressesOnlyThatMember() {
-        let hits = Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "member", Target = "~M:App.Suppressed")
+        let hits = Run(
+            Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "member", Target = "~M:App.Suppressed")
 
-` + PingDeclaration + Suppressed + Other)
+` + PingDeclaration + Suppressed + Other
+        )
         Assert.Equal("Other", hits)
     }
 
@@ -87,9 +89,15 @@ func Suppressed() int32 {
 
     @Fact
     func Global_NamespaceAndDescendants_SuppressesThePackage() {
-        let hits = Run(Prelude + `@assembly:SuppressMessage("Any", "PROBE001", Scope = "namespaceanddescendants", Target = "~N:App")
+        let hits = Run(
+            Prelude +
+                `@assembly:SuppressMessage("Any", "PROBE001", Scope = "namespaceanddescendants", Target = "~N:App")
 
-` + PingDeclaration + Suppressed + Other)
+` +
+                PingDeclaration +
+                Suppressed +
+                Other
+        )
         Assert.Equal("", hits)
     }
 

@@ -222,7 +222,12 @@ func Leak([|index|] int32) int32 {
     @Fact
     func LocationLessDiagnostic_ReportsTheCauseInsteadOfCrashing() {
         let failure = Assert.Throws[GSharpAnalyzerVerificationException](
-            () -> GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[LocationLessAnalyzer].VerifyAnalyzer(`package App
+            () -> GSharp
+                .CodeAnalysis
+                .Analyzers
+                .Testing
+                .GSharpAnalyzerVerifier[LocationLessAnalyzer]
+                .VerifyAnalyzer(`package App
 
 func Leak() int32 {
     return [|1|]
@@ -264,7 +269,12 @@ class Cache([|entries|] int32) {
     /// analyzer would report nothing at all.
     @Fact
     func MultipleUnits_ArePackageScopedIndependently() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer].VerifyAnalyzer(`package App.Symbols
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer]
+            .VerifyAnalyzer(`package App.Symbols
 
 class SymbolCache {
     shared {
@@ -288,7 +298,12 @@ class EmitCache {
     @Fact
     func MultipleUnits_AMarkerInTheWrongUnit_IsRejected() {
         let exception = Assert.Throws[GSharpAnalyzerVerificationException](
-            () -> GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer].VerifyAnalyzer(`package App.Symbols
+            () -> GSharp
+                .CodeAnalysis
+                .Analyzers
+                .Testing
+                .GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer]
+                .VerifyAnalyzer(`package App.Symbols
 
 class SymbolCache {
     shared {
@@ -313,7 +328,12 @@ class EmitCache {
     /// sees one package and reports once.
     @Fact
     func SingleUnit_IsUnaffectedBySeparatorSupport() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer].VerifyAnalyzer(`package App.Emit
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[EmitPackageFieldAnalyzer]
+            .VerifyAnalyzer(`package App.Emit
 
 class EmitCache {
     shared {

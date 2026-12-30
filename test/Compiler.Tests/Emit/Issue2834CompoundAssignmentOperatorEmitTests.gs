@@ -103,7 +103,9 @@ public class Bag {
         Total = Total - amount
     }
 }`)
-        let consumerPath = EmitCSharpConsumer("CSharpConsumer_CanDriveGSharpCompoundOperator_ViaNativeSyntax", `using Lib;
+        let consumerPath = EmitCSharpConsumer(
+            "CSharpConsumer_CanDriveGSharpCompoundOperator_ViaNativeSyntax",
+            `using Lib;
 
 namespace Consumer
 {
@@ -118,7 +120,9 @@ namespace Consumer
             return bag.Total;
         }
     }
-}`, libraryPath)
+}`,
+            libraryPath
+        )
         let loadContext = AssemblyLoadContext(
             "CSharpConsumer_CanDriveGSharpCompoundOperator_ViaNativeSyntax",
             isCollectible: true
@@ -206,7 +210,9 @@ public class Driver {
         // StructSymbol receiver). This test pins the emitted C# shape so the
         // day that lands there is a fixture to point at, and documents that the
         // two compilers agree on the metadata contract.
-        let csharpLibraryPath = EmitCSharpLibrary("GSharpConsumer_CanDriveCSharpAuthoredCompoundOperator", `namespace CsLib
+        let csharpLibraryPath = EmitCSharpLibrary(
+            "GSharpConsumer_CanDriveCSharpAuthoredCompoundOperator",
+            `namespace CsLib
 {
     public class Bag
     {
@@ -214,7 +220,8 @@ public class Driver {
 
         public void operator +=(int amount) => Total += amount;
     }
-}`)
+}`
+        )
         let loadContext = AssemblyLoadContext(
             "GSharpConsumer_CanDriveCSharpAuthoredCompoundOperator",
             isCollectible: true

@@ -38,7 +38,12 @@ open class Issue3920BoundOperationShapeTests {
     /// operands and operator kind included.
     @Fact
     func ImportedOperandEquality_IsSeenAsABinaryOperation() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[EqualityOverTypeAnalyzer].VerifyAnalyzer(`package App
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[EqualityOverTypeAnalyzer]
+            .VerifyAnalyzer(`package App
 
 import System
 
@@ -81,7 +86,12 @@ func Less(left int32, right int32) bool {
     /// null for every imported symbol, because nothing anchors them.
     @Fact
     func ImportedStaticCall_ExposesItsDeclaringTypeThroughCalledFunction() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[ReferenceEqualsCallAnalyzer].VerifyAnalyzer(`package App
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[ReferenceEqualsCallAnalyzer]
+            .VerifyAnalyzer(`package App
 
 import System
 
@@ -98,7 +108,12 @@ class C {
     /// above is evidence the gate ran rather than evidence it was skipped.
     @Fact
     func OtherImportedStaticCall_IsNotReported() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[ReferenceEqualsCallAnalyzer].VerifyAnalyzer(`package App
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[ReferenceEqualsCallAnalyzer]
+            .VerifyAnalyzer(`package App
 
 import System
 
@@ -152,7 +167,12 @@ func Use(value int32) int32 {
     /// constructed method, so the node's type is the faithful reading.
     @Fact
     func ConstructedGenericCall_KeepsTheCallSiteReturnTypeOnTheNode() {
-        GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier[GenericReturnTypeAnalyzer].VerifyAnalyzer(`package App
+        GSharp
+            .CodeAnalysis
+            .Analyzers
+            .Testing
+            .GSharpAnalyzerVerifier[GenericReturnTypeAnalyzer]
+            .VerifyAnalyzer(`package App
 
 func Identity[T](value T) T {
     return value

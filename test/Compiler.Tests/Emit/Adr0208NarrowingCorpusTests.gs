@@ -857,7 +857,9 @@ func Main() { Console.WriteLine(Run(2)) }`, "GS0158@12:27", "reject", "", ""}
     return length
 }
 func Main() { Console.WriteLine(Run()) }`, "GS0158@6:20", "reject", "", "ADR-0213 R8 (a') (L2)"}
-            yield []object{"d01_5461_closure_stored_in_an_external_function_value_in_a_for_loop_kills_its_alias", `import System
+            yield []object{
+                "d01_5461_closure_stored_in_an_external_function_value_in_a_for_loop_kills_its_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -875,8 +877,15 @@ func Run(cb () -> void) int32 {
     }
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "GS0129@13:19 GS0158@13:24", "reject", "", "ADR-0213 section 13 (#5461)"}
-            yield []object{"d02_5461_closure_stored_in_an_external_function_value_in_a_while_loop_kills_its_alias", `import System
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "GS0129@13:19 GS0158@13:24",
+                "reject",
+                "",
+                "ADR-0213 section 13 (#5461)"
+            }
+            yield []object{
+                "d02_5461_closure_stored_in_an_external_function_value_in_a_while_loop_kills_its_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -896,8 +905,15 @@ func Run(cb () -> void) int32 {
     }
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "GS0129@14:19 GS0158@14:24", "reject", "", "ADR-0213 section 13 (#5461)"}
-            yield []object{"d03_5461_closure_stored_in_an_external_function_value_in_a_bare_for_kills_its_alias", `import System
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "GS0129@14:19 GS0158@14:24",
+                "reject",
+                "",
+                "ADR-0213 section 13 (#5461)"
+            }
+            yield []object{
+                "d03_5461_closure_stored_in_an_external_function_value_in_a_bare_for_kills_its_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -918,8 +934,15 @@ func Run(cb () -> void) int32 {
     }
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "GS0129@15:19 GS0158@15:24", "reject", "", "ADR-0213 section 13 (#5461)"}
-            yield []object{"d04_5461_closure_stored_in_an_external_function_value_in_a_do_while_loop_kills_its_alias", `import System
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "GS0129@15:19 GS0158@15:24",
+                "reject",
+                "",
+                "ADR-0213 section 13 (#5461)"
+            }
+            yield []object{
+                "d04_5461_closure_stored_in_an_external_function_value_in_a_do_while_loop_kills_its_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -939,7 +962,12 @@ func Run(cb () -> void) int32 {
     } while i < 2
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "GS0129@14:19 GS0158@14:24", "reject", "", "ADR-0213 section 13 (#5461)"}
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "GS0129@14:19 GS0158@14:24",
+                "reject",
+                "",
+                "ADR-0213 section 13 (#5461)"
+            }
             yield []object{"d05_5461_function_value_that_the_loop_does_not_assign_stays_external", `import System
 class C {
     var Value int32 = 1
@@ -959,7 +987,9 @@ func Run(cb () -> void) int32 {
     return total
 }
 func Main() { Console.WriteLine(Run(func() { })) }`, "", "run", "2", "ADR-0213 section 13 (#5461)"}
-            yield []object{"d06_5461_named_function_stored_in_a_function_value_in_a_loop_kills_its_alias", `import System
+            yield []object{
+                "d06_5461_named_function_stored_in_a_function_value_in_a_loop_kills_its_alias",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -979,7 +1009,12 @@ func Run(cb () -> void) int32 {
     h()
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "GS0129@14:19 GS0158@14:24", "reject", "", "ADR-0213 section 13 (#5461)"}
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "GS0129@14:19 GS0158@14:24",
+                "reject",
+                "",
+                "ADR-0213 section 13 (#5461)"
+            }
             yield []object{"d1b_enclosing_filter_order", `func Get() string? { return "a" }
 func Clear(ref s string?) bool {
     Console.WriteLine("filter")
@@ -2126,14 +2161,21 @@ func Run(x Animal?) string {
     return x.Bark()
 }
 func Main() { Console.WriteLine(Run(Dog{})) }`, "", "run", "woof", ""}
-            yield []object{"n11_5130_internal_if_let_labels_keep_normal_exits", `func Run(flag bool, s string?, t string?) int32 {
+            yield []object{
+                "n11_5130_internal_if_let_labels_keep_normal_exits",
+                `func Run(flag bool, s string?, t string?) int32 {
     var text string? = nil
     if flag {
         if let a = s, let b = t { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ }
     } else { text = "ok" }
     return text.Length
 }
-func Main() { Console.WriteLine(Run(true, "s", "t")) }`, "GS0158@6:17", "reject", "", ""}
+func Main() { Console.WriteLine(Run(true, "s", "t")) }`,
+                "GS0158@6:17",
+                "reject",
+                "",
+                ""
+            }
             yield []object{"n12_5130_expression_label_does_not_restore_entry", `func Run(jump bool) {
     var x string? = nil
     if jump { goto L }
@@ -5343,7 +5385,9 @@ func Run(ref a C?, xs []C?, s string) int32 {
 }
 var xs = []C?{C{}}
 Console.WriteLine(Run(ref xs[0], xs, "abc"))`, "", "run", "1", "R16"}
-            yield []object{"u01_5532_observable_collection_indexer_set_kills_a_closure_assigned_local_R17", `import System
+            yield []object{
+                "u01_5532_observable_collection_indexer_set_kills_a_closure_assigned_local_R17",
+                `import System
 import System.Collections.Generic
 import System.Text
 import System.Collections.ObjectModel
@@ -5385,7 +5429,12 @@ func Run() int32 {
     oc[0] = 5
     return x.Value
 }
-Console.WriteLine(Run())`, "GS0158@41:14", "reject", "", "R17"}
+Console.WriteLine(Run())`,
+                "GS0158@41:14",
+                "reject",
+                "",
+                "R17"
+            }
             yield []object{"u02_5532_list_indexer_set_keeps_a_closure_assigned_local_R17", `import System
 import System.Collections.Generic
 import System.Text
@@ -6780,7 +6829,9 @@ func Run(flag bool) int32 {
     return 2
 }
 Console.WriteLine(Run(false))`, "", "run", "1", "R18"}
-            yield []object{"w22_5534_condition_in_a_braced_then_branch_does_not_reach_the_else_branch_R18", `import System
+            yield []object{
+                "w22_5534_condition_in_a_braced_then_branch_does_not_reach_the_else_branch_R18",
+                `import System
 import System.Collections.Generic
 import System.Text
 import System.Collections.ObjectModel
@@ -6825,7 +6876,12 @@ func Run(flag bool) int32 {
     }
     return 2
 }
-Console.WriteLine(Run(false))`, "", "run", "1", "R18"}
+Console.WriteLine(Run(false))`,
+                "",
+                "run",
+                "1",
+                "R18"
+            }
             yield []object{"w23_5534_property_pattern_after_the_call_narrows_the_branch_R18", `import System
 import System.Collections.Generic
 import System.Text
@@ -7230,7 +7286,9 @@ func Run() int32 {
     return 2
 }
 Console.WriteLine(Run())`, "GS0158@44:18", "reject", "", "R18"}
-            yield []object{"w31_5534_condition_in_the_then_branch_of_if_let_does_not_reach_the_else_branch_R18", `import System
+            yield []object{
+                "w31_5534_condition_in_the_then_branch_of_if_let_does_not_reach_the_else_branch_R18",
+                `import System
 import System.Collections.Generic
 import System.Text
 import System.Collections.ObjectModel
@@ -7272,8 +7330,15 @@ func Run() int32 {
     if let v = maybe if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
-Console.WriteLine(Run())`, "", "run", "1", "R18"}
-            yield []object{"w32_5534_condition_in_a_braced_then_branch_of_if_let_does_not_reach_the_else_branch_R18", `import System
+Console.WriteLine(Run())`,
+                "",
+                "run",
+                "1",
+                "R18"
+            }
+            yield []object{
+                "w32_5534_condition_in_a_braced_then_branch_of_if_let_does_not_reach_the_else_branch_R18",
+                `import System
 import System.Collections.Generic
 import System.Text
 import System.Collections.ObjectModel
@@ -7319,7 +7384,12 @@ func Run() int32 {
     }
     return 2
 }
-Console.WriteLine(Run())`, "", "run", "1", "R18"}
+Console.WriteLine(Run())`,
+                "",
+                "run",
+                "1",
+                "R18"
+            }
             yield []object{"w33_5534_alias_assigned_after_a_test_keeps_the_test_R18", `import System
 import System.Collections.Generic
 import System.Text
@@ -7365,7 +7435,9 @@ func Run(callback () -> string) int32 {
     return 2
 }
 Console.WriteLine(Run(() -> "abc"))`, "", "run", "2", "R18"}
-            yield []object{"w34_5534_if_let_guard_fact_does_not_hide_the_outer_fact_for_the_else_branch_R18", `import System
+            yield []object{
+                "w34_5534_if_let_guard_fact_does_not_hide_the_outer_fact_for_the_else_branch_R18",
+                `import System
 import System.Collections.Generic
 import System.Text
 import System.Collections.ObjectModel
@@ -7409,7 +7481,12 @@ func Run() int32 {
     if let v = maybe && (x is Dog) if Check(h) { /* Only the condition affects the tested path. */ } else { /* This path leaves the tested state unchanged. */ } else { return x.Value }
     return 2
 }
-Console.WriteLine(Run())`, "", "run", "1", "R18"}
+Console.WriteLine(Run())`,
+                "",
+                "run",
+                "1",
+                "R18"
+            }
             yield []object{"w35_5534_alias_assigned_before_a_test_reaches_the_test_R18", `import System
 import System.Collections.Generic
 import System.Text
@@ -7458,7 +7535,9 @@ func Run(callback () -> string) int32 {
     return 2
 }
 Console.WriteLine(Run(() -> "abc"))`, "GS0158@44:18", "reject", "", "R18"}
-            yield []object{"w36_5534_static_read_of_a_type_with_a_call_initializer_in_a_condition_kills_R18", `import System
+            yield []object{
+                "w36_5534_static_read_of_a_type_with_a_call_initializer_in_a_condition_kills_R18",
+                `import System
 
 class C {
     var Value int32 = 1
@@ -7484,8 +7563,15 @@ func Run(b Box) string {
     if Trigger.Count > 0 { return b.Pet.Name }
     return "z"
 }
-Console.WriteLine(Run(Box(Animal())))`, "GS0158@24:41", "reject", "", "R18"}
-            yield []object{"w37_5534_static_read_of_a_literal_only_type_in_a_condition_keeps_the_fact_R18", `import System
+Console.WriteLine(Run(Box(Animal())))`,
+                "GS0158@24:41",
+                "reject",
+                "",
+                "R18"
+            }
+            yield []object{
+                "w37_5534_static_read_of_a_literal_only_type_in_a_condition_keeps_the_fact_R18",
+                `import System
 
 class C {
     var Value int32 = 1
@@ -7511,7 +7597,12 @@ func Run(b Box) string {
     if Lit.Count > 0 { return b.Pet.Name }
     return "z"
 }
-Console.WriteLine(Run(Box(Animal())))`, "", "run", "a", "R18"}
+Console.WriteLine(Run(Box(Animal())))`,
+                "",
+                "run",
+                "a",
+                "R18"
+            }
             yield []object{"w38_5534_imported_indexer_in_a_condition_follows_the_stable_list_R18", `import System
 import System.Collections.Generic
 import System.Text
@@ -8751,7 +8842,9 @@ func Run(s string?, start int32) int32 {
     return 1
 }
 Console.WriteLine(Run("a", 0))`, "GS0158@8:29", "reject", "", ""}
-            yield []object{"a34_5629_a_later_guard_block_before_a_default_does_not_reach_an_earlier_case", `import System
+            yield []object{
+                "a34_5629_a_later_guard_block_before_a_default_does_not_reach_an_earlier_case",
+                `import System
 
 func Run(s string?, k int32) int32 {
     var t = s
@@ -8766,7 +8859,12 @@ func Run(s string?, k int32) int32 {
     }
     return 0
 }
-Console.WriteLine(Run("ab", 0))`, "", "run", "2", ""}
+Console.WriteLine(Run("ab", 0))`,
+                "",
+                "run",
+                "2",
+                ""
+            }
             yield []object{"a35_5629_a_later_guard_block_before_a_default_does_not_reach_an_earlier_arm", `import System
 
 func Run(s string?, k int32) int32 {
@@ -8838,7 +8936,9 @@ func Run(o object) int32 {
 }
 var n int32? = 1
 Console.WriteLine(Run(E{}))`, "", "run", "1", "R19"}
-            yield []object{"b03_5317_loop_named_constant_pattern_equals_removes_a_nullable_value_fact_R19", `import System
+            yield []object{
+                "b03_5317_loop_named_constant_pattern_equals_removes_a_nullable_value_fact_R19",
+                `import System
 class E {
     override func Equals(o object?) bool {
         n = nil
@@ -8858,7 +8958,12 @@ func Run(o object) int32 {
 }
 const One int32 = 1
 var n int32? = 1
-Console.WriteLine(Run(E{}))`, "", "run", "1", "R19"}
+Console.WriteLine(Run(E{}))`,
+                "",
+                "run",
+                "1",
+                "R19"
+            }
             yield []object{"b04_5317_loop_switch_case_on_a_pattern_variable_calls_equals_R19", `import System
 class One { }
 class E {
@@ -8904,7 +9009,9 @@ func Run(o object) int32 {
 }
 var n int32? = 1
 Console.WriteLine(Run(E{}))`, "", "run", "1", "R19"}
-            yield []object{"b06_5317_nested_loop_switch_case_on_an_enclosing_pattern_variable_calls_equals_R19", `import System
+            yield []object{
+                "b06_5317_nested_loop_switch_case_on_an_enclosing_pattern_variable_calls_equals_R19",
+                `import System
 class One { }
 class E {
     override func Equals(o object?) bool {
@@ -8929,7 +9036,12 @@ func Run(o object, p object) int32 {
     return k
 }
 var n int32? = 1
-Console.WriteLine(Run(E{}, 1))`, "", "run", "1", "R19"}
+Console.WriteLine(Run(E{}, 1))`,
+                "",
+                "run",
+                "1",
+                "R19"
+            }
             yield []object{"b07_5317_loop_continue_in_an_int_case_keeps_a_global_fact_R19", `import System
 
 class C { }
@@ -9052,7 +9164,9 @@ func Run() int32 {
     return x.Value
 }
 Console.WriteLine(Run())`, "GS0158@21:14", "reject", "", "R19"}
-            yield []object{"y04_5593_constant_pattern_whose_equals_removes_the_value_narrows_nothing_R19", `import System
+            yield []object{
+                "y04_5593_constant_pattern_whose_equals_removes_the_value_narrows_nothing_R19",
+                `import System
 
 class C {
     var Value int32 = 1
@@ -9074,7 +9188,12 @@ func Run() int32 {
     }
     return 2
 }
-Console.WriteLine(Run())`, "GS0159@19:18", "reject", "", "R19"}
+Console.WriteLine(Run())`,
+                "GS0159@19:18",
+                "reject",
+                "",
+                "R19"
+            }
             yield []object{"y05_5593_list_pattern_in_a_statement_kills_R19", `import System
 import System.Collections
 import System.Collections.Generic
@@ -9767,7 +9886,9 @@ func Run(ref text string?, d Derived) int32 {
     return text.Length + n
 }
 Console.WriteLine(Run(ref Box.G, Derived()))`, "", "run", "1", "R14"}
-            yield []object{"z06_5599_inherited_open_auto_property_on_a_sealed_receiver_keeps_the_fact_R14", `import System
+            yield []object{
+                "z06_5599_inherited_open_auto_property_on_a_sealed_receiver_keeps_the_fact_R14",
+                `import System
 class Box {
     shared {
         var G string? = "x"
@@ -9782,7 +9903,12 @@ func Run(ref text string?, d Leaf) int32 {
     let n = d.Auto
     return text.Length + n
 }
-Console.WriteLine(Run(ref Box.G, Leaf()))`, "", "run", "1", "R14"}
+Console.WriteLine(Run(ref Box.G, Leaf()))`,
+                "",
+                "run",
+                "1",
+                "R14"
+            }
             yield []object{"z07_5599_sealed_receiver_still_runs_an_inherited_computed_override_R14", `import System
 class Box {
     shared {
@@ -10049,7 +10175,9 @@ func Run(ref text string?, m Mid) int32 {
     return text.Length + n
 }
 Console.WriteLine(Run(ref Box.G, Leaf()))`, "GS0158@23:17", "reject", "", "R14"}
-            yield []object{"z19_5663_function_literal_converted_by_a_user_operator_removes_a_by_reference_fact_R12", `import System
+            yield []object{
+                "z19_5663_function_literal_converted_by_a_user_operator_removes_a_by_reference_fact_R12",
+                `import System
 struct Payload {
     var Raw int32
 }
@@ -10064,8 +10192,15 @@ func Run(ref text string?) int32 {
     return text.Length
 }
 var g string? = "ab"
-Console.WriteLine(Run(ref g))`, "GS0158@13:17", "reject", "", "R12"}
-            yield []object{"z20_5663_arrow_lambda_converted_by_a_user_operator_removes_a_by_reference_fact_R12", `import System
+Console.WriteLine(Run(ref g))`,
+                "GS0158@13:17",
+                "reject",
+                "",
+                "R12"
+            }
+            yield []object{
+                "z20_5663_arrow_lambda_converted_by_a_user_operator_removes_a_by_reference_fact_R12",
+                `import System
 struct Payload {
     var Raw int32
 }
@@ -10080,7 +10215,12 @@ func Run(ref text string?) int32 {
     return text.Length
 }
 var g string? = "ab"
-Console.WriteLine(Run(ref g))`, "GS0158@13:17", "reject", "", "R12"}
+Console.WriteLine(Run(ref g))`,
+                "GS0158@13:17",
+                "reject",
+                "",
+                "R12"
+            }
             yield []object{
                 "z21_5663_function_literal_converted_by_a_user_operator_in_a_loop_removes_a_by_reference_fact_R12",
                 `import System
@@ -10133,7 +10273,9 @@ Console.WriteLine(Run(ref g))`,
                 "",
                 "R18"
             }
-            yield []object{"z23_5663_function_literal_passed_to_a_delegate_parameter_keeps_a_by_reference_fact_R12", `import System
+            yield []object{
+                "z23_5663_function_literal_passed_to_a_delegate_parameter_keeps_a_by_reference_fact_R12",
+                `import System
 struct Payload {
     var Raw int32
 }
@@ -10148,7 +10290,12 @@ func Run(ref text string?) int32 {
     return text.Length + v
 }
 var g string? = "ab"
-Console.WriteLine(Run(ref g))`, "", "run", "3", "R12"}
+Console.WriteLine(Run(ref g))`,
+                "",
+                "run",
+                "3",
+                "R12"
+            }
             yield []object{
                 "z24_5665_relational_pattern_operand_converted_by_a_user_operator_in_a_loop_removes_a_by_reference_fact_R12",
                 `import System
@@ -10251,7 +10398,9 @@ Console.WriteLine(Run(ref g, 5, Threshold{Raw: 1}))`,
                 "",
                 "R19"
             }
-            yield []object{"z28_5665_relational_pattern_without_a_conversion_operator_keeps_a_by_reference_fact_R12", `import System
+            yield []object{
+                "z28_5665_relational_pattern_without_a_conversion_operator_keeps_a_by_reference_fact_R12",
+                `import System
 struct Threshold {
     var Raw int32
 }
@@ -10267,7 +10416,12 @@ func Run(ref text string?, n int32, limit int32) int32 {
     return 0
 }
 var g string? = "ab"
-Console.WriteLine(Run(ref g, 5, 1))`, "", "run", "2", "R12"}
+Console.WriteLine(Run(ref g, 5, 1))`,
+                "",
+                "run",
+                "2",
+                "R12"
+            }
             yield []object{"z29_5663_lifted_user_conversion_in_an_initializer_removes_a_global_fact_R11", `import System
 struct Token {
     var Raw int32
@@ -10329,7 +10483,9 @@ func Main() { Console.WriteLine(Run(func() { })) }`,
                 "",
                 "ADR-0213 section 11 (#5671)"
             }
-            yield []object{"m03_5671_function_value_that_the_backward_goto_span_does_not_assign_stays_external", `import System
+            yield []object{
+                "m03_5671_function_value_that_the_backward_goto_span_does_not_assign_stays_external",
+                `import System
 class C {
     var Value int32 = 1
 }
@@ -10349,7 +10505,12 @@ func Run(cb () -> void) int32 {
     h()
     return total
 }
-func Main() { Console.WriteLine(Run(func() { })) }`, "", "run", "2", "ADR-0213 section 11 (#5671)"}
+func Main() { Console.WriteLine(Run(func() { })) }`,
+                "",
+                "run",
+                "2",
+                "ADR-0213 section 11 (#5671)"
+            }
             yield []object{
                 "m04_5671_named_function_stored_in_a_function_value_in_a_backward_goto_span_kills_its_alias",
                 `import System
@@ -10557,7 +10718,9 @@ func Run(jump bool) int32 {
     return x.Length
 }
 func Main() { Console.WriteLine(Run(true)) }`, "", "run", "4", "R6 (#5301)"}
-            yield []object{"m14_5301_goto_into_condition_after_callable_alias_assignment_does_not_lift_R6", `import System
+            yield []object{
+                "m14_5301_goto_into_condition_after_callable_alias_assignment_does_not_lift_R6",
+                `import System
 func Run(cb () -> void, skip bool) {
     var x string? = nil
     var g () -> void = func() { x = nil }
@@ -10577,7 +10740,12 @@ func Run(cb () -> void, skip bool) {
     }
     Console.WriteLine(x.Length)
 }
-func Main() { Run(func() {}, true) }`, "GS0636@6:14 GS0158@19:25", "reject", "", "R6 (#5301)"}
+func Main() { Run(func() {}, true) }`,
+                "GS0636@6:14 GS0158@19:25",
+                "reject",
+                "",
+                "R6 (#5301)"
+            }
             yield []object{"m15_5301_goto_into_switch_after_callable_alias_assignment_does_not_lift_R6", `import System
 func Run(cb () -> void, skip bool, flag bool, k int32) {
     var x string? = nil
@@ -10627,7 +10795,9 @@ func Run(cb () -> void, skip bool, flag bool) {
     Console.WriteLine(x.Length)
 }
 func Main() { Run(func() {}, true, false) }`, "GS0158@21:25", "reject", "", "R6 (#5301)"}
-            yield []object{"m17_5301_goto_to_labeled_if_after_callable_alias_assignment_does_not_lift_R6", `import System
+            yield []object{
+                "m17_5301_goto_to_labeled_if_after_callable_alias_assignment_does_not_lift_R6",
+                `import System
 func Run(cb () -> void, skip bool, flag bool) {
     var x string? = nil
     var g () -> void = func() { x = nil }
@@ -10644,7 +10814,12 @@ func Run(cb () -> void, skip bool, flag bool) {
     }
     Console.WriteLine(x.Length)
 }
-func Main() { Run(func() {}, true, true) }`, "GS0158@16:25", "reject", "", "R6 (#5301)"}
+func Main() { Run(func() {}, true, true) }`,
+                "GS0158@16:25",
+                "reject",
+                "",
+                "R6 (#5301)"
+            }
             yield []object{"m18_5301_goto_into_if_condition_after_return_in_branch_does_not_lift_R6", `import System
 func Run(skip bool, flag bool) {
     var x string? = nil

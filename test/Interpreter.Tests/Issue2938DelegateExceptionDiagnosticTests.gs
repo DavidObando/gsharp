@@ -118,30 +118,37 @@ message`
 
     shared {
         /// Gets delegate-storage cases covering CLR and language containers.
-        prop StorageCases TheoryData[string, string] -> TheoryData[string, string]{"tuple": `let handler (int32) -> int32 = (value int32) -> 1 / value
+        prop StorageCases TheoryData[string, string] -> TheoryData[string, string]{
+            "tuple": `let handler (int32) -> int32 = (value int32) -> 1 / value
 let pair = (handler, 0)
-pair.Item1(0)`, "list": `import System.Collections.Generic
+pair.Item1(0)`,
+            "list": `import System.Collections.Generic
 
 let handler (int32) -> int32 = (value int32) -> 1 / value
 let handlers = List[(int32) -> int32]{ handler }
-handlers[0](0)`, "array": `let handler (int32) -> int32 = (value int32) -> 1 / value
+handlers[0](0)`,
+            "array": `let handler (int32) -> int32 = (value int32) -> 1 / value
 let handlers = []((int32) -> int32){ handler }
-handlers[0](0)`, "struct-field": `struct Holder {
+handlers[0](0)`,
+            "struct-field": `struct Holder {
     var Handler (int32) -> int32
 }
 
 let holder = Holder{Handler: (value int32) -> 1 / value}
-holder.Handler(0)`, "class-field": `class Holder {
+holder.Handler(0)`,
+            "class-field": `class Holder {
     var Handler (int32) -> int32
 }
 
 let holder = Holder{}
 holder.Handler = (value int32) -> 1 / value
-holder.Handler(0)`, "returned": `func Handler() (int32) -> int32 {
+holder.Handler(0)`,
+            "returned": `func Handler() (int32) -> int32 {
     return (value int32) -> 1 / value
 }
 
-Handler()(0)`}
+Handler()(0)`
+        }
 
         private func AssertDiagnostic(source string, message string) {
             let result = EmittedOracle.Evaluate(source)

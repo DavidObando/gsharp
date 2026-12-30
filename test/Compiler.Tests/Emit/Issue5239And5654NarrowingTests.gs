@@ -186,7 +186,9 @@ func Run(s string?, c bool) int32 {
     return t.Length
 }
 Console.WriteLine(Run("abc", true))`, "GS0158@10:14", "reject", ""}
-            yield []object{"r5654_short_circuit_condition_block_in_then_branch_does_not_remove_fact_for_else_branch", `import System
+            yield []object{
+                "r5654_short_circuit_condition_block_in_then_branch_does_not_remove_fact_for_else_branch",
+                `import System
 
 func Run(s string?, c bool, k int32) int32 {
     var t = s
@@ -202,7 +204,11 @@ func Run(s string?, c bool, k int32) int32 {
     }
     return 0
 }
-Console.WriteLine(Run("abcde", false, 0))`, "", "run", "5"}
+Console.WriteLine(Run("abcde", false, 0))`,
+                "",
+                "run",
+                "5"
+            }
             yield []object{"r5654_control_condition_block_before_else_branch_is_rejected", `import System
 
 func Run(s string?, k int32) int32 {

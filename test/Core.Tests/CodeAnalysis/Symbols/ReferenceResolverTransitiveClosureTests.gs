@@ -95,7 +95,9 @@ open class ReferenceResolverTransitiveClosureTests : IDisposable {
         let depPath = Path.Combine(scratchDir, "HostFallbackDep6425.dll")
         let depComp = CSharpCompilation.Create(
             "HostFallbackDep6425",
-            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
+            []Microsoft
+                .CodeAnalysis
+                .SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
 namespace FallbackDep {
     public struct SyntaxToken { public int Kind; }
 }`)},

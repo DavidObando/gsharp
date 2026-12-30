@@ -14,7 +14,8 @@ import Xunit
 class Issue2645NullableDefaultTargetTests {
     @Fact
     func GeneratedTarget_PromotesBackingFieldForNullableReferenceDefaultOnly() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("MainWindowViewModel.cs", `namespace Oahu.Core.UI.Avalonia.ViewModels;
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("MainWindowViewModel.cs", `namespace Oahu.Core.UI.Avalonia.ViewModels;
 
 public sealed class Bitmap { }
 
@@ -41,7 +42,8 @@ public partial class MainWindowViewModel
         get => profileImage;
         set => profileImage = value;
     }
-}`)})
+}`)}
+        )
         Assert.True(
             project.BoundWithoutErrors,
             "inline source should bind with no C# errors: " + string.Join(Environment.NewLine, project.ErrorDiagnostics)

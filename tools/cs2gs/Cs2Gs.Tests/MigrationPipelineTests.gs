@@ -696,11 +696,14 @@ public delegate void GlobalCallback();`)
                         StringComparison.Ordinal
                     )
             )
-            File.WriteAllText(Path.Combine(projectDir, "FriendAssembly.cs"), `[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("L2-Library.Source.Tests")]
+            File.WriteAllText(
+                Path.Combine(projectDir, "FriendAssembly.cs"),
+                `[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("L2-Library.Source.Tests")]
 
 public sealed class Marker
 {
-}`)
+}`
+            )
             return CorpusApp(
                 original.Id,
                 projectPath,
