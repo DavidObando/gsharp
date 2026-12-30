@@ -210,7 +210,9 @@ internal shared class VariadicCarriers {
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
         let stripped = StripReferenceNullability(carrierType)
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
+        // Array symbols already know their element, even when their CLR type is synthetic.
+        if stripped is not(SliceTypeSymbol or ArrayTypeSymbol or MetadataArrayTypeSymbol) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
             TryGetCustomCollectionElement(carrierType, clr, out var reflectedElement) {
             return reflectedElement
         }
