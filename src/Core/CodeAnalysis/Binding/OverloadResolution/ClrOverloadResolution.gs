@@ -1024,9 +1024,22 @@ internal shared class ClrOverloadResolution {
         var unmaterializedSpans List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]? = nil
+        var requiresSpanLifetimeRanking = false
+        var hasSuspensionSyntax bool? = nil
         let AddReleasedForm = func(
             candidate(Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ) {
+            // #7171 ranks safe span forms by source order, even when no span crosses a suspension.
+            if candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpan) {
+                hasSuspensionSyntax ??=
+                contextualCall?.Arguments.Any(argument -> ContainsCallSuspensionSyntax(argument)) == true ||
+                    boundArguments?.Any(argument -> ContainsCallSuspensionSyntax(argument.Syntax)) == true
+            }
+            if candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension) ||
+                hasSuspensionSyntax == true {
+                requiresSpanLifetimeRanking = true
+                return
+            }
             if TryGetReleasedConversions(
                 candidate.Method,
                 candidate.ParamTypes,
@@ -1174,6 +1187,7 @@ internal shared class ClrOverloadResolution {
         // Expansion cannot establish a released winner when normal applicability
         // depends on an array element that CLR reflection has erased.
         if !contextualLambda &&
+            !requiresSpanLifetimeRanking &&
             symbolicSpanArguments == nil &&
             !legacy.Any(
                 candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
@@ -1198,6 +1212,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         if !contextualLambda &&
+            !requiresSpanLifetimeRanking &&
             legacyMissingRef == nil &&
             missingArgHierarchy.MissingConstraintMethod == nil &&
             missingArgHierarchy.First == nil &&
@@ -1512,6 +1527,29 @@ internal shared class ClrOverloadResolution {
             }
         }
         return nil
+    }
+
+    private func ContainsCallSuspensionSyntax(argument SyntaxNode?) bool {
+        if argument == nil {
+            return false
+        }
+        let pending = Stack[SyntaxNode]()
+        pending.Push(argument)
+        while pending.Count != 0 {
+            let node = pending.Pop()
+            if node is AwaitExpressionSyntax or
+                UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.LeftArrowToken}} {
+                return true
+            }
+            if node is not(LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax) {
+                for child in node.GetChildren() {
+                    if child is not SyntaxToken {
+                        pending.Push(child)
+                    }
+                }
+            }
+        }
+        return false
     }
 
     private func IsValueTaskDelegate(type Type) bool ->
