@@ -2837,14 +2837,29 @@ internal partial class ExpressionBinder {
             boundRight.Type is TupleTypeSymbol {
             return BindTupleEquality(syntax, operatorKind, operatorLocation, operatorText, boundLeft, boundRight)
         }
-        if operatorKind == SyntaxKind.QuestionQuestionToken &&
-            boundRight.Type == TypeSymbol.Null &&
-            !binderCtx.ValidateSourceNullableResult(
-                boundLeft.Type,
-                operatorLocation,
-                []TypeSymbol{boundLeft.Type, boundRight.Type}
-            ) {
-            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+        if operatorKind == SyntaxKind.QuestionQuestionToken {
+            if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
+                boundLeft = narrowedLeft.Operand
+            }
+            if boundLeft.Type is TupleTypeSymbol ||
+                Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+                (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
+                Diagnostics.ReportUndefinedBinaryOperator(
+                    operatorLocation,
+                    operatorText,
+                    boundLeft.Type,
+                    boundRight.Type
+                )
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
+            if boundRight.Type == TypeSymbol.Null &&
+                !binderCtx.ValidateSourceNullableResult(
+                    boundLeft.Type,
+                    operatorLocation,
+                    []TypeSymbol{boundLeft.Type, boundRight.Type}
+                ) {
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
         }
         var boundOperator BoundBinaryOperator? = BindBinaryOperatorWithNumericAdaptation(
             operatorKind,
@@ -3077,6 +3092,16 @@ internal partial class ExpressionBinder {
             boundRight.Type != TypeSymbol.Never {
             boundRight = conversions.BindConversion(rightLocation, boundRight, boundOperator.Type)
         }
+        if boundOperator.Kind == BoundBinaryOperatorKind.NullCoalesce {
+            if boundLeft is BoundErrorExpression || boundRight is BoundErrorExpression {
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
+            }
+            if boundLeft.Type == TypeSymbol.Null && boundOperator.Type.IsValueTypeNullable {
+                boundLeft = conversions.BindConversion(leftLocation, boundLeft, boundOperator.Type)
+            } else if NeedsBoundCoalesceLeftConversion(boundLeft.Type, boundOperator.Type) {
+                return BindCoalesceWithConvertedLeft(boundLeft, boundRight, boundOperator.Type, leftLocation)
+            }
+        }
         // Issue #3317 / ADR-0159: with sound empty-instance zero values, a nil
         // comparison whose non-nil operand's STATIC type is a bare (non-`?`)
         // magic collection type — `map[K, V]`, `[]T`, `[N]T`, or `chan T`
@@ -3145,6 +3170,56 @@ internal partial class ExpressionBinder {
         // context trap on overflow; every other operator kind ignores the
         // flag (comparisons, bitwise ops, etc. never overflow-check).
         return BoundBinaryExpression(nil, boundLeft, boundOperator, boundRight, binderCtx.IsCheckedContext)
+    }
+
+    private func NeedsBoundCoalesceLeftConversion(left TypeSymbol, result TypeSymbol) bool {
+        if left == TypeSymbol.Null ||
+            left == TypeSymbol.Error ||
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, result) {
+            return false
+        }
+        let present = left.UnwrapAnyNullability()
+        let resultCore = result.UnwrapAnyNullability()
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(present, resultCore) {
+            return false
+        }
+        if present is not TypeParameterSymbol && Conversion.ProvesNominalReference(present, resultCore) {
+            return false
+        }
+        // The Nullable<T> IL path already handles boxing and primitive numeric widening.
+        return !(
+            NullableLifting.IsValueTypeNullable(left) &&
+                (
+                    BindingAuxHandleQueries.IsBoxingBase(result) ||
+                        (IsNumericPrimitiveType(present) && IsNumericPrimitiveType(resultCore))
+                )
+        )
+    }
+
+    private func BindCoalesceWithConvertedLeft(
+        left BoundExpression,
+        right BoundExpression,
+        result TypeSymbol,
+        location TextLocation
+    ) BoundExpression {
+        let test = BoundBinaryOperator.Bind(SyntaxKind.BangEqualsToken, left.Type, TypeSymbol.Null)
+        if test == nil {
+            Diagnostics.ReportUndefinedBinaryOperator(location, "??", left.Type, right.Type)
+            return BoundErrorExpression.WithFailedOperands(left, right)
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let saved = DeclareRangeTemp("coalesce", left.Type, left, statements)
+        let read = BoundVariableExpression(nil, saved)
+        let condition = BoundBinaryExpression(nil, read, test, BoundLiteralExpression(nil, nil, TypeSymbol.Null))
+        let unwrap = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, left.Type)
+        let present = if unwrap != nil { cast[BoundExpression](BoundUnaryExpression(nil, unwrap, read)) } else { read }
+        // Conversion belongs to the present branch, even when it returns nil.
+        let converted = conversions.BindConversion(location, present, result, trackNarrowing: false)
+        if converted is BoundErrorExpression {
+            return BoundErrorExpression.WithFailedOperands(left, right)
+        }
+        let branch = BoundConditionalExpression(nil, condition, converted, right, result)
+        return BoundBlockExpression(nil, statements.ToImmutable(), branch)
     }
 
     /// Issue #2388: when a Stream C/D binary operator resolves against a
@@ -3568,11 +3643,9 @@ internal partial class ExpressionBinder {
         if leftUnderlying == TypeSymbol.Null {
             return false
         }
-        let leftConv = Conversion.Classify(leftUnderlying, target)
-        let leftOk = (leftConv.Exists && leftConv.IsImplicit) ||
+        let leftOk = BoundBinaryOperator.HasImplicitCoalesceConversion(leftUnderlying, target, boundLeft) ||
             ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundLeft, target)
-        let rightConv = Conversion.Classify(boundRight.Type, target)
-        let rightOk = (rightConv.Exists && rightConv.IsImplicit) ||
+        let rightOk = BoundBinaryOperator.HasImplicitCoalesceConversion(boundRight.Type, target, boundRight) ||
             ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundRight, target)
         if leftOk && rightOk {
             op = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, target)
@@ -3602,7 +3675,13 @@ internal partial class ExpressionBinder {
         leftLocation TextLocation,
         rightLocation TextLocation
     ) BoundBinaryOperator? {
-        var boundOperator BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
+        var boundOperator BoundBinaryOperator? = BoundBinaryOperator.Bind(
+            operatorKind,
+            boundLeft.Type,
+            boundRight.Type,
+            boundLeft,
+            boundRight
+        )
         if boundOperator == nil &&
             TryBindDelegateCombinationOperator(
                 operatorKind,
