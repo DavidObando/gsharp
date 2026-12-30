@@ -5399,6 +5399,26 @@ internal partial class ExpressionBinder {
                     Conversion.NeedsSymbolicNominalProof(bareNativeTarget) &&
                     sourceType != TypeSymbol.Null &&
                     ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
+                // Compare signatures by type symbols when reflection erases a collection slot.
+                if !clrParameterType.IsByRef &&
+                    sourceType is FunctionTypeSymbol &&
+                    ClrTypeUtilities.IsDelegateType(clrParameterType) &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var slotSignature) &&
+                    slotSignature
+                        .ParameterTypes
+                        .Add(slotSignature.ReturnType)
+                        .Any(
+                            (slot TypeSymbol) -> Conversion.NeedsSymbolicNominalProof(slot) &&
+                                slot.StripToBareShape() is MapTypeSymbol or
+                                ChannelTypeSymbol or
+                                SliceTypeSymbol or
+                                ArrayTypeSymbol
+                        ) &&
+                    nativeConversions
+                        ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                        .IsImplicit == true {
+                    return ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
+                }
                 if (
                     requireSubstitutedParameter ||
                         erasedNominalConstructorSlot ||

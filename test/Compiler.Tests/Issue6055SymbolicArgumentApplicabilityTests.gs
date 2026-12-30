@@ -1284,6 +1284,99 @@ class A {}
         )
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func GenericMemberDelegatesKeepSymbolicCollectionParameters(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cases = [](Type string, Value string){
+            ("map[string, List[A]]", `map[string, List[A]]{"key": List[A]{A()}}`),
+            ("map[string, A]", `map[string, A]{"key": A()}`),
+            ("chan[List[A]]", "chan[List[A]](1)"),
+            ("[]A", "[]A{A()}")
+        }
+        let source = StringBuilder(`import System
+import System.Collections.Generic
+import System.Threading
+class A {}
+class ImmediateContext : SynchronizationContext {
+    override func Post(callback SendOrPostCallback, state object?) { callback(state) }
+}
+`)
+        for var i = 0; i < cases.Length; i++ {
+            let (typeName, value) = cases[i]
+            source.AppendLine(`func Check@INDEX@() {
+    let value @TYPE@ = @VALUE@
+    var hits = 0
+    let record (@TYPE@) -> void = (q @TYPE@) -> {
+        if object.ReferenceEquals(value, q) { hits += 1 }
+    }
+    let list = List[@TYPE@]{value}
+    list.ForEach((q) -> record(q))
+    list.ForEach((q @TYPE@) -> record(q))
+    list.ForEach(record)
+    let inferred = Progress[@TYPE@]((q) -> record(q))
+    let explicit = Progress[@TYPE@]((q @TYPE@) -> record(q))
+    let stored = Progress[@TYPE@](record)
+    cast[IProgress[@TYPE@]](inferred).Report(value)
+    cast[IProgress[@TYPE@]](explicit).Report(value)
+    cast[IProgress[@TYPE@]](stored).Report(value)
+    Console.Write(hits)
+    Console.Write(";")
+}
+`.Replace("@INDEX@", i.ToString()).Replace("@TYPE@", typeName).Replace("@VALUE@", value))
+        }
+        source.AppendLine("SynchronizationContext.SetSynchronizationContext(ImmediateContext())")
+        for var i = 0; i < cases.Length; i++ {
+            source.AppendLine("Check${i}()")
+        }
+        let assembly = fixture.Compile(source.ToString(), "symbolic-collection-delegate-parameters", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("6;", cases.Length))),
+            fixture.RunBytes(assembly)
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func StoredFactoriesSelectConstructorsInGenericCode(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Threading.Tasks
+
+class C {}
+class Holder[T] {
+    var Value T
+    init(value T) { this.Value = value }
+    init(factory Func[T]) { this.Value = factory() }
+}
+
+func L[T class](f () -> T) T -> Lazy[T](f).Value
+func Own[T](f () -> T) T -> Holder[T](f).Value
+func OwnValue[T](value T) T -> Holder[T](value).Value
+func RunTask[T](f () -> T) T {
+    let task = Task[T](f)
+    task.RunSynchronously()
+    return task.Result
+}
+
+let item = C()
+let create () -> C = () -> item
+let integer () -> int32 = () -> 42
+Console.WriteLine(object.ReferenceEquals(L[C](create), item))
+Console.WriteLine(object.ReferenceEquals(Own[C](create), item))
+Console.WriteLine(Own[int32](integer))
+Console.WriteLine(OwnValue[int32](42))
+Console.WriteLine(object.ReferenceEquals(RunTask[C](create), item))
+Console.WriteLine(RunTask[int32](integer))`, "stored-generic-factories", executable: true)
+        IlVerifier.Verify(assembly)
+        Assert.Equal("True\nTrue\n42\n42\nTrue\n42\n", fixture.Run(assembly))
+    }
+
     @Fact
     func StringArraysConvertToImportedReadOnlySpanParameters() {
         using let fixture = NativeSliceLanguageTests.Fixture()
