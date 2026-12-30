@@ -1415,10 +1415,18 @@ internal partial class ExpressionBinder {
                 ) is {} lambda &&
                     lambda.Parameters.Any(parameter -> parameter.Type == nil)
             )
-            let releasedProbe = if ce.Arguments.Count == deferredIndices.Count ||
-                !hasUntypedInput ||
+            let releasedProbe = if !hasUntypedInput ||
                 receiverType != nil &&
-                Conversion.NeedsSymbolicNominalProof(receiverType) {
+                Conversion.NeedsSymbolicNominalProof(receiverType) ||
+                ce.Arguments.Count == deferredIndices.Count &&
+                !methods.Any(
+                    method -> method
+                        .GetParameters()
+                        .Any(
+                            parameter -> ClrOverloadResolution.IsOptionalParameter(parameter) ||
+                                ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                        )
+                ) {
                 ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
             } else {
                 ClrOverloadResolution.Resolve(

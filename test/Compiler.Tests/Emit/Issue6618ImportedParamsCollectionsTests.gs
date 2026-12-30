@@ -805,10 +805,11 @@ Console.WriteLine(Contracts.ReadonlyConstraintChoice(1, in value, small))
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.ContextualOptional(5, (x) -> x))
+Console.WriteLine(Contracts.ContextualOnly((x) -> x))
 Console.WriteLine(Contracts.ContextualAsync(DateTime.Now, async () -> 5))
 let callback Func[int32] = () -> 1
 Console.WriteLine(Contracts.ContextualDelegate(callback, (x) -> { }))
-`, "optional\noptional\nmulticast\n")
+`, "optional\noptional\noptional\nmulticast\n")
     }
 
     @Fact
@@ -1716,6 +1717,8 @@ namespace Probe {
   public static string ReadonlyConstraintChoice<T>(T? value, in T storage, uint tail) where T : struct => "constrained";
   public static string ContextualOptional(int? value, Func<int, int> callback, int tail = 7) => "optional";
   public static string ContextualOptional(double value, Func<int, int> callback, params object[] tail) => "params";
+  public static string ContextualOnly(Func<string, string> callback, string tail = "") => "optional";
+  public static string ContextualOnly(Func<int, object> callback, params ReadOnlySpan<int> tail) => "params";
   public static string ContextualAsync(DateTime? value, Func<System.Threading.Tasks.Task<int>> callback, int tail = 7) => "optional";
   public static string ContextualAsync(object value, Func<System.Threading.Tasks.Task<int>> callback, params object[] tail) => "params";
   public static string ContextualDelegate(MulticastDelegate value, Action<int> callback) => "multicast";
