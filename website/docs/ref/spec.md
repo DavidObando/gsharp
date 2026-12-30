@@ -2772,6 +2772,14 @@ to `name`; `catch (T)` names the type it handles and binds nothing; a bare
 `catch` is `catch (Exception)` without a binder; and any of these may carry a
 `when` filter. `when` is contextual here, exactly as in a `switch` arm guard.
 
+`T` must be `System.Exception`, a class that derives from it, or a type
+parameter whose class constraint or bound is such a type. Any other
+type, such as `int32`, `string` or an interface, is rejected (`GS0706`).
+A type parameter of an override has the bound of the overridden method here, so
+`override func Run[T]` can catch `T` when the overridden method is
+`Run[T Exception]`. One of an interface implementation does not: write
+`func Run[T Exception]` there.
+
 A filter expression must be `bool`. It is emitted as a **CLR exception filter
 region**, so its semantics are the runtime's: it is evaluated during the *first
 pass*, before any intervening `finally` unwinds the stack; when it evaluates to
